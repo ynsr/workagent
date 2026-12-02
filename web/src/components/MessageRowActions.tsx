@@ -86,11 +86,11 @@ export function MessageRowActions({ row, onDone }: { row: MessageRow; onDone?: (
           onEffortChange={setEffort}
         />
         <Button variant="outline" size="sm" disabled={!prompt.trim()}
-          onClick={() => void spawn(["adhoc", row.message_id, "--prompt", prompt.trim(), ...messageScopeArgs({ harness, model, effort }), ...messageRunModeArgs(runMode), "--yes"], true, "Custom prompt started")}>
+          onClick={() => void spawn(["custom-prompt", row.message_id, "--prompt", prompt.trim(), ...messageScopeArgs({ harness, model, effort }), ...messageRunModeArgs(runMode), "--yes"], true, "Custom prompt started")}>
           <Play aria-hidden /> Custom Prompt
         </Button>
         <Button variant="outline" size="sm"
-          onClick={() => void spawn(["validate", row.message_id, "--prompt", VALIDATE_CLAIMED_ISSUES_PROMPT, ...messageScopeArgs({ harness, model, effort }), ...messageRunModeArgs(runMode), "--yes"], true, "Verify & file Jira started")}>
+          onClick={() => void spawn(["verify-jira", row.message_id, "--prompt", VALIDATE_CLAIMED_ISSUES_PROMPT, ...messageScopeArgs({ harness, model, effort }), ...messageRunModeArgs(runMode), "--yes"], true, "Verify & file Jira started")}>
           <FlaskConical aria-hidden /> Verify & File Jira
         </Button>
       </div>

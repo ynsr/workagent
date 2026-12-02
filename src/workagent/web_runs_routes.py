@@ -46,7 +46,7 @@ def _message_needs_yes(args: list[str]) -> bool:
     remove prompts only on TTY with --yes, so only adhoc/validate/action
     run/flow run forward the web confirm.
     """
-    return bool(args) and args[0] in ("adhoc", "validate", "action", "flow")
+    return bool(args) and args[0] in ("custom-prompt", "verify-jira", "draft-reply", "action", "flow")
 
 def _stored_transcript(file_path: str) -> str:
     """Stored transcript path → the readable file (new tree first, old as fallback).

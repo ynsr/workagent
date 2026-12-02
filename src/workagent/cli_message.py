@@ -356,7 +356,7 @@ def message_draft_reply(
                 acp=acp, run_mode=run_mode, model=model, effort=effort)
 
 
-@message_app.command("adhoc")
+@message_app.command("custom-prompt")
 @_catch_harness_errors
 def message_adhoc(
     msg: str = typer.Argument(..., help="Message id/message_id/thread."),
@@ -384,7 +384,7 @@ def message_adhoc(
                 acp=acp, run_mode=run_mode, model=model, effort=effort)
 
 
-@message_app.command("validate")
+@message_app.command("verify-jira")
 @_catch_harness_errors
 def message_validate(
     msg: str = typer.Argument(..., help="Message id/message_id/thread/permalink."),

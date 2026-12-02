@@ -158,7 +158,7 @@ describe("immediate run args", () => {
         refOverride: "",
         repo: "",
       }),
-    ).toEqual(["validate", "p1", "--prompt", VALIDATE_CLAIMED_ISSUES_PROMPT, "--yes"])
+    ).toEqual(["verify-jira", "p1", "--prompt", VALIDATE_CLAIMED_ISSUES_PROMPT, "--yes"])
   })
 })
 

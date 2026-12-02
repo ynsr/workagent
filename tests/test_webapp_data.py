@@ -693,18 +693,18 @@ def test_message_run_passthrough_accepts_subcommand(client, monkeypatch):
     from workagent import web_args as _wa
     _stub_spawn(monkeypatch)
     r = client.post("/api/runs", json={"command": "message", "confirm": True,
-                                       "args": ["adhoc", "p1", "--prompt", "hi"]})
+                                       "args": ["custom-prompt", "p1", "--prompt", "hi"]})
     assert r.status_code in (200, 201, 202), r.text
-    assert _wa._target_for("message", ["adhoc", "p1", "--prompt", "hi"]) == "message:p1"
+    assert _wa._target_for("message", ["custom-prompt", "p1", "--prompt", "hi"]) == "message:p1"
     assert _wa._target_for("message", ["action", "run", "lbl", "p1"]) == "message:action:p1"
     assert _wa._target_for("message", ["flow", "run", "tmpl", "p1"]) == "message:flow:p1"
     assert _wa._target_for("message", ["action", "run", "a", "p1"]) != \
         _wa._target_for("message", ["action", "run", "a", "p2"])
-    assert _wa._needs_confirm("message", ["adhoc", "p1"]) is True
+    assert _wa._needs_confirm("message", ["custom-prompt", "p1"]) is True
     assert _wa._needs_confirm("message", ["action", "run", "lbl", "p1"]) is True
     assert _wa._needs_confirm("message", ["add", "--message-id", "p1"]) is False
     bad = client.post("/api/runs", json={"command": "message", "confirm": True,
-                                         "args": ["adhoc", "p1", "--bogus-flag"]})
+                                         "args": ["custom-prompt", "p1", "--bogus-flag"]})
     assert bad.status_code == 400, bad.text
     unconfirmed = client.post("/api/runs", json={"command": "message",
                                                  "args": ["remove", "p1", "--yes"]})

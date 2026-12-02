@@ -118,7 +118,7 @@ export function buildMessageArgs(
 
   switch (tab) {
     case "adhoc": {
-      const args = ["adhoc", ref]
+      const args = ["custom-prompt", ref]
       const prompt = (form.prompt ?? "").trim()
       if (prompt) args.push("--prompt", prompt)
       args.push(...extra, ...messageRunModeArgs(form.runMode ?? "headless"), "--yes")
@@ -132,7 +132,7 @@ export function buildMessageArgs(
       return args
     }
     case "validate": {
-      const args = ["validate", ref]
+      const args = ["verify-jira", ref]
       const prompt = (form.prompt ?? "").trim()
       if (prompt) args.push("--prompt", prompt)
       args.push(...extra, ...messageRunModeArgs(form.runMode ?? "headless"), "--yes")
