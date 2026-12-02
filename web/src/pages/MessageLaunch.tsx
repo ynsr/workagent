@@ -5,13 +5,14 @@ import { Rocket } from "lucide-react"
 import { PageHeader } from "@/components/PageHeader"
 import { HarnessPicker } from "@/components/HarnessPicker"
 import { RunModeSelect } from "@/components/StartForm"
-import { SearchableSelect } from "@/components/SearchableSelect"
+import { SearchableSelect, type SelectOptionItem } from "@/components/SearchableSelect"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { FieldHelp } from "@/components/FieldHelp"
 import { Label } from "@/components/ui/label"
 import { useConfirm } from "@/lib/confirm"
 import { errorText } from "@/components/StatusFeedback"
+import { relativeDate } from "@/lib/format"
 import { useActions, useCreateRun, useFlowTemplates, useMessages, useRepos, useStatusAll } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 import {
@@ -90,8 +91,25 @@ export function MessageLaunch({ embedded = false }: { embedded?: boolean } = {})
     () => messageScoped(templatesData?.templates ?? []),
     [templatesData],
   )
-  const messageOptions = useMemo(
-    () => (messagesData?.messages ?? []).map((m) => m.message_id),
+  const messageOptions = useMemo<SelectOptionItem[]>(
+    () =>
+      (messagesData?.messages ?? []).map((m) => {
+        const content = (m.content ?? "").replace(/\s+/g, " ").trim()
+        const rel = relativeDate(m.ts || m.added_at)
+        const description = [
+          m.sender_username ? `@${m.sender_username}` : "",
+          m.message_id,
+          rel && rel !== "—" ? rel : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+        return {
+          value: m.message_id,
+          label: content || m.message_id,
+          description,
+          keywords: [m.thread_id, m.app_name, ...(m.repos ?? [])].filter(Boolean).join(" "),
+        }
+      }),
     [messagesData],
   )
   const worktreeOptions = useMemo(
