@@ -6,6 +6,7 @@ names so `cli._run_harness` / `cli._guard_harness` keep working.
 """
 from __future__ import annotations
 
+import contextvars
 import os
 import shlex
 import shutil
@@ -20,6 +21,10 @@ from .errors import HarnessError
 from .web_args import ApiError
 
 import typer
+
+_ADOPT_RUN_ID: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "workagent_adopt_run_id", default=None,
+)
 
 
 def append_extra_prompt(prompt: str, extra_prompt: str | None) -> str:
@@ -488,7 +493,28 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             wt_ref = run_key if linked else None
         except Exception:
             wt_ref = None
-    if run_key and db.exists():
+    adopt_id = _ADOPT_RUN_ID.get()
+    if adopt_id is not None:
+        _ADOPT_RUN_ID.set(None)
+    if adopt_id and db.exists():
+        try:
+            _sq.adopt_run(
+                db, adopt_id,
+                harness_name=harness_name,
+                prompt=prompt,
+                file_path=session_path,
+                session_type=stype,
+                metadata=result.get("session_metadata"),
+                worktree_ref=wt_ref,
+                continued_from_run_id=chain_root,
+                model_id=model or "",
+                effort=effort or "",
+            )
+            run_id = adopt_id
+        except Exception as e:
+            eprint(f"warning: adopt_run failed: {e}")
+            run_id = None
+    elif run_key and db.exists():
         try:
             run_id = _sq.insert_run(
                 db, str(result.get("command", harness_name)), [run_key],
@@ -648,20 +674,26 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             verdict = validation["verdict"]
             exit_code = 2 if verdict == "WAITING_USER_RESPONSE" else (
                 0 if verdict in ("JOB_DONE", "INTENTIONALLY_UNCOMMITTED_CHANGES") else 1)
-            if run_id and run_key:
-                last = len(validation["runs"]) - 1
-                for index, run in enumerate(validation["runs"]):
-                    try:
-                        _sq.insert_run(db, str(result.get("command", harness_name)),
-                                       [run_key],
-                                       exit_code if index == last else run["exit_code"],
-                                       worktree_ref=wt_ref,
-                                       harness_name=harness_name,
-                                       output=[f"harness command: {full_cmd}", run["output"]],
-                                       validation=run["trace"],
-                                       continued_from_run_id=chain_root)
-                    except Exception as e:
-                        eprint(f"warning: run record failed: {e}")
+            if run_id and db.exists():
+                try:
+                    _sq.set_run_validation(db, run_id, {
+                        "verdict": verdict,
+                        "attempts": validation.get("attempts", len(validation.get("runs") or [])),
+                        "runs": validation.get("runs") or [],
+                    })
+                    v_runs = validation.get("runs") or []
+                    last_output = str(v_runs[-1].get("output") or "") if v_runs else ""
+                    _sq.update_run(db, run_id,
+                                   output=[f"harness command: {full_cmd}", last_output],
+                                   append=True)
+                    _sq.append_run_events(db, run_id, [
+                        {"stream": "system", "kind": "command",
+                         "payload": f"harness command: {full_cmd}"},
+                        {"stream": "system", "kind": "validation",
+                         "payload": f"validation: {verdict} (attempts={validation.get('attempts', len(v_runs))})"},
+                    ])
+                except Exception as e:
+                    eprint(f"warning: run validation record failed: {e}")
         elif mode == "acp":
             exit_code = harness.launch_acp(
                 prompt, worktree or fallback_dir,
@@ -699,6 +731,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                 usage = {}
             _sq.finish_run(
                 db, run_id, "failed" if exit_code not in (0, 2) else "finished",
+                exit_code=exit_code,
                 duration_ms=duration_ms,
                 model_id=model or str(usage.get("model_id") or "") or None,
                 effort=effort or None,
@@ -1009,6 +1042,7 @@ def watch_and_exec(
 def run_supervised_cmd(
     ctx: typer.Context,
     run_dir: str = typer.Option(..., "--run-dir", help="Run state dir."),
+    run_id: int = typer.Option(0, "--run-id", help="SQLite runs.id for DB event streaming."),
 ) -> None:
     """Detach *argv* so it survives serve restarts; log + record exit.
 
@@ -1019,4 +1053,4 @@ def run_supervised_cmd(
     from pathlib import Path as _Path
     from .run_supervised import run_supervised as _run
     child = [a for a in (ctx.args or []) if a != "--"]
-    raise SystemExit(_run(_Path(run_dir), child))
+    raise SystemExit(_run(_Path(run_dir), child, run_id=run_id))

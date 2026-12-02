@@ -65,14 +65,12 @@ def _db_row_target(command: str, args: list[str]) -> str:
             return ""
     return ""
 
-def _precreate_run_row(run: Run) -> None:
+def _precreate_run_row(run: Run, registry: Registry | None = None) -> None:
     """Persist a web run at spawn as one state='running' row, adopted on finish.
 
-    The row id is stashed on the Run (`db_run_id`); the tailer streams
-    output into it every ~2s so the log persists even for long/failed runs.
-    The child CLI records its own rows for the work it performs (preview,
-    launch) — the precreated row is the web invocation itself, finalized by
-    `_mirror_run`, never duplicated there. Never raises.
+    The row id is stashed on the Run (`db_run_id`) and promotes `run.id` to the
+    canonical `db-<id>` identifier (updating registry maps atomically) so URLs
+    stay invariant before, during, and after `serve` restarts. Never raises.
     """
     try:
         from . import store as _store
@@ -110,10 +108,31 @@ def _precreate_run_row(run: Run) -> None:
                                  effort=run.effort or _flag_arg(args, "--effort"))
         except Exception:
             return
-        with run.lock:
-            run.db_run_id = rid
-            run.db_worktree_ref = ref or ""
-            run.session_type = stype
+        canonical_id = f"db-{rid}"
+        try:
+            _sq.set_run_metadata(db, rid, {"web_run_id": canonical_id})
+            _sq.set_run_validation(db, rid, {"web_run_id": canonical_id,
+                                             "target": run.target or ""})
+        except Exception:
+            pass
+        old_id = run.id
+        if registry is not None:
+            with registry.lock:
+                with run.lock:
+                    run.id = canonical_id
+                    run.db_run_id = rid
+                    run.db_worktree_ref = ref or ""
+                    run.session_type = stype
+                registry.runs.pop(old_id, None)
+                registry.runs[canonical_id] = run
+                if registry.targets.get(run.target) == old_id:
+                    registry.targets[run.target] = canonical_id
+        else:
+            with run.lock:
+                run.id = canonical_id
+                run.db_run_id = rid
+                run.db_worktree_ref = ref or ""
+                run.session_type = stype
     except Exception as e:
         print(f"[web] run precreate failed: {e}", file=sys.stderr, flush=True)
 
@@ -209,14 +228,16 @@ def _mirror_run(run: Run) -> None:
         try:
             from . import store_sqlite as _sq
             db = _sq.db_path()
+            rid = int(getattr(run, "db_run_id"))
             with run.lock:
                 output = [text for _, text in run.lines]
                 truncated = run.truncated
-            rid = int(getattr(run, "db_run_id"))
-            _sq.update_run(db, rid, exit_code=run.exit_code, output=output,
-                           truncated=truncated)
+            if output and not _sq.list_run_events(db, rid, limit=1):
+                _sq.update_run(db, rid, exit_code=run.exit_code, output=output,
+                               truncated=truncated)
             _sq.finish_run(
-                db, rid, "finished" if run.exit_code == 0 else "failed",
+                db, rid, "finished" if run.exit_code in (0, 2) else "failed",
+                exit_code=run.exit_code,
                 duration_ms=run.duration_ms,
                 model_id=run.model_id or _flag_arg(run.args, "--model") or None,
                 effort=run.effort or _flag_arg(run.args, "--effort") or None,
@@ -501,7 +522,24 @@ def _summary(run: Run, lines: list[tuple[int, str]] | None = None) -> dict:
     return out
 
 def _persisted_lines(row: dict) -> list[dict]:
-    """Log lines for a runs-table row (seqs rebuilt in stored order)."""
+    """Log lines for a runs-table row: read run_events first, fall back to runs.output."""
+    rid = row.get("id")
+    if rid is not None:
+        try:
+            from . import store_sqlite as _sq
+            db = _sq.db_path()
+            if db.exists():
+                evs = _sq.list_run_events(db, int(rid), limit=MAX_LINES)
+                if evs:
+                    return [{
+                        "seq": int(ev["id"]),
+                        "text": str(ev["payload"]),
+                        "kind": str(ev["kind"]),
+                        "stream": str(ev["stream"]),
+                        "step_run_id": ev["step_run_id"],
+                    } for ev in evs]
+        except Exception:
+            pass
     text = str(row.get("output") or "")
     if not text:
         return []
@@ -577,9 +615,13 @@ def _persisted_summary(row: dict) -> dict:
             ref = argv[0] if argv else ""
         mapped = {"start": "start", "review": "review",
                     "fix_comments": "review", "sync": "sync",
-                    "cleanup": "cleanup"}.get(kind)
+                    "cleanup": "cleanup", "action": "action",
+                    "prodtest_plan": "prodtest", "release": "release"}.get(kind)
         if mapped is not None:
-            cmd, argv = mapped, [ref] if ref else []
+            if kind == "prodtest_plan":
+                cmd, argv = "prodtest", (["plan", ref] if ref else ["plan"])
+            else:
+                cmd, argv = mapped, [ref] if ref else []
     target = ""
     try:
         from .web_args import _target_for
@@ -596,7 +638,23 @@ def _persisted_summary(row: dict) -> dict:
             resume_cmd = _resume_shell_command(worktree, session_file, harness_name=hname, metadata=meta)
         except Exception:
             resume_cmd = ""
-    persisted = _persisted_lines(row)
+    raw_output = str(row.get("output") or "")
+    last_seq = len(raw_output.split("\n")) if raw_output else 0
+    pending_q: dict | None = None
+    if state == "running":
+        acp_texts: list[str] = []
+        rid_val = row.get("id")
+        if rid_val is not None:
+            try:
+                from . import store_sqlite as _sq
+                db = _sq.db_path()
+                if db.exists():
+                    acp_texts = _sq.list_acp_event_texts(db, int(rid_val))
+            except Exception:
+                acp_texts = []
+        if not acp_texts and raw_output:
+            acp_texts = raw_output.split("\n")
+        pending_q = _pending_question_from_texts(acp_texts) if acp_texts else None
     finished: float | None = None
     finished_raw = str(row.get("finished_at") or "")
     if finished_raw:
@@ -616,7 +674,7 @@ def _persisted_summary(row: dict) -> dict:
             "resume_command": resume_cmd,
             "transcript_ready": t_ready,
             "session_type": row.get("session_type"),
-            "last_seq": max((ln["seq"] for ln in persisted), default=-1) + 1,
+            "last_seq": last_seq,
             "parent_run_id": (f"db-{row['parent_run_id']}"
                               if row.get("parent_run_id") is not None else None),
             "step_index": row.get("step_index"),
@@ -628,20 +686,21 @@ def _persisted_summary(row: dict) -> dict:
             "cached_tokens": row.get("cached_tokens"),
             "cost_usd": row.get("cost_usd"),
             "validation": row.get("validation") if isinstance(row.get("validation"), dict) else {},
-            "pending_question": (_pending_question_from_texts([ln["text"] for ln in persisted]) if state == "running" else None)}
+            "pending_question": pending_q}
 def _persisted_row(run_id: str) -> dict | None:
     """Fetch a runs-table row for a `db-<id>` run id (None otherwise)."""
     if not run_id.startswith("db-"):
         return None
     try:
+        rid = int(run_id[3:])
+    except ValueError:
+        return None
+    try:
         from . import store_sqlite as _sq
         db = _sq.db_path()
-        for row in _sq.list_runs(db, limit=1000, include_deleted_worktrees=True):
-            if f"db-{row.get('id')}" == run_id:
-                return row
+        return _sq.get_run(db, rid, include_deleted_worktrees=True)
     except Exception:
         return None
-    return None
 
 
 def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[dict]:
@@ -815,8 +874,6 @@ def _start_tailer(run: Run, registry: Registry, backfill: bool = False,
                 if (d / "truncated").exists():
                     run.truncated = True
             polls += 1
-            if chunk and polls % 10 == 0:
-                _push_run_row(run)
             code = _rs.read_exit(d)
             if code is not None:
                 now = time.time()
@@ -868,11 +925,11 @@ def _wait_log(run: Run, needle: str, timeout: float = 5.0) -> bool:
 def _spawn(run: Run, registry: Registry) -> None:
     from . import run_store as _rs
     from .run_supervised import supervisor_argv
+    _precreate_run_row(run, registry)
     d = _rs.new_run_dir(run.id)
     run.run_dir = str(d)
     with run.lock:
         created = run.created
-    _precreate_run_row(run)
     _rs.write_meta(d, {"command": run.command, "args": run.args,
                        "target": run.target, "created": created,
                        "session_file": run.session_file,
@@ -891,7 +948,8 @@ def _spawn(run: Run, registry: Registry) -> None:
         if run.db_run_id:
             spawn_env = {**os.environ, "WORKAGENT_RUN_ID": str(run.db_run_id)}
         subprocess.Popen(
-            supervisor_argv(d, run.argv), stdin=subprocess.DEVNULL,
+            supervisor_argv(d, run.argv, run_id=run.db_run_id),
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             shell=False, start_new_session=True, close_fds=True,
             env=spawn_env)
@@ -915,6 +973,13 @@ def _resolve_db_run_id(d: Path, meta: dict) -> int:
         rid = 0
     if rid:
         return rid
+    if d.name.startswith("db-"):
+        try:
+            parsed = int(d.name[3:])
+            if parsed > 0:
+                return parsed
+        except ValueError:
+            pass
     try:
         from . import store_sqlite as _sq
         db = _sq.db_path()

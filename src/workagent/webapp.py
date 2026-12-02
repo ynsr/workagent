@@ -141,6 +141,11 @@ def run_startup_maintenance() -> dict:
         pruned = _rs.prune_finished()
     except Exception:
         pruned = 0
+    try:
+        from .store_sqlite import prune_run_events
+        prune_run_events(db_path(), keep_runs=500)
+    except Exception as e:
+        print(f"warning: run_events prune failed: {e}", file=sys.stderr)
     return {"purged": purged, "orphans": orphans, "pruned": pruned}
 
 def _run_maintenance_logged() -> None:

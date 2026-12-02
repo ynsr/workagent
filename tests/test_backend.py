@@ -959,8 +959,9 @@ def test_run_harness_records_harness_name_on_validation_child_rows(tmp_path, mon
     _h._run_harness("omp", "do things", str(wt), str(wt),
                     True, True, result, False, run_key="k-val")
     rows = sq.list_runs(db, limit=10, include_deleted_worktrees=True)
-    assert len(rows) >= 2
-    assert all(r["harness_name"] == "omp" for r in rows)
+    assert len(rows) == 1
+    assert rows[0]["harness_name"] == "omp"
+    assert rows[0]["validation"]["verdict"] == "JOB_DONE"
 
 
 def test_agy_launch_error_status_respects_produced_response(tmp_path, monkeypatch):

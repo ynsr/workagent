@@ -138,13 +138,15 @@ def test_rehydrate_live_run_finalizes_precreated_db_row(isolated_config):
     assert web_runs._wait_log(run, "started", timeout=5)
     assert run.db_run_id > 0
     rid = run.db_run_id
-    meta = run_store.read_meta(run_store.runs_root() / "dbreh1")
+    canonical = f"db-{rid}"
+    assert run.id == canonical
+    meta = run_store.read_meta(run_store.runs_root() / canonical)
     assert meta.get("db_run_id") == rid
 
     reg2 = Registry()
     out = web_runs.rehydrate(reg2)
-    assert "dbreh1" in out["adopted"]
-    run2 = reg2.get("dbreh1")
+    assert canonical in out["adopted"]
+    run2 = reg2.get(canonical)
     assert run2.db_run_id == rid
 
     deadline = time.time() + 5

@@ -171,32 +171,53 @@ def _check_steps_override_mismatch(
           f"without --steps to resume", EXIT_USAGE)
 
 
+def _step_command_info(kind: str, flow_key: str,
+                       action_label: str = "") -> tuple[str, list[str], str]:
+    """Return (command, args, session_type) for a flow step run row."""
+    if kind == "start":
+        return "start", ([flow_key] if flow_key else []), "start"
+    if kind == "review":
+        return "review", ([flow_key] if flow_key else []), "review"
+    if kind == "fix_comments":
+        args = [flow_key, "--fix-comments"] if flow_key else ["--fix-comments"]
+        return "review", args, "fix_comments"
+    if kind == "sync":
+        return "sync", ([flow_key] if flow_key else []), "sync"
+    if kind == "action":
+        args = ["run", action_label] + ([flow_key] if flow_key else [])
+        return "action", args, "custom_action"
+    if kind == "prodtest_plan":
+        args = ["plan", flow_key] if flow_key else ["plan"]
+        return "prodtest", args, "prodtest_plan"
+    if kind == "cleanup":
+        return "cleanup", ([flow_key] if flow_key else []), "cleanup"
+    if kind == "release":
+        return "release", ([flow_key] if flow_key else []), "release"
+    return f"flow step {kind}", [kind, flow_key or ""], "flow"
+
+
 def _begin_step_run(fid: int, flow_key: str, kind: str, banner: str, *,
                     parent_run_id: int | None = None,
-                    step_index: int | None = None) -> int:
+                    step_index: int | None = None,
+                    action_label: str = "") -> int:
     """Create the step's run row at step start (0 = not begun).
 
-    The row holds the banner plus one tail line at finish (`_finish_step_run`);
-    no progressive streaming. Best effort: returns 0 when no DB exists or
-    the insert fails.
+    Best effort: returns 0 when no DB exists or the insert fails.
     """
     from . import store_sqlite as _sq
     try:
         db = _sq.db_path()
         if not db.exists():
             return 0
-        # Store the step's real command + ref as (command, args): the
-        # Runs page renders `workagent {command} {args}` verbatim, so a
-        # pseudo-command here would display an unrunnable argv (issue #91
-        # showed `workagent flow step review …`, which is not a subcommand).
-        # `_persisted_summary` maps the step kind back for the header.
-        return _sq.insert_run(db, f"flow step {kind}", [kind, flow_key or ""],
+        cmd, args, stype = _step_command_info(kind, flow_key, action_label)
+        return _sq.insert_run(db, cmd, args,
                               None, state="running",
                               worktree_ref=flow_key or None,
-                              initiator_command=f"flow step {kind}",
-                              session_type="flow",
+                              initiator_command=cmd,
+                              session_type=stype,
                               metadata={"origin": "flow-step", "flow_id": fid,
-                                        "step": kind},
+                                        "step": kind,
+                                        "action_label": action_label},
                               output=[banner], flow_id=fid,
                               parent_run_id=parent_run_id,
                               step_index=step_index)
@@ -210,7 +231,9 @@ def _finish_step_run(rid: int, exit_code: int, tail: list[str] | None = None,
 
     Non-zero exits normally mean failure, but a pause (exit 2) is a
     resumable hand-off to a human, not a failed step: callers pass
-    ``state`` to record it as finished with that exit code.
+    ``state`` to record it as finished with that exit code. If the row
+    was already finalized by `_run_harness()` (e.g. WAITING_USER_RESPONSE
+    setting state='finished', exit_code=2), do not clobber it.
     """
     if not rid:
         return
@@ -219,10 +242,13 @@ def _finish_step_run(rid: int, exit_code: int, tail: list[str] | None = None,
         db = _sq.db_path()
         if not db.exists():
             return
+        existing = _sq.get_run(db, rid, include_deleted_worktrees=True)
+        if existing is not None and existing.get("state") != "running":
+            return
         if tail:
             _sq.update_run(db, rid, output=tail, append=True)
-        _sq.update_run(db, rid, exit_code=exit_code)
-        _sq.finish_run(db, rid, state or ("finished" if exit_code == 0 else "failed"))
+        _sq.finish_run(db, rid, state or ("finished" if exit_code == 0 else "failed"),
+                       exit_code=exit_code)
     except Exception:
         pass
 
@@ -482,24 +508,14 @@ def flow_run(
                     _futil.backfill_terminal_transcripts(fid, key, ref)
                 except Exception:
                     pass
-    pre = (tpl.get("pre_execution") or "").strip()
-    wt_path = str((entry or {}).get("worktree", "") or "")
-    if pre and current == 0:
-        if key and wt_path:
-            try:
-                eprint(f"{STEP_BAR}\n### pre-execution\n{STEP_BAR}\n$ {pre}")
-                _run_repo_command(tpl["label"], "pre-execution", pre,
-                                  wt_path)
-                eprint(f"--- pre-execution ok (exit 0)\n{STEP_BAR}")
-            except HarnessError as e:
-                store.update_flow(fid, status="failed",
-                                  step_results=results + [{
-                                      "kind": "pre_execution",
-                                      "status": "failed", "detail": str(e)}])
-                _fail(f"pre-execution failed: {e}", EXIT_GENERAL)
-        # No worktree yet for issue flows: skip pre until step 0 lands
+    import contextlib as _contextlib
     import os as _os
+    import sys as _sys
+    from .cli_harness import _ADOPT_RUN_ID
+    from .run_events_writer import STEP_MARKER_PREFIX as _STEP_MARKER, tee_stdio_to_db as _tee_stdio
     _flow_parent_rid: int | None = None
+    _standalone_top_rid: int | None = None
+    _standalone_db = None
     _raw_run_id = (_os.environ.get("WORKAGENT_RUN_ID")
                    or _os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
     if _raw_run_id:
@@ -509,180 +525,269 @@ def flow_run(
                 _flow_parent_rid = _v
         except ValueError:
             pass
-    with _flock.SequentialStepLock() as seq_lock:
-        for idx in range(current, len(merged_steps)):
-            step = merged_steps[idx]
-            kind = step["kind"]
-            exec_mode = str(step.get("execution_mode") or sf.default_execution_mode(kind)).lower()
-            if exec_mode == "parallel":
-                seq_lock.release()
-            else:
-                _lock_scope = _canonical_lock_scope(
-                    str((flow.get("repo_snapshot") or {}).get("repo", "") or "")
-                    or str((entry or {}).get("repo", "") or "")
-                    or "global"
+    else:
+        try:
+            from . import store_sqlite as _sq
+            _db = _sq.db_path()
+            if _db.exists():
+                _top_args = ["run", tpl["label"]] + ([ref] if ref else [])
+                _standalone_top_rid = _sq.insert_run(
+                    _db, "flow", _top_args, None,
+                    worktree_ref=key or None,
+                    initiator_command="flow",
+                    session_type="flow",
+                    metadata={"origin": "cli-flow", "flow_id": fid,
+                              "template": tpl["label"]},
+                    state="running",
+                    output=[f"$ workagent flow {' '.join(_top_args)}".strip()],
+                    flow_id=fid,
                 )
-                seq_lock.acquire(
-                    _lock_scope,
-                    on_wait=lambda sc: eprint(
-                        f"waiting for sequential execution lock ({sc})…"),
-                    on_acquired=lambda sc: eprint(
-                        f"acquired sequential execution lock ({sc})"),
-                )
-            config = step.get("config") or {}
-            step_harness = str(config.get("harness") or "") or store.default_harness()
-            label = str(step.get("action_label") or "")
-            child_key = _flow_child_key(key, ref, entry)
-            banner = _step_title(idx, kind, label)
-            eprint(banner)
-            child_rid = _begin_step_run(fid, child_key, kind, banner,
-                                        parent_run_id=_flow_parent_rid,
-                                        step_index=idx)
-            _prev_parent_env = _os.environ.get("WORKAGENT_PARENT_RUN_ID")
-            _prev_step_env = _os.environ.get("WORKAGENT_STEP_INDEX")
-            _step_parent_id = _flow_parent_rid or child_rid
-            if _step_parent_id:
-                _os.environ["WORKAGENT_PARENT_RUN_ID"] = str(_step_parent_id)
-            _os.environ["WORKAGENT_STEP_INDEX"] = str(idx)
-            try:
-                if kind == "start":
-                    outcome = _run_start_step(ref, key, config, json_output)
-                    if not outcome.get("preview"):
-                        new_key = str(outcome.get("key") or key or "")
-                        if new_key and new_key != key:
-                            key = new_key
-                            store.update_flow(fid, worktree_ref=key)
-                            links = store.load_links()
-                            entry = links.get(key, entry)
-                            wt_path = str((entry or {}).get("worktree", "")
-                                          or wt_path)
-                        if key and not (flow.get("repo_snapshot") or {}).get("repo"):
-                            repo = str((entry or {}).get("repo", "") or "")
-                            info = store.load_repos().get(repo, {})
-                            snap = {"repo": repo, "launch_ref": ref, "default_branch": str(
-                                info.get("default_branch", "") or ""),
-                                "release_branch": str(
-                                info.get("release_branch", "") or "")}
-                            store.update_flow(fid, repo_snapshot=snap)
-                            flow = store.get_flow(fid) or flow
-                        if pre and not wt_path:
-                            wt = str((store.load_links().get(key, {}) or {}
-                                     ).get("worktree", "") or "")
-                            if wt:  # deferred pre: worktree exists after step 0
-                                wt_path = wt
-                                eprint(f"{STEP_BAR}\n### pre-execution\n{STEP_BAR}\n$ {pre}")
-                                _run_repo_command(tpl["label"], "pre-execution", pre, wt)
-                                eprint(f"--- pre-execution ok (exit 0)\n{STEP_BAR}")
-                elif kind in ("review", "fix_comments"):
-                    outcome = _run_review_step(key, config, kind == "fix_comments", json_output)
-                elif kind == "sync":
-                    outcome = _run_sync_step(key, config, json_output)
-                elif kind == "action":
-                    outcome = _run_action_step(key, str(step.get("action_label", "")), config, json_output)
-                elif kind == "prodtest_plan":
-                    outcome = _run_prodtest_plan_step(key, config, json_output)
-                elif kind == "cleanup":
-                    outcome = _run_cleanup_step(key, config, json_output)
-                elif kind == "release":
-                    snap = (store.get_flow(fid, include_deleted_worktrees=True) or {}).get("repo_snapshot") or {}
-                    outcome = _run_release_step(snap, config, json_output)
-                else:  # pragma: no cover — validate_template guards kinds
-                    raise HarnessError(f"unknown step kind {kind!r}",
-                                       exit_code=2)
-            except HarnessError as e:
-                _finish_step_run(child_rid, e.exit_code,
-                                 [f"{kind} step failed: {e}"])
-                results.append({"kind": kind, "status": "failed",
-                                "detail": str(e)})
-                store.update_flow(fid, status="failed", current_step=idx,
-                                  step_results=results)
-                raise typer.Exit(e.exit_code)
-            finally:
-                if _prev_parent_env is None:
-                    _os.environ.pop("WORKAGENT_PARENT_RUN_ID", None)
-                else:
-                    _os.environ["WORKAGENT_PARENT_RUN_ID"] = _prev_parent_env
-                if _prev_step_env is None:
-                    _os.environ.pop("WORKAGENT_STEP_INDEX", None)
-                else:
-                    _os.environ["WORKAGENT_STEP_INDEX"] = _prev_step_env
-            if outcome.get("status") == "skipped":
-                _finish_step_run(child_rid, 0,
-                                 [f"{kind} step skipped: {outcome.get('detail', '')}"])
-                results.append({"kind": kind, "status": "skipped",
-                                "detail": str(outcome.get("detail", ""))})
-                store.update_flow(fid, current_step=idx + 1,
-                                  step_results=results)
-                continue
-            if outcome.get("skipped"):
-                _finish_step_run(child_rid, 0,
-                                 [f"{kind} step skipped: {outcome['skipped']}"])
-                results.append({"kind": kind, "status": "skipped",
-                                "detail": str(outcome["skipped"])})
-                store.update_flow(fid, current_step=idx + 1,
-                                  step_results=results)
-                continue
-            if outcome.get("preview"):
-                detail = str(outcome.get("command", ""))
-                if outcome.get("terminal_pid") is not None:
-                    detail = f"{detail} [terminal pid {outcome.get('terminal_pid')}]"
-                elif outcome.get("terminal_error"):
-                    detail = f"{detail} [terminal spawn failed: {outcome.get('terminal_error')}]"
-                # A pause is resumable, not a failure: keep the step's run row
-                # 'finished' with exit 2 (the pause signal) so the Runs page
-                # does not render a hand-off as a failed step.
-                _finish_step_run(child_rid, 2, [f"paused: {detail}"],
-                                 state="finished")
-                results.append({"kind": kind, "status": "paused",
-                                "detail": detail})
-                store.update_flow(fid, status="paused", current_step=idx,
-                                  step_results=results)
-                cmd = outcome.get("command") or f"flow run {tpl['label']} {ref}"
+                _flow_parent_rid = _standalone_top_rid
+                _standalone_db = _db
+        except Exception:
+            _standalone_top_rid = None
+    _top_exit_code: int = 0
+    _top_state: str = "finished"
+    _tee_stack = _contextlib.ExitStack()
+    if _standalone_top_rid and _standalone_db is not None:
+        _tee_stack.enter_context(_tee_stdio(_standalone_db, _standalone_top_rid))
+    try:
+        pre = (tpl.get("pre_execution") or "").strip()
+        wt_path = str((entry or {}).get("worktree", "") or "")
+        if pre and current == 0:
+            if key and wt_path:
                 try:
-                    _futil.persist_terminal_pause(
-                        key or ref, str(outcome.get("manual_kind") or kind),
-                        list(outcome.get("manual_args") or [kind]),
-                        f"harness command: {cmd}", fid,
-                        terminal_pid=outcome.get("terminal_pid"),
-                        scope=str(outcome.get("session_scope", "") or ""),
-                        scope_dir=str(outcome.get("session_dir", "") or ""),
-                        harness_name=step_harness)
-                except Exception:
-                    pass
-                if outcome.get("terminal_pid") is not None:
-                    eprint(f"paused after step {idx} ({kind}) — terminal opened "
-                           f"(pid {outcome.get('terminal_pid')}): finish there, then re-run to resume:\n{cmd}")
+                    eprint(f"{STEP_BAR}\n### pre-execution\n{STEP_BAR}\n$ {pre}")
+                    _run_repo_command(tpl["label"], "pre-execution", pre,
+                                      wt_path)
+                    eprint(f"--- pre-execution ok (exit 0)\n{STEP_BAR}")
+                except HarnessError as e:
+                    store.update_flow(fid, status="failed",
+                                      step_results=results + [{
+                                          "kind": "pre_execution",
+                                          "status": "failed", "detail": str(e)}])
+                    _fail(f"pre-execution failed: {e}", EXIT_GENERAL)
+            # No worktree yet for issue flows: skip pre until step 0 lands
+        with _flock.SequentialStepLock() as seq_lock:
+            for idx in range(current, len(merged_steps)):
+                step = merged_steps[idx]
+                kind = step["kind"]
+                exec_mode = str(step.get("execution_mode") or sf.default_execution_mode(kind)).lower()
+                if exec_mode == "parallel":
+                    seq_lock.release()
                 else:
-                    eprint(f"paused after step {idx} ({kind}) — preview/terminal "
-                           f"needs a human:\n{cmd}\nre-run to resume.")
-                _print_result({"flow": fid, "status": "paused",
-                               "step": idx, "kind": kind}, json_output)
-                return
-            results.append({"kind": kind, "status": "ok",
-                            "detail": str(outcome.get("status", ""))})
-            _finish_step_run(child_rid, 0, [f"{kind} step ok"])
-            store.update_flow(fid, current_step=idx + 1,
-                              step_results=results)
-            _tag_flow_run(key, fid)
-    post = (tpl.get("post_execution") or "").strip()
-    if post:
-        snap_wt = wt_path or str(((store.load_links().get(key, {})
-                                           or {}).get("worktree", "")) or "")
-        if snap_wt:
+                    _lock_scope = _canonical_lock_scope(
+                        str((flow.get("repo_snapshot") or {}).get("repo", "") or "")
+                        or str((entry or {}).get("repo", "") or "")
+                        or "global"
+                    )
+                    seq_lock.acquire(
+                        _lock_scope,
+                        on_wait=lambda sc: eprint(
+                            f"waiting for sequential execution lock ({sc})…"),
+                        on_acquired=lambda sc: eprint(
+                            f"acquired sequential execution lock ({sc})"),
+                    )
+                config = step.get("config") or {}
+                step_harness = str(config.get("harness") or "") or store.default_harness()
+                label = str(step.get("action_label") or "")
+                child_key = _flow_child_key(key, ref, entry)
+                banner = _step_title(idx, kind, label)
+                eprint(banner)
+                child_rid = _begin_step_run(fid, child_key, kind, banner,
+                                            parent_run_id=_flow_parent_rid,
+                                            step_index=idx,
+                                            action_label=label)
+                if child_rid:
+                    print(f"{_STEP_MARKER}{child_rid}", file=_sys.stderr, flush=True)
+                _prev_parent_env = _os.environ.get("WORKAGENT_PARENT_RUN_ID")
+                _prev_step_env = _os.environ.get("WORKAGENT_STEP_INDEX")
+                _prev_step_rid_env = _os.environ.get("WORKAGENT_STEP_RUN_ID")
+                _step_parent_id = _flow_parent_rid or child_rid
+                if _step_parent_id:
+                    _os.environ["WORKAGENT_PARENT_RUN_ID"] = str(_step_parent_id)
+                _os.environ["WORKAGENT_STEP_INDEX"] = str(idx)
+                if child_rid:
+                    _os.environ["WORKAGENT_STEP_RUN_ID"] = str(child_rid)
+                _adopt_token = _ADOPT_RUN_ID.set(child_rid or None)
+                try:
+                    if kind == "start":
+                        outcome = _run_start_step(ref, key, config, json_output)
+                        if not outcome.get("preview"):
+                            new_key = str(outcome.get("key") or key or "")
+                            if new_key and new_key != key:
+                                key = new_key
+                                store.update_flow(fid, worktree_ref=key)
+                                if _standalone_top_rid:
+                                    try:
+                                        from . import store_sqlite as _sq
+                                        _sq.adopt_run(_sq.db_path(), _standalone_top_rid,
+                                                      worktree_ref=key)
+                                    except Exception:
+                                        pass
+                                links = store.load_links()
+                                entry = links.get(key, entry)
+                                wt_path = str((entry or {}).get("worktree", "")
+                                              or wt_path)
+                            if key and not (flow.get("repo_snapshot") or {}).get("repo"):
+                                repo = str((entry or {}).get("repo", "") or "")
+                                info = store.load_repos().get(repo, {})
+                                snap = {"repo": repo, "launch_ref": ref, "default_branch": str(
+                                    info.get("default_branch", "") or ""),
+                                    "release_branch": str(
+                                    info.get("release_branch", "") or "")}
+                                store.update_flow(fid, repo_snapshot=snap)
+                                flow = store.get_flow(fid) or flow
+                            if pre and not wt_path:
+                                wt = str((store.load_links().get(key, {}) or {}
+                                         ).get("worktree", "") or "")
+                                if wt:  # deferred pre: worktree exists after step 0
+                                    wt_path = wt
+                                    eprint(f"{STEP_BAR}\n### pre-execution\n{STEP_BAR}\n$ {pre}")
+                                    _run_repo_command(tpl["label"], "pre-execution", pre, wt)
+                                    eprint(f"--- pre-execution ok (exit 0)\n{STEP_BAR}")
+                    elif kind in ("review", "fix_comments"):
+                        outcome = _run_review_step(key, config, kind == "fix_comments", json_output)
+                    elif kind == "sync":
+                        outcome = _run_sync_step(key, config, json_output)
+                    elif kind == "action":
+                        outcome = _run_action_step(key, str(step.get("action_label", "")), config, json_output)
+                    elif kind == "prodtest_plan":
+                        outcome = _run_prodtest_plan_step(key, config, json_output)
+                    elif kind == "cleanup":
+                        outcome = _run_cleanup_step(key, config, json_output)
+                    elif kind == "release":
+                        snap = (store.get_flow(fid, include_deleted_worktrees=True) or {}).get("repo_snapshot") or {}
+                        outcome = _run_release_step(snap, config, json_output)
+                    else:  # pragma: no cover — validate_template guards kinds
+                        raise HarnessError(f"unknown step kind {kind!r}",
+                                           exit_code=2)
+                except HarnessError as e:
+                    _finish_step_run(child_rid, e.exit_code,
+                                     [f"{kind} step failed: {e}"])
+                    results.append({"kind": kind, "status": "failed",
+                                    "detail": str(e)})
+                    store.update_flow(fid, status="failed", current_step=idx,
+                                      step_results=results)
+                    raise typer.Exit(e.exit_code)
+                finally:
+                    if child_rid:
+                        print(_STEP_MARKER, file=_sys.stderr, flush=True)
+                    _ADOPT_RUN_ID.reset(_adopt_token)
+                    if _prev_parent_env is None:
+                        _os.environ.pop("WORKAGENT_PARENT_RUN_ID", None)
+                    else:
+                        _os.environ["WORKAGENT_PARENT_RUN_ID"] = _prev_parent_env
+                    if _prev_step_env is None:
+                        _os.environ.pop("WORKAGENT_STEP_INDEX", None)
+                    else:
+                        _os.environ["WORKAGENT_STEP_INDEX"] = _prev_step_env
+                    if _prev_step_rid_env is None:
+                        _os.environ.pop("WORKAGENT_STEP_RUN_ID", None)
+                    else:
+                        _os.environ["WORKAGENT_STEP_RUN_ID"] = _prev_step_rid_env
+                if outcome.get("status") == "skipped":
+                    _finish_step_run(child_rid, 0,
+                                     [f"{kind} step skipped: {outcome.get('detail', '')}"])
+                    results.append({"kind": kind, "status": "skipped",
+                                    "detail": str(outcome.get("detail", ""))})
+                    store.update_flow(fid, current_step=idx + 1,
+                                      step_results=results)
+                    continue
+                if outcome.get("skipped"):
+                    _finish_step_run(child_rid, 0,
+                                     [f"{kind} step skipped: {outcome['skipped']}"])
+                    results.append({"kind": kind, "status": "skipped",
+                                    "detail": str(outcome["skipped"])})
+                    store.update_flow(fid, current_step=idx + 1,
+                                      step_results=results)
+                    continue
+                if outcome.get("preview"):
+                    detail = str(outcome.get("command", ""))
+                    if outcome.get("terminal_pid") is not None:
+                        detail = f"{detail} [terminal pid {outcome.get('terminal_pid')}]"
+                    elif outcome.get("terminal_error"):
+                        detail = f"{detail} [terminal spawn failed: {outcome.get('terminal_error')}]"
+                    # A pause is resumable, not a failure: keep the step's run row
+                    # 'finished' with exit 2 (the pause signal) so the Runs page
+                    # does not render a hand-off as a failed step.
+                    _finish_step_run(child_rid, 2, [f"paused: {detail}"],
+                                     state="finished")
+                    results.append({"kind": kind, "status": "paused",
+                                    "detail": detail})
+                    store.update_flow(fid, status="paused", current_step=idx,
+                                      step_results=results)
+                    cmd = outcome.get("command") or f"flow run {tpl['label']} {ref}"
+                    try:
+                        _futil.persist_terminal_pause(
+                            key or ref, str(outcome.get("manual_kind") or kind),
+                            list(outcome.get("manual_args") or [kind]),
+                            f"harness command: {cmd}", fid,
+                            terminal_pid=outcome.get("terminal_pid"),
+                            scope=str(outcome.get("session_scope", "") or ""),
+                            scope_dir=str(outcome.get("session_dir", "") or ""),
+                            harness_name=step_harness)
+                    except Exception:
+                        pass
+                    if outcome.get("terminal_pid") is not None:
+                        eprint(f"paused after step {idx} ({kind}) — terminal opened "
+                               f"(pid {outcome.get('terminal_pid')}): finish there, then re-run to resume:\n{cmd}")
+                    else:
+                        eprint(f"paused after step {idx} ({kind}) — preview/terminal "
+                               f"needs a human:\n{cmd}\nre-run to resume.")
+                    _print_result({"flow": fid, "status": "paused",
+                                   "step": idx, "kind": kind}, json_output)
+                    _top_exit_code = 2
+                    _top_state = "finished"
+                    return
+                results.append({"kind": kind, "status": "ok",
+                                "detail": str(outcome.get("status", ""))})
+                _finish_step_run(child_rid, 0, [f"{kind} step ok"])
+                store.update_flow(fid, current_step=idx + 1,
+                                  step_results=results)
+                _tag_flow_run(key, fid)
+        post = (tpl.get("post_execution") or "").strip()
+        if post:
+            snap_wt = wt_path or str(((store.load_links().get(key, {})
+                                               or {}).get("worktree", "")) or "")
+            if snap_wt:
+                try:
+                    eprint(f"{STEP_BAR}\n### post-execution\n{STEP_BAR}\n$ {post}")
+                    _run_repo_command(tpl["label"], "post-execution", post,
+                                      snap_wt)
+                    eprint(f"--- post-execution ok (exit 0)\n{STEP_BAR}")
+                except HarnessError as e:
+                    store.update_flow(fid, status="failed",
+                                      step_results=results + [{
+                                          "kind": "post_execution",
+                                          "status": "failed", "detail": str(e)}])
+                    _fail(f"post-execution failed: {e}", EXIT_GENERAL)
+        store.update_flow(fid, status="done", step_results=results)
+        _print_result({"flow": fid, "status": "done",
+                       "steps": len(merged_steps)}, json_output)
+    except typer.Exit as _te:
+        _top_exit_code = int(getattr(_te, "exit_code", 1) or 0)
+        _top_state = "finished" if _top_exit_code in (0, 2) else "failed"
+        raise
+    except HarnessError as _he:
+        _top_exit_code = int(getattr(_he, "exit_code", 1) or 1)
+        _top_state = "finished" if _top_exit_code in (0, 2) else "failed"
+        raise
+    except BaseException:
+        _top_exit_code = 1
+        _top_state = "failed"
+        raise
+    finally:
+        _tee_stack.close()
+        if _standalone_top_rid:
             try:
-                eprint(f"{STEP_BAR}\n### post-execution\n{STEP_BAR}\n$ {post}")
-                _run_repo_command(tpl["label"], "post-execution", post,
-                                  snap_wt)
-                eprint(f"--- post-execution ok (exit 0)\n{STEP_BAR}")
-            except HarnessError as e:
-                store.update_flow(fid, status="failed",
-                                  step_results=results + [{
-                                      "kind": "post_execution",
-                                      "status": "failed", "detail": str(e)}])
-                _fail(f"post-execution failed: {e}", EXIT_GENERAL)
-    store.update_flow(fid, status="done", step_results=results)
-    _print_result({"flow": fid, "status": "done",
-                   "steps": len(merged_steps)}, json_output)
+                from . import store_sqlite as _sq
+                _db = _sq.db_path()
+                if _db.exists():
+                    _sq.finish_run(_db, _standalone_top_rid, _top_state,
+                                   exit_code=_top_exit_code)
+            except Exception:
+                pass
 
 
 @flow_app.command("list")

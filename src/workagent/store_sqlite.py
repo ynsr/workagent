@@ -173,6 +173,20 @@ CREATE TABLE IF NOT EXISTS worktree_events (
   details TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_worktree_events_worktree ON worktree_events(worktree_ref, created_at);
+CREATE TABLE IF NOT EXISTS run_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  step_run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,
+  seq INTEGER NOT NULL,
+  stream TEXT NOT NULL DEFAULT 'stdout',
+  kind TEXT NOT NULL DEFAULT 'log',
+  payload TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  UNIQUE (run_id, seq));
+CREATE INDEX IF NOT EXISTS idx_run_events_run_seq
+  ON run_events(run_id, seq);
+CREATE INDEX IF NOT EXISTS idx_run_events_step_seq
+  ON run_events(step_run_id, seq) WHERE step_run_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS change_log (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   table_name TEXT NOT NULL,
@@ -423,6 +437,28 @@ _CDC_TRIGGER_NAMES: frozenset[str] = frozenset(
     for table, _ in CDC_TABLES
     for op in ("insert", "update", "delete")
 )
+
+
+def _migrate_run_events(conn) -> None:
+    """Schema v32: append-only run_events table for real-time log streaming."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS run_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+          step_run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,
+          seq INTEGER NOT NULL,
+          stream TEXT NOT NULL DEFAULT 'stdout',
+          kind TEXT NOT NULL DEFAULT 'log',
+          payload TEXT NOT NULL,
+          created_at REAL NOT NULL,
+          UNIQUE (run_id, seq))
+    """)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_run_events_run_seq"
+        " ON run_events(run_id, seq)")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_run_events_step_seq"
+        " ON run_events(step_run_id, seq) WHERE step_run_id IS NOT NULL")
 
 
 def _migrate_schedules(conn) -> None:
@@ -1534,6 +1570,7 @@ def get_run(path: Path, run_id: int,
 
 
 def finish_run(path: Path, run_id: int, state: str, *,
+               exit_code: int | None = None,
                duration_ms: int | None = None,
                model_id: str | None = None,
                effort: str | None = None,
@@ -1560,6 +1597,9 @@ def finish_run(path: Path, run_id: int, state: str, *,
                     duration_ms = None
         sets = ["state = ?", "finished_at = ?"]
         vals: list = [state, finished_iso]
+        if exit_code is not None:
+            sets.append("exit_code = ?")
+            vals.append(int(exit_code))
         if duration_ms is not None:
             sets.append("duration_ms = ?")
             vals.append(int(duration_ms))
@@ -1583,6 +1623,181 @@ def finish_run(path: Path, run_id: int, state: str, *,
             vals.append(float(cost_usd))
         conn.execute(f"UPDATE runs SET {', '.join(sets)} WHERE id = ?",
                      (*vals, run_id))
+
+
+def adopt_run(path: Path, run_id: int, *,
+              harness_name: str = "",
+              prompt: str = "",
+              file_path: str = "",
+              session_type: str | None = None,
+              metadata: dict | None = None,
+              worktree_ref: str | None = None,
+              continued_from_run_id: int | None = None,
+              model_id: str = "",
+              effort: str = "") -> None:
+    """Enrich an existing pre-created run row in place when a harness adopts it.
+
+    Merges *metadata* onto existing JSON (preserving origin/flow_id/step/action_label)
+    and backfills *worktree_ref* when currently NULL.
+    """
+    with connect(path) as conn:
+        row = conn.execute(
+            "SELECT metadata, worktree_ref FROM runs WHERE id = ?",
+            (run_id,),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"no run {run_id}")
+        merged_meta = _parse_json_dict(row[0])
+        if metadata:
+            for k, v in metadata.items():
+                if k not in ("origin", "flow_id", "step", "action_label") or k not in merged_meta:
+                    merged_meta[k] = v
+        sets = ["metadata = ?"]
+        vals: list = [json.dumps(merged_meta)]
+        if harness_name:
+            sets.append("harness_name = ?")
+            vals.append(harness_name)
+        if prompt:
+            sets.append("prompt = ?")
+            vals.append(prompt)
+        if file_path:
+            sets.append("file_path = ?")
+            vals.append(file_path)
+        if session_type is not None:
+            sets.append("session_type = ?")
+            vals.append(session_type)
+        if worktree_ref and not row[1]:
+            sets.append("worktree_ref = ?")
+            vals.append(worktree_ref)
+        if continued_from_run_id is not None:
+            sets.append("continued_from_run_id = ?")
+            vals.append(continued_from_run_id)
+        if model_id:
+            sets.append("model_id = ?")
+            vals.append(model_id)
+        if effort:
+            sets.append("effort = ?")
+            vals.append(effort)
+        conn.execute(f"UPDATE runs SET {', '.join(sets)} WHERE id = ?",
+                     (*vals, run_id))
+
+
+def set_run_validation(path: Path, run_id: int, validation: dict) -> None:
+    """Persist structured validation JSON onto a single run row."""
+    with connect(path) as conn:
+        conn.execute("UPDATE runs SET validation = ? WHERE id = ?",
+                     (json.dumps(validation or {}), run_id))
+
+
+def append_run_events(path: Path, run_id: int, events: list[dict], *,
+                      max_events: int = MAX_RUN_OUTPUT_LINES) -> int:
+    """Batch-insert events for *run_id* in a single transaction.
+
+    Assigns monotonic `seq` starting from `COALESCE(MAX(seq), -1) + 1`.
+    Stops inserting once `seq >= max_events` and sets `runs.truncated = 1`.
+    Never raises; returns number of rows inserted.
+    """
+    if not events or not run_id or not path.exists():
+        return 0
+    try:
+        import time as _time
+        with connect(path) as conn:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(seq), -1) FROM run_events WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+            next_seq = int(row[0]) + 1 if row else 0
+            if next_seq >= max_events:
+                conn.execute("UPDATE runs SET truncated = 1 WHERE id = ? AND truncated = 0",
+                             (run_id,))
+                return 0
+            remaining = max_events - next_seq
+            to_insert = events[:remaining]
+            hit_cap = len(events) > remaining or (next_seq + len(to_insert)) >= max_events
+            now = _time.time()
+            rows_data = []
+            for ev in to_insert:
+                rows_data.append((
+                    run_id,
+                    ev.get("step_run_id"),
+                    next_seq,
+                    str(ev.get("stream") or "stdout"),
+                    str(ev.get("kind") or "log"),
+                    str(ev.get("payload") if ev.get("payload") is not None else ""),
+                    float(ev.get("created_at") or now),
+                ))
+                next_seq += 1
+            conn.executemany(
+                "INSERT INTO run_events"
+                " (run_id, step_run_id, seq, stream, kind, payload, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                rows_data,
+            )
+            if hit_cap:
+                conn.execute("UPDATE runs SET truncated = 1 WHERE id = ? AND truncated = 0",
+                             (run_id,))
+            return len(rows_data)
+    except Exception:
+        return 0
+
+
+def list_run_events(path: Path, run_id: int, *, after_id: int = 0,
+                    limit: int = 1000) -> list[dict]:
+    """Return run_events for *run_id* (as parent or step) with id > after_id."""
+    if not run_id or not path.exists():
+        return []
+    try:
+        with connect(path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT id, run_id, step_run_id, seq, stream, kind, payload, created_at"
+                " FROM run_events"
+                " WHERE (run_id = ? OR step_run_id = ?) AND id > ?"
+                " ORDER BY id ASC LIMIT ?",
+                (run_id, run_id, after_id, limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return []
+
+
+def list_acp_event_texts(path: Path, run_id: int) -> list[str]:
+    """Return only ACP event payloads for *run_id* (lightweight pending_question query)."""
+    if not run_id or not path.exists():
+        return []
+    try:
+        with connect(path) as conn:
+            rows = conn.execute(
+                "SELECT payload FROM run_events"
+                " WHERE (run_id = ? OR step_run_id = ?) AND stream = 'acp'"
+                " ORDER BY id ASC",
+                (run_id, run_id),
+            ).fetchall()
+        return [str(r[0]) for r in rows]
+    except Exception:
+        return []
+
+
+def prune_run_events(path: Path, keep_runs: int = 500) -> int:
+    """Delete run_events for finished runs older than the newest *keep_runs* rows."""
+    if not path.exists():
+        return 0
+    try:
+        with connect(path) as conn:
+            cur = conn.execute(
+                "DELETE FROM run_events"
+                " WHERE run_id IN ("
+                "   SELECT id FROM runs"
+                "   WHERE state != 'running'"
+                "   AND id NOT IN ("
+                "     SELECT id FROM runs ORDER BY id DESC LIMIT ?"
+                "   )"
+                " )",
+                (keep_runs,),
+            )
+            return cur.rowcount or 0
+    except Exception:
+        return 0
 
 
 def set_run_file_path(path: Path, run_id: int, file_path: str) -> None:
@@ -2202,6 +2417,8 @@ def _schema_current(path: Path) -> bool:
             return False
         if "schedules" not in tables:
             return False
+        if "run_events" not in tables:
+            return False
         triggers = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'trigger'")}
         if not (_CDC_TRIGGER_NAMES <= triggers):
@@ -2281,6 +2498,7 @@ def init_db(path: Path, defer_backfill: bool = False) -> Path:
                 _migrate_runs_telemetry(conn)
                 _migrate_release_diff_cache(conn)
                 _migrate_change_log(conn)
+                _migrate_run_events(conn)
         except sqlite3.OperationalError as e:
             last = e
             if "locked" not in str(e).lower():
