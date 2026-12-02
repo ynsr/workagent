@@ -654,6 +654,8 @@ def register_runs_routes(app, registry) -> None:
                             out["pending_question"] = _pending_question_from_texts(
                                 [ln["text"] for ln in out["lines"]]
                             )
+                    else:
+                        out["lines"] = []
             except Exception:
                 pass
         out["spawned_runs"] = _spawned_runs_for(db_id, registry)
@@ -685,21 +687,39 @@ def register_runs_routes(app, registry) -> None:
                 seen_any = after_id > 0
                 last_beat = time.monotonic()
                 while True:
-                    evs = _sq.list_run_events(db, db_id, after_id=after_id, limit=500)
-                    for ev in evs:
-                        seen_any = True
-                        after_id = int(ev["id"])
-                        payload = json.dumps({
-                            "seq": after_id,
-                            "text": str(ev["payload"]),
-                            "kind": str(ev["kind"]),
-                            "stream": str(ev["stream"]),
-                            "step_run_id": ev["step_run_id"],
-                        })
-                        yield (f"id: {after_id}\nevent: log\ndata: {payload}\n\n").encode()
+                    while True:
+                        evs = _sq.list_run_events(db, db_id, after_id=after_id, limit=500)
+                        for ev in evs:
+                            seen_any = True
+                            after_id = int(ev["id"])
+                            payload = json.dumps({
+                                "seq": after_id,
+                                "text": str(ev["payload"]),
+                                "kind": str(ev["kind"]),
+                                "stream": str(ev["stream"]),
+                                "step_run_id": ev["step_run_id"],
+                            })
+                            yield (f"id: {after_id}\nevent: log\ndata: {payload}\n\n").encode()
+                        if len(evs) < 500:
+                            break
                     row_now = _sq.get_run(db, db_id, include_deleted_worktrees=True)
                     is_running = (row_now is not None and row_now.get("state") == "running")
                     if not is_running:
+                        while True:
+                            tail_evs = _sq.list_run_events(db, db_id, after_id=after_id, limit=500)
+                            if not tail_evs:
+                                break
+                            for ev in tail_evs:
+                                seen_any = True
+                                after_id = int(ev["id"])
+                                payload = json.dumps({
+                                    "seq": after_id,
+                                    "text": str(ev["payload"]),
+                                    "kind": str(ev["kind"]),
+                                    "stream": str(ev["stream"]),
+                                    "step_run_id": ev["step_run_id"],
+                                })
+                                yield (f"id: {after_id}\nevent: log\ndata: {payload}\n\n").encode()
                         if not seen_any and row_now is not None:
                             legacy = _persisted_lines(row_now)
                             for ln in legacy:
@@ -1058,8 +1078,12 @@ def register_runs_routes(app, registry) -> None:
         run_dir = ""
         db_id = 0
         fallback_texts: list[str] = []
+        run: Run | None = None
         try:
             run = registry.get(run_id)
+        except ApiError:
+            run = None
+        if run is not None:
             with run.lock:
                 if run.state != "running":
                     raise ApiError("not_running",
@@ -1070,10 +1094,10 @@ def register_runs_routes(app, registry) -> None:
             if not run_dir:
                 from . import run_store as _rs
                 run_dir = str(_rs.runs_root() / run.id)
-        except ApiError:
+        else:
             row = _persisted_row(run_id)
             if row is None:
-                raise
+                raise ApiError("not_found", f"no such run: {run_id}", 404)
             if row.get("state") != "running":
                 raise ApiError("not_running",
                                f"run {run_id} is not running", 409)

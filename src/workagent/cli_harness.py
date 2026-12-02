@@ -686,12 +686,28 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                     _sq.update_run(db, run_id,
                                    output=[f"harness command: {full_cmd}", last_output],
                                    append=True)
-                    _sq.append_run_events(db, run_id, [
+                    ev_batch = [
                         {"stream": "system", "kind": "command",
                          "payload": f"harness command: {full_cmd}"},
+                    ]
+                    if last_output:
+                        existing_evs = _sq.list_run_events(db, run_id, limit=50)
+                        has_stdout = any(
+                            ev.get("stream") == "stdout" and ev.get("kind") in ("log", "response")
+                            for ev in existing_evs
+                        )
+                        if not has_stdout:
+                            for ln in last_output.splitlines():
+                                ev_batch.append({
+                                    "stream": "stdout",
+                                    "kind": "response",
+                                    "payload": ln,
+                                })
+                    ev_batch.append(
                         {"stream": "system", "kind": "validation",
-                         "payload": f"validation: {verdict} (attempts={validation.get('attempts', len(v_runs))})"},
-                    ])
+                         "payload": f"validation: {verdict} (attempts={validation.get('attempts', len(v_runs))})"}
+                    )
+                    _sq.append_run_events(db, run_id, ev_batch)
                 except Exception as e:
                     eprint(f"warning: run validation record failed: {e}")
         elif mode == "acp":

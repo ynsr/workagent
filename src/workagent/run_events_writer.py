@@ -70,6 +70,7 @@ class DbEventWriter:
         self.batch_size = int(batch_size)
         self.current_step_run_id: int | None = None
         self._lock = threading.Lock()
+        self._flush_lock = threading.Lock()
         self._buf: list[tuple[int | None, str, str, str, float]] = []
         self._closed = False
         self._stop_evt = threading.Event()
@@ -126,12 +127,13 @@ class DbEventWriter:
     def flush(self) -> int:
         if self.run_id <= 0 or not self.db_path.exists():
             return 0
-        with self._lock:
-            if not self._buf:
-                return 0
-            batch = self._buf
-            self._buf = []
-        return self._insert_batch(batch)
+        with self._flush_lock:
+            with self._lock:
+                if not self._buf:
+                    return 0
+                batch = self._buf
+                self._buf = []
+            return self._insert_batch(batch)
 
     def _insert_batch(self, batch: list[tuple[int | None, str, str, str, float]]) -> int:
         conn: sqlite3.Connection | None = None
@@ -139,6 +141,7 @@ class DbEventWriter:
             conn = sqlite3.connect(str(self.db_path), timeout=10.0)
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT COALESCE(MAX(seq), -1) FROM run_events WHERE run_id = ?",
                 (self.run_id,),
@@ -197,6 +200,7 @@ class _TeeTextStream(io.TextIOBase):
         self._writer = writer
         self._partial = ""
         self._lock = threading.Lock()
+        self._flush_lock = threading.Lock()
 
     @property
     def encoding(self) -> str:  # type: ignore[override]

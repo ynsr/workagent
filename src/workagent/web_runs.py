@@ -136,27 +136,6 @@ def _precreate_run_row(run: Run, registry: Registry | None = None) -> None:
     except Exception as e:
         print(f"[web] run precreate failed: {e}", file=sys.stderr, flush=True)
 
-def _push_run_row(run: Run, *, exit_code: int | None = None) -> None:
-    """Stream the live buffer into the precreated row (throttled by caller).
-
-    Never raises; no row (pre-cutover or insert failure) is a silent skip.
-    """
-    try:
-        from . import store_sqlite as _sq
-        rid = getattr(run, "db_run_id", 0) or 0
-        if not rid:
-            return
-        db = _sq.db_path()
-        if not db.exists():
-            return
-        with run.lock:
-            output = [text for _, text in run.lines]
-            truncated = run.truncated
-        _sq.update_run(db, rid, exit_code=exit_code, output=output,
-                       truncated=truncated)
-    except Exception as e:
-        print(f"[web] run update failed: {e}", file=sys.stderr, flush=True)
-
 def _review_run_row(db, session_file: str) -> dict | None:
     """The review row owning *session_file* (fix-continue metadata target).
 
@@ -640,6 +619,21 @@ def _persisted_summary(row: dict) -> dict:
             resume_cmd = ""
     raw_output = str(row.get("output") or "")
     last_seq = len(raw_output.split("\n")) if raw_output else 0
+    rid_val = row.get("id")
+    if rid_val is not None:
+        try:
+            from . import store_sqlite as _sq
+            db = _sq.db_path()
+            if db.exists():
+                with _sq.connect(db) as _conn:
+                    ev_row = _conn.execute(
+                        "SELECT MAX(id) FROM run_events WHERE run_id = ? OR step_run_id = ?",
+                        (int(rid_val), int(rid_val)),
+                    ).fetchone()
+                    if ev_row and ev_row[0] is not None:
+                        last_seq = int(ev_row[0])
+        except Exception:
+            pass
     pending_q: dict | None = None
     if state == "running":
         acp_texts: list[str] = []
@@ -828,8 +822,7 @@ def _start_tailer(run: Run, registry: Registry, backfill: bool = False,
                   initial_offset: int | None = None) -> None:
     """Follow output.log into run.lines; close out when exit_code lands.
 
-    Precreated rows (`_precreate_run_row`) stream the log every ~10 polls
-    (~2s) so long/failed runs persist progressively — not just at finish.
+    `run_events` streaming to SQLite is handled by `run_supervised`.
     `initial_offset` sets the tailer start when the caller already
     backfilled synchronously (skips the stat/read race).
     """

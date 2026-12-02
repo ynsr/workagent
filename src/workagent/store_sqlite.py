@@ -1702,6 +1702,7 @@ def append_run_events(path: Path, run_id: int, events: list[dict], *,
     try:
         import time as _time
         with connect(path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT COALESCE(MAX(seq), -1) FROM run_events WHERE run_id = ?",
                 (run_id,),
@@ -2103,6 +2104,7 @@ def update_run(path: Path, run_id: int, *,
     """
     try:
         with connect(path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT output FROM runs WHERE id = ?",
                                (run_id,)).fetchone()
             if row is None:
@@ -3001,6 +3003,7 @@ def get_release_diff_cache_entry(path: Path, repo_key: str) -> dict | None:
     init_db(path)
     try:
         with connect(path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT count, fetched_at, default_branch, release_branch, ci_json, ci_fetched_at"
                 " FROM release_diff_cache WHERE repo_key = ?",

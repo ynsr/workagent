@@ -593,13 +593,13 @@ def flow_run(
                 label = str(step.get("action_label") or "")
                 child_key = _flow_child_key(key, ref, entry)
                 banner = _step_title(idx, kind, label)
-                eprint(banner)
                 child_rid = _begin_step_run(fid, child_key, kind, banner,
                                             parent_run_id=_flow_parent_rid,
                                             step_index=idx,
                                             action_label=label)
                 if child_rid:
                     print(f"{_STEP_MARKER}{child_rid}", file=_sys.stderr, flush=True)
+                eprint(banner)
                 _prev_parent_env = _os.environ.get("WORKAGENT_PARENT_RUN_ID")
                 _prev_step_env = _os.environ.get("WORKAGENT_STEP_INDEX")
                 _prev_step_rid_env = _os.environ.get("WORKAGENT_STEP_RUN_ID")
@@ -610,6 +610,7 @@ def flow_run(
                 if child_rid:
                     _os.environ["WORKAGENT_STEP_RUN_ID"] = str(child_rid)
                 _adopt_token = _ADOPT_RUN_ID.set(child_rid or None)
+                _step_finished = False
                 try:
                     if kind == "start":
                         outcome = _run_start_step(ref, key, config, json_output)
@@ -663,6 +664,7 @@ def flow_run(
                         raise HarnessError(f"unknown step kind {kind!r}",
                                            exit_code=2)
                 except HarnessError as e:
+                    _step_finished = True
                     _finish_step_run(child_rid, e.exit_code,
                                      [f"{kind} step failed: {e}"])
                     results.append({"kind": kind, "status": "failed",
@@ -670,6 +672,13 @@ def flow_run(
                     store.update_flow(fid, status="failed", current_step=idx,
                                       step_results=results)
                     raise typer.Exit(e.exit_code)
+                except BaseException as exc:
+                    if not _step_finished:
+                        _step_finished = True
+                        code = getattr(exc, "exit_code", 1)
+                        _finish_step_run(child_rid, int(code) if isinstance(code, int) else 1,
+                                         [f"{kind} step aborted: {type(exc).__name__}"])
+                    raise
                 finally:
                     if child_rid:
                         print(_STEP_MARKER, file=_sys.stderr, flush=True)
