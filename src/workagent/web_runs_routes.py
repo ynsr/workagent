@@ -43,8 +43,8 @@ from .web_runs import (
 def _message_needs_yes(args: list[str]) -> bool:
     """True when a `message` child accepts --yes (agent-spawning subcommands).
 
-    remove prompts only on TTY with --yes, so only adhoc/validate/action
-    run/flow run forward the web confirm.
+    remove prompts only on TTY with --yes, so only custom-prompt/verify-jira/
+    draft-reply/action run/flow run forward the web confirm.
     """
     return bool(args) and args[0] in ("custom-prompt", "verify-jira", "draft-reply", "action", "flow")
 

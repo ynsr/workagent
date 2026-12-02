@@ -17,6 +17,9 @@ describe("needsConfirm (backend _needs_confirm mirror)", () => {
     expect(needsConfirm("action", ["run", "lbl", "jira:X"])).toBe(true)
     expect(needsConfirm("action", ["add", "--name", "X"])).toBe(false)
     expect(needsConfirm("message", ["flow", "run", "lbl", "p1"])).toBe(true)
+    expect(needsConfirm("message", ["custom-prompt", "p1"])).toBe(true)
+    expect(needsConfirm("message", ["verify-jira", "p1"])).toBe(true)
+    expect(needsConfirm("message", ["draft-reply", "p1"])).toBe(true)
     expect(needsConfirm("message", ["add", "--message-id", "p1"])).toBe(false)
     expect(needsConfirm("register", ["/tmp/wt"])).toBe(false)
     // Issue #99: the exact Re-run payload from the report.

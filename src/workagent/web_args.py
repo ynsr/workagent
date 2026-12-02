@@ -289,6 +289,13 @@ def _needs_confirm(command: str, args: list[str]) -> bool:
     subs = spec.get("confirm_subs")
     if not subs:
         return bool(spec.get("confirm"))
+    if command == "message":
+        _legacy_msg = {"adhoc": "custom-prompt", "validate": "verify-jira"}
+        for idx, tok in enumerate(args):
+            if tok not in ("-v", "--verbose"):
+                if tok in _legacy_msg:
+                    args[idx] = _legacy_msg[tok]
+                break
     rest = [a for a in args if a not in ("-v", "--verbose")]
     if command == "flow" and rest[:1] == ["template"]:
         sub = rest[1] if len(rest) > 1 else ""
@@ -368,6 +375,13 @@ def _validate_args(command: str, args: list[str], body_force: bool = False) -> N
     from . import store  # lazy: avoids import cycle at module load
     if command not in SPECS:
         raise ApiError("bad_command", f"command not allowed: {command!r}", 400)
+    if command == "message":
+        _legacy_msg = {"adhoc": "custom-prompt", "validate": "verify-jira"}
+        for idx, tok in enumerate(args):
+            if tok not in ("-v", "--verbose"):
+                if tok in _legacy_msg:
+                    args[idx] = _legacy_msg[tok]
+                break
     rest = [a for a in args if a not in ("-v", "--verbose")]
     if command in SUBCOMMANDS and (
             not rest or rest[0] not in SUBCOMMANDS[command]):
@@ -505,6 +519,13 @@ def _build_argv(command: str, args: list[str]) -> list[str]:
     argv.append(command)
     out: list[str] = []
     i = 0
+    if command == "message":
+        _legacy_msg = {"adhoc": "custom-prompt", "validate": "verify-jira"}
+        for idx, tok in enumerate(args):
+            if tok not in ("-v", "--verbose"):
+                if tok in _legacy_msg:
+                    args[idx] = _legacy_msg[tok]
+                break
     rest = [a for a in args if a not in ("-v", "--verbose")]
     while i < len(rest):
         # Click parses `--extra-prompt value` fine, but a value starting
@@ -523,6 +544,13 @@ def _build_argv(command: str, args: list[str]) -> list[str]:
 
 def _target_for(command: str, args: list[str]) -> str:
     key = SPECS[command]["key"]
+    if command == "message":
+        _legacy_msg = {"adhoc": "custom-prompt", "validate": "verify-jira"}
+        for idx, tok in enumerate(args):
+            if tok not in ("-v", "--verbose"):
+                if tok in _legacy_msg:
+                    args[idx] = _legacy_msg[tok]
+                break
     rest = [a for a in args if a not in ("-v", "--verbose")]
     return key(rest) if callable(key) else key
 

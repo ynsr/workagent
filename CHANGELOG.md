@@ -1,6 +1,6 @@
 # Changelog
 ## Unreleased
-- Instruct message actions to check relevant surrounding thread/DM/channel context (ignoring unrelated messages) and rename UI labels for clarity [230]
+- Add surrounding-context & untrusted-data rule to message actions; rename adhoc/validate to custom-prompt/verify-jira [230]
 - Show message content with muted sender, ID, and timestamp in the Run on Message dropdown and filter across all fields [230]
 - Skip AI judgment for Agy harness (keep for OMP) and run AI rebase directly without git merge when Sync method is Rebase [223]
 - Request a rebase instead of a merge in the Sync conflict prompt when the selected Sync method is Rebase [221]

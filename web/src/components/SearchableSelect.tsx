@@ -148,9 +148,9 @@ export function SearchableSelect({ value, options, onChange, placeholder, allowC
         >
           {value ? (
             <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate">{selectedItem ? selectedItem.label : value}</span>
+              <span dir="auto" className="truncate">{selectedItem ? selectedItem.label : value}</span>
               {selectedItem && selectedItem.label !== selectedItem.value ? (
-                <span className="shrink-0 font-mono text-xs text-muted-foreground">{selectedItem.value}</span>
+                <span className="max-w-[40%] shrink-0 truncate font-mono text-xs text-muted-foreground">{selectedItem.value}</span>
               ) : null}
             </span>
           ) : (
@@ -166,7 +166,11 @@ export function SearchableSelect({ value, options, onChange, placeholder, allowC
           onKeyDown={(e) => {
             if (e.key === "Enter" && allowCustom && query && !known) {
               e.preventDefault()
-              commitCustom()
+              if (filtered.length === 1 && filtered[0]) {
+                pick(filtered[0])
+              } else if (filtered.length === 0) {
+                commitCustom()
+              }
             }
           }}
           placeholder={placeholder ?? "Type to filter…"}

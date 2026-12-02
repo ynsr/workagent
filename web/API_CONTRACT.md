@@ -232,12 +232,12 @@ no launch-time override. `--message-id` accepts a Mattermost permalink for
 `resolve_message` lookups and is normalized to the bare id on write; `message
 add --fetch --message-id <permalink> --repo R` fetches sender/content/ts/
 thread via `mm` so the Register button needs only a permalink + repo.
-Unregistered `message adhoc/validate/draft-reply` and `message action run` /
+Unregistered `message custom-prompt/verify-jira/draft-reply` and `message action run` /
 `message flow run` refs auto-register via the same `mm` fetch (single repo,
 or the `--ref` worktree's repo when several repos exist — otherwise exit 2
 naming `--repo` candidates). Runs keep a single `--repo` pin; the web repo
 pin is singular (no fan-out). The detail endpoint 404s on unknown ref
-(ambiguous substring → 404). `message adhoc/validate/draft-reply` and
+(ambiguous substring → 404). `message custom-prompt/verify-jira/draft-reply` and
 `message action run` / `message flow run` (`--harness NAME` supported) run via `POST /api/runs` with target
 key `message:<ref>` (draft-reply: `message:<ref>`; skills mm-reply-drafter +
 persian-chat-generator: facts-only, never sends, ZWNJ-free ≤160-char draft)
