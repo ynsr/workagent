@@ -96,11 +96,19 @@ function LogViewer({
         {lines.length === 0 ? (
           <p className="text-white/40">Waiting for output…</p>
         ) : (
-          lines.map((line) => (
-            <div key={line.seq} className="whitespace-pre-wrap break-words">
-              {line.text || "\u00a0"}
-            </div>
-          ))
+          lines.map((line) => {
+            const cls =
+              line.kind === "command"
+                ? "whitespace-pre-wrap break-words font-semibold text-sky-300"
+                : line.kind === "validation"
+                  ? "whitespace-pre-wrap break-words text-amber-300"
+                  : "whitespace-pre-wrap break-words"
+            return (
+              <div key={line.seq} className={cls}>
+                {line.text || "\u00a0"}
+              </div>
+            )
+          })
         )}
       </div>
     </div>

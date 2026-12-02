@@ -22,12 +22,12 @@ export function mergeLines(
   incoming: RunLine[] | undefined,
 ): RunLine[] {
   if (!incoming || incoming.length === 0) return prev
-  const bySeq = new Map<number, string>()
-  for (const line of prev) bySeq.set(line.seq, line.text)
-  for (const line of incoming) bySeq.set(line.seq, line.text)
+  const bySeq = new Map<number, RunLine>()
+  for (const line of prev) bySeq.set(line.seq, line)
+  for (const line of incoming) bySeq.set(line.seq, line)
   return [...bySeq.entries()]
     .sort(([a], [b]) => a - b)
-    .map(([seq, text]) => ({ seq, text }))
+    .map(([, line]) => line)
 }
 
 /**

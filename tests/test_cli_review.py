@@ -506,11 +506,12 @@ def test_headless_validation_resumes_chain_head_attempts(isolated_config, monkey
         _h._run_harness("omp", "Fix all open (not-resolved) review comments on this PR/MR: u",
                         "/tmp", "/tmp", True, True, result, False, run_key="k",
                         session_file=str(review_path))
-    # prior=2 + attempts 3 and 4 (4 > cap): two counted attempts, not four.
-    attempts = [r for r in sq.list_runs(db) if not r.get("session_type")]
-    assert len(attempts) == 2
+    # prior=2 + attempts 3 and 4 (4 > cap): two counted attempts collapsed onto the single fix run row.
+    fix_rows = [r for r in sq.list_runs(db) if r["id"] != review_id and r.get("validation")]
+    assert len(fix_rows) == 1
+    assert len(fix_rows[0]["validation"]["runs"]) == 2
     assert sq.get_run(db, review_id)["metadata"]["validation_attempts"] == 4
-    assert all(r["worktree_ref"] == "k" for r in attempts)
+    assert fix_rows[0]["worktree_ref"] == "k"
 
 
 def test_fix_comments_default_is_fresh_transcript(isolated_config):

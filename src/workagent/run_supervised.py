@@ -10,12 +10,30 @@ from pathlib import Path
 LOG_CAP_BYTES = 1_048_576
 
 
-def supervisor_argv(run_dir: Path, child_argv: list[str]) -> list[str]:
-    return [sys.executable, "-m", "workagent", "_run-supervised",
-            "--run-dir", str(run_dir), *child_argv]
+def supervisor_argv(run_dir: Path, child_argv: list[str], *,
+                    run_id: int = 0) -> list[str]:
+    cmd = [sys.executable, "-m", "workagent", "_run-supervised",
+           "--run-dir", str(run_dir)]
+    if run_id and run_id > 0:
+        cmd += ["--run-id", str(run_id)]
+    cmd += child_argv
+    return cmd
 
 
-def run_supervised(run_dir: Path, child_argv: list[str]) -> int:
+def _finalize_db_run(db_path: Path, run_id: int, exit_code: int) -> None:
+    """Finalize the runs row directly from the supervisor on child exit."""
+    if not run_id or not db_path.exists():
+        return
+    try:
+        from . import store_sqlite as _sq
+        state = "finished" if exit_code in (0, 2) else "failed"
+        _sq.finish_run(db_path, run_id, state, exit_code=exit_code)
+    except Exception:
+        pass
+
+
+def run_supervised(run_dir: Path, child_argv: list[str], *,
+                   run_id: int = 0) -> int:
     """Detach *child_argv*, log its output, record pid + exit code.
 
     Returns 0 when the supervisor itself worked (child exit goes to the
@@ -23,31 +41,82 @@ def run_supervised(run_dir: Path, child_argv: list[str]) -> int:
     """
     from . import run_store as _rs
     from . import store as _store
+    from .run_events_writer import DbEventWriter, parse_step_marker
     run_dir = Path(run_dir)
     log_path = run_dir / "output.log"
     run_dir.mkdir(parents=True, exist_ok=True)
+    if not run_id:
+        try:
+            run_id = int(os.environ.get("WORKAGENT_RUN_ID") or "0")
+        except ValueError:
+            run_id = 0
+    db_path: Path | None = None
+    writer: DbEventWriter | None = None
+    if run_id > 0:
+        try:
+            from . import store_sqlite as _sq
+            cand = _sq.db_path()
+            if cand.exists():
+                db_path = cand
+                writer = DbEventWriter(db_path, run_id)
+        except Exception:
+            writer = None
     log_fh = open(log_path, "ab", buffering=0)
     try:
         os.setsid()
     except OSError:
         pass
-    child_env = {**os.environ, "WORKAGENT_RUN_DIR": str(run_dir)}
+    child_env = {**os.environ, "WORKAGENT_RUN_DIR": str(run_dir),
+                 "PYTHONUNBUFFERED": "1"}
     try:
         proc = subprocess.Popen(child_argv, stdin=subprocess.DEVNULL,
-                                stdout=log_fh,
+                                stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT,
                                 env=child_env,
                                 start_new_session=True, close_fds=True)
     except OSError as e:
+        msg = f"[supervisor] spawn failed: {e}"
         try:
-            log_fh.write(f"[supervisor] spawn failed: {e}\n".encode())
+            log_fh.write((msg + "\n").encode())
         except OSError:
             pass
+        if writer is not None:
+            writer.write_event(msg, stream="stderr", kind="log")
+            writer.close()
         log_fh.close()
         _rs.write_exit(run_dir, 127)
+        if db_path is not None and run_id > 0:
+            _finalize_db_run(db_path, run_id, 127)
         return 127
     _rs.write_pid(run_dir, proc.pid, _store._proc_start_ticks(proc.pid))
+    assert proc.stdout is not None
+    try:
+        for raw in proc.stdout:
+            line_str = raw.decode("utf-8", errors="replace")
+            if writer is not None:
+                clean = writer.feed_line(line_str)
+                if clean is None:
+                    continue
+                try:
+                    log_fh.write((clean + "\n").encode("utf-8", errors="replace"))
+                except OSError:
+                    pass
+            else:
+                is_marker, _ = parse_step_marker(line_str)
+                if is_marker:
+                    continue
+                try:
+                    log_fh.write(raw)
+                except OSError:
+                    pass
+    finally:
+        try:
+            proc.stdout.close()
+        except Exception:
+            pass
     code = proc.wait()
+    if writer is not None:
+        writer.close()
     log_fh.close()
     # Head-truncate past the cap (keep tail); mark truncated.
     try:
@@ -58,4 +127,6 @@ def run_supervised(run_dir: Path, child_argv: list[str]) -> int:
     except OSError:
         pass
     _rs.write_exit(run_dir, int(code))
+    if db_path is not None and run_id > 0:
+        _finalize_db_run(db_path, run_id, int(code))
     return 0

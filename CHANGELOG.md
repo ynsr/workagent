@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Fix duplicate flow step rows and persist live run logs to the database so they stream and survive server restarts [229]
 - `serve` and `service install` now bind `0.0.0.0` by default (all interfaces); use `--host 127.0.0.1` for loopback-only [no-issue]
 - Fix web `serve` losing `gh`/`glab` by always including tool folders in its startup path [no-issue]
 - Add surrounding-context & untrusted-data rule to message actions; rename adhoc/validate to custom-prompt/verify-jira [230]

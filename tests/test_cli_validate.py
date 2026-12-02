@@ -362,7 +362,9 @@ def test_headless_retry_resumes_and_judge_is_fresh(monkeypatch, tmp_path, isolat
     assert "--session-dir" in calls[1] and "--session-dir" in calls[3]
     assert calls[1][-1] != calls[3][-1]
     attempts = [r for r in sq.list_runs(db) if r["validation"]]
-    assert [row["validation"]["attempt"] for row in attempts] == [2, 1]
+    assert len(attempts) == 1
+    v_runs = attempts[0]["validation"]["runs"]
+    assert [r["trace"]["attempt"] for r in v_runs] == [1, 2]
 
 
 def test_dirty_continuation_crash_never_judges(monkeypatch):
@@ -439,13 +441,15 @@ def test_dirty_continuation_pairs_db_rows(monkeypatch, tmp_path, isolated_config
     rows = sorted((r for r in sq.list_runs(db) if r["validation"]),
                   key=lambda r: r["id"])
     assert len(main_calls) == 1 and len(judge_calls) == 0
-    assert len(rows) == 2
-    assert rows[0]["output"].endswith("work in progress")
-    assert rows[1]["output"].endswith("committed\nJOB_DONE")
-    assert rows[0]["validation"]["phase"] == "dirty-gate"
-    assert rows[1]["validation"]["phase"] == "judge-skipped"
-    assert rows[1]["validation"]["terminal"] == "JOB_DONE"
-    assert rows[1]["exit_code"] == 0
+    assert len(rows) == 1
+    v_runs = rows[0]["validation"]["runs"]
+    assert len(v_runs) == 2
+    assert v_runs[0]["output"].endswith("work in progress")
+    assert v_runs[1]["output"].endswith("committed\nJOB_DONE")
+    assert v_runs[0]["trace"]["phase"] == "dirty-gate"
+    assert v_runs[1]["trace"]["phase"] == "judge-skipped"
+    assert v_runs[1]["trace"]["terminal"] == "JOB_DONE"
+    assert rows[0]["exit_code"] == 0
 
 
 def test_crashed_continuation_never_judges_db(monkeypatch, tmp_path, isolated_config):
@@ -463,9 +467,11 @@ def test_crashed_continuation_never_judges_db(monkeypatch, tmp_path, isolated_co
     assert judge_calls == []
     rows = sorted((r for r in sq.list_runs(db) if r["validation"]),
                   key=lambda r: r["id"])
-    assert rows and rows[-1]["validation"]["terminal"] == "MAX_RETRIES_EXCEEDED"
-    assert all(r["validation"]["phase"] != "judge" for r in rows)
-    assert rows[-1]["exit_code"] == 1
+    assert len(rows) == 1
+    v_runs = rows[0]["validation"]["runs"]
+    assert v_runs and v_runs[-1]["trace"]["terminal"] == "MAX_RETRIES_EXCEEDED"
+    assert all(r["trace"]["phase"] != "judge" for r in v_runs)
+    assert rows[0]["exit_code"] == 1
 
 def _git_seq(monkeypatch, mapping):
     """Stub cv._git by (args-tuple-prefix) -> (code, out)."""

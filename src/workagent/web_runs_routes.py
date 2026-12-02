@@ -600,13 +600,14 @@ def register_runs_routes(app, registry) -> None:
         runs = sorted(registry.runs.values(), key=lambda r: r.created)
         live = [_summary(r) for r in runs]
         live_ids = {str(r["id"]) for r in live}
+        live_db_ids = {r.db_run_id for r in runs if r.db_run_id}
         live_by_db_id = {f"db-{r.db_run_id}": r.id for r in runs if r.db_run_id}
         persisted: list[dict] = []
         try:
             from . import store_sqlite as _sq
             db = _sq.db_path()
             for row in _sq.list_runs(db):
-                if str(row["id"]) in live_ids:
+                if int(row["id"]) in live_db_ids or f"db-{row['id']}" in live_ids:
                     continue
                 summary = _persisted_summary(row)
                 pid = summary.get("parent_run_id")
@@ -626,39 +627,125 @@ def register_runs_routes(app, registry) -> None:
                 raise
             out = _persisted_summary(row)
             out["lines"] = _persisted_lines(row)
+            if out["state"] == "running":
+                out["pending_question"] = _pending_question_from_texts(
+                    [ln["text"] for ln in out["lines"]]
+                )
             out["spawned_runs"] = _spawned_runs_for(int(row["id"]), registry)
             return out
         with run.lock:
             out = _summary(run, lines=list(run.lines))
-        out["spawned_runs"] = _spawned_runs_for(run.db_run_id, registry)
+            db_id = run.db_run_id
+        if db_id:
+            try:
+                from . import store_sqlite as _sq
+                db = _sq.db_path()
+                if db.exists():
+                    evs = _sq.list_run_events(db, db_id, limit=10_000)
+                    if evs:
+                        out["lines"] = [{
+                            "seq": int(ev["id"]),
+                            "text": str(ev["payload"]),
+                            "kind": str(ev["kind"]),
+                            "stream": str(ev["stream"]),
+                            "step_run_id": ev["step_run_id"],
+                        } for ev in evs]
+                        if out["state"] == "running":
+                            out["pending_question"] = _pending_question_from_texts(
+                                [ln["text"] for ln in out["lines"]]
+                            )
+                    else:
+                        out["lines"] = []
+            except Exception:
+                pass
+        out["spawned_runs"] = _spawned_runs_for(db_id, registry)
         return out
+
     @app.get("/api/runs/{run_id}/events")
     async def events(run_id: str, request: Request) -> StreamingResponse:
+        run: Run | None = None
+        db_id: int = 0
         try:
             run = registry.get(run_id)
+            db_id = int(run.db_run_id or 0)
         except ApiError:
             row = _persisted_row(run_id)
             if row is None:
                 raise HTTPException(status_code=404,
                                     detail={"code": "not_found",
                                             "message": f"no such run: {run_id}"})
-            lines = _persisted_lines(row)
-            out = _persisted_summary(row)
+            db_id = int(row["id"])
 
-            async def _replay() -> Any:
-                for ln in lines:
-                    payload = json.dumps({"seq": ln["seq"], "text": ln["text"]})
-                    yield (f"id: {ln['seq']}\nevent: log\ndata: {payload}\n\n").encode()
-                payload = json.dumps({"state": out["state"],
-                                      "exit_code": out["exit_code"]})
-                yield (f"id: {out['last_seq']}\nevent: state\n"
-                       f"data: {payload}\n\n").encode()
-
-            return StreamingResponse(_replay(), media_type="text/event-stream",
-                                     headers={"Cache-Control": "no-cache",
-                                              "X-Accel-Buffering": "no"})
+        from . import store_sqlite as _sq
+        db = _sq.db_path()
         last = request.headers.get("last-event-id", "")
         start_seq = int(last) if last.isdigit() else 0
+
+        if db_id > 0 and db.exists():
+            async def db_stream() -> Any:
+                after_id = start_seq
+                seen_any = after_id > 0
+                last_beat = time.monotonic()
+                while True:
+                    while True:
+                        evs = _sq.list_run_events(db, db_id, after_id=after_id, limit=500)
+                        for ev in evs:
+                            seen_any = True
+                            after_id = int(ev["id"])
+                            payload = json.dumps({
+                                "seq": after_id,
+                                "text": str(ev["payload"]),
+                                "kind": str(ev["kind"]),
+                                "stream": str(ev["stream"]),
+                                "step_run_id": ev["step_run_id"],
+                            })
+                            yield (f"id: {after_id}\nevent: log\ndata: {payload}\n\n").encode()
+                        if len(evs) < 500:
+                            break
+                    row_now = _sq.get_run(db, db_id, include_deleted_worktrees=True)
+                    is_running = (row_now is not None and row_now.get("state") == "running")
+                    if not is_running:
+                        while True:
+                            tail_evs = _sq.list_run_events(db, db_id, after_id=after_id, limit=500)
+                            if not tail_evs:
+                                break
+                            for ev in tail_evs:
+                                seen_any = True
+                                after_id = int(ev["id"])
+                                payload = json.dumps({
+                                    "seq": after_id,
+                                    "text": str(ev["payload"]),
+                                    "kind": str(ev["kind"]),
+                                    "stream": str(ev["stream"]),
+                                    "step_run_id": ev["step_run_id"],
+                                })
+                                yield (f"id: {after_id}\nevent: log\ndata: {payload}\n\n").encode()
+                        if not seen_any and row_now is not None:
+                            legacy = _persisted_lines(row_now)
+                            for ln in legacy:
+                                if int(ln["seq"]) >= start_seq:
+                                    after_id = int(ln["seq"])
+                                    payload = json.dumps({"seq": after_id, "text": ln["text"]})
+                                    yield (f"id: {after_id}\nevent: log\ndata: {payload}\n\n").encode()
+                        summary_now = _persisted_summary(row_now) if row_now is not None else {
+                            "state": "failed", "exit_code": -1, "last_seq": after_id,
+                        }
+                        payload = json.dumps({
+                            "state": summary_now["state"],
+                            "exit_code": summary_now["exit_code"],
+                        })
+                        yield (f"id: {after_id + 1}\nevent: state\ndata: {payload}\n\n").encode()
+                        return
+                    if time.monotonic() - last_beat > 15:
+                        last_beat = time.monotonic()
+                        yield b": keepalive\n\n"
+                    await asyncio.sleep(0.2)
+
+            return StreamingResponse(db_stream(), media_type="text/event-stream",
+                                     headers={"Cache-Control": "no-cache",
+                                              "X-Accel-Buffering": "no"})
+
+        assert run is not None
 
         async def stream() -> Any:
             seq = start_seq
@@ -988,30 +1075,62 @@ def register_runs_routes(app, registry) -> None:
         if not text.strip():
             raise ApiError("bad_arg", "input text is required", 422)
         qid = str(raw_body.get("qid") or "").strip()
+        run_dir = ""
+        db_id = 0
+        fallback_texts: list[str] = []
+        run: Run | None = None
         try:
             run = registry.get(run_id)
         except ApiError:
+            run = None
+        if run is not None:
+            with run.lock:
+                if run.state != "running":
+                    raise ApiError("not_running",
+                                   f"run {run_id} is not running", 409)
+                fallback_texts = [txt for _, txt in run.lines]
+                run_dir = run.run_dir or ""
+                db_id = int(run.db_run_id or 0)
+            if not run_dir:
+                from . import run_store as _rs
+                run_dir = str(_rs.runs_root() / run.id)
+        else:
             row = _persisted_row(run_id)
             if row is None:
-                raise
-            raise ApiError("not_running",
-                           f"run {run_id} is not running", 409)
-        with run.lock:
-            if run.state != "running":
+                raise ApiError("not_found", f"no such run: {run_id}", 404)
+            if row.get("state") != "running":
                 raise ApiError("not_running",
                                f"run {run_id} is not running", 409)
-            pending = _pending_question_from_texts([txt for _, txt in run.lines])
-            if pending is None:
-                raise ApiError("no_pending_question",
-                               f"run {run_id} has no pending question", 409)
-            pqid = str(pending.get("qid") or "")
-            if pqid and qid != pqid:
-                raise ApiError("qid_mismatch",
-                               f"qid {qid!r} does not match pending question {pqid!r}", 409)
-            run_dir = run.run_dir or ""
-        if not run_dir:
-            from . import run_store as _rs
-            run_dir = str(_rs.runs_root() / run.id)
+            db_id = int(row["id"])
+            parent_id = row.get("parent_run_id")
+            if parent_id:
+                parent_key = f"db-{parent_id}"
+                parent_live = registry.runs.get(parent_key)
+                if parent_live is not None and parent_live.run_dir:
+                    run_dir = parent_live.run_dir
+                else:
+                    from . import run_store as _rs
+                    run_dir = str(_rs.runs_root() / parent_key)
+            else:
+                from . import run_store as _rs
+                run_dir = str(_rs.runs_root() / run_id)
+        acp_texts: list[str] = []
+        if db_id > 0:
+            try:
+                from . import store_sqlite as _sq
+                db = _sq.db_path()
+                if db.exists():
+                    acp_texts = _sq.list_acp_event_texts(db, db_id)
+            except Exception:
+                acp_texts = []
+        pending = _pending_question_from_texts(acp_texts or fallback_texts)
+        if pending is None:
+            raise ApiError("no_pending_question",
+                           f"run {run_id} has no pending question", 409)
+        pqid = str(pending.get("qid") or "")
+        if pqid and qid != pqid:
+            raise ApiError("qid_mismatch",
+                           f"qid {qid!r} does not match pending question {pqid!r}", 409)
         try:
             Path(run_dir).mkdir(parents=True, exist_ok=True)
             payload = {"text": text, "answer": text}

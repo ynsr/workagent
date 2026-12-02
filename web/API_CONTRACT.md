@@ -555,8 +555,15 @@ Streams real-time SQLite `change_log` events (`worktrees`, `runs`, `flows`,
 - Emits `: heartbeat` SSE comments every 15 s while idle; closes cleanly on server shutdown.
 
 ### `GET /api/runs/{id}/events` — SSE
-- `event: log`, `data: {"seq": N, "text": "…"}`, `id: N`. For `db-<id>`
-  rows the stream replays the stored lines then the terminal state event.
+- `POST /api/runs` and `POST /api/runs/{id}/follow-up` return canonical
+  `db-<id>` run IDs when `state.db` exists (falling back to a 12-char hex
+  UUID when no DB is present).
+- `event: log`, `data: {"seq": N, "text": "…", "kind"?: "command"|"log"|"acp"|"response"|"validation"|"state", "stream"?: "stdout"|"stderr"|"acp"|"system", "step_run_id"?: number|null}`, `id: N`.
+  Backed by the append-only `run_events` SQLite table with `Last-Event-ID`
+  cursor replay (falling back to `runs.output` for legacy rows without
+  `run_events`). Streams live for parent flows, individual flow steps,
+  rehydrated post-restart runs, and standalone CLI flows, then emits
+  `event: state` on completion.
 ### `POST /api/runs/{id}/cancel` → `{"id": …, "state": "cancelled"}`
 409 when the run already finished. Server sends SIGTERM to the detached
 process group (persisted pgid in the per-run state dir), SIGKILL after 10 s.
