@@ -9,7 +9,7 @@ runner = CliRunner()
 
 def test_render_unit_defaults():
     text = _svc.render_unit()
-    assert "ExecStart=" in text and "serve --host 127.0.0.1 --port 3344" in text
+    assert "ExecStart=" in text and "serve --host 0.0.0.0 --port 3344" in text
     assert "Restart=on-failure" in text
     assert "RestartSec=5" in text
     assert "StartLimitBurst=3" in text

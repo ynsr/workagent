@@ -220,7 +220,8 @@ and doctor.
 ```bash
 pip install 'workagent[web]'            # or: uv tool install --force --with fastapi --with uvicorn .
 cd web && npm ci && npm run build     # build the UI (needed once)
-workagent serve                         # http://127.0.0.1:3344
+workagent serve                         # http://<host>:3344 (binds 0.0.0.0)
+workagent serve --host 127.0.0.1          # loopback only
 workagent serve --port 3345 --allowed-host devbox.local
 ```
 
@@ -232,8 +233,9 @@ workagent serve --port 3345 --allowed-host devbox.local
   `--static-dir /path/to/workagent/web/dist`.
 - One run per target at a time: a second launch for the same worktree
   returns 409; cancel sends SIGTERM, then SIGKILL after 10 s.
-- **No authentication.** The server binds to `127.0.0.1` by default and
+- **No authentication.** The server binds to `0.0.0.0` by default and
   refuses unexpected `Host` headers plus non-same-origin JSON posts.
+  Use `--host 127.0.0.1` for loopback-only.
 - Off-host development: run the Vite dev server (`cd web && npm run
   dev`) and add your origin host with `--allowed-host`.
 
@@ -247,7 +249,7 @@ workagent service uninstall --yes
 ```
 
 Writes `~/.config/systemd/user/workagent.service`
-(`serve --host 127.0.0.1 --port 3344`, `$PORT` wins), `daemon-reload`,
+(`serve --host 0.0.0.0 --port 3344`, `$PORT` wins), `daemon-reload`,
 `enable --now`, plus `loginctl enable-linger` so it survives logout.
 `Restart=on-failure` with `StartLimitBurst=3` retries crashes up to 3
 times. Lifecycle commands are CLI-only (no web run passthrough);

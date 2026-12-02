@@ -50,7 +50,7 @@ def _confirm_or_abort(prompt: str, yes: bool, dry_run: bool = False) -> None:
 @service_app.command("install")
 @_catch_harness_errors
 def service_install(
-    host: str = typer.Option(_svc.DEFAULT_HOST, "--host", help="Bind address for serve (default: loopback only)."),
+    host: str = typer.Option(_svc.DEFAULT_HOST, "--host", help="Bind address for serve (default: all interfaces)."),
     port: int = typer.Option(None, "--port", help="TCP port (default: $PORT, else 3344)."),
     yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompts."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print plan without acting."),

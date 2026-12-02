@@ -2,7 +2,7 @@
 `workagent serve` so the rest of the CLI never needs the web extra.
 
 Security model (no authentication, by design):
-- default bind 127.0.0.1; a non-loopback bind prints a startup warning
+- default bind 0.0.0.0; a non-loopback bind prints a startup warning
 - Host header allow-list (localhost / IP literals / --allowed-host)
 - JSON content-type + same-origin check on non-GET requests
 - no CORS (development uses the Vite proxy)

@@ -14,7 +14,7 @@ from pathlib import Path
 
 UNIT_NAME = "workagent.service"
 DEFAULT_PORT = 3344
-DEFAULT_HOST = "127.0.0.1"
+DEFAULT_HOST = "0.0.0.0"
 BACKUP_UNIT_NAME = "workagent-backup.service"
 BACKUP_TIMER_NAME = "workagent-backup.timer"
 BACKUP_INTERVAL = "6h"

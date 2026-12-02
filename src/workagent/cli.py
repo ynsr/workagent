@@ -280,7 +280,7 @@ def _default_static_dir() -> Path:
 @app.command("serve")
 @_catch_harness_errors
 def serve(
-    host: str = typer.Option("127.0.0.1", "--host", help="Bind address (default: loopback only; a non-loopback bind is unauthenticated — see the README security note)."),
+    host: str = typer.Option("0.0.0.0", "--host", help="Bind address (default: all interfaces; loopback-only with 127.0.0.1 — note a non-loopback bind is unauthenticated — see the README security note)."),
     port: int = typer.Option(None, "--port", help="TCP port (default: $PORT, else 3344)."),
     static_dir: Path = typer.Option(None, "--static-dir", help="Built web UI directory (default: <repo>/web/dist)."),
     allowed_host: list[str] = typer.Option(None, "--allowed-host", help="Extra Host header values to accept (repeatable)."),
