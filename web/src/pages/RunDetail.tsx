@@ -21,7 +21,7 @@ import { hasAcpStructuredEvents } from "@/lib/harness"
 import { useConfirm } from "@/lib/confirm"
 import { queryKeys, useCancelRun, useCreateRun, useRun } from "@/lib/queries"
 import { copyToClipboard, formatCostUsd, formatDurationMs, formatTokens, relativeTime, shortId } from "@/lib/format"
-import { buildRerunArgs, commandAction, commandLabel, needsConfirm, runKind } from "@/lib/runs"
+import { buildRerunArgs, commandAction, commandLabel, logLineClassName, needsConfirm, runKind } from "@/lib/runs"
 import { RunResumeActions } from "@/components/RunActions"
 import { AcpTranscript } from "@/components/AcpTranscript"
 import { SpawnedWorkersCard } from "@/components/SpawnedWorkersCard"
@@ -96,19 +96,11 @@ function LogViewer({
         {lines.length === 0 ? (
           <p className="text-white/40">Waiting for output…</p>
         ) : (
-          lines.map((line) => {
-            const cls =
-              line.kind === "command"
-                ? "whitespace-pre-wrap break-words font-semibold text-sky-300"
-                : line.kind === "validation"
-                  ? "whitespace-pre-wrap break-words text-amber-300"
-                  : "whitespace-pre-wrap break-words"
-            return (
-              <div key={line.seq} className={cls}>
-                {line.text || "\u00a0"}
-              </div>
-            )
-          })
+          lines.map((line) => (
+            <div key={line.seq} className={logLineClassName(line)}>
+              {line.text || "\u00a0"}
+            </div>
+          ))
         )}
       </div>
     </div>

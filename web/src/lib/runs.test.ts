@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { queryKeys } from "./queries"
-import { buildRerunArgs, commandAction, hasChainChangeError, needsConfirm, runKind } from "./runs"
+import { buildRerunArgs, commandAction, hasChainChangeError, logLineClassName, needsConfirm, runKind } from "./runs"
 
 describe("needsConfirm (backend _needs_confirm mirror)", () => {
   it("gates flow run / template delete, not template add", () => {
@@ -124,5 +124,17 @@ describe("buildRerunArgs / hasChainChangeError (issue #183)", () => {
     expect(
       buildRerunArgs("review", ["jira:X", "--yes"], [STEP_DIFF_LINE]),
     ).toEqual(["jira:X"])
+  })
+})
+
+describe("logLineClassName (issue #197)", () => {
+  it("styles command, validation, step, warning, and error lines consistently", () => {
+    expect(logLineClassName({ text: "harness command: agy -p hi", kind: "command" })).toContain("text-sky-300")
+    expect(logLineClassName({ text: "$ agy-guard --model foo" })).toContain("text-sky-300")
+    expect(logLineClassName({ text: "validation: JOB_DONE (attempts=1)", kind: "validation" })).toContain("text-amber-300")
+    expect(logLineClassName({ text: "validation: JOB_DONE (attempts=1)" })).toContain("text-amber-300")
+    expect(logLineClassName({ text: "### step 0 (action adhoc_prompt)", kind: "step" })).toContain("text-indigo-300")
+    expect(logLineClassName({ text: "--- pre-execution ok (exit 0)" })).toContain("text-emerald-300")
+    expect(logLineClassName({ text: "error: something broke" })).toContain("text-rose-300")
   })
 })

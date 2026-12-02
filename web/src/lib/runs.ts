@@ -186,3 +186,39 @@ export function buildRerunArgs(
   }
   return args
 }
+
+/** Consistent log-line CSS classes inside `.log-shell` for both parent and
+ * child runs, regardless of whether the line came from `run_events` (with
+ * explicit `kind`) or legacy `runs.output` fallback (text-only). */
+export function logLineClassName(line: Pick<RunLine, "text" | "kind">): string {
+  const base = "whitespace-pre-wrap break-words"
+  const kind = line.kind
+  const text = line.text ?? ""
+  if (
+    kind === "command" ||
+    (!kind && (text.startsWith("$ ") || text.startsWith("harness command:")))
+  ) {
+    return `${base} font-semibold text-sky-300`
+  }
+  if (kind === "validation" || (!kind && text.startsWith("validation:"))) {
+    return `${base} text-amber-300`
+  }
+  if (
+    kind === "step" ||
+    text.startsWith("### ") ||
+    text.startsWith("########") ||
+    text.startsWith("--- ")
+  ) {
+    if (text.startsWith("--- ") && text.includes(" ok")) {
+      return `${base} font-semibold text-emerald-300`
+    }
+    return `${base} font-semibold text-indigo-300`
+  }
+  if (text.startsWith("warning:") || text.startsWith("paused after ")) {
+    return `${base} text-amber-300`
+  }
+  if (text.startsWith("error:") || text.includes("step failed:")) {
+    return `${base} text-rose-300`
+  }
+  return base
+}

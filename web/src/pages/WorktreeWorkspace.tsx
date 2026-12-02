@@ -28,6 +28,7 @@ import { mergeLines, useRunEvents } from "@/hooks/useRunEvents"
 import { api, prLabel, prUrl, type Run } from "@/lib/api"
 import { relativeTime, shortId } from "@/lib/format"
 import { hasAcpStructuredEvents } from "@/lib/harness"
+import { logLineClassName } from "@/lib/runs"
 import type { RunMode } from "@/lib/launchConfig"
 import { isFailingCheck, resolveFixCiPrompt } from "@/lib/fixCiPrompt"
 import { queryKeys, useFlows, useRun, useRuns, useStatusAll, useWorktreeTimeline } from "@/lib/queries"
@@ -267,7 +268,7 @@ export function WorktreeWorkspace() {
                     <p className="text-white/40">Waiting for output…</p>
                   ) : (
                     mergedLines.map((ln) => (
-                      <div key={ln.seq} className="whitespace-pre-wrap break-words">
+                      <div key={ln.seq} className={logLineClassName(ln)}>
                         {ln.text || "\u00a0"}
                       </div>
                     ))

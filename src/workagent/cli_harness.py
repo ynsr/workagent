@@ -707,7 +707,18 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                         {"stream": "system", "kind": "validation",
                          "payload": f"validation: {verdict} (attempts={validation.get('attempts', len(v_runs))})"}
                     )
-                    _sq.append_run_events(db, run_id, ev_batch)
+                    parent_env = (os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
+                    try:
+                        parent_rid = int(parent_env) if parent_env else None
+                    except ValueError:
+                        parent_rid = None
+                    if parent_rid and parent_rid != run_id:
+                        _sq.append_run_events(
+                            db, parent_rid,
+                            [{**ev, "step_run_id": run_id} for ev in ev_batch],
+                        )
+                    else:
+                        _sq.append_run_events(db, run_id, ev_batch)
                 except Exception as e:
                     eprint(f"warning: run validation record failed: {e}")
         elif mode == "acp":
@@ -950,6 +961,25 @@ def record_preview_run(key: str, command: str, prompt: str,
         pinned = session_file if isinstance(session_file, str) and session_file else ""
         run_args = args if args is not None else [key]
         stype = _sq.derive_session_type(command, fix_comments)
+        adopt_id = _ADOPT_RUN_ID.get()
+        if adopt_id is not None:
+            _ADOPT_RUN_ID.set(None)
+        if adopt_id:
+            try:
+                _sq.adopt_run(
+                    db, adopt_id,
+                    harness_name=harness_name,
+                    prompt=prompt,
+                    file_path=pinned,
+                    session_type=stype,
+                    metadata=meta,
+                    worktree_ref=key or None,
+                )
+                if output:
+                    _sq.update_run(db, adopt_id, output=[output], append=True)
+                return adopt_id
+            except Exception as e:
+                eprint(f"warning: adopt preview run failed: {e}")
         if pinned:
             try:
                 existing = (_sq.run_by_file_path(db, pinned,

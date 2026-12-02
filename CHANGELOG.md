@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Avoid duplicate sync run rows in flows, unify parent and child run log coloring, and fix unreadable text in light theme [197]
 - Fix duplicate flow step rows and persist live run logs to the database so they stream and survive server restarts [229]
 - `serve` and `service install` now bind `0.0.0.0` by default (all interfaces); use `--host 127.0.0.1` for loopback-only [no-issue]
 - Fix web `serve` losing `gh`/`glab` by always including tool folders in its startup path [no-issue]
