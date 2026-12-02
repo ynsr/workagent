@@ -1,6 +1,7 @@
 # Changelog
 ## Unreleased
 - `serve` and `service install` now bind `0.0.0.0` by default (all interfaces); use `--host 127.0.0.1` for loopback-only [no-issue]
+- Fix web `serve` losing `gh`/`glab` by always including tool folders in its startup path [no-issue]
 - Add surrounding-context & untrusted-data rule to message actions; rename adhoc/validate to custom-prompt/verify-jira [230]
 - Show message content with muted sender, ID, and timestamp in the Run on Message dropdown and filter across all fields [230]
 - Skip AI judgment for Agy harness (keep for OMP) and run AI rebase directly without git merge when Sync method is Rebase [223]

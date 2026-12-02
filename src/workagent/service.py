@@ -38,15 +38,38 @@ def _serve_bin() -> str:
 
 
 def _unit_path_env() -> str:
-    """PATH for the serve daemon: install-time PATH so harness/tool
-
-    binaries (omp, gh, glab, ...) resolve the same as in the shell.
+    """PATH for the serve daemon: install-time PATH plus required tool dirs.
 
     systemd units get a minimal default PATH; without this, `shutil.which`
     checks in backend/gitwt fail for tools installed in user bin dirs
-    (~/.bun/bin, linuxbrew, ...).
+    (~/.bun/bin, linuxbrew, ...). Install-time PATH alone is not enough:
+    an install from a minimal env (web, agent, clean shell) bakes a PATH
+    without gh/glab (e.g. /home/linuxbrew/.linuxbrew/bin), so every
+    gh/glab call from serve fails with `command not found`. Required dirs
+    are appended when missing; existing order is never changed.
     """
-    return os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
+    raw = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
+    parts = [p for p in raw.split(":") if p]
+    home = str(Path.home())
+    required = [
+        f"{home}/.local/bin",
+        f"{home}/.bun/bin",
+        f"{home}/.cargo/bin",
+        f"{home}/go/bin",
+        "/home/linuxbrew/.linuxbrew/bin",
+        "/home/linuxbrew/.linuxbrew/sbin",
+        "/opt/homebrew/bin",
+        "/opt/homebrew/sbin",
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+    ]
+    seen = set(parts)
+    for entry in required:
+        if entry not in seen:
+            parts.append(entry)
+            seen.add(entry)
+    return ":".join(parts)
 
 
 def render_unit(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> str:

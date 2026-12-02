@@ -24,6 +24,19 @@ def test_render_unit_embeds_install_time_path(monkeypatch):
     monkeypatch.setenv("PATH", "/home/bs/.bun/bin:/usr/bin:/bin")
     text = _svc.render_unit()
     assert "Environment=PATH=/home/bs/.bun/bin:/usr/bin:/bin" in text
+    # Order preserved: install-time entries stay first, required dirs appended.
+    line = next(l for l in text.splitlines() if l.startswith("Environment=PATH="))
+    assert line.index("/home/bs/.bun/bin") < line.index("/home/linuxbrew/.linuxbrew/bin")
+
+
+def test_render_unit_appends_missing_tool_dirs(monkeypatch, tmp_path):
+    # Minimal install env (e.g. web/agent): gh dir must still land in the unit.
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    text = _svc.render_unit()
+    line = next(l for l in text.splitlines() if l.startswith("Environment=PATH="))
+    assert "/home/linuxbrew/.linuxbrew/bin" in line
+    assert f"{tmp_path}/.bun/bin" in line
 
 
 def test_unit_path_home_scoped(tmp_path, monkeypatch):
