@@ -526,7 +526,7 @@ def _persisted_lines(row: dict) -> list[dict]:
 
 
 
-def _persisted_summary(row: dict) -> dict:
+def _persisted_summary(row: dict, *, max_event_ids: dict[int, int] | None = None) -> dict:
     """Map a runs-table row to the live Run summary shape (log included)."""
     import json
     from datetime import datetime
@@ -621,19 +621,23 @@ def _persisted_summary(row: dict) -> dict:
     last_seq = len(raw_output.split("\n")) if raw_output else 0
     rid_val = row.get("id")
     if rid_val is not None:
-        try:
-            from . import store_sqlite as _sq
-            db = _sq.db_path()
-            if db.exists():
-                with _sq.connect(db) as _conn:
-                    ev_row = _conn.execute(
-                        "SELECT MAX(id) FROM run_events WHERE run_id = ? OR step_run_id = ?",
-                        (int(rid_val), int(rid_val)),
-                    ).fetchone()
-                    if ev_row and ev_row[0] is not None:
-                        last_seq = int(ev_row[0])
-        except Exception:
-            pass
+        if max_event_ids is not None:
+            if int(rid_val) in max_event_ids:
+                last_seq = max_event_ids[int(rid_val)]
+        else:
+            try:
+                from . import store_sqlite as _sq
+                db = _sq.db_path()
+                if db.exists():
+                    with _sq.connect(db) as _conn:
+                        ev_row = _conn.execute(
+                            "SELECT MAX(id) FROM run_events WHERE run_id = ? OR step_run_id = ?",
+                            (int(rid_val), int(rid_val)),
+                        ).fetchone()
+                        if ev_row and ev_row[0] is not None:
+                            last_seq = int(ev_row[0])
+            except Exception:
+                pass
     pending_q: dict | None = None
     if state == "running":
         acp_texts: list[str] = []
@@ -759,12 +763,19 @@ def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[di
         from . import store_sqlite as _sq
         db = _sq.db_path()
         if db.exists():
-            for row in _sq.runs_by_parent(db, parent_db_id, include_deleted_worktrees=True):
+            db_rows = [
+                row
+                for row in _sq.runs_by_parent(db, parent_db_id, include_deleted_worktrees=True)
+                if int(row["id"]) not in by_db_id
+            ]
+            max_event_ids = _sq.max_run_event_ids(db, [int(r["id"]) for r in db_rows])
+            for row in db_rows:
                 rid = int(row["id"])
-                if rid in by_db_id:
-                    continue
                 wt_ref = str(row.get("worktree_ref") or "")
-                by_db_id[rid] = _enrich(_persisted_summary(row), wt_ref=wt_ref)
+                by_db_id[rid] = _enrich(
+                    _persisted_summary(row, max_event_ids=max_event_ids),
+                    wt_ref=wt_ref,
+                )
     except Exception:
         pass
     out = list(by_db_id.values()) + live_list

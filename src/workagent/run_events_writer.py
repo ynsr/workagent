@@ -200,7 +200,6 @@ class _TeeTextStream(io.TextIOBase):
         self._writer = writer
         self._partial = ""
         self._lock = threading.Lock()
-        self._flush_lock = threading.Lock()
 
     @property
     def encoding(self) -> str:  # type: ignore[override]

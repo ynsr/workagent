@@ -1742,6 +1742,29 @@ def append_run_events(path: Path, run_id: int, events: list[dict], *,
         return 0
 
 
+def max_run_event_ids(path: Path, run_ids: list[int]) -> dict[int, int]:
+    """Return ``{run_id: max_event_id}`` for ``run_id`` or ``step_run_id`` in ``run_ids``."""
+    ids = [int(r) for r in run_ids if r is not None]
+    if not ids:
+        return {}
+    init_db(path)
+    placeholders = ",".join("?" for _ in ids)
+    out: dict[int, int] = {}
+    with connect(path) as conn:
+        for rid, max_id in conn.execute(
+            f"SELECT run_id, MAX(id) FROM run_events WHERE run_id IN ({placeholders}) GROUP BY run_id"
+            f" UNION ALL "
+            f"SELECT step_run_id, MAX(id) FROM run_events WHERE step_run_id IN ({placeholders}) GROUP BY step_run_id",
+            ids + ids,
+        ).fetchall():
+            if rid is not None and max_id is not None:
+                r = int(rid)
+                m = int(max_id)
+                if m > out.get(r, 0):
+                    out[r] = m
+    return out
+
+
 def list_run_events(path: Path, run_id: int, *, after_id: int = 0,
                     limit: int = 1000) -> list[dict]:
     """Return run_events for *run_id* (as parent or step) with id > after_id."""
@@ -2104,7 +2127,6 @@ def update_run(path: Path, run_id: int, *,
     """
     try:
         with connect(path) as conn:
-            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT output FROM runs WHERE id = ?",
                                (run_id,)).fetchone()
             if row is None:
@@ -3003,7 +3025,6 @@ def get_release_diff_cache_entry(path: Path, repo_key: str) -> dict | None:
     init_db(path)
     try:
         with connect(path) as conn:
-            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT count, fetched_at, default_branch, release_branch, ci_json, ci_fetched_at"
                 " FROM release_diff_cache WHERE repo_key = ?",
