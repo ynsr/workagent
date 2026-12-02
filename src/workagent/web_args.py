@@ -26,8 +26,8 @@ def _message_key(args: list[str]) -> str:
     sub = args[0]
     if sub in ("action", "flow"):
         return f"message:{sub}:{_nth_positional(args[1:], 2, VAL_FLAGS['message ' + sub + ' run'])}"
-    vals = {"adhoc": VAL_FLAGS["message adhoc"],
-            "validate": VAL_FLAGS["message validate"],
+    vals = {"custom-prompt": VAL_FLAGS["message custom-prompt"],
+            "verify-jira": VAL_FLAGS["message verify-jira"],
             "draft-reply": VAL_FLAGS["message draft-reply"],
             "show": (), "update": VAL_FLAGS["message update"],
             "remove": ()}.get(sub)
@@ -92,7 +92,7 @@ SPECS: dict[str, dict[str, Any]] = {
                "key": lambda args: "suggest-icon:action" if args[:1] == ["suggest-icon"] else (f"action:{_first_positional(args, VAL_FLAGS['action run'])}:{_first_positional(args[1:], VAL_FLAGS['action run'])}" if args[:1] == ["run"] else "config")},
     "flow": {"confirm": False, "force": False, "confirm_subs": ("run", "delete"),
              "key": lambda args: "suggest-icon:flow" if args[:2] == ["template", "suggest-icon"] else (f"flow:{_nth_positional(args, 1, VAL_FLAGS['flow run'])}:{_nth_positional(args, 2, VAL_FLAGS['flow run'])}" if args[:1] == ["run"] else "config")},
-    "message": {"confirm": False, "force": False, "confirm_subs": ("remove", "adhoc", "validate", "draft-reply", "run"),
+    "message": {"confirm": False, "force": False, "confirm_subs": ("remove", "custom-prompt", "verify-jira", "draft-reply", "run"),
                 "key": _message_key},
     "backup": {"confirm": False, "force": False, "confirm_subs": ("import",),
                "key": "config"},
@@ -189,8 +189,8 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
     "message show": ("--json",),
     "message update": ("--json",),
     "message remove": ("--yes", "--json"),
-    "message adhoc": ("--launch", "--terminal", "--acp", "--dry-run", "--yes", "--json"),
-    "message validate": ("--launch", "--terminal", "--acp", "--dry-run", "--yes", "--json"),
+    "message custom-prompt": ("--launch", "--terminal", "--acp", "--dry-run", "--yes", "--json"),
+    "message verify-jira": ("--launch", "--terminal", "--acp", "--dry-run", "--yes", "--json"),
     "message draft-reply": ("--launch", "--terminal", "--acp", "--dry-run", "--yes", "--json"),
     "message action run": ("--launch", "--terminal", "--acp", "--dry-run", "--yes", "--json"),
     "message flow run": ("--dry-run", "--yes", "--json", "--acp"),
@@ -241,8 +241,8 @@ VAL_FLAGS: dict[str, tuple[str, ...]] = {
     "backup run-scheduled": ("--keep",),
     "message add": ("--message-id", "--thread-id", "--app", "--sender", "--content", "--ts", "--repo", "--related-repo", "--worktree"),
     "message list": ("--thread",),
-    "message adhoc": ("--prompt", "--ref", "--repo", "--harness", "--run-mode", "--model", "--effort", "--extra-prompt", "--env-file", "--session-file"),
-    "message validate": ("--prompt", "--ref", "--repo", "--harness", "--run-mode", "--model", "--effort"),
+    "message custom-prompt": ("--prompt", "--ref", "--repo", "--harness", "--run-mode", "--model", "--effort", "--extra-prompt", "--env-file", "--session-file"),
+    "message verify-jira": ("--prompt", "--ref", "--repo", "--harness", "--run-mode", "--model", "--effort"),
     "message draft-reply": ("--ref", "--repo", "--harness", "--run-mode", "--model", "--effort", "--extra-prompt", "--env-file", "--session-file"),
     "message update": ("--thread-id", "--sender", "--content", "--ts", "--repo", "--related-repo", "--worktree"),
     "message action run": ("--ref", "--repo", "--harness", "--run-mode", "--model", "--effort", "--extra-prompt", "--env-file", "--session-file"),
@@ -265,7 +265,7 @@ SUBCOMMANDS: dict[str, set[str]] = {"repo": {"add", "list", "pull", "remove", "u
                                     "action": {"add", "list", "show", "run", "update", "delete", "suggest-icon"},
                                     "flow": {"template", "list", "show", "run"},
                                     "backup": {"export", "import", "run-scheduled"},
-                                    "message": {"add", "list", "show", "update", "remove", "adhoc", "validate", "draft-reply", "action", "flow"},
+                                    "message": {"add", "list", "show", "update", "remove", "custom-prompt", "verify-jira", "draft-reply", "action", "flow"},
                                     "prodtest": {"plan", "run", "list", "status", "delete", "cleanup"},
                                     "config": {"show", "set"},
                                     "schedule": {"add", "list", "update", "remove", "run-due"}}
@@ -289,6 +289,13 @@ def _needs_confirm(command: str, args: list[str]) -> bool:
     subs = spec.get("confirm_subs")
     if not subs:
         return bool(spec.get("confirm"))
+    if command == "message":
+        _legacy_msg = {"adhoc": "custom-prompt", "validate": "verify-jira"}
+        for idx, tok in enumerate(args):
+            if tok not in ("-v", "--verbose"):
+                if tok in _legacy_msg:
+                    args[idx] = _legacy_msg[tok]
+                break
     rest = [a for a in args if a not in ("-v", "--verbose")]
     if command == "flow" and rest[:1] == ["template"]:
         sub = rest[1] if len(rest) > 1 else ""
@@ -368,6 +375,13 @@ def _validate_args(command: str, args: list[str], body_force: bool = False) -> N
     from . import store  # lazy: avoids import cycle at module load
     if command not in SPECS:
         raise ApiError("bad_command", f"command not allowed: {command!r}", 400)
+    if command == "message":
+        _legacy_msg = {"adhoc": "custom-prompt", "validate": "verify-jira"}
+        for idx, tok in enumerate(args):
+            if tok not in ("-v", "--verbose"):
+                if tok in _legacy_msg:
+                    args[idx] = _legacy_msg[tok]
+                break
     rest = [a for a in args if a not in ("-v", "--verbose")]
     if command in SUBCOMMANDS and (
             not rest or rest[0] not in SUBCOMMANDS[command]):
@@ -505,6 +519,13 @@ def _build_argv(command: str, args: list[str]) -> list[str]:
     argv.append(command)
     out: list[str] = []
     i = 0
+    if command == "message":
+        _legacy_msg = {"adhoc": "custom-prompt", "validate": "verify-jira"}
+        for idx, tok in enumerate(args):
+            if tok not in ("-v", "--verbose"):
+                if tok in _legacy_msg:
+                    args[idx] = _legacy_msg[tok]
+                break
     rest = [a for a in args if a not in ("-v", "--verbose")]
     while i < len(rest):
         # Click parses `--extra-prompt value` fine, but a value starting
@@ -523,6 +544,13 @@ def _build_argv(command: str, args: list[str]) -> list[str]:
 
 def _target_for(command: str, args: list[str]) -> str:
     key = SPECS[command]["key"]
+    if command == "message":
+        _legacy_msg = {"adhoc": "custom-prompt", "validate": "verify-jira"}
+        for idx, tok in enumerate(args):
+            if tok not in ("-v", "--verbose"):
+                if tok in _legacy_msg:
+                    args[idx] = _legacy_msg[tok]
+                break
     rest = [a for a in args if a not in ("-v", "--verbose")]
     return key(rest) if callable(key) else key
 

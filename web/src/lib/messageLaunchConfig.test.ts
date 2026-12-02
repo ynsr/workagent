@@ -40,7 +40,7 @@ describe("buildMessageArgs", () => {
         refOverride: "",
         repo: "",
       }),
-    ).toEqual(["adhoc", "p1", "--prompt", "summarize", "--launch", "--yes"])
+    ).toEqual(["custom-prompt", "p1", "--prompt", "summarize", "--launch", "--yes"])
   })
 
   it("builds validate argv without prompt when empty", () => {
@@ -52,7 +52,7 @@ describe("buildMessageArgs", () => {
         refOverride: "",
         repo: "",
       }),
-    ).toEqual(["validate", "p1", "--yes"])
+    ).toEqual(["verify-jira", "p1", "--yes"])
   })
 
   it("builds action run argv with terminal mode and ref override", () => {
@@ -87,7 +87,7 @@ describe("buildMessageArgs", () => {
         refOverride: "",
         repo: "",
       }),
-    ).toEqual(["adhoc", "p1", "--prompt", "hi", "--terminal", "--yes"])
+    ).toEqual(["custom-prompt", "p1", "--prompt", "hi", "--terminal", "--yes"])
   })
 
   it("builds action argv with preview mode and no run flag", () => {

@@ -139,7 +139,7 @@ export function Messages({ initialLaunchOpen = false }: { initialLaunchOpen?: bo
     <div>
       <PageHeader
         title="Messages"
-        description="Registered chat messages (message add / adhoc / validate). Runs go through POST /api/runs."
+        description="Registered chat messages (message add / custom-prompt / verify-jira / draft-reply). Runs go through POST /api/runs."
         actions={
           <>
             <Button size="sm" onClick={() => setLaunchOpen(true)}>

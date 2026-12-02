@@ -464,6 +464,7 @@ def test_specs_mirror_cli_flags():
             "serve", "doctor", "migrate", "candidates", "status", "cd",
             "watch-and-exec",  # hidden interactive shim, never web-invoked
             "_run-supervised",  # hidden detach shim, never web-invoked
+            "message adhoc", "message validate",  # hidden deprecated aliases (normalized in web_args)
             "repo", "link", "tracker", "action", "backup"}  # bare groups never invoked; subcommands covered
     for path, (b, v) in sorted(inv.items()):
         if path in skip or path == "service" or path.startswith("service "):
@@ -693,18 +694,30 @@ def test_message_run_passthrough_accepts_subcommand(client, monkeypatch):
     from workagent import web_args as _wa
     _stub_spawn(monkeypatch)
     r = client.post("/api/runs", json={"command": "message", "confirm": True,
-                                       "args": ["adhoc", "p1", "--prompt", "hi"]})
+                                       "args": ["custom-prompt", "p1", "--prompt", "hi"]})
     assert r.status_code in (200, 201, 202), r.text
-    assert _wa._target_for("message", ["adhoc", "p1", "--prompt", "hi"]) == "message:p1"
+    assert _wa._target_for("message", ["custom-prompt", "p1", "--prompt", "hi"]) == "message:p1"
     assert _wa._target_for("message", ["action", "run", "lbl", "p1"]) == "message:action:p1"
     assert _wa._target_for("message", ["flow", "run", "tmpl", "p1"]) == "message:flow:p1"
     assert _wa._target_for("message", ["action", "run", "a", "p1"]) != \
         _wa._target_for("message", ["action", "run", "a", "p2"])
-    assert _wa._needs_confirm("message", ["adhoc", "p1"]) is True
+    assert _wa._needs_confirm("message", ["custom-prompt", "p1"]) is True
+    assert _wa._needs_confirm("message", ["verify-jira", "p1"]) is True
+    assert _wa._needs_confirm("message", ["draft-reply", "p1"]) is True
     assert _wa._needs_confirm("message", ["action", "run", "lbl", "p1"]) is True
     assert _wa._needs_confirm("message", ["add", "--message-id", "p1"]) is False
+    r_vj = client.post("/api/runs", json={"command": "message", "confirm": True,
+                                          "args": ["verify-jira", "p1"]})
+    assert r_vj.status_code in (200, 201, 202), r_vj.text
+    r_dr = client.post("/api/runs", json={"command": "message", "confirm": True,
+                                          "args": ["draft-reply", "p1"]})
+    assert r_dr.status_code in (200, 201, 202), r_dr.text
+    from workagent import web_runs_routes as _wrr
+    assert _wrr._message_needs_yes(["draft-reply", "p1"]) is True
+    assert _wrr._message_needs_yes(["verify-jira", "p1"]) is True
+    assert _wrr._message_needs_yes(["custom-prompt", "p1"]) is True
     bad = client.post("/api/runs", json={"command": "message", "confirm": True,
-                                         "args": ["adhoc", "p1", "--bogus-flag"]})
+                                         "args": ["custom-prompt", "p1", "--bogus-flag"]})
     assert bad.status_code == 400, bad.text
     unconfirmed = client.post("/api/runs", json={"command": "message",
                                                  "args": ["remove", "p1", "--yes"]})

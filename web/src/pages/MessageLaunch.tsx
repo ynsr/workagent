@@ -5,13 +5,14 @@ import { Rocket } from "lucide-react"
 import { PageHeader } from "@/components/PageHeader"
 import { HarnessPicker } from "@/components/HarnessPicker"
 import { RunModeSelect } from "@/components/StartForm"
-import { SearchableSelect } from "@/components/SearchableSelect"
+import { SearchableSelect, type SelectOptionItem } from "@/components/SearchableSelect"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { FieldHelp } from "@/components/FieldHelp"
 import { Label } from "@/components/ui/label"
 import { useConfirm } from "@/lib/confirm"
 import { errorText } from "@/components/StatusFeedback"
+import { relativeDate } from "@/lib/format"
 import { useActions, useCreateRun, useFlowTemplates, useMessages, useRepos, useStatusAll } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 import {
@@ -33,15 +34,15 @@ function messageScoped<T extends { category?: string }>(rows: T[]): T[] {
 
 const CONFIRM_COPY: Record<MessageLaunchMode, { title: string; description: string }> = {
   adhoc: {
-    title: "Launch message adhoc",
+    title: "Launch custom prompt",
     description: "The agent runs now with auto-approve — headless (--launch), ACP (--acp), or in an OS terminal (--terminal). The server appends --yes.",
   },
   validate: {
-    title: "Launch validate claimed issues",
+    title: "Launch verify & file Jira",
     description: "The agent validates the claimed issues and generates Jira issues if confirmed. The server appends --yes.",
   },
   "draft-reply": {
-    title: "Draft Persian reply",
+    title: "Draft reply (no send)",
     description: "The agent drafts a Persian coworker-voice reply (mm-reply-drafter + persian-chat-generator: facts-only, ZWNJ-free, ≤160 chars). NEVER sends — review and send via mm. The server appends --yes.",
   },
   action: {
@@ -90,8 +91,25 @@ export function MessageLaunch({ embedded = false }: { embedded?: boolean } = {})
     () => messageScoped(templatesData?.templates ?? []),
     [templatesData],
   )
-  const messageOptions = useMemo(
-    () => (messagesData?.messages ?? []).map((m) => m.message_id),
+  const messageOptions = useMemo<SelectOptionItem[]>(
+    () =>
+      (messagesData?.messages ?? []).map((m) => {
+        const content = (m.content ?? "").replace(/\s+/g, " ").trim()
+        const rel = relativeDate(m.ts || m.added_at)
+        const description = [
+          m.sender_username ? `@${m.sender_username}` : "",
+          m.message_id,
+          rel && rel !== "—" ? rel : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+        return {
+          value: m.message_id,
+          label: content || m.message_id,
+          description,
+          keywords: [m.thread_id, m.app_name, ...(m.repos ?? [])].filter(Boolean).join(" "),
+        }
+      }),
     [messagesData],
   )
   const worktreeOptions = useMemo(
@@ -180,7 +198,7 @@ export function MessageLaunch({ embedded = false }: { embedded?: boolean } = {})
       {embedded ? null : (
         <PageHeader
           title="Message Launch"
-          description="Run an agent grounded in a registered chat message — adhoc, validate claimed issues, or run a message action/flow. Runs headless as a child process of workagent serve."
+          description="Run an agent grounded in a registered chat message — custom-prompt, verify-jira, draft-reply, or run a message action/flow. Runs headless as a child process of workagent serve."
           actions={null}
         />
       )}

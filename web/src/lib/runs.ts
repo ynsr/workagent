@@ -25,7 +25,7 @@ export function needsConfirm(command: string, args: readonly string[]): boolean 
       return rest[0] === "run" || rest[0] === "delete"
     case "message":
       if (rest[0] === "action" || rest[0] === "flow") return rest[1] === "run"
-      return rest[0] === "remove" || rest[0] === "adhoc" || rest[0] === "validate"
+      return rest[0] === "remove" || rest[0] === "custom-prompt" || rest[0] === "verify-jira" || rest[0] === "draft-reply"
     case "backup":
       return rest[0] === "import"
     case "link":

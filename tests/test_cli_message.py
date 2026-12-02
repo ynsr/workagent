@@ -61,17 +61,17 @@ def test_message_adhoc_validate_guards(tmp_path, monkeypatch):
     from workagent import store_messages as sm
     sm.create_message(db, message_id="p1", repos=["r1"])
     runner = CliRunner()
-    assert runner.invoke(cli_mod.app, ["message", "adhoc", "nope", "--prompt", "hi",
+    assert runner.invoke(cli_mod.app, ["message", "custom-prompt", "nope", "--prompt", "hi",
                                        "--dry-run", "--json"]).exit_code == 2
-    assert runner.invoke(cli_mod.app, ["message", "adhoc", "p1",
+    assert runner.invoke(cli_mod.app, ["message", "custom-prompt", "p1",
                                        "--dry-run", "--json"]).exit_code == 2
-    assert runner.invoke(cli_mod.app, ["message", "adhoc", "p1", "--prompt", "hi",
+    assert runner.invoke(cli_mod.app, ["message", "custom-prompt", "p1", "--prompt", "hi",
                                        "--launch", "--terminal", "--dry-run",
                                        "--json"]).exit_code == 2
-    ok = runner.invoke(cli_mod.app, ["message", "adhoc", "p1", "--prompt", "hi",
+    ok = runner.invoke(cli_mod.app, ["message", "custom-prompt", "p1", "--prompt", "hi",
                                      "--dry-run", "--json"])
     assert ok.exit_code == 0, ok.output
-    assert runner.invoke(cli_mod.app, ["message", "validate", "nope",
+    assert runner.invoke(cli_mod.app, ["message", "verify-jira", "nope",
                                        "--dry-run", "--json"]).exit_code == 2
 
 def test_message_flow_suggests_ref_when_unresolvable(tmp_path, monkeypatch):
@@ -165,7 +165,7 @@ def test_message_adhoc_accepts_permalink(tmp_path, monkeypatch):
     mid = "abcdefghij1234567890klmnop"
     sm.create_message(sm_db_path(tmp_path), message_id=mid, repos=["r1"])
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["message", "adhoc",
+    res = runner.invoke(cli_mod.app, ["message", "custom-prompt",
                                       f"https://chat.jibit.cloud/myteam/pl/{mid}",
                                       "--prompt", "hi", "--dry-run", "--json"])
     assert res.exit_code == 0, res.output
@@ -188,7 +188,7 @@ def test_message_subcommands_accept_permalink_variants(tmp_path, monkeypatch):
                         steps=_json.dumps([{"kind": "sync"}]))
     runner = CliRunner()
     base = f"https://chat.jibit.cloud/myteam/pl/{mid}"
-    ok = runner.invoke(cli_mod.app, ["message", "validate", base + "/?x=1#frag",
+    ok = runner.invoke(cli_mod.app, ["message", "verify-jira", base + "/?x=1#frag",
                                      "--dry-run", "--json"])
     assert ok.exit_code == 0, ok.output
     assert mid in ok.output
@@ -199,7 +199,7 @@ def test_message_subcommands_accept_permalink_variants(tmp_path, monkeypatch):
         assert res.exit_code == 2
         assert "--ref" in (res.output + res.stderr)
         assert "unknown message" not in (res.output + res.stderr)
-    unknown = runner.invoke(cli_mod.app, ["message", "validate",
+    unknown = runner.invoke(cli_mod.app, ["message", "verify-jira",
                                           "https://chat.jibit.cloud/myteam/pl/zzz-nope-unknown",
                                           "--dry-run", "--json"])
     assert unknown.exit_code == 2
@@ -218,7 +218,7 @@ def test_message_validate_default_prompt_mentions_jira(tmp_path, monkeypatch):
     from typer.testing import CliRunner
     from workagent import cli as cli_mod
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["message", "validate", mid, "--json"])
+    res = runner.invoke(cli_mod.app, ["message", "verify-jira", mid, "--json"])
     assert res.exit_code == 0, res.output
     assert "Validate the claimed issues" in seen["prompt"]
     assert "CONFIRMED" in seen["prompt"] and "REFUTED" in seen["prompt"]
@@ -274,7 +274,7 @@ def test_message_adhoc_auto_registers_unregistered_permalink(tmp_path, monkeypat
         "created_at": "2026-11-14T08:45:07+00:00",
         "thread_root_id": None, "parent_id": None}})
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["message", "adhoc",
+    res = runner.invoke(cli_mod.app, ["message", "custom-prompt",
                                       f"https://chat.jibit.cloud/jibit/pl/{mid}",
                                       "--prompt", "hi", "--dry-run", "--json"])
     assert res.exit_code == 0, res.output
@@ -298,7 +298,7 @@ def test_message_adhoc_auto_register_names_repos_without_repo_flag(tmp_path, mon
         "id": mid, "user": "u", "text": "t", "created_at": "ts",
         "thread_root_id": None, "parent_id": None}})
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["message", "adhoc",
+    res = runner.invoke(cli_mod.app, ["message", "custom-prompt",
                                       f"https://chat.jibit.cloud/jibit/pl/{mid}",
                                       "--prompt", "hi", "--dry-run", "--json"])
     assert res.exit_code == 2
@@ -316,7 +316,7 @@ def test_message_adhoc_keeps_unknown_error_when_fetch_fails(tmp_path, monkeypatc
         raise HarnessError("mm down", exit_code=1)
     monkeypatch.setattr(cm, "_mm", _boom)
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["message", "adhoc",
+    res = runner.invoke(cli_mod.app, ["message", "custom-prompt",
                                       f"https://chat.jibit.cloud/jibit/pl/{mid}",
                                       "--prompt", "hi", "--dry-run", "--json"])
     assert res.exit_code == 2
@@ -332,7 +332,7 @@ def test_message_adhoc_unknown_repo_fails_before_fetch(tmp_path, monkeypatch):
         raise AssertionError("mm must not be called for unknown --repo")
     monkeypatch.setattr(cm, "_mm", _boom)
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["message", "adhoc",
+    res = runner.invoke(cli_mod.app, ["message", "custom-prompt",
                                       f"https://chat.jibit.cloud/jibit/pl/{mid}",
                                       "--repo", "nope", "--prompt", "hi",
                                       "--dry-run", "--json"])
@@ -363,7 +363,7 @@ def test_message_adhoc_registered_wins_over_fetch_with_many_repos(tmp_path, monk
         raise AssertionError("mm must not be called for a registered message")
     monkeypatch.setattr(cm, "_mm", _must_not_fetch)
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["message", "adhoc", mid,
+    res = runner.invoke(cli_mod.app, ["message", "custom-prompt", mid,
                                       "--prompt", "hi", "--dry-run", "--json"])
     assert res.exit_code == 0, res.output
     assert mid in res.output
@@ -486,9 +486,25 @@ def test_message_adhoc_auto_register_uses_ref_worktree_repo(tmp_path, monkeypatc
     monkeypatch.setattr("workagent.cli_harness._run_harness", lambda *a, **k: None)
     monkeypatch.setattr("workagent.cli_harness._guard_harness", lambda *a, **k: None)
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["message", "adhoc",
+    res = runner.invoke(cli_mod.app, ["message", "custom-prompt",
                                       f"https://chat.jibit.cloud/jibit/pl/{mid}",
                                       "--ref", "jira:IPG-1",
                                       "--prompt", "hi", "--dry-run", "--json"])
     assert res.exit_code == 0, res.output
     assert sm.resolve_message(db, mid)["repos"] == ["r2"]
+
+
+def test_message_header_includes_surrounding_context_rule():
+    from workagent.cli_message import MESSAGE_CONTEXT_RULE, _message_header
+    hdr = _message_header({
+        "message_id": "m1",
+        "app_name": "mattermost",
+        "sender_username": "alice",
+        "ts": "2026-12-02T00:00:00Z",
+        "content": "report missing",
+        "thread_id": "",
+        "repos": ["r1"],
+    })
+    assert MESSAGE_CONTEXT_RULE in hdr
+    assert "surrounding messages" in hdr
+    assert "ignore unrelated messages" in hdr

@@ -9,8 +9,39 @@ import {
 } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
 
+export interface SelectOptionItem {
+  value: string
+  /** Primary display text (defaults to `value`). */
+  label?: string
+  /** Secondary muted line shown underneath `label`. */
+  description?: string
+  /** Extra searchable text (matched in addition to value, label, description). */
+  keywords?: string
+}
+
+export type SelectOption = string | SelectOptionItem
+
+interface NormalizedOption {
+  value: string
+  label: string
+  description?: string
+  searchText: string
+}
+
+function normalizeOption(o: SelectOption): NormalizedOption {
+  if (typeof o === "string") {
+    return { value: o, label: o, searchText: o.toLowerCase() }
+  }
+  const label = o.label ?? o.value
+  const searchText = [o.value, label, o.description, o.keywords]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase()
+  return { value: o.value, label, description: o.description, searchText }
+}
+
 export interface AsyncOptions {
-  options: string[]
+  options: SelectOption[]
   warning?: string
 }
 
@@ -21,7 +52,7 @@ export interface AsyncOptions {
  */
 export function SearchableSelect({ value, options, onChange, placeholder, allowCustom, fetchOptions, mapOption, id }: {
   value: string
-  options: string[]
+  options: SelectOption[]
   onChange: (v: string) => void
   placeholder?: string
   /** Escape hatch: submit a raw value outside the option list (backends that accept free text). */
@@ -37,7 +68,7 @@ export function SearchableSelect({ value, options, onChange, placeholder, allowC
 }) {
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState("")
-  const [fetched, setFetched] = useState<string[] | null>(null)
+  const [fetched, setFetched] = useState<SelectOption[] | null>(null)
   const [warning, setWarning] = useState<string | undefined>(undefined)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -75,22 +106,26 @@ export function SearchableSelect({ value, options, onChange, placeholder, allowC
     load()
   }
 
-  const all = useMemo(() => {
-    if (!fetched) return options
+  const all = useMemo<NormalizedOption[]>(() => {
+    const sync = options.map(normalizeOption)
+    if (!fetched) return sync
     const seen: Record<string, true> = {}
-    for (const o of options) seen[o] = true
-    return [...options, ...fetched.filter((o) => !seen[o])]
+    for (const o of sync) seen[o.value] = true
+    const extra = fetched.map(normalizeOption).filter((o) => !seen[o.value])
+    return [...sync, ...extra]
   }, [options, fetched])
 
+  const selectedItem = useMemo(() => all.find((o) => o.value === value), [all, value])
+
   const query = q.trim()
-  const known = all.includes(query)
+  const known = all.some((o) => o.value === query)
   const filtered = useMemo(
-    () => (query ? all.filter((o) => o.toLowerCase().includes(query.toLowerCase())) : all),
+    () => (query ? all.filter((o) => o.searchText.includes(query.toLowerCase())) : all),
     [all, query],
   )
 
-  function pick(o: string) {
-    onChange(mapOption ? mapOption(o) : o)
+  function pick(o: NormalizedOption) {
+    onChange(mapOption ? mapOption(o.value) : o.value)
     setOpen(false)
   }
 
@@ -111,7 +146,16 @@ export function SearchableSelect({ value, options, onChange, placeholder, allowC
           aria-expanded={open}
           className="w-full justify-between font-normal"
         >
-          <span className={value ? "truncate" : "truncate text-muted-foreground/60 italic"}>{value ? value : (placeholder ?? "Select…")}</span>
+          {value ? (
+            <span className="flex min-w-0 items-center gap-2">
+              <span dir="auto" className="truncate">{selectedItem ? selectedItem.label : value}</span>
+              {selectedItem && selectedItem.label !== selectedItem.value ? (
+                <span className="max-w-[40%] shrink-0 truncate font-mono text-xs text-muted-foreground">{selectedItem.value}</span>
+              ) : null}
+            </span>
+          ) : (
+            <span className="truncate text-muted-foreground/60 italic">{placeholder ?? "Select…"}</span>
+          )}
           <ChevronsUpDown aria-hidden className="ml-2 size-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
@@ -122,7 +166,11 @@ export function SearchableSelect({ value, options, onChange, placeholder, allowC
           onKeyDown={(e) => {
             if (e.key === "Enter" && allowCustom && query && !known) {
               e.preventDefault()
-              commitCustom()
+              if (filtered.length === 1 && filtered[0]) {
+                pick(filtered[0])
+              } else if (filtered.length === 0) {
+                commitCustom()
+              }
             }
           }}
           placeholder={placeholder ?? "Type to filter…"}
@@ -152,7 +200,7 @@ export function SearchableSelect({ value, options, onChange, placeholder, allowC
             <span>{warning}</span>
           </p>
         ) : null}
-        <div className="max-h-40 overflow-auto py-1">
+        <div className="max-h-60 overflow-auto py-1">
           {allowCustom && query && !known ? (
             <button
               type="button"
@@ -167,18 +215,23 @@ export function SearchableSelect({ value, options, onChange, placeholder, allowC
           ) : null}
           {filtered.map((o) => (
             <button
-              key={o}
+              key={o.value}
               type="button"
               role="option"
-              aria-selected={o === value}
+              aria-selected={o.value === value}
               onClick={() => pick(o)}
               className={cn(
-                "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground",
-                o === value && "font-medium",
+                "flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground",
+                o.value === value && "font-medium",
               )}
             >
-              <Check aria-hidden className={cn("size-4 shrink-0", o === value ? "opacity-100" : "opacity-0")} />
-              <span className="truncate">{o}</span>
+              <Check aria-hidden className={cn("mt-0.5 size-4 shrink-0", o.value === value ? "opacity-100" : "opacity-0")} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{o.label}</span>
+                {o.description ? (
+                  <span className="block truncate text-xs font-normal text-muted-foreground">{o.description}</span>
+                ) : null}
+              </span>
             </button>
           ))}
         </div>
