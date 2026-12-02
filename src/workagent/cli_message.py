@@ -211,6 +211,17 @@ def _mm(*argv: str) -> dict:
     except Exception:
         return {"raw": out or ""}
 
+MESSAGE_CONTEXT_RULE = (
+    "Context: Before responding, check surrounding messages in the same thread,"
+    " DM, or channel (earlier thread replies and follow-up messages after this"
+    " one) for extra details, clarifications, or updates. Only use messages"
+    " clearly related to this specific message/issue — ignore unrelated"
+    " messages (common in DMs and alerting channels). If no relevant"
+    " surrounding context exists or is accessible, respond based on this"
+    " message alone."
+)
+
+
 def _message_header(msg: dict) -> str:
     repos = ", ".join(msg.get("repos") or [])
     related = [r for r in (msg.get("related_repos") or []) if r]
@@ -222,6 +233,7 @@ def _message_header(msg: dict) -> str:
         reg = store.load_repos()
         paths = [str((reg.get(r) or {}).get("path", "") or r) for r in related]
         lines.append(f"Related repos: {', '.join(paths)}")
+    lines.append(MESSAGE_CONTEXT_RULE)
     return "\n".join(lines)
 
 

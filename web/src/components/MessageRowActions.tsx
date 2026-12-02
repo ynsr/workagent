@@ -72,7 +72,7 @@ export function MessageRowActions({ row, onDone }: { row: MessageRow; onDone?: (
   return (
     <div className="flex flex-wrap items-center gap-2">
       <div className="flex items-center gap-1">
-        <Input className="h-8 w-44" placeholder="Adhoc prompt…" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+        <Input className="h-8 w-44" placeholder="Custom prompt…" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
         <RunModeSelect idPrefix="msg-adhoc-mode" value={runMode} onChange={setRunMode} hidePreview />
         <HarnessPicker
           idPrefix="msg-adhoc"
@@ -86,12 +86,12 @@ export function MessageRowActions({ row, onDone }: { row: MessageRow; onDone?: (
           onEffortChange={setEffort}
         />
         <Button variant="outline" size="sm" disabled={!prompt.trim()}
-          onClick={() => void spawn(["adhoc", row.message_id, "--prompt", prompt.trim(), ...messageScopeArgs({ harness, model, effort }), ...messageRunModeArgs(runMode), "--yes"], true, "Message adhoc started")}>
-          <Play aria-hidden /> Adhoc
+          onClick={() => void spawn(["adhoc", row.message_id, "--prompt", prompt.trim(), ...messageScopeArgs({ harness, model, effort }), ...messageRunModeArgs(runMode), "--yes"], true, "Custom prompt started")}>
+          <Play aria-hidden /> Custom Prompt
         </Button>
         <Button variant="outline" size="sm"
-          onClick={() => void spawn(["validate", row.message_id, "--prompt", VALIDATE_CLAIMED_ISSUES_PROMPT, ...messageScopeArgs({ harness, model, effort }), ...messageRunModeArgs(runMode), "--yes"], true, "Message validate started")}>
-          <FlaskConical aria-hidden /> Validate
+          onClick={() => void spawn(["validate", row.message_id, "--prompt", VALIDATE_CLAIMED_ISSUES_PROMPT, ...messageScopeArgs({ harness, model, effort }), ...messageRunModeArgs(runMode), "--yes"], true, "Verify & file Jira started")}>
+          <FlaskConical aria-hidden /> Verify & File Jira
         </Button>
       </div>
       {actions.length > 0 && (

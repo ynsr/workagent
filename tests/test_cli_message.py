@@ -492,3 +492,19 @@ def test_message_adhoc_auto_register_uses_ref_worktree_repo(tmp_path, monkeypatc
                                       "--prompt", "hi", "--dry-run", "--json"])
     assert res.exit_code == 0, res.output
     assert sm.resolve_message(db, mid)["repos"] == ["r2"]
+
+
+def test_message_header_includes_surrounding_context_rule():
+    from workagent.cli_message import MESSAGE_CONTEXT_RULE, _message_header
+    hdr = _message_header({
+        "message_id": "m1",
+        "app_name": "mattermost",
+        "sender_username": "alice",
+        "ts": "2026-12-02T00:00:00Z",
+        "content": "report missing",
+        "thread_id": "",
+        "repos": ["r1"],
+    })
+    assert MESSAGE_CONTEXT_RULE in hdr
+    assert "surrounding messages" in hdr
+    assert "ignore unrelated messages" in hdr

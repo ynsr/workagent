@@ -41,9 +41,9 @@ export const MESSAGE_LAUNCH_MODES: readonly MessageLaunchMode[] = [
 ]
 
 export const MESSAGE_LAUNCH_LABELS: Record<MessageLaunchMode, string> = {
-  adhoc: "Adhoc",
-  validate: "Validate claimed issues",
-  "draft-reply": "Draft reply",
+  adhoc: "Custom Prompt",
+  validate: "Verify & File Jira",
+  "draft-reply": "Draft Reply (No Send)",
   action: "Run action",
   flow: "Run flow",
 }

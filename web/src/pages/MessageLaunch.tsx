@@ -34,15 +34,15 @@ function messageScoped<T extends { category?: string }>(rows: T[]): T[] {
 
 const CONFIRM_COPY: Record<MessageLaunchMode, { title: string; description: string }> = {
   adhoc: {
-    title: "Launch message adhoc",
+    title: "Launch custom prompt",
     description: "The agent runs now with auto-approve — headless (--launch), ACP (--acp), or in an OS terminal (--terminal). The server appends --yes.",
   },
   validate: {
-    title: "Launch validate claimed issues",
+    title: "Launch verify & file Jira",
     description: "The agent validates the claimed issues and generates Jira issues if confirmed. The server appends --yes.",
   },
   "draft-reply": {
-    title: "Draft Persian reply",
+    title: "Draft reply (no send)",
     description: "The agent drafts a Persian coworker-voice reply (mm-reply-drafter + persian-chat-generator: facts-only, ZWNJ-free, ≤160 chars). NEVER sends — review and send via mm. The server appends --yes.",
   },
   action: {
