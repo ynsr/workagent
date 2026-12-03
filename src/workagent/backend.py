@@ -314,7 +314,7 @@ def launch(harness: str | None = None, prompt: str = "", workdir: str = "", no_t
     model, effort = resolve_model_effort(harness, model, effort)
     argv = get_harness(harness).command_argv(prompt, no_tty, extra_args,
                                                 model=model, effort=effort)
-    print(f"$ {' '.join(argv)}", file=sys.stderr, flush=True)
+    print(f"$ {shlex.join(argv)}", file=sys.stderr, flush=True)
     if watch and not no_tty:
         h_name = get_harness(harness).name
         shim = [sys.executable, "-m", "workagent", "watch-and-exec",

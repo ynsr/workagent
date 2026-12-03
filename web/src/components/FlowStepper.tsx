@@ -1,4 +1,5 @@
 import { Fragment } from "react"
+import { Link } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import type { FlowRow } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -16,6 +17,7 @@ type StepStatus = "ok" | "running" | "paused" | "failed" | "skipped" | "pending"
 interface StepItem {
   label: string
   status: StepStatus
+  runId?: string
 }
 
 const KIND_LABELS: Record<string, string> = {
@@ -57,7 +59,8 @@ function deriveSteps(flow: FlowRow): StepItem[] {
     else if (i === flow.current_step && flow.status === "running") status = "running"
     else if (i === flow.current_step && flow.status === "paused") status = "paused"
     else if (i === flow.current_step && flow.status === "failed") status = "failed"
-    items.push({ label, status })
+    const runId = flow.step_run_ids?.[String(i)] ?? res?.run_id ?? undefined
+    items.push({ label, status, runId })
   }
   return items
 }
@@ -113,9 +116,27 @@ export function FlowStepper({
                   (step.status === "pending" || step.status === "skipped") && "text-muted-foreground",
                 )}
               >
-                <span>{step.label}</span>
-                <span aria-hidden className={g.cls}>
-                  {g.char}
+                <span>
+                  {step.runId ? (
+                    <Link
+                      to={`/runs/${encodeURIComponent(step.runId)}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
+                      title={`View run ${step.runId}`}
+                    >
+                      <span>{step.label}</span>
+                      <span aria-hidden className={g.cls}>
+                        {g.char}
+                      </span>
+                    </Link>
+                  ) : (
+                    <span className="inline-flex items-center gap-1">
+                      <span>{step.label}</span>
+                      <span aria-hidden className={g.cls}>
+                        {g.char}
+                      </span>
+                    </span>
+                  )}
                 </span>
                 <span className="sr-only">({g.sr})</span>
               </li>

@@ -720,7 +720,17 @@ def create_app(static_dir: Path, host: str, port: int,
     @app.get("/api/flows")
     def flows_list(worktree: str = "") -> dict:
         """Flow runs, optionally scoped to one worktree. Always 200."""
-        return {"flows": store.list_flows(worktree=worktree)}
+        from . import store_flows as _sf
+        from . import store_sqlite as _sq
+        flows = _sf.enrich_flows_with_runs(_sq.db_path(), store.list_flows(worktree=worktree))
+        flows.sort(
+            key=lambda f: (
+                str(f.get("latest_run_at") or f.get("modified_at") or f.get("created_at") or ""),
+                int(f.get("id") or 0),
+            ),
+            reverse=True,
+        )
+        return {"flows": flows}
 
     @app.get("/api/schedules")
     def schedules_list() -> dict:

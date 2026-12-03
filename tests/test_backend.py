@@ -1352,3 +1352,18 @@ def test_resolve_model_effort_uses_defaults_only_for_default_harness(monkeypatch
     assert backend.resolve_model_effort("omp", None, None) == (None, None)
     assert backend.resolve_model_effort("agy", "claude", None) == ("claude", "high")
     assert backend.resolve_model_effort("agy", None, "low") == ("gemini-pro", "low")
+
+
+def test_backend_launch_quotes_logged_command(tmp_path, monkeypatch, capsys):
+    class FakeHarness:
+        name = "omp"
+        def command_argv(self, prompt, no_tty, extra_args=None, model=None, effort=None):
+            return ["omp", "-p", "--prompt", prompt]
+        def launch(self, *a, **k):
+            return 0
+
+    monkeypatch.setattr(backend, "get_harness", lambda _h: FakeHarness())
+    rc = backend.launch("omp", 'line1\nPrint "Hey."', str(tmp_path), True)
+    assert rc == 0
+    err = capsys.readouterr().err
+    assert "$ omp -p --prompt 'line1\nPrint \"Hey.\"'" in err

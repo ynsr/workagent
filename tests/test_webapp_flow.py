@@ -84,3 +84,25 @@ def test_flow_run_requires_confirm(client, monkeypatch):
         "confirm": True,
     })
     assert r.status_code == 202, r.text
+
+
+def test_api_flows_sorts_by_latest_run_and_includes_step_run_ids(client):
+    from workagent import store_flows as sf, store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    f_old = sf.create_flow(db, template_label="t_old", worktree_ref="wt-1")
+    f_new = sf.create_flow(db, template_label="t_new", worktree_ref="wt-2")
+    # Insert a newer run for f_old so f_old has the most recent run activity.
+    r_old_step0 = sq.insert_run(db, "action", ["run", "a", "wt-1"], None,
+                                flow_id=f_old["id"], step_index=0, state="finished")
+    with sq.connect(db) as conn:
+        conn.execute("UPDATE runs SET created_at = '2099-01-02T00:00:00+00:00' WHERE id = ?",
+                     (r_old_step0,))
+
+    res = client.get("/api/flows")
+    assert res.status_code == 200
+    flows = res.json()["flows"]
+    assert [f["id"] for f in flows[:2]] == [f_old["id"], f_new["id"]]
+    assert flows[0]["step_run_ids"] == {"0": f"db-{r_old_step0}"}
+    assert flows[0]["latest_run_id"] == f"db-{r_old_step0}"

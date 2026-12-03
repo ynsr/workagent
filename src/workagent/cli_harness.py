@@ -647,12 +647,16 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                     flags = harness.session_file_flag(judge_path)
                     # Bare judge session: cheap model, no skills/tools/rules/
                     # context (judge_argv) — prompt carries everything inline.
-                    code = backend.launch(harness_name, judge_prompt, directory,
-                                          True, _HARNESS_ARGS + harness.judge_argv + flags,
-                                          env_file=str(env_path) if env_path else None,
-                                          watch=None,
-                                          session_file=judge_path,
-                                          **_launch_kw)
+                    eprint("--- validation: judge ---")
+                    try:
+                        code = backend.launch(harness_name, judge_prompt, directory,
+                                              True, _HARNESS_ARGS + harness.judge_argv + flags,
+                                              env_file=str(env_path) if env_path else None,
+                                              watch=None,
+                                              session_file=judge_path,
+                                              **_launch_kw)
+                    finally:
+                        eprint("--- end validation: judge ---")
                     target = (Path(judge_path)
                               if (Path(judge_path).is_file() and Path(judge_path).stat().st_size > 0)
                               else (_sq.newest_transcript(Path(directory)) if Path(directory).is_dir() else None))
@@ -707,7 +711,18 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                         {"stream": "system", "kind": "validation",
                          "payload": f"validation: {verdict} (attempts={validation.get('attempts', len(v_runs))})"}
                     )
-                    _sq.append_run_events(db, run_id, ev_batch)
+                    parent_env = (os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
+                    try:
+                        parent_rid = int(parent_env) if parent_env else None
+                    except ValueError:
+                        parent_rid = None
+                    if parent_rid and parent_rid != run_id:
+                        _sq.append_run_events(
+                            db, parent_rid,
+                            [{**ev, "step_run_id": run_id} for ev in ev_batch],
+                        )
+                    else:
+                        _sq.append_run_events(db, run_id, ev_batch)
                 except Exception as e:
                     eprint(f"warning: run validation record failed: {e}")
         elif mode == "acp":
@@ -950,6 +965,45 @@ def record_preview_run(key: str, command: str, prompt: str,
         pinned = session_file if isinstance(session_file, str) and session_file else ""
         run_args = args if args is not None else [key]
         stype = _sq.derive_session_type(command, fix_comments)
+        adopt_id = _ADOPT_RUN_ID.get()
+        if adopt_id is not None:
+            _ADOPT_RUN_ID.set(None)
+        if adopt_id:
+            try:
+                adopt_file_path = pinned
+                adopt_continued_from: int | None = None
+                if pinned:
+                    try:
+                        existing = (_sq.run_by_file_path(db, pinned,
+                                                         include_deleted_worktrees=True)
+                                    or _sq.run_by_file_stem(db, Path(pinned).stem,
+                                                            include_deleted_worktrees=True))
+                    except Exception:
+                        existing = None
+                    if existing is not None and int(existing["id"]) != adopt_id:
+                        try:
+                            root = (_sq.transcript_root_run(
+                                db, str(existing.get("file_path") or ""),
+                                include_deleted_worktrees=True) or existing)
+                        except Exception:
+                            root = existing
+                        adopt_file_path = ""
+                        adopt_continued_from = int(root["id"])
+                _sq.adopt_run(
+                    db, adopt_id,
+                    harness_name=harness_name,
+                    prompt=prompt,
+                    file_path=adopt_file_path,
+                    session_type=stype,
+                    metadata=meta,
+                    worktree_ref=key or None,
+                    continued_from_run_id=adopt_continued_from,
+                )
+                if output:
+                    _sq.update_run(db, adopt_id, output=[output], append=True)
+                return adopt_id
+            except Exception as e:
+                eprint(f"warning: adopt preview run failed: {e}")
         if pinned:
             try:
                 existing = (_sq.run_by_file_path(db, pinned,

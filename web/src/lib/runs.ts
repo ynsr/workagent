@@ -186,3 +186,85 @@ export function buildRerunArgs(
   }
   return args
 }
+
+export interface AnnotatedRunLine {
+  line: RunLine
+  inValidation: boolean
+}
+
+/** Mark lines belonging to a `--- validation: ... ---` ... `--- end validation: ... ---`
+ * judge block (or standalone `validation:` lines) so log viewers can render
+ * `validated_headless` judgments in a visually distinct callout block. */
+export function annotateValidationLines(lines: readonly RunLine[]): AnnotatedRunLine[] {
+  const activeJudges = new Set<number | null>()
+  return lines.map((line) => {
+    const stepKey = line.step_run_id ?? null
+    const text = line.text ?? ""
+    if (text.startsWith("### step ")) {
+      activeJudges.delete(stepKey)
+    }
+    if (text.startsWith("--- validation:")) {
+      activeJudges.add(stepKey)
+      return { line, inValidation: true }
+    }
+    if (text.startsWith("--- end validation:")) {
+      activeJudges.delete(stepKey)
+      return { line, inValidation: true }
+    }
+    if (activeJudges.has(stepKey) || line.kind === "validation" || text.startsWith("validation:")) {
+      return { line, inValidation: true }
+    }
+    return { line, inValidation: false }
+  })
+}
+
+/** Consistent log-line CSS classes inside `.log-shell` for both parent and
+ * child runs, regardless of whether the line came from `run_events` (with
+ * explicit `kind`) or legacy `runs.output` fallback (text-only). */
+export function logLineClassName(
+  line: Pick<RunLine, "text" | "kind">,
+  opts?: { inValidation?: boolean },
+): string {
+  const base = "whitespace-pre-wrap break-words"
+  const kind = line.kind
+  const text = line.text ?? ""
+  if (
+    kind === "validation" ||
+    text.startsWith("validation:") ||
+    text.startsWith("--- validation:") ||
+    text.startsWith("--- end validation:")
+  ) {
+    return `${base} my-1.5 rounded border border-amber-400/35 border-l-2 border-l-amber-400 bg-amber-500/10 px-2.5 py-1 font-semibold text-amber-300`
+  }
+  if (opts?.inValidation) {
+    return `${base} border-l-2 border-amber-400/40 bg-amber-500/[0.06] pl-2.5 text-amber-100/80`
+  }
+  if (
+    kind === "command" ||
+    text.startsWith("$ ") ||
+    text.startsWith("harness command:")
+  ) {
+    return `${base} font-semibold text-sky-300`
+  }
+  if (
+    kind === "step" ||
+    text.startsWith("### step ") ||
+    text.startsWith("### pre-execution") ||
+    text.startsWith("### post-execution") ||
+    text.startsWith("########") ||
+    text.startsWith("--- pre-execution") ||
+    text.startsWith("--- post-execution")
+  ) {
+    if (text.startsWith("--- ") && text.includes(" ok")) {
+      return `${base} font-semibold text-emerald-300`
+    }
+    return `${base} font-semibold text-indigo-300`
+  }
+  if (text.startsWith("warning:") || text.startsWith("paused after ")) {
+    return `${base} text-amber-300`
+  }
+  if (text.startsWith("error:") || text.includes("step failed:")) {
+    return `${base} text-rose-300`
+  }
+  return base
+}

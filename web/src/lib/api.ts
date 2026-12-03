@@ -489,7 +489,7 @@ export interface Run {
 export interface RunLine {
   seq: number
   text: string
-  kind?: "command" | "log" | "acp" | "response" | "validation" | "state"
+  kind?: "command" | "log" | "acp" | "response" | "validation" | "state" | "step"
   stream?: "stdout" | "stderr" | "acp" | "system"
   step_run_id?: number | null
 }
@@ -505,6 +505,8 @@ export interface SpawnedRunSummary {
   worktree?: string
   worktree_ref?: string
   branch?: string
+  step_index?: number | null
+  label?: string
 }
 
 export interface RunDetail extends Run {
@@ -536,8 +538,8 @@ export interface MessageRow { id: number; message_id: string; thread_id: string;
 export type FlowExecutionMode = "sequential" | "parallel"
 export interface FlowStep { kind: string; action_label?: string; execution_mode?: FlowExecutionMode; config?: Record<string, unknown> }
 export interface FlowTemplateRow { id: number; label: string; name: string; icon?: string; steps: FlowStep[]; pre_execution: string; post_execution: string; parent_labels?: string[]; protected?: boolean; sort_order?: number; dedicated_top_bar?: boolean; dedicated_overlay?: boolean; category?: string; run_immediately?: boolean; default_harness?: string; default_model?: string; default_effort?: string; created_at: string; modified_at: string }
-export interface FlowStepResult { kind: string; status: string; detail?: string }
-export interface FlowRow { id: number; template_label: string; worktree_ref: string; repo_snapshot: { repo?: string; launch_ref?: string; default_branch?: string; release_branch?: string }; status: string; current_step: number; step_results: FlowStepResult[]; effective_steps?: FlowStep[] | null; created_at: string; modified_at: string }
+export interface FlowStepResult { kind: string; status: string; detail?: string; run_id?: string | null }
+export interface FlowRow { id: number; template_label: string; worktree_ref: string; repo_snapshot: { repo?: string; launch_ref?: string; default_branch?: string; release_branch?: string }; status: string; current_step: number; step_results: FlowStepResult[]; effective_steps?: FlowStep[] | null; step_run_ids?: Record<string, string>; latest_run_id?: string | null; latest_run_at?: string | null; created_at: string; modified_at: string }
 
 /** Display label for a PR/MR URL: "PR #33" (GitHub) or "MR #42" (GitLab);
  * falls back to the raw URL when the kind cannot be determined. */

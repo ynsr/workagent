@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -99,7 +100,7 @@ def run_cmd(*args: str, cwd=None, check: bool = True, timeout: int = 60,
             if env is None:
                 env = dict(os.environ)
             env["JIRA_API_TOKEN"] = token
-        print(f"$ {' '.join(args)}", file=sys.stderr, flush=True)
+        print(f"$ {shlex.join(args)}", file=sys.stderr, flush=True)
     try:
         proc = subprocess.run(
             list(args),

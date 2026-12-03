@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { cleanup, render, screen, fireEvent } from "@testing-library/react"
+import { MemoryRouter } from "react-router-dom"
 import { FlowStepper } from "./FlowStepper"
 import type { FlowRow } from "@/lib/api"
 
@@ -59,5 +60,19 @@ describe("FlowStepper", () => {
     const onResume = vi.fn()
     render(<FlowStepper flow={makeFlow({ status: "paused" })} compact onResume={onResume} />)
     expect(screen.queryByRole("button", { name: "Resume" })).toBeNull()
+  })
+
+  it("renders clickable step links when step_run_ids or step_results.run_id exist", () => {
+    const flow = makeFlow({
+      step_run_ids: { "0": "db-3401", "1": "db-3402" },
+    })
+    render(
+      <MemoryRouter>
+        <FlowStepper flow={flow} compact />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole("link", { name: /Start/ })).toHaveAttribute("href", "/runs/db-3401")
+    expect(screen.getByRole("link", { name: /Review/ })).toHaveAttribute("href", "/runs/db-3402")
+    expect(screen.queryByRole("link", { name: /Fix/ })).toBeNull()
   })
 })

@@ -20,8 +20,8 @@ import { api, type CreateRunInput, type RunDetail as RunDetailData, type RunLine
 import { hasAcpStructuredEvents } from "@/lib/harness"
 import { useConfirm } from "@/lib/confirm"
 import { queryKeys, useCancelRun, useCreateRun, useRun } from "@/lib/queries"
-import { copyToClipboard, formatCostUsd, formatDurationMs, formatTokens, relativeTime, shortId } from "@/lib/format"
-import { buildRerunArgs, commandAction, commandLabel, needsConfirm, runKind } from "@/lib/runs"
+import { copyToClipboard, formatCostUsd, formatDurationMs, formatTokens, relativeTime, shellJoin, shortId } from "@/lib/format"
+import { annotateValidationLines, buildRerunArgs, commandAction, commandLabel, logLineClassName, needsConfirm, runKind } from "@/lib/runs"
 import { RunResumeActions } from "@/components/RunActions"
 import { AcpTranscript } from "@/components/AcpTranscript"
 import { SpawnedWorkersCard } from "@/components/SpawnedWorkersCard"
@@ -96,19 +96,11 @@ function LogViewer({
         {lines.length === 0 ? (
           <p className="text-white/40">Waiting for output…</p>
         ) : (
-          lines.map((line) => {
-            const cls =
-              line.kind === "command"
-                ? "whitespace-pre-wrap break-words font-semibold text-sky-300"
-                : line.kind === "validation"
-                  ? "whitespace-pre-wrap break-words text-amber-300"
-                  : "whitespace-pre-wrap break-words"
-            return (
-              <div key={line.seq} className={cls}>
-                {line.text || "\u00a0"}
-              </div>
-            )
-          })
+          annotateValidationLines(lines).map(({ line, inValidation }) => (
+            <div key={line.seq} className={logLineClassName(line, { inValidation })}>
+              {line.text || "\u00a0"}
+            </div>
+          ))
         )}
       </div>
     </div>
@@ -257,7 +249,7 @@ export function RunDetail() {
         confirmLabel: "Re-run",
         details: [
           { label: "Command", value: run.command, mono: true },
-          { label: "Args", value: args.join(" "), mono: true },
+          { label: "Args", value: shellJoin(args), mono: true },
         ],
       })
       if (!ok) return
@@ -314,12 +306,12 @@ export function RunDetail() {
         actions={
           <>
             <Button variant="ghost" size="sm" asChild>
-              <Link to={`/runs?target=${encodeURIComponent(run.target)}`}>
+              <Link to={`/runs?tab=runs&target=${encodeURIComponent(run.target)}`}>
                 <ArrowLeft aria-hidden /> Same worktree runs
               </Link>
             </Button>
             <Button variant="ghost" size="sm" asChild>
-              <Link to="/runs">
+              <Link to="/runs?tab=runs">
                 <ArrowLeft aria-hidden /> All runs
               </Link>
             </Button>
@@ -398,7 +390,7 @@ export function RunDetail() {
           exit code: <span className="font-mono">{exitCode ?? "—"}</span>
         </span>
         <span className="font-mono text-[13px] text-muted-foreground">
-          workagent {run.command} {run.args.join(" ")}
+          workagent {shellJoin([run.command, ...run.args])}
         </span>
         {run.session_file ? (
           <span

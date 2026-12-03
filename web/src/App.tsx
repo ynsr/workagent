@@ -43,8 +43,8 @@ export default function App() {
         <Route path="doctor" element={<LegacyTabRedirect to="/settings" tab="doctor" />} />
         {/* Runs own the transcripts; the removed Sessions paths keep working
             as in-app redirects (no server shim). */}
-        <Route path="sessions" element={<Navigate to="/runs" replace />} />
-        <Route path="sessions/:sessionId" element={<Navigate to="/runs" replace />} />
+        <Route path="sessions" element={<Navigate to="/runs?tab=runs" replace />} />
+        <Route path="sessions/:sessionId" element={<Navigate to="/runs?tab=runs" replace />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

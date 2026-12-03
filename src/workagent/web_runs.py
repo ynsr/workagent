@@ -101,7 +101,7 @@ def _precreate_run_row(run: Run, registry: Registry | None = None) -> None:
                                  prompt="", file_path=run.session_file or "",
                                  session_type=stype, metadata=meta,
                                  state="running",
-                                 output=[f"$ workagent {' '.join([run.command, *args])}".strip()],
+                                 output=[f"$ workagent {shlex.join([run.command, *args])}".strip()],
                                  validation={"web_run_id": run.id,
                                              "target": run.target or ""},
                                  model_id=run.model_id or _flag_arg(args, "--model"),
@@ -722,7 +722,27 @@ def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[di
         links = {}
         wt_to_ref = {}
 
-    def _enrich(summary: dict, wt_ref: str = "") -> dict:
+    _STEP_LABELS = {
+        "start": "Start",
+        "review": "Review",
+        "fix_comments": "Fix",
+        "sync": "Sync",
+        "cleanup": "Cleanup",
+        "release": "Release",
+        "prodtest": "Prodtest",
+        "prodtest_plan": "Prodtest",
+    }
+
+    def _step_label(summary: dict) -> str:
+        cmd = str(summary.get("command") or "")
+        args = summary.get("args") or []
+        if cmd == "action" and isinstance(args, list) and len(args) >= 2 and args[0] == "run":
+            return str(args[1] or cmd)
+        if cmd == "review" and isinstance(args, list) and "--fix-comments" in args:
+            return "Fix"
+        return _STEP_LABELS.get(cmd, cmd)
+
+    def _enrich(summary: dict, wt_ref: str = "", step_index: int | None = None) -> dict:
         wt_path = str(summary.get("worktree") or "")
         ref = wt_ref or wt_to_ref.get(wt_path, "")
         if not ref:
@@ -747,6 +767,8 @@ def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[di
             "worktree": wt_path,
             "worktree_ref": ref,
             "branch": branch,
+            "step_index": step_index,
+            "label": _step_label(summary),
         }
 
     by_db_id: dict[int, dict] = {}
@@ -772,14 +794,23 @@ def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[di
             for row in db_rows:
                 rid = int(row["id"])
                 wt_ref = str(row.get("worktree_ref") or "")
+                raw_step = row.get("step_index")
+                step_idx = int(raw_step) if raw_step is not None else None
                 by_db_id[rid] = _enrich(
                     _persisted_summary(row, max_event_ids=max_event_ids),
                     wt_ref=wt_ref,
+                    step_index=step_idx,
                 )
     except Exception:
         pass
     out = list(by_db_id.values()) + live_list
-    out.sort(key=lambda item: float(item.get("created") or 0.0))
+    out.sort(
+        key=lambda item: (
+            item.get("step_index") is None,
+            int(item["step_index"]) if item.get("step_index") is not None else 0,
+            float(item.get("created") or 0.0),
+        )
+    )
     return out
 
 

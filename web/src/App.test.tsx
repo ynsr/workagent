@@ -73,6 +73,19 @@ describe("App sessions routes", () => {
     renderAt("/runs")
     expect(screen.queryByRole("link", { name: "Sessions" })).toBeNull()
   })
+
+  it("defaults /runs to Flows tab and switches to Runs when ?target= or ?flow= is present", () => {
+    renderAt("/runs")
+    expect(screen.getByRole("tab", { name: "Flows" })).toHaveAttribute("aria-selected", "true")
+    cleanup()
+
+    renderAt("/runs?target=feat-x")
+    expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true")
+    cleanup()
+
+    renderAt("/runs?flow=222")
+    expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true")
+  })
 })
 
 describe("App consolidated navigation and backward-compatible routes", () => {

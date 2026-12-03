@@ -67,9 +67,9 @@ function BlockView({ block, override, onToggle }: { block: AcpBlock; override?: 
   switch (block.kind) {
     case "thought":
       return (
-        <details className="rounded border border-white/10 bg-white/[0.03] px-2.5 py-1.5">
-          <summary className="cursor-pointer select-none text-xs text-white/50">Thinking</summary>
-          <div className="mt-1.5 whitespace-pre-wrap text-xs italic text-white/55">{block.text}</div>
+        <details className="rounded border border-border bg-muted/40 px-2.5 py-1.5 dark:border-white/10 dark:bg-white/[0.03]">
+          <summary className="cursor-pointer select-none text-xs text-muted-foreground">Thinking</summary>
+          <div className="mt-1.5 whitespace-pre-wrap text-xs italic text-muted-foreground">{block.text}</div>
         </details>
       )
     case "tool_call": {
@@ -81,15 +81,15 @@ function BlockView({ block, override, onToggle }: { block: AcpBlock; override?: 
           open={open}
           onToggle={(e) => onToggle((e.target as HTMLDetailsElement).open)}
         >
-          <summary className="flex cursor-pointer select-none items-center gap-2 text-xs text-sky-300">
+          <summary className="flex cursor-pointer select-none items-center gap-2 text-xs text-sky-700 dark:text-sky-300">
             <span>
               {toolIcon(block.toolKind)} {block.name || block.toolKind || "tool"}
             </span>
             {block.status ? <Badge>{block.status}</Badge> : null}
           </summary>
-          <div className="mt-1.5 space-y-1.5 font-mono text-xs text-white/80">
+          <div className="mt-1.5 space-y-1.5 font-mono text-xs text-foreground/90 dark:text-white/80">
             {argsText ? (
-              <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-black/30 p-2 text-[11px] text-white/70">
+              <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-muted p-2 text-[11px] text-foreground/80 dark:bg-black/30 dark:text-white/70">
                 {argsText}
               </pre>
             ) : null}
@@ -99,18 +99,18 @@ function BlockView({ block, override, onToggle }: { block: AcpBlock; override?: 
       )
     }
     case "usage":
-      return <div className="text-xs text-white/40">{block.text}</div>
+      return <div className="text-xs text-muted-foreground">{block.text}</div>
     case "question":
       return (
         <div className="rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5" data-testid="acp-question">
-          <span className="text-sky-300">❓ {block.text}</span>
+          <span className="text-sky-700 dark:text-sky-300">❓ {block.text}</span>
         </div>
       )
     case "turn_end":
-      return <div className="text-xs text-white/30">— turn end —</div>
+      return <div className="text-xs text-muted-foreground/70">— turn end —</div>
     case "message":
       return (
-        <div className="max-w-none break-words font-sans text-sm leading-relaxed text-white/85 [&_a]:text-sky-300 [&_a]:underline [&_code]:rounded [&_code]:bg-black/30 [&_code]:px-1 [&_code]:font-mono [&_code]:text-[12.5px] [&_h1]:text-base [&_h1]:font-semibold [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:text-sm [&_h3]:font-semibold [&_li]:ml-4 [&_li]:list-disc [&_p]:my-1 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-black/30 [&_pre]:p-2 [&_strong]:font-semibold">
+        <div className="max-w-none break-words font-sans text-sm leading-relaxed text-foreground [&_a]:text-sky-700 dark:[&_a]:text-sky-300 [&_a]:underline [&_code]:rounded [&_code]:bg-muted dark:[&_code]:bg-black/30 [&_code]:px-1 [&_code]:font-mono [&_code]:text-[12.5px] [&_h1]:text-base [&_h1]:font-semibold [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:text-sm [&_h3]:font-semibold [&_li]:ml-4 [&_li]:list-disc [&_p]:my-1 [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-muted dark:[&_pre]:bg-black/30 [&_pre]:p-2 [&_strong]:font-semibold">
           <ReactMarkdown remarkPlugins={[remarkGfm]}>{block.text}</ReactMarkdown>
         </div>
       )
@@ -139,9 +139,9 @@ function ActivityRunView({
           if (e.target !== e.currentTarget) return
           onToggle(group.id, e.currentTarget.open)
         }}
-        className="rounded border border-white/10 bg-white/[0.03] px-2.5 py-1.5"
+        className="rounded border border-border bg-muted/40 px-2.5 py-1.5 dark:border-white/10 dark:bg-white/[0.03]"
       >
-        <summary className="flex cursor-pointer list-none select-none items-center gap-2 text-xs text-white/75 [&::-webkit-details-marker]:hidden">
+        <summary className="flex cursor-pointer list-none select-none items-center gap-2 text-xs text-foreground/80 dark:text-white/75 [&::-webkit-details-marker]:hidden">
           <span>
             {open ? "▾" : "▸"} {summary}
           </span>
@@ -151,7 +151,7 @@ function ActivityRunView({
             </Badge>
           ) : null}
         </summary>
-        <div className="mt-2 space-y-1.5 border-l border-white/10 pl-2.5">
+        <div className="mt-2 space-y-1.5 border-l border-border pl-2.5 dark:border-white/10">
           {group.calls.map((call, idx) => {
             const tkey = `${group.id}-${toolKey(call, idx)}`
             return (
@@ -261,12 +261,12 @@ export function AcpTranscript({
 
   if (structured === 0) return null
   return (
-    <div className="mb-4 rounded-lg border" data-testid="acp-transcript">
-      <div className="flex items-center justify-between border-b border-white/10 px-3 py-2 text-xs text-white/70">
+    <div className="mb-4 rounded-lg border bg-card text-card-foreground" data-testid="acp-transcript">
+      <div className="flex items-center justify-between border-b border-border px-3 py-2 text-xs text-muted-foreground dark:border-white/10 dark:text-white/70">
         <span>
           ACP transcript — {structured} structured block{structured === 1 ? "" : "s"} ({blocks.length} total)
         </span>
-        <label className="flex items-center gap-2 text-white/80">
+        <label className="flex items-center gap-2 text-foreground/90 dark:text-white/80">
           <Checkbox
             checked={follow}
             onCheckedChange={(v) => setFollow(v === true)}
@@ -278,13 +278,13 @@ export function AcpTranscript({
       {turnSummary ? (
         <div
           data-testid="turn-summary-header"
-          className="border-b border-white/10 bg-white/[0.02] px-3 py-1.5 text-xs text-white/60"
+          className="border-b border-border bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground dark:border-white/10 dark:bg-white/[0.02] dark:text-white/60"
         >
           {turnSummary}
         </div>
       ) : null}
       {spawnedRuns && spawnedRuns.length > 0 ? (
-        <div className="border-b border-white/10 p-2.5">
+        <div className="border-b border-border p-2.5 dark:border-white/10">
           <SpawnedWorkersCard workers={spawnedRuns} />
         </div>
       ) : null}

@@ -1708,3 +1708,107 @@ def test_flow_run_resume_harness_change_clears_stale_flow_default_model_effort(m
     assert seen["sync"]["harness"] == "omp"
     assert seen["sync"]["model"] == "claude-opus"
     assert seen["sync"]["effort"] == "high"
+
+
+def test_flow_sync_no_harness_adopts_step_run_without_duplicate(tmp_path, monkeypatch, isolated_config):
+    """Issue #197: a flow sync step that finishes without launching a harness
+    must adopt the pre-created step run instead of inserting a duplicate run."""
+    from typer.testing import CliRunner
+    import workagent.cli  # noqa: F401
+    import workagent.cli_flow as cli_mod
+    import workagent.cli_sync as sync_mod
+    from workagent import store
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    store.record_link("jira:X-197", {"worktree": str(wt), "branch": "feat/x", "repo": "r"})
+
+    tpl = {"label": "sync197", "name": "Sync197",
+           "steps": [{"kind": "sync", "execution_mode": "sequential", "config": {}}]}
+    monkeypatch.setattr("workagent.store.get_template", lambda l: tpl)
+    monkeypatch.setattr("workagent.store.get_action", lambda l: {"label": l})
+    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [])
+    monkeypatch.setattr(cli_mod, "_resolve_ref", lambda ref: ("jira:X-197", {"repo": "r", "worktree": str(wt), "branch": "feat/x"}, None))
+
+    def _fake_sync_one(key, entry, merge, **kw):
+        res_d = {"key": key, "branch": "feat/x", "strategy": "rebase", "result": "up-to-date"}
+        sync_mod._record_no_harness_run(key, res_d, exit_code=0)
+        return res_d
+
+    import workagent.cli as _cli
+    monkeypatch.setattr(_cli, "_sync_one", _fake_sync_one)
+
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, ["flow", "run", "sync197", "jira:X-197", "--yes"])
+    assert res.exit_code == 0, res.output
+    rows = sq.list_runs(db, limit=100, include_deleted_worktrees=True)
+    # 1 parent flow run + 1 adopted sync step run (no duplicate preview row).
+    assert len(rows) == 2
+    by_cmd = {r["command"]: r for r in rows}
+    assert set(by_cmd) == {"flow", "sync"}
+    assert by_cmd["sync"]["parent_run_id"] == by_cmd["flow"]["id"]
+    assert by_cmd["sync"]["exit_code"] == 0
+
+
+def test_run_events_writer_classify_line_and_parent_propagation(tmp_path, monkeypatch, isolated_config):
+    """Issue #197: classify_line handles validation/step markers without
+    misclassifying markdown/diff headers, and append_run_events routes
+    validation/command events through parent_run_id+step_run_id."""
+    from workagent import run_events_writer as rew
+    from workagent import store_sqlite as sq
+
+    assert rew.classify_line("harness command: omp -p hi") == ("system", "command")
+    assert rew.classify_line("validation: JOB_DONE (attempts=1)") == ("system", "validation")
+    assert rew.classify_line("### step 0 (action adhoc_prompt)") == ("system", "step")
+    assert rew.classify_line("#" * 72) == ("system", "step")
+    assert rew.classify_line("--- pre-execution ok (exit 0)") == ("system", "step")
+    assert rew.classify_line("### Summary") == ("stdout", "log")
+    assert rew.classify_line("--- a/src/foo.py") == ("stdout", "log")
+    assert rew.classify_line("Hey you. Done!") == ("stdout", "log")
+
+    db = sq.db_path()
+    sq.init_db(db)
+    parent_id = sq.insert_run(db, "flow", ["run", "t", "k"], None, state="running")
+    child_id = sq.insert_run(db, "action", ["run", "a", "k"], None, state="running",
+                             parent_run_id=parent_id, step_index=0)
+    ev_batch = [
+        {"stream": "system", "kind": "command", "payload": "harness command: agy -p hi"},
+        {"stream": "system", "kind": "validation", "payload": "validation: JOB_DONE (attempts=1)"},
+    ]
+    sq.append_run_events(db, parent_id, [{**ev, "step_run_id": child_id} for ev in ev_batch])
+    parent_evs = sq.list_run_events(db, parent_id)
+    child_evs = sq.list_run_events(db, child_id)
+    assert [(e["kind"], e["payload"]) for e in parent_evs] == [
+        ("command", "harness command: agy -p hi"),
+        ("validation", "validation: JOB_DONE (attempts=1)"),
+    ]
+    assert [(e["kind"], e["payload"]) for e in child_evs] == [
+        ("command", "harness command: agy -p hi"),
+        ("validation", "validation: JOB_DONE (attempts=1)"),
+    ]
+
+    assert rew.classify_line("--- validation: judge ---") == ("system", "validation")
+    assert rew.classify_line("--- end validation: judge ---") == ("system", "validation")
+
+
+def test_enrich_flows_with_runs_attaches_step_run_ids_and_latest_run(tmp_path, isolated_config):
+    from workagent import store_flows as sf, store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    f1 = sf.create_flow(db, template_label="t1", worktree_ref="wt-1")
+    f2 = sf.create_flow(db, template_label="t2", worktree_ref="wt-2")
+    r1 = sq.insert_run(db, "action", ["run", "a", "wt-1"], None,
+                       flow_id=f1["id"], step_index=0, state="finished")
+    r2 = sq.insert_run(db, "sync", ["wt-2"], None,
+                       flow_id=f2["id"], step_index=1, state="finished")
+
+    enriched = sf.enrich_flows_with_runs(db, [f1, f2])
+    assert enriched[0]["step_run_ids"] == {"0": f"db-{r1}"}
+    assert enriched[0]["latest_run_id"] == f"db-{r1}"
+    assert enriched[0]["latest_run_at"]
+    assert enriched[1]["step_run_ids"] == {"1": f"db-{r2}"}
+    assert enriched[1]["latest_run_id"] == f"db-{r2}"

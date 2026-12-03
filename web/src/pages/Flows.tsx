@@ -101,9 +101,15 @@ export function Flows() {
     await handleResumeFor(detail, skipStep)
   }
   const allRows: FlowRow[] = useMemo(() => {
-    const rows: FlowRow[] = data?.flows ?? []
-    if (!statusFilter) return rows
-    return rows.filter((f) => f.status === statusFilter)
+    const rows: FlowRow[] = [...(data?.flows ?? [])]
+    const filtered = statusFilter ? rows.filter((f) => f.status === statusFilter) : rows
+    filtered.sort((a, b) => {
+      const ta = a.latest_run_at || a.modified_at || a.created_at || ""
+      const tb = b.latest_run_at || b.modified_at || b.created_at || ""
+      if (tb !== ta) return tb.localeCompare(ta)
+      return b.id - a.id
+    })
+    return filtered
   }, [data, statusFilter])
   const worktreeOptions = useMemo(
     () => ["(all worktrees)", ...new Set(allRows.map((f) => f.worktree_ref).filter(Boolean))].sort(),
@@ -217,8 +223,8 @@ export function Flows() {
                             resuming={resuming}
                           />
                         </TableCell>
-                        <TableCell title={exactDateTime(f.modified_at)}>
-                          {relativeDate(f.modified_at)}
+                        <TableCell title={exactDateTime(f.latest_run_at || f.modified_at)}>
+                          {relativeDate(f.latest_run_at || f.modified_at)}
                         </TableCell>
                       </TableRow>
                     ))}
@@ -273,7 +279,7 @@ export function Flows() {
                 </Button>
               ) : null}
               <Button variant="outline" size="sm" asChild>
-                <Link to={`/runs?flow=${detail.id}`}>Runs</Link>
+                <Link to={`/runs?tab=runs&flow=${detail.id}`}>Runs</Link>
               </Button>
             </>
           }
@@ -284,27 +290,39 @@ export function Flows() {
             </p>
           ) : null}
           <ol className="grid gap-2">
-            {(detail.step_results ?? []).map((r, i) => (
+            {(detail.step_results ?? []).map((r, i) => {
+              const stepRunId = detail.step_run_ids?.[String(i)] ?? r.run_id ?? undefined
+              return (
               <li key={i} className="flex items-start gap-2 rounded-md border p-2 text-sm">
                 <StepIcon status={r.status} />
-                <div className="min-w-0">
-                  <p className="font-mono text-[13px]">
-                    {i + 1}. {r.kind} — {r.status}
-                    {(() => {
-                      const effStep = detail.effective_steps?.[i]
-                      const mode = effStep ? effectiveExecutionMode(effStep) : defaultExecutionMode(r.kind)
-                      return (
-                        <span
-                          title={mode === "parallel" ? "Ran concurrently across worktrees" : "Ran one worktree at a time"}
-                          className={mode === "parallel"
-                            ? "ml-2 rounded-full bg-primary px-2 py-0.5 font-mono text-[11px] font-medium text-primary-foreground"
-                            : "ml-2 rounded-full border px-2 py-0.5 font-mono text-[11px] text-muted-foreground"}
-                        >
-                          {mode === "parallel" ? "∥ parallel" : "→ sequential"}
-                        </span>
-                      )
-                    })()}
-                  </p>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-mono text-[13px]">
+                      {i + 1}. {r.kind} — {r.status}
+                      {(() => {
+                        const effStep = detail.effective_steps?.[i]
+                        const mode = effStep ? effectiveExecutionMode(effStep) : defaultExecutionMode(r.kind)
+                        return (
+                          <span
+                            title={mode === "parallel" ? "Ran concurrently across worktrees" : "Ran one worktree at a time"}
+                            className={mode === "parallel"
+                              ? "ml-2 rounded-full bg-primary px-2 py-0.5 font-mono text-[11px] font-medium text-primary-foreground"
+                              : "ml-2 rounded-full border px-2 py-0.5 font-mono text-[11px] text-muted-foreground"}
+                          >
+                            {mode === "parallel" ? "∥ parallel" : "→ sequential"}
+                          </span>
+                        )
+                      })()}
+                    </p>
+                    {stepRunId ? (
+                      <Link
+                        to={`/runs/${encodeURIComponent(stepRunId)}`}
+                        className="font-mono text-xs text-primary underline-offset-2 hover:underline"
+                      >
+                        Run {stepRunId}
+                      </Link>
+                    ) : null}
+                  </div>
                   {r.detail ? (
                     <p className="truncate text-muted-foreground" title={r.detail}>
                       {r.detail}
@@ -312,7 +330,8 @@ export function Flows() {
                   ) : null}
                 </div>
               </li>
-            ))}
+              )
+            })}
             {(detail.step_results ?? []).length === 0 ? (
               <li className="text-sm text-muted-foreground">No steps executed yet.</li>
             ) : null}

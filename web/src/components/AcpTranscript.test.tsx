@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { MemoryRouter } from "react-router-dom"
 import { render, screen } from "@testing-library/react"
 import { AcpTranscript } from "./AcpTranscript"
 
@@ -174,5 +175,49 @@ describe("AcpTranscript settled turn summary header (T05.3)", () => {
     )
     const header = screen.getByTestId("turn-summary-header")
     expect(header.textContent).toBe("Worked for 1m 15s · claude-sonnet-4 (high)")
+  })
+})
+
+describe("AcpTranscript light-theme readability (issue #197)", () => {
+  it("uses theme-aware card/foreground/dark: classes rather than bare dark-only text-white", () => {
+    const lines = [
+      { seq: 1, text: 'ACP:{"t":"thought","text":"thinking"}' },
+      { seq: 2, text: 'ACP:{"t":"tool_call","id":"t1","name":"read","kind":"read","status":"completed","args":{"path":"a"},"output":"ok"}' },
+      { seq: 3, text: 'ACP:{"t":"message","text":"Hello world"}' },
+      { seq: 4, text: 'ACP:{"t":"usage","input":10,"output":5}' },
+      { seq: 5, text: 'ACP:{"t":"turn_end"}' },
+    ]
+    const { container } = render(
+      <MemoryRouter>
+        <AcpTranscript
+          lines={lines}
+          spawnedRuns={[
+            {
+              id: "db-10",
+              command: "action",
+              target: "t",
+              state: "succeeded",
+              created: 1_700_000_000,
+              exit_code: 0,
+              branch: "feat/x",
+              worktree_ref: "wt-1",
+              harness_name: "agy",
+            },
+          ]}
+        />
+      </MemoryRouter>,
+    )
+    const root = container.querySelector('[data-testid="acp-transcript"]') as HTMLElement
+    expect(root).not.toBeNull()
+    expect(root.className).toContain("bg-card")
+    expect(root.className).toContain("text-card-foreground")
+    // No element inside AcpTranscript or SpawnedWorkersCard should use bare `text-white/` without `dark:`.
+    const allEls = [root, ...Array.from(container.querySelectorAll("*"))]
+    for (const el of allEls) {
+      const tokens = (el.getAttribute("class") ?? "").split(/\s+/)
+      for (const tok of tokens) {
+        expect(tok.startsWith("text-white/")).toBe(false)
+      }
+    }
   })
 })

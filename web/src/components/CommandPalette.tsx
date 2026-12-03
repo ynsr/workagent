@@ -47,7 +47,7 @@ const NAV_ROUTES = [
   { to: "/messages", label: "Messages", keywords: "mattermost threads" },
   { to: "/message-launch", label: "Message Launch", keywords: "mattermost run" },
   { to: "/flows", label: "Flows", keywords: "pipelines chains" },
-  { to: "/runs", label: "Runs", keywords: "history logs transcripts" },
+  { to: "/runs?tab=runs", label: "Runs", keywords: "history logs transcripts" },
   { to: "/prodtests", label: "Prodtests", keywords: "production verification" },
   { to: "/prodtest-launch", label: "Prodtest Launch", keywords: "plan run" },
   { to: "/flow-templates", label: "Flow Templates", keywords: "templates workflows" },
