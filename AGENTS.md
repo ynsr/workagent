@@ -69,4 +69,4 @@ workagent --help | doctor | serve --host 127.0.0.1 --port 3344
 ## AI Rules Architecture
 - `.agents/rules/` is a flat directory of relative symlinks pointing to nested `AGENTS.md` files as single sources of truth (no duplicated rule content).
 - Nested `AGENTS.md` files include `trigger: glob` and `globs:` YAML frontmatter so Antigravity scopes them automatically when symlinked — do not remove this frontmatter.
-- Adding any new nested `AGENTS.md` file requires creating a corresponding relative symlink in `.agents/rules/` and keeping each rule file at or under 12,000 characters (enforced by `AiRulesValidationTest`).
+- Every nested `AGENTS.md` (except root index and `vendored/`) needs a matching `.agents/rules/` symlink, `trigger: glob` + `globs:` frontmatter, and ≤12,000 chars per file including root — enforced by `tests/test_ai_rules.py`.
