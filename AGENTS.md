@@ -70,3 +70,9 @@ workagent --help | doctor | serve --host 127.0.0.1 --port 3344
 - `.agents/rules/` is a flat directory of relative symlinks pointing to nested `AGENTS.md` files as single sources of truth (no duplicated rule content).
 - Nested `AGENTS.md` files include `trigger: glob` and `globs:` YAML frontmatter so Antigravity scopes them automatically when symlinked — do not remove this frontmatter.
 - Every nested `AGENTS.md` (except root index and `vendored/`) needs a matching `.agents/rules/` symlink, `trigger: glob` + `globs:` frontmatter, and ≤12,000 chars per file including root — enforced by `tests/test_ai_rules.py`.
+
+## CLI Help Contract
+- `-h` / `--help` is TTY-aware: non-TTY → plain-text `full` man-page (`--help-full`); TTY → `compact` (`--help-compact` / `--help --compact`). Override with `WORKAGENT_HELP=full|compact`.
+- Strict `full` section order: root (`NAME` → `USAGE` → `WORKFLOWS (COMMON USER STORIES)` → `COMMANDS` → `CONTRACT & GOTCHAS`), group (`NAME` → `USAGE` → `SUBCOMMANDS` → `EXIT CODES`), leaf (`NAME` → `USAGE` → `SAFETY:` + `CONSTRAINTS:` → `ARGUMENTS`/`OPTIONS` → `EXAMPLES` → `EXIT CODES`).
+- Per-command fields: `Summary:`, `Safety:` (closed tags: `read-only`, `mutates-local`, `mutates-remote`, `destructive`, `invokes-harness`), `Required:`, `Key flags:`, `Constraints:`, `Examples:`. Zero ANSI or box-drawing chars.
+- Any change adding/modifying commands, flags, workflows, or constraints MUST update `src/workagent/cli_help_catalog.py` / `cli_help_subcommands*.py` (sanitized examples only) and pass `tests/test_cli_help.py`.

@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Add TTY-aware agent-grade --help/-h with strict man-page format and compact mode [no-issue]
 - Scope agent rules per directory with automatic links and size checks [no-issue]
 - Avoid duplicate sync run rows in flows, unify parent and child run log coloring, and fix unreadable text in light theme [197]
 - Separate validation judge output, quote generated commands, default to Flows sorted by recent run, and link flow steps in a compact layout [197]

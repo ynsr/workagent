@@ -57,6 +57,11 @@ workagent doctor
 `status` and `repo list` render Rich tables for humans; add `--csv` or
 `--json` for scripting (stdout carries data only — logs go to stderr).
 
+`--help` / `-h` is TTY-aware: interactive terminals see concise Rich help
+(with `--help-full` for the full man-page reference), while non-TTY pipes and
+AI agents receive the full plain-text reference automatically. Override with
+`--help-full`, `--help-compact`, `--help --compact`, or `WORKAGENT_HELP=full|compact`.
+
 ## Tracker↔repo links
 
 Each issue tracker project (`jira:IPG`, `github:OWNER/REPO`,
