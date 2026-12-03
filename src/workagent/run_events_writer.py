@@ -52,9 +52,12 @@ def classify_line(clean_line: str) -> tuple[str, str]:
             or clean_line.startswith("--- validation:")
             or clean_line.startswith("--- end validation:")):
         return "system", "validation"
-    if (clean_line.startswith("### ")
+    if (clean_line.startswith("### step ")
+            or clean_line.startswith("### pre-execution")
+            or clean_line.startswith("### post-execution")
             or clean_line.startswith("########")
-            or clean_line.startswith("--- ")):
+            or clean_line.startswith("--- pre-execution")
+            or clean_line.startswith("--- post-execution")):
         return "system", "step"
     return "stdout", "log"
 

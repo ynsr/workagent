@@ -970,14 +970,34 @@ def record_preview_run(key: str, command: str, prompt: str,
             _ADOPT_RUN_ID.set(None)
         if adopt_id:
             try:
+                adopt_file_path = pinned
+                adopt_continued_from: int | None = None
+                if pinned:
+                    try:
+                        existing = (_sq.run_by_file_path(db, pinned,
+                                                         include_deleted_worktrees=True)
+                                    or _sq.run_by_file_stem(db, Path(pinned).stem,
+                                                            include_deleted_worktrees=True))
+                    except Exception:
+                        existing = None
+                    if existing is not None and int(existing["id"]) != adopt_id:
+                        try:
+                            root = (_sq.transcript_root_run(
+                                db, str(existing.get("file_path") or ""),
+                                include_deleted_worktrees=True) or existing)
+                        except Exception:
+                            root = existing
+                        adopt_file_path = ""
+                        adopt_continued_from = int(root["id"])
                 _sq.adopt_run(
                     db, adopt_id,
                     harness_name=harness_name,
                     prompt=prompt,
-                    file_path=pinned,
+                    file_path=adopt_file_path,
                     session_type=stype,
                     metadata=meta,
                     worktree_ref=key or None,
+                    continued_from_run_id=adopt_continued_from,
                 )
                 if output:
                     _sq.update_run(db, adopt_id, output=[output], append=True)

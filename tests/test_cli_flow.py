@@ -1754,8 +1754,9 @@ def test_flow_sync_no_harness_adopts_step_run_without_duplicate(tmp_path, monkey
 
 
 def test_run_events_writer_classify_line_and_parent_propagation(tmp_path, monkeypatch, isolated_config):
-    """Issue #197: classify_line handles validation/step markers, and _run_harness
-    routes validation/command events through parent_run_id+step_run_id when set."""
+    """Issue #197: classify_line handles validation/step markers without
+    misclassifying markdown/diff headers, and append_run_events routes
+    validation/command events through parent_run_id+step_run_id."""
     from workagent import run_events_writer as rew
     from workagent import store_sqlite as sq
 
@@ -1764,6 +1765,8 @@ def test_run_events_writer_classify_line_and_parent_propagation(tmp_path, monkey
     assert rew.classify_line("### step 0 (action adhoc_prompt)") == ("system", "step")
     assert rew.classify_line("#" * 72) == ("system", "step")
     assert rew.classify_line("--- pre-execution ok (exit 0)") == ("system", "step")
+    assert rew.classify_line("### Summary") == ("stdout", "log")
+    assert rew.classify_line("--- a/src/foo.py") == ("stdout", "log")
     assert rew.classify_line("Hey you. Done!") == ("stdout", "log")
 
     db = sq.db_path()
@@ -1787,7 +1790,6 @@ def test_run_events_writer_classify_line_and_parent_propagation(tmp_path, monkey
         ("validation", "validation: JOB_DONE (attempts=1)"),
     ]
 
-    from workagent import run_events_writer as rew
     assert rew.classify_line("--- validation: judge ---") == ("system", "validation")
     assert rew.classify_line("--- end validation: judge ---") == ("system", "validation")
 

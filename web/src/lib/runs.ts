@@ -196,18 +196,22 @@ export interface AnnotatedRunLine {
  * judge block (or standalone `validation:` lines) so log viewers can render
  * `validated_headless` judgments in a visually distinct callout block. */
 export function annotateValidationLines(lines: readonly RunLine[]): AnnotatedRunLine[] {
-  let insideJudge = false
+  const activeJudges = new Set<number | null>()
   return lines.map((line) => {
+    const stepKey = line.step_run_id ?? null
     const text = line.text ?? ""
+    if (text.startsWith("### step ")) {
+      activeJudges.delete(stepKey)
+    }
     if (text.startsWith("--- validation:")) {
-      insideJudge = true
+      activeJudges.add(stepKey)
       return { line, inValidation: true }
     }
     if (text.startsWith("--- end validation:")) {
-      insideJudge = false
+      activeJudges.delete(stepKey)
       return { line, inValidation: true }
     }
-    if (insideJudge || line.kind === "validation" || text.startsWith("validation:")) {
+    if (activeJudges.has(stepKey) || line.kind === "validation" || text.startsWith("validation:")) {
       return { line, inValidation: true }
     }
     return { line, inValidation: false }
@@ -237,15 +241,19 @@ export function logLineClassName(
   }
   if (
     kind === "command" ||
-    (!kind && (text.startsWith("$ ") || text.startsWith("harness command:")))
+    text.startsWith("$ ") ||
+    text.startsWith("harness command:")
   ) {
     return `${base} font-semibold text-sky-300`
   }
   if (
     kind === "step" ||
-    text.startsWith("### ") ||
+    text.startsWith("### step ") ||
+    text.startsWith("### pre-execution") ||
+    text.startsWith("### post-execution") ||
     text.startsWith("########") ||
-    text.startsWith("--- ")
+    text.startsWith("--- pre-execution") ||
+    text.startsWith("--- post-execution")
   ) {
     if (text.startsWith("--- ") && text.includes(" ok")) {
       return `${base} font-semibold text-emerald-300`

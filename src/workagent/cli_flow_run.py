@@ -226,6 +226,14 @@ def _begin_step_run(fid: int, flow_key: str, kind: str, banner: str, *,
         return 0
 
 
+def _step_result(kind: str, status: str, detail: str, child_rid: int | None) -> dict:
+    """Build a step_results entry, attaching run_id when a child run row exists."""
+    sr: dict = {"kind": kind, "status": status, "detail": detail}
+    if child_rid:
+        sr["run_id"] = f"db-{child_rid}"
+    return sr
+
+
 def _finish_step_run(rid: int, exit_code: int, tail: list[str] | None = None,
                      state: str | None = None) -> None:
     """Finalize the step's run row (best effort, never raises).
@@ -668,8 +676,7 @@ def flow_run(
                     _step_finished = True
                     _finish_step_run(child_rid, e.exit_code,
                                      [f"{kind} step failed: {e}"])
-                    results.append({"kind": kind, "status": "failed",
-                                    "detail": str(e)})
+                    results.append(_step_result(kind, "failed", str(e), child_rid))
                     store.update_flow(fid, status="failed", current_step=idx,
                                       step_results=results)
                     raise typer.Exit(e.exit_code)
@@ -699,22 +706,16 @@ def flow_run(
                 if outcome.get("status") == "skipped":
                     _finish_step_run(child_rid, 0,
                                      [f"{kind} step skipped: {outcome.get('detail', '')}"])
-                    _sr: dict = {"kind": kind, "status": "skipped",
-                                 "detail": str(outcome.get("detail", ""))}
-                    if child_rid:
-                        _sr["run_id"] = f"db-{child_rid}"
-                    results.append(_sr)
+                    results.append(_step_result(
+                        kind, "skipped", str(outcome.get("detail", "")), child_rid))
                     store.update_flow(fid, current_step=idx + 1,
                                       step_results=results)
                     continue
                 if outcome.get("skipped"):
                     _finish_step_run(child_rid, 0,
                                      [f"{kind} step skipped: {outcome['skipped']}"])
-                    _sr = {"kind": kind, "status": "skipped",
-                           "detail": str(outcome["skipped"])}
-                    if child_rid:
-                        _sr["run_id"] = f"db-{child_rid}"
-                    results.append(_sr)
+                    results.append(_step_result(
+                        kind, "skipped", str(outcome["skipped"]), child_rid))
                     store.update_flow(fid, current_step=idx + 1,
                                       step_results=results)
                     continue
@@ -729,11 +730,7 @@ def flow_run(
                     # does not render a hand-off as a failed step.
                     _finish_step_run(child_rid, 2, [f"paused: {detail}"],
                                      state="finished")
-                    _sr = {"kind": kind, "status": "paused",
-                           "detail": detail}
-                    if child_rid:
-                        _sr["run_id"] = f"db-{child_rid}"
-                    results.append(_sr)
+                    results.append(_step_result(kind, "paused", detail, child_rid))
                     store.update_flow(fid, status="paused", current_step=idx,
                                       step_results=results)
                     cmd = outcome.get("command") or f"flow run {tpl['label']} {ref}"
@@ -759,11 +756,8 @@ def flow_run(
                     _top_exit_code = 2
                     _top_state = "finished"
                     return
-                _sr = {"kind": kind, "status": "ok",
-                       "detail": str(outcome.get("status", ""))}
-                if child_rid:
-                    _sr["run_id"] = f"db-{child_rid}"
-                results.append(_sr)
+                results.append(_step_result(
+                    kind, "ok", str(outcome.get("status", "")), child_rid))
                 _finish_step_run(child_rid, 0, [f"{kind} step ok"])
                 store.update_flow(fid, current_step=idx + 1,
                                   step_results=results)

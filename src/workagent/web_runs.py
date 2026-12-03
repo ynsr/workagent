@@ -729,6 +729,7 @@ def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[di
         "sync": "Sync",
         "cleanup": "Cleanup",
         "release": "Release",
+        "prodtest": "Prodtest",
         "prodtest_plan": "Prodtest",
     }
 
@@ -737,6 +738,8 @@ def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[di
         args = summary.get("args") or []
         if cmd == "action" and isinstance(args, list) and len(args) >= 2 and args[0] == "run":
             return str(args[1] or cmd)
+        if cmd == "review" and isinstance(args, list) and "--fix-comments" in args:
+            return "Fix"
         return _STEP_LABELS.get(cmd, cmd)
 
     def _enrich(summary: dict, wt_ref: str = "", step_index: int | None = None) -> dict:
