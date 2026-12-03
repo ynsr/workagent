@@ -660,19 +660,6 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     // the run finished just before it releases the target, so "terminal"
     // and "target free" differ by microseconds), and treat a 409 on the
     // create as "wait and retry" instead of a per-key failure.
-    async function waitForTerminal(runId: string): Promise<void> {
-      const deadline = Date.now() + DESTROY_RUN_TIMEOUT_MS
-      for (;;) {
-        try {
-          const run = await api.run(runId)
-          if (run.state !== "running") return
-        } catch {
-          // transient poll failure: keep waiting until the bound
-        }
-        if (Date.now() >= deadline) return
-        await new Promise<void>((resolve) => setTimeout(resolve, DESTROY_POLL_MS))
-      }
-    }
     async function createDestroyRun(key: string): Promise<{ run_id: string }> {
       const deadline = Date.now() + DESTROY_RUN_TIMEOUT_MS
       for (;;) {
@@ -692,7 +679,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         toast.success(`Destroy ${key} started`, {
           action: { label: "View", onClick: () => navigate(`/runs/${run_id}`) },
         })
-        await waitForTerminal(run_id)
+        await waitForRunTerminal(run_id)
         destroyedCount += 1
       } catch (err) {
         failedCount += 1
@@ -713,26 +700,75 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     }
   }
 
+  async function waitForRunTerminal(runId: string) {
+    const deadline = Date.now() + DESTROY_RUN_TIMEOUT_MS
+    for (;;) {
+      try {
+        const run = await api.run(runId)
+        if (run.state !== "running") return run
+      } catch {
+        // transient poll failure: keep waiting until the bound
+      }
+      if (Date.now() >= deadline) return null
+      await new Promise<void>((resolve) => setTimeout(resolve, DESTROY_POLL_MS))
+    }
+  }
+
   async function handlePruneStaleWorktrees() {
     const ok = await confirm({
       action: "link destroy",
       title: "Prune stale git worktrees?",
       description:
-        "Prunes missing git worktree metadata and removes clean untracked git worktrees across registered repos. Tracked, dirty, and locked worktrees are left untouched.",
+        "Prunes missing git worktree metadata and removes ALL clean untracked git worktrees across registered repos regardless of age. Tracked, dirty, and locked worktrees are left untouched.",
       destructive: true,
       confirmLabel: "Prune stale worktrees",
     })
     if (!ok) return
+    let runId: string | null = null
     try {
-      const { run_id } = await createRun.mutateAsync({
+      const created = await createRun.mutateAsync({
         command: "link",
-        args: ["prune-worktrees"],
+        args: ["prune-worktrees", "--json"],
         confirm: true,
       })
-      runCreated(run_id, "Stale git worktree cleanup started")
-      void qc.invalidateQueries({ queryKey: queryKeys.statusAll })
+      runId = created.run_id
+      runCreated(runId, "Stale git worktree cleanup started")
+      const terminal = await waitForRunTerminal(runId)
+      if (!terminal) {
+        toast.info("Stale git worktree cleanup still running", {
+          action: { label: "View", onClick: () => navigate(`/runs/${runId}`) },
+        })
+        return
+      }
+      if (terminal.state !== "succeeded") {
+        toast.error(`Stale git worktree cleanup ${terminal.state}`, {
+          action: { label: "View", onClick: () => navigate(`/runs/${runId}`) },
+        })
+        return
+      }
+      const stdout = terminal.lines
+        .filter((l) => !l.stream || l.stream === "stdout")
+        .map((l) => l.text)
+        .join("\n")
+      try {
+        const parsed = JSON.parse(stdout) as { results?: { status?: string }[] }
+        const results = Array.isArray(parsed.results) ? parsed.results : []
+        const cleaned = results.filter((r) => r.status === "pruned" || r.status === "removed").length
+        const skipped = results.length - cleaned
+        if (results.length === 0) {
+          toast.success("No stale git worktrees found")
+        } else {
+          toast.success(`Stale worktrees: ${cleaned} cleaned, ${skipped} skipped`)
+        }
+      } catch {
+        toast.success("Stale git worktree cleanup completed")
+      }
     } catch (err) {
       toast.error(errorText(err))
+    } finally {
+      if (runId) {
+        await qc.invalidateQueries({ queryKey: queryKeys.statusAll })
+      }
     }
   }
 

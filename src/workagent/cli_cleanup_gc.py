@@ -1,6 +1,7 @@
 """GC helpers for soft-deleted worktrees (moved verbatim from cli_cleanup)."""
 from __future__ import annotations
 
+import os
 import shutil
 import time
 from pathlib import Path
@@ -431,6 +432,15 @@ def gc_soft_deleted(retention_days: int = 7, dry_run: bool = False,
     return rows
 
 
+def stale_worktree_min_age_days() -> int:
+    """Return configured minimum age in days for automatic stale worktree pruning."""
+    raw = os.environ.get("WORKAGENT_STALE_WT_DAYS", "7").strip()
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 7
+
+
 def destroy_deleted(keys: list[str], dry_run: bool = False,
                     include_report: bool = False) -> list[dict]:
     """Permanently destroy soft-deleted rows: worktree dir + branches + row.
@@ -444,7 +454,8 @@ def destroy_deleted(keys: list[str], dry_run: bool = False,
     """
     from . import cli_cleanup as _cc
     links = store.load_links(include_inactive=True, include_deleted=True)
-    rows = []
+    rows: list[dict] = []
+    repo_row_idx: dict[Path, int] = {}
     for key in keys:
         entry = links.get(key, {})
         if not entry or not entry.get("deleted_at"):
@@ -464,27 +475,44 @@ def destroy_deleted(keys: list[str], dry_run: bool = False,
         branch = str(entry.get("branch", "") or "")
         repo = str(entry.get("repo", "") or "")
         worktree_path = str(entry.get("worktree", "") or "")
+        resolved_repo = _resolve_repo(worktree_path, repo)
+        if resolved_repo is not None:
+            try:
+                resolved_repo = resolved_repo.resolve()
+            except OSError:
+                pass
         if dry_run:
             row = {"key": key, "branch": branch, "status": "destroy-dry-run"}
             if include_report:
                 row["would_remove"] = _dry_run_local_items(key, branch, worktree_path)
+            if resolved_repo is not None:
+                repo_row_idx[resolved_repo] = len(rows)
             rows.append(row)
             continue
         teardown = _teardown_local(key, branch, repo, worktree_path)
         t_count = _remove_harness_runs(key) or 0
         cascaded = store.delete_worktree_row(key)
         removed_items = _local_removed_items(key, teardown, cascaded, t_count)
-        resolved_repo = _resolve_repo(worktree_path, repo)
-        if resolved_repo is not None:
-            stale_rows = prune_stale_worktrees(
-                repo_filter=str(resolved_repo), min_age_days=0, dry_run=False, force=False)
-            for sr in stale_rows:
-                if sr.get("status") in ("pruned", "removed"):
-                    removed_items.append(f"stale worktree {sr['path']}")
         row = {"key": key, "branch": branch, "status": "destroyed"}
         if include_report:
             row["removed"] = removed_items
+        if resolved_repo is not None:
+            repo_row_idx[resolved_repo] = len(rows)
         rows.append(row)
+
+    if repo_row_idx and (not dry_run or include_report):
+        min_age = stale_worktree_min_age_days()
+        report_key = "would_remove" if dry_run else "removed"
+        target_statuses = ("dry-run",) if dry_run else ("pruned", "removed")
+        for repo_path, idx in repo_row_idx.items():
+            stale_rows = prune_stale_worktrees(
+                repo_filter=str(repo_path), min_age_days=min_age,
+                dry_run=dry_run, force=False,
+            )
+            if include_report:
+                for sr in stale_rows:
+                    if sr.get("status") in target_statuses:
+                        rows[idx][report_key].append(f"stale worktree {sr['path']}")
     return rows
 
 
@@ -514,10 +542,34 @@ def _parse_worktree_porcelain(out: str) -> list[dict]:
     return entries
 
 
+def _resolve_linked_gitdir(wt_path: Path) -> Path | None:
+    """Resolve the gitdir path from a linked worktree's `.git` pointer file."""
+    dot_git = wt_path / ".git"
+    if not dot_git.is_file():
+        return None
+    try:
+        first_line = dot_git.read_text(encoding="utf-8", errors="replace").splitlines()[0].strip()
+    except (OSError, IndexError):
+        return None
+    if not first_line.startswith("gitdir:"):
+        return None
+    raw_dir = first_line[len("gitdir:"):].strip()
+    if not raw_dir:
+        return None
+    gitdir = Path(raw_dir)
+    if not gitdir.is_absolute():
+        gitdir = wt_path / gitdir
+    return gitdir
+
+
 def _worktree_mtime(wt_path: Path) -> float:
     """Best-effort most recent modification time of a worktree directory."""
+    candidates: list[Path] = [wt_path, wt_path / ".git"]
+    gitdir = _resolve_linked_gitdir(wt_path)
+    if gitdir is not None:
+        candidates.extend([gitdir / "HEAD", gitdir / "logs" / "HEAD"])
     latest = 0.0
-    for candidate in (wt_path, wt_path / ".git"):
+    for candidate in candidates:
         try:
             st = candidate.stat()
             if st.st_mtime > latest:

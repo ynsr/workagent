@@ -99,11 +99,8 @@ from .web_runs import (  # noqa: F401,E402
 )
 
 def _stale_worktree_min_age_days() -> int:
-    raw = os.environ.get("WORKAGENT_STALE_WT_DAYS", "7").strip()
-    try:
-        return max(0, int(raw))
-    except ValueError:
-        return 7
+    from .cli_cleanup_gc import stale_worktree_min_age_days
+    return stale_worktree_min_age_days()
 
 
 def _maintenance_interval_seconds() -> float:

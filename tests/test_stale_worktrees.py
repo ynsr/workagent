@@ -84,6 +84,19 @@ def test_prune_stale_worktrees_removes_untracked_and_prunable(tmp_path):
     assert tracked_wt.exists()
 
 
+def _backdate_worktree(wt_path: Path, days: int) -> None:
+    """Backdate both worktree dir/pointer and its resolved gitdir metadata."""
+    old_ts = os.path.getmtime(wt_path) - days * 86400
+    targets = [wt_path, wt_path / ".git"]
+    from workagent.cli_cleanup_gc import _resolve_linked_gitdir
+    gitdir = _resolve_linked_gitdir(wt_path)
+    if gitdir is not None:
+        targets.extend([gitdir / "index", gitdir / "HEAD", gitdir / "logs" / "HEAD"])
+    for target in targets:
+        if target.exists():
+            os.utime(target, (old_ts, old_ts))
+
+
 def test_prune_stale_worktrees_respects_min_age_days(tmp_path):
     repo = _init_repo(tmp_path / "repo")
     store.save_config({"repos": {"demo": {"path": str(repo)}}})
@@ -94,10 +107,8 @@ def test_prune_stale_worktrees_respects_min_age_days(tmp_path):
     assert res[0]["status"] == "skipped:recent"
     assert recent_wt.exists()
 
-    # Backdate mtime by 10 days
-    old_ts = os.path.getmtime(recent_wt) - 10 * 86400
-    os.utime(recent_wt, (old_ts, old_ts))
-    os.utime(recent_wt / ".git", (old_ts, old_ts))
+    # Backdate mtime by 10 days (including gitdir metadata)
+    _backdate_worktree(recent_wt, 10)
 
     res2 = prune_stale_worktrees(min_age_days=7)
     assert len(res2) == 1
@@ -105,22 +116,79 @@ def test_prune_stale_worktrees_respects_min_age_days(tmp_path):
     assert not recent_wt.exists()
 
 
-def test_destroy_deleted_also_cleans_associated_stale_worktrees(tmp_path):
+def test_prune_stale_worktrees_treats_recent_commit_in_old_worktree_as_recent(tmp_path):
     repo = _init_repo(tmp_path / "repo")
     store.save_config({"repos": {"demo": {"path": str(repo)}}})
 
-    deleted_wt = _add_wt(repo, tmp_path / "wt-del", "feat/del")
-    store.record_link("demo:del", {"branch": "feat/del",
-                      "worktree": str(deleted_wt), "repo": str(repo)})
-    store.soft_delete_worktree("demo:del")
+    active_wt = _add_wt(repo, tmp_path / "wt-active", "feat/active")
+    _backdate_worktree(active_wt, 10)
 
-    stale_wt = _add_wt(repo, tmp_path / "wt-stale", "feat/stale")
+    # A new commit in a subdirectory updates gitdir HEAD/index/logs even if
+    # top-level wt_path and `.git` pointer retain their old mtimes.
+    sub = active_wt / "sub"
+    sub.mkdir()
+    (sub / "file.txt").write_text("work\n")
+    _git(active_wt, "add", "sub/file.txt")
+    _git(active_wt, "commit", "-m", "recent work")
+    old_ts = os.path.getmtime(active_wt) - 10 * 86400
+    os.utime(active_wt, (old_ts, old_ts))
+    os.utime(active_wt / ".git", (old_ts, old_ts))
 
-    rows = destroy_deleted(["demo:del"], include_report=True)
-    assert rows[0]["status"] == "destroyed"
-    assert not deleted_wt.exists()
-    assert not stale_wt.exists()
-    assert any(f"stale worktree {stale_wt}" in item for item in rows[0]["removed"])
+    res = prune_stale_worktrees(min_age_days=7)
+    assert len(res) == 1
+    assert res[0]["status"] == "skipped:recent"
+    assert active_wt.exists()
+
+
+def test_destroy_deleted_also_cleans_associated_stale_worktrees(tmp_path, monkeypatch):
+    repo = _init_repo(tmp_path / "repo")
+    store.save_config({"repos": {"demo": {"path": str(repo)}}})
+
+    deleted_wt_1 = _add_wt(repo, tmp_path / "wt-del-1", "feat/del-1")
+    store.record_link("demo:del-1", {"branch": "feat/del-1",
+                      "worktree": str(deleted_wt_1), "repo": str(repo)})
+    store.soft_delete_worktree("demo:del-1")
+
+    deleted_wt_2 = _add_wt(repo, tmp_path / "wt-del-2", "feat/del-2")
+    store.record_link("demo:del-2", {"branch": "feat/del-2",
+                      "worktree": str(deleted_wt_2), "repo": str(repo)})
+    store.soft_delete_worktree("demo:del-2")
+
+    # Prunable worktree (always cleaned) + aged stale worktree (cleaned) + recent manual worktree (preserved)
+    prunable_wt = _add_wt(repo, tmp_path / "wt-prunable", "feat/prunable")
+    shutil.rmtree(prunable_wt)
+    old_stale_wt = _add_wt(repo, tmp_path / "wt-old-stale", "feat/old-stale")
+    _backdate_worktree(old_stale_wt, 10)
+    recent_manual_wt = _add_wt(repo, tmp_path / "wt-recent-manual", "feat/recent-manual")
+
+    # Dry-run includes stale worktrees in would_remove without mutating
+    dry_rows = destroy_deleted(["demo:del-1", "demo:del-2"], dry_run=True, include_report=True)
+    all_would = [item for r in dry_rows for item in r["would_remove"]]
+    assert any(f"stale worktree {prunable_wt}" in item for item in all_would)
+    assert any(f"stale worktree {old_stale_wt}" in item for item in all_would)
+    assert not any(f"stale worktree {recent_manual_wt}" in item for item in all_would)
+    assert old_stale_wt.exists()
+
+    # Bulk destroy deduplicates per-repo pruning and preserves recent manual worktrees
+    prune_calls: list[str] = []
+    import workagent.cli_cleanup_gc as _gc
+    orig_prune = _gc.prune_stale_worktrees
+
+    def _spy_prune(**kwargs):
+        prune_calls.append(str(kwargs.get("repo_filter")))
+        return orig_prune(**kwargs)
+
+    monkeypatch.setattr(_gc, "prune_stale_worktrees", _spy_prune)
+    rows = destroy_deleted(["demo:del-1", "demo:del-2"], include_report=True)
+    assert [r["status"] for r in rows] == ["destroyed", "destroyed"]
+    assert len(prune_calls) == 1
+    assert not deleted_wt_1.exists()
+    assert not deleted_wt_2.exists()
+    assert not old_stale_wt.exists()
+    assert recent_manual_wt.exists()
+    all_removed = [item for r in rows for item in r["removed"]]
+    assert not (repo / ".git" / "worktrees" / "wt-prunable").exists()
+    assert any(f"stale worktree {old_stale_wt}" in item for item in all_removed)
 
 
 def test_cli_link_prune_worktrees_json(tmp_path):

@@ -246,7 +246,7 @@ ADMIN_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         panel="Configuration & Admin",
         safety=("destructive", "mutates-local"),
         key_flags="--repo, --min-age-days, --dry-run, --force, --yes, --json",
-        constraints="Preview with --dry-run first. Skips dirty/locked unless --force.",
+        constraints="Preview with --dry-run first. Removes all clean untracked worktrees regardless of age unless --min-age-days is set; skips dirty/locked unless --force.",
         examples=("workagent link prune-worktrees --dry-run --json",),
     ),
     "link destroy-deleted": HelpMeta(

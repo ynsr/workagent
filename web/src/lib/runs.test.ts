@@ -31,6 +31,13 @@ describe("needsConfirm (backend _needs_confirm mirror)", () => {
     expect(commandAction("flow", ["template", "delete", "full"])).toBe("flow template delete")
     expect(commandAction("flow", ["template", "add", "--name", "X"])).toBe("flow")
   })
+
+  it("gates link prune-worktrees unless --dry-run and maps to link destroy", () => {
+    expect(needsConfirm("link", ["prune-worktrees"])).toBe(true)
+    expect(needsConfirm("link", ["prune-worktrees", "--json"])).toBe(true)
+    expect(needsConfirm("link", ["prune-worktrees", "--dry-run"])).toBe(false)
+    expect(commandAction("link", ["prune-worktrees"])).toBe("link destroy")
+  })
 })
 
 describe("runKind (runs own transcripts)", () => {

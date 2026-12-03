@@ -164,4 +164,24 @@ def test_run_server_skips_service_marker_outside_systemd(
     assert "WORKAGENT_SERVICE" not in os.environ
 
 
+def test_maintenance_env_helpers(monkeypatch):
+    from workagent.webapp import _maintenance_interval_seconds, _stale_worktree_min_age_days
+
+    monkeypatch.delenv("WORKAGENT_STALE_WT_DAYS", raising=False)
+    monkeypatch.delenv("WORKAGENT_MAINTENANCE_INTERVAL_SECONDS", raising=False)
+    assert _stale_worktree_min_age_days() == 7
+    assert _maintenance_interval_seconds() == 86400.0
+
+    monkeypatch.setenv("WORKAGENT_STALE_WT_DAYS", "-5")
+    monkeypatch.setenv("WORKAGENT_MAINTENANCE_INTERVAL_SECONDS", "5")
+    assert _stale_worktree_min_age_days() == 0
+    assert _maintenance_interval_seconds() == 60.0
+
+    monkeypatch.setenv("WORKAGENT_STALE_WT_DAYS", "not-an-int")
+    monkeypatch.setenv("WORKAGENT_MAINTENANCE_INTERVAL_SECONDS", "bad")
+    assert _stale_worktree_min_age_days() == 7
+    assert _maintenance_interval_seconds() == 86400.0
+
+
+
 
