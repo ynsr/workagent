@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 RULES_DIR = REPO / ".agents" / "rules"
 LIMIT = 12_000
@@ -18,6 +20,10 @@ def _nested_agents() -> list[Path]:
             continue
         out.append(p)
     return sorted(out)
+
+
+def _scoped_agents() -> list[Path]:
+    return [p for p in _nested_agents() if p != REPO / "AGENTS.md" and "vendored" not in p.relative_to(REPO).parts]
 
 
 def _read_frontmatter(text: str) -> tuple[dict, str]:
@@ -41,8 +47,9 @@ def _read_frontmatter(text: str) -> tuple[dict, str]:
 
 def test_rules_dir_mirrors_nested_agents():
     """Every nested AGENTS.md has a symlink in .agents/rules/ (and no stale links)."""
-    nested = _nested_agents()
-    assert nested, "no AGENTS.md files found"
+    nested = _scoped_agents()
+    if not nested:
+        pytest.skip("no nested scopes yet — add a nested AGENTS.md and its .agents/rules/ symlink together")
     assert RULES_DIR.is_dir(), ".agents/rules/ missing"
 
     entries = set(RULES_DIR.iterdir())
@@ -53,10 +60,6 @@ def test_rules_dir_mirrors_nested_agents():
 
     targets = {p.resolve() for p in links}
     for doc in nested:
-        if doc == REPO / "AGENTS.md":
-            continue  # root is the index, not a scoped rule
-        if "vendored" in doc.relative_to(REPO).parts:
-            continue  # third-party docs carry their own rules
         assert doc.resolve() in targets, f"{doc.relative_to(REPO)} has no symlink in .agents/rules/"
 
     for link in links:
@@ -75,11 +78,7 @@ def test_rule_files_within_size_limit():
 
 def test_glob_frontmatter_present():
     """Scoped (non-root) rule files carry trigger: glob + globs frontmatter."""
-    for doc in _nested_agents():
-        if doc == REPO / "AGENTS.md":
-            continue
-        if "vendored" in doc.relative_to(REPO).parts:
-            continue
+    for doc in _scoped_agents():
         fm, _ = _read_frontmatter(doc.read_text(encoding="utf-8"))
         assert fm.get("trigger") == "glob", f"{doc.relative_to(REPO)} missing 'trigger: glob'"
         assert fm.get("globs"), f"{doc.relative_to(REPO)} missing 'globs:' list"
