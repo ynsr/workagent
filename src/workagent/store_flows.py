@@ -580,3 +580,46 @@ def update_flow(db: Path, flow_id: int, **fields) -> dict:
         r = conn.execute("SELECT * FROM flows WHERE id = ?",
                          (flow_id,)).fetchone()
         return _flow_row(r)
+
+
+def enrich_flows_with_runs(db: Path, flows: list[dict]) -> list[dict]:
+    """Attach ``step_run_ids``, ``latest_run_id``, and ``latest_run_at`` from ``runs``.
+
+    Does not mutate *flows* in place; returns a shallow-copied list.
+    """
+    if not flows or not db.exists():
+        return [dict(f) for f in flows]
+    flow_ids = [int(f["id"]) for f in flows if f.get("id") is not None]
+    if not flow_ids:
+        return [dict(f) for f in flows]
+    placeholders = ", ".join("?" for _ in flow_ids)
+    step_map: dict[int, dict[str, str]] = {}
+    latest_map: dict[int, tuple[str, str]] = {}
+    with _connect(db) as conn:
+        for fid, step_idx, rid in conn.execute(
+            f"SELECT flow_id, step_index, MAX(id) AS run_id FROM runs"
+            f" WHERE flow_id IN ({placeholders}) AND step_index IS NOT NULL"
+            f" GROUP BY flow_id, step_index",
+            flow_ids,
+        ):
+            if fid is None or step_idx is None or rid is None:
+                continue
+            step_map.setdefault(int(fid), {})[str(int(step_idx))] = f"db-{int(rid)}"
+        for fid, rid, created_at in conn.execute(
+            f"SELECT flow_id, MAX(id) AS latest_run_id, MAX(created_at) AS latest_run_at"
+            f" FROM runs WHERE flow_id IN ({placeholders}) GROUP BY flow_id",
+            flow_ids,
+        ):
+            if fid is None or rid is None:
+                continue
+            latest_map[int(fid)] = (f"db-{int(rid)}", str(created_at or ""))
+    out: list[dict] = []
+    for f in flows:
+        copy = dict(f)
+        fid = int(f["id"]) if f.get("id") is not None else None
+        copy["step_run_ids"] = dict(step_map.get(fid, {})) if fid is not None else {}
+        latest = latest_map.get(fid) if fid is not None else None
+        copy["latest_run_id"] = latest[0] if latest else None
+        copy["latest_run_at"] = latest[1] if (latest and latest[1]) else None
+        out.append(copy)
+    return out

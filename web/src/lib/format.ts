@@ -68,9 +68,21 @@ export function shortWorktreePath(path: string | null | undefined): string {
   return m?.[1] ? m[1] as string : path
 }
 
-export function argsText(args: string[] | undefined): string {
+/** Quote a single argument for POSIX shells when it contains whitespace or metacharacters. */
+export function shellQuote(arg: string): string {
+  if (arg === "") return "''"
+  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(arg)) return arg
+  return `'${arg.replaceAll("'", "'\\''")}'`
+}
+
+/** Join argv tokens with POSIX shell quoting for safe copy-paste execution. */
+export function shellJoin(args: readonly string[] | undefined): string {
   if (!args || args.length === 0) return ""
-  return args.join(" ")
+  return args.map(shellQuote).join(" ")
+}
+
+export function argsText(args: string[] | undefined): string {
+  return shellJoin(args)
 }
 
 /** Format milliseconds as a compact duration ("420ms", "12s", "2m 15s", "1h 4m"). */

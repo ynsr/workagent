@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 from typing import Optional
 
@@ -539,7 +540,7 @@ def flow_run(
                     metadata={"origin": "cli-flow", "flow_id": fid,
                               "template": tpl["label"]},
                     state="running",
-                    output=[f"$ workagent flow {' '.join(_top_args)}".strip()],
+                    output=[f"$ workagent flow {shlex.join(_top_args)}".strip()],
                     flow_id=fid,
                 )
                 _flow_parent_rid = _standalone_top_rid
@@ -698,16 +699,22 @@ def flow_run(
                 if outcome.get("status") == "skipped":
                     _finish_step_run(child_rid, 0,
                                      [f"{kind} step skipped: {outcome.get('detail', '')}"])
-                    results.append({"kind": kind, "status": "skipped",
-                                    "detail": str(outcome.get("detail", ""))})
+                    _sr: dict = {"kind": kind, "status": "skipped",
+                                 "detail": str(outcome.get("detail", ""))}
+                    if child_rid:
+                        _sr["run_id"] = f"db-{child_rid}"
+                    results.append(_sr)
                     store.update_flow(fid, current_step=idx + 1,
                                       step_results=results)
                     continue
                 if outcome.get("skipped"):
                     _finish_step_run(child_rid, 0,
                                      [f"{kind} step skipped: {outcome['skipped']}"])
-                    results.append({"kind": kind, "status": "skipped",
-                                    "detail": str(outcome["skipped"])})
+                    _sr = {"kind": kind, "status": "skipped",
+                           "detail": str(outcome["skipped"])}
+                    if child_rid:
+                        _sr["run_id"] = f"db-{child_rid}"
+                    results.append(_sr)
                     store.update_flow(fid, current_step=idx + 1,
                                       step_results=results)
                     continue
@@ -722,8 +729,11 @@ def flow_run(
                     # does not render a hand-off as a failed step.
                     _finish_step_run(child_rid, 2, [f"paused: {detail}"],
                                      state="finished")
-                    results.append({"kind": kind, "status": "paused",
-                                    "detail": detail})
+                    _sr = {"kind": kind, "status": "paused",
+                           "detail": detail}
+                    if child_rid:
+                        _sr["run_id"] = f"db-{child_rid}"
+                    results.append(_sr)
                     store.update_flow(fid, status="paused", current_step=idx,
                                       step_results=results)
                     cmd = outcome.get("command") or f"flow run {tpl['label']} {ref}"
@@ -749,8 +759,11 @@ def flow_run(
                     _top_exit_code = 2
                     _top_state = "finished"
                     return
-                results.append({"kind": kind, "status": "ok",
-                                "detail": str(outcome.get("status", ""))})
+                _sr = {"kind": kind, "status": "ok",
+                       "detail": str(outcome.get("status", ""))}
+                if child_rid:
+                    _sr["run_id"] = f"db-{child_rid}"
+                results.append(_sr)
                 _finish_step_run(child_rid, 0, [f"{kind} step ok"])
                 store.update_flow(fid, current_step=idx + 1,
                                   step_results=results)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { queryKeys } from "./queries"
-import { buildRerunArgs, commandAction, hasChainChangeError, logLineClassName, needsConfirm, runKind } from "./runs"
+import { annotateValidationLines, buildRerunArgs, commandAction, hasChainChangeError, logLineClassName, needsConfirm, runKind } from "./runs"
 
 describe("needsConfirm (backend _needs_confirm mirror)", () => {
   it("gates flow run / template delete, not template add", () => {
@@ -136,5 +136,19 @@ describe("logLineClassName (issue #197)", () => {
     expect(logLineClassName({ text: "### step 0 (action adhoc_prompt)", kind: "step" })).toContain("text-indigo-300")
     expect(logLineClassName({ text: "--- pre-execution ok (exit 0)" })).toContain("text-emerald-300")
     expect(logLineClassName({ text: "error: something broke" })).toContain("text-rose-300")
+  })
+
+  it("separates validation judge blocks from main output", () => {
+    const annotated = annotateValidationLines([
+      { seq: 1, text: "Main output" },
+      { seq: 2, text: "--- validation: judge ---", kind: "validation" },
+      { seq: 3, text: "Judge reasoning line" },
+      { seq: 4, text: "--- end validation: judge ---", kind: "validation" },
+      { seq: 5, text: "After judge" },
+    ])
+    expect(annotated.map((a) => a.inValidation)).toEqual([false, true, true, true, false])
+    expect(logLineClassName(annotated[1]!.line, { inValidation: true })).toContain("border-amber-400")
+    expect(logLineClassName(annotated[2]!.line, { inValidation: true })).toContain("bg-amber-500/[0.06]")
+    expect(logLineClassName(annotated[0]!.line, { inValidation: false })).not.toContain("amber")
   })
 })

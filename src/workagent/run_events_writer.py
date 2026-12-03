@@ -48,7 +48,9 @@ def classify_line(clean_line: str) -> tuple[str, str]:
             or clean_line.startswith("harness command:")
             or clean_line.startswith("$ ")):
         return "system", "command"
-    if clean_line.startswith("validation:"):
+    if (clean_line.startswith("validation:")
+            or clean_line.startswith("--- validation:")
+            or clean_line.startswith("--- end validation:")):
         return "system", "validation"
     if (clean_line.startswith("### ")
             or clean_line.startswith("########")

@@ -1786,3 +1786,27 @@ def test_run_events_writer_classify_line_and_parent_propagation(tmp_path, monkey
         ("command", "harness command: agy -p hi"),
         ("validation", "validation: JOB_DONE (attempts=1)"),
     ]
+
+    from workagent import run_events_writer as rew
+    assert rew.classify_line("--- validation: judge ---") == ("system", "validation")
+    assert rew.classify_line("--- end validation: judge ---") == ("system", "validation")
+
+
+def test_enrich_flows_with_runs_attaches_step_run_ids_and_latest_run(tmp_path, isolated_config):
+    from workagent import store_flows as sf, store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    f1 = sf.create_flow(db, template_label="t1", worktree_ref="wt-1")
+    f2 = sf.create_flow(db, template_label="t2", worktree_ref="wt-2")
+    r1 = sq.insert_run(db, "action", ["run", "a", "wt-1"], None,
+                       flow_id=f1["id"], step_index=0, state="finished")
+    r2 = sq.insert_run(db, "sync", ["wt-2"], None,
+                       flow_id=f2["id"], step_index=1, state="finished")
+
+    enriched = sf.enrich_flows_with_runs(db, [f1, f2])
+    assert enriched[0]["step_run_ids"] == {"0": f"db-{r1}"}
+    assert enriched[0]["latest_run_id"] == f"db-{r1}"
+    assert enriched[0]["latest_run_at"]
+    assert enriched[1]["step_run_ids"] == {"1": f"db-{r2}"}
+    assert enriched[1]["latest_run_id"] == f"db-{r2}"

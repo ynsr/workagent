@@ -14,6 +14,7 @@ import {
   Workflow,
 } from "lucide-react"
 import { AcpTranscript } from "@/components/AcpTranscript"
+import { FlowStepper } from "@/components/FlowStepper"
 import { SpawnedWorkersCard } from "@/components/SpawnedWorkersCard"
 import { WorktreeWatcherOverrides } from "@/components/WorktreeWatcherOverrides"
 import { HarnessPicker } from "@/components/HarnessPicker"
@@ -28,7 +29,7 @@ import { mergeLines, useRunEvents } from "@/hooks/useRunEvents"
 import { api, prLabel, prUrl, type Run } from "@/lib/api"
 import { relativeTime, shortId } from "@/lib/format"
 import { hasAcpStructuredEvents } from "@/lib/harness"
-import { logLineClassName } from "@/lib/runs"
+import { annotateValidationLines, logLineClassName } from "@/lib/runs"
 import type { RunMode } from "@/lib/launchConfig"
 import { isFailingCheck, resolveFixCiPrompt } from "@/lib/fixCiPrompt"
 import { queryKeys, useFlows, useRun, useRuns, useStatusAll, useWorktreeTimeline } from "@/lib/queries"
@@ -267,8 +268,8 @@ export function WorktreeWorkspace() {
                   {mergedLines.length === 0 ? (
                     <p className="text-white/40">Waiting for output…</p>
                   ) : (
-                    mergedLines.map((ln) => (
-                      <div key={ln.seq} className={logLineClassName(ln)}>
+                    annotateValidationLines(mergedLines).map(({ line: ln, inValidation }) => (
+                      <div key={ln.seq} className={logLineClassName(ln, { inValidation })}>
                         {ln.text || "\u00a0"}
                       </div>
                     ))
@@ -496,9 +497,12 @@ export function WorktreeWorkspace() {
                   ) : (
                     <ul className="space-y-1.5">
                       {worktreeFlows.map((f) => (
-                        <li key={f.id} className="flex items-center justify-between gap-2 rounded border p-2">
-                          <span className="truncate font-medium">{f.template_label}</span>
-                          <Badge variant="outline">{f.status}</Badge>
+                        <li key={f.id} className="space-y-1 rounded border p-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-medium">{f.template_label}</span>
+                            <Badge variant="outline">{f.status}</Badge>
+                          </div>
+                          <FlowStepper flow={f} compact />
                         </li>
                       ))}
                     </ul>

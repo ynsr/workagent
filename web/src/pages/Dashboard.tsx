@@ -590,7 +590,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   }
 
   function handleOpenRun(key: string) {
-    navigate(`/runs?target=${encodeURIComponent(key)}`)
+    navigate(`/runs?tab=runs&target=${encodeURIComponent(key)}`)
   }
 
   async function handleReactivate(key: string) {

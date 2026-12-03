@@ -647,12 +647,16 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                     flags = harness.session_file_flag(judge_path)
                     # Bare judge session: cheap model, no skills/tools/rules/
                     # context (judge_argv) — prompt carries everything inline.
-                    code = backend.launch(harness_name, judge_prompt, directory,
-                                          True, _HARNESS_ARGS + harness.judge_argv + flags,
-                                          env_file=str(env_path) if env_path else None,
-                                          watch=None,
-                                          session_file=judge_path,
-                                          **_launch_kw)
+                    eprint("--- validation: judge ---")
+                    try:
+                        code = backend.launch(harness_name, judge_prompt, directory,
+                                              True, _HARNESS_ARGS + harness.judge_argv + flags,
+                                              env_file=str(env_path) if env_path else None,
+                                              watch=None,
+                                              session_file=judge_path,
+                                              **_launch_kw)
+                    finally:
+                        eprint("--- end validation: judge ---")
                     target = (Path(judge_path)
                               if (Path(judge_path).is_file() and Path(judge_path).stat().st_size > 0)
                               else (_sq.newest_transcript(Path(directory)) if Path(directory).is_dir() else None))
