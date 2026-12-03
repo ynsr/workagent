@@ -143,7 +143,7 @@ def _param_label(p: click.Parameter) -> str:
 
 
 def _render_command_block(name: str, meta: HelpMeta | None, fallback_help: str) -> list[str]:
-    summary = meta.summary if meta else (fallback_help.splitlines()[0] if fallback_help else "")
+    summary = meta.summary if meta else ((fallback_help.splitlines() or [""])[0])
     lines = [f"  {name}"]
     lines.append(f"    Summary:     {summary}")
     if meta:
@@ -184,7 +184,7 @@ def format_root_full(group: click.Group, ctx: click.Context) -> str:
     prog = ctx.info_name or "workagent"
     out: list[str] = [
         "NAME",
-        f"  {prog} — {(group.help or '').splitlines()[0]}",
+        f"  {prog} — {((group.help or '').splitlines() or [''])[0]}",
         "",
         "USAGE",
         f"  {prog} [GLOBAL OPTIONS] COMMAND [ARGS]...",
@@ -243,7 +243,7 @@ def format_group_full(group: click.Group, ctx: click.Context, path: str) -> str:
     help_meta: dict[str, HelpMeta] = _CATALOG["help_meta"]  # type: ignore[assignment]
     group_meta: dict[str, GroupMeta] = _CATALOG["group_meta"]  # type: ignore[assignment]
     gmeta = group_meta.get(path)
-    summary = gmeta.summary if gmeta else (group.help or "").splitlines()[0]
+    summary = gmeta.summary if gmeta else ((group.help or "").splitlines() or [""])[0]
     out = [
         "NAME",
         f"  {ctx.command_path} — {summary}",
@@ -268,7 +268,7 @@ def format_leaf_full(cmd: click.Command, ctx: click.Context, path: str) -> str:
     _ensure_catalog()
     help_meta: dict[str, HelpMeta] = _CATALOG["help_meta"]  # type: ignore[assignment]
     meta = help_meta.get(path)
-    summary = meta.summary if meta else (cmd.help or "").splitlines()[0]
+    summary = meta.summary if meta else ((cmd.help or "").splitlines() or [""])[0]
     arg_str = " ".join(_param_label(p) for p in cmd.params if _is_argument(p))
     usage_line = f"  {ctx.command_path} [OPTIONS]" + (f" {arg_str}" if arg_str else "")
     out = [
@@ -297,7 +297,7 @@ def format_leaf_full(cmd: click.Command, ctx: click.Context, path: str) -> str:
             if getattr(p, "hidden", False):
                 continue
             req = "required" if p.required else (
-                f"default={p.default}" if p.default not in (None, False) else "optional"
+                f"default={p.default}" if p.default is not None and p.default is not False else "optional"
             )
             out.append(f"  {_param_label(p):<30} [{req}] {getattr(p, 'help', '') or ''}")
     if meta and meta.examples:

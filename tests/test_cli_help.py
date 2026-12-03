@@ -53,6 +53,15 @@ def test_allowed_safety_tags_closed_vocabulary():
     })
 
 
+def test_leaf_help_displays_default_zero():
+    from workagent.cli_help import format_leaf_full
+
+    cmd = click.Command("demo", params=[click.Option(["--limit"], default=0, type=int, help="Max rows.")])
+    ctx = click.Context(cmd, info_name="demo")
+    out = format_leaf_full(cmd, ctx, "demo")
+    assert "[default=0]" in out
+
+
 def test_catalog_entries_have_required_fields_and_are_sanitized():
     from workagent.cli_help_catalog import GROUP_META, HELP_META, WORKFLOWS, init_catalog
 
