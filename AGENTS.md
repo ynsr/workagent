@@ -66,4 +66,7 @@ workagent --help | doctor | serve --host 127.0.0.1 --port 3344
 - Naming: backend `tests/test_<module>.py` mirrors `src/workagent/<module>.py`; frontend tests colocated `web/src/**/*.test.{ts,tsx}`.
 - Gates: `uv run pytest -q` + `cd web && npm run build` (+ `npx eslint .` for web). Web-only changes still need full `pytest`.
 
-- Re-install `workagent` after work done, to ensure the latest version is used.
+## AI Rules Architecture
+- `.agents/rules/` is a flat directory of relative symlinks pointing to nested `AGENTS.md` files as single sources of truth (no duplicated rule content).
+- Nested `AGENTS.md` files include `trigger: glob` and `globs:` YAML frontmatter so Antigravity scopes them automatically when symlinked — do not remove this frontmatter.
+- Adding any new nested `AGENTS.md` file requires creating a corresponding relative symlink in `.agents/rules/` and keeping each rule file at or under 12,000 characters (enforced by `AiRulesValidationTest`).

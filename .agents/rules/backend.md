@@ -1,0 +1,1 @@
+../../src/workagent/AGENTS.md
