@@ -45,8 +45,11 @@ def test_rules_dir_mirrors_nested_agents():
     assert nested, "no AGENTS.md files found"
     assert RULES_DIR.is_dir(), ".agents/rules/ missing"
 
-    links = {p for p in RULES_DIR.iterdir() if p.is_symlink()}
+    entries = set(RULES_DIR.iterdir())
+    links = {p for p in entries if p.is_symlink()}
     assert links, ".agents/rules/ has no symlinks"
+    strays = sorted(p.name for p in entries - links)
+    assert not strays, f".agents/rules/ must hold only symlinks, found files: {strays}"
 
     targets = {p.resolve() for p in links}
     for doc in nested:
