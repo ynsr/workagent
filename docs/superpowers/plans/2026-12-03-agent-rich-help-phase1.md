@@ -657,13 +657,18 @@ git commit -m "[no-issue] Wire agent-grade rich help into workagent CLI"
 
 ---
 
-### Task 4: Docs, Changelog, and Live CLI Verification
+### Task 4: Root `AGENTS.md`, Docs, Changelog, and Live CLI Verification
 
 **Files:**
+- Modify: `AGENTS.md`
 - Modify: `README.md`
 - Modify: `CHANGELOG.md`
 
-- [ ] **Step 1: Document `-h`/`--help`, `--help-full`, `--help-compact`, and `WORKAGENT_HELP` in `README.md`**
+- [ ] **Step 1: Add `## CLI Help Contract` to root `AGENTS.md`**
+
+Document the strict `--help` format (section order, per-command fields, closed safety tags, TTY-aware full/compact modes) and the rule that any CLI command/flag/workflow change MUST update `cli_help_catalog.py` (and `cli_help_subcommands.py` if present) and pass `tests/test_cli_help.py`. Verify `uv run pytest tests/test_ai_rules.py -v` passes (keeps root `AGENTS.md` ≤12,000 chars).
+
+- [ ] **Step 2: Document `-h`/`--help`, `--help-full`, `--help-compact`, and `WORKAGENT_HELP` in `README.md`**
 
 Add a concise subsection under `## Usage` in `README.md` explaining TTY-aware help (`--help-full`, `--help-compact`, `--help --compact`, `WORKAGENT_HELP=full|compact`).
 

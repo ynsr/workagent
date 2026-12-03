@@ -83,6 +83,24 @@ Group help (for `message`, `message action`, `message flow`, `schedule`, `repo`,
 
 Leaf help (e.g. `workagent start -h`) prints synopsis, `Safety`, `Constraints`, all arguments and options (with types, defaults, and required markers), sanitized production examples, and exit codes.
 
+### Strict `--help` Format Specification (Anti-Drift Contract)
+
+To prevent `--help` output from drifting over time, `full` mode MUST follow this exact structural grammar across `workagent`, `cli-app-generator`, and all fleet repos:
+
+- **Root `full` section order**: `NAME` → `USAGE` → `WORKFLOWS (COMMON USER STORIES)` → `COMMANDS` → `CONTRACT & GOTCHAS` (ending with `Exit codes:`).
+- **Group `full` section order**: `NAME` → `USAGE` → optional `WORKFLOW` → `SUBCOMMANDS` → `EXIT CODES`.
+- **Leaf `full` section order**: `NAME` → `USAGE` → `SAFETY:` + `CONSTRAINTS:` → optional `ARGUMENTS` → optional `OPTIONS` → `EXAMPLES` → `EXIT CODES`.
+- **Per-command block field order**: `Summary:` → `Safety:` → `Required:` → `Key flags:` → `Constraints:` → `Examples:` (indented under the command name).
+- **Closed `Safety:` tag vocabulary**: only `read-only`, `mutates-local`, `mutates-remote`, `destructive`, `invokes-harness` (rendered in brackets, e.g. `[mutates-local] [invokes-harness]`).
+- **Plain-text invariant**: zero ANSI escape sequences (`\x1b[...m`) and zero Rich box-drawing characters (`╭╰│├└`).
+
+### Root `AGENTS.md` Maintenance Contract
+
+Every CLI repository implementing this standard MUST include a `## CLI Help Contract` section in its root `AGENTS.md` stating:
+1. Any change that adds, renames, or removes a command, subcommand, flag, constraint, or workflow MUST update the help catalog/metadata and sanitized examples in the same change.
+2. The strict `--help` format tests (and `verify-cli` where present) MUST pass before completion.
+3. `cli-app-generator` (`SKILL.md`, `AGENTS.md` templates, and `templates/verify-cli`) MUST enforce this `AGENTS.md` rule and strict format for all future and fleet CLIs.
+
 ### Missing Docstrings
 
 Empty command docstrings on `sync`, `message list`, and `link list` will be populated so both `compact` and `full` modes describe every command.
