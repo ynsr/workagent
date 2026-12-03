@@ -14,10 +14,13 @@ from collections.abc import Callable
 
 import typer
 
+from .cli_help import RichHelpGroup
+
 EXIT_OK, EXIT_GENERAL, EXIT_USAGE = 0, 1, 2
 
 app = typer.Typer(
     name="workagent",
+    cls=RichHelpGroup,
     help="Launch AI agent harnesses in git-wt worktrees from issue/PR links.",
     no_args_is_help=True,
     add_completion=False,

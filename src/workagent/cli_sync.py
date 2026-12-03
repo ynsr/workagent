@@ -52,7 +52,6 @@ def sync_cmd(
     extra_prompt: Optional[str] = typer.Option(None, "--extra-prompt", help="Extra instructions appended to the conflict-resolution prompt."),
     no_auto_register: bool = typer.Option(False, "--no-auto-register", help="Do not auto-register a worktree when ref is an unlinked PR/MR."),
 ) -> None:
-    from . import cli as _cli  # shim: tests patch cli._sync_one
     """Bring a worktree branch up to date with its base branch.
 
     Default: remote rebase via `gh pr update-branch --rebase` /
@@ -66,6 +65,7 @@ def sync_cmd(
       workagent sync IPG-929 --merge
       workagent sync --all --dry-run
     """
+    from . import cli as _cli  # shim: tests patch cli._sync_one
     if merge and rebase:
         _fail("cannot combine --rebase and --merge", EXIT_USAGE)
     if harness:

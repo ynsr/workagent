@@ -128,11 +128,15 @@ def _store_mode(ctx: click.Context, mode: str | None) -> None:
         ctx.find_root().meta["help_mode"] = mode
 
 
+def _is_argument(p: click.Parameter) -> bool:
+    return getattr(p, "param_type_name", None) == "argument" or isinstance(p, click.Argument)
+
+
 def _param_label(p: click.Parameter) -> str:
-    if isinstance(p, click.Argument):
+    if _is_argument(p):
         return f"<{p.name}>" if p.required else f"[{p.name}]"
     opts = "/".join(list(p.opts) + list(p.secondary_opts))
-    if not p.is_flag:
+    if not getattr(p, "is_flag", False):
         type_name = getattr(p.type, "name", "value")
         opts = f"{opts} <{type_name}>"
     return opts
@@ -265,7 +269,7 @@ def format_leaf_full(cmd: click.Command, ctx: click.Context, path: str) -> str:
     help_meta: dict[str, HelpMeta] = _CATALOG["help_meta"]  # type: ignore[assignment]
     meta = help_meta.get(path)
     summary = meta.summary if meta else (cmd.help or "").splitlines()[0]
-    arg_str = " ".join(_param_label(p) for p in cmd.params if isinstance(p, click.Argument))
+    arg_str = " ".join(_param_label(p) for p in cmd.params if _is_argument(p))
     usage_line = f"  {ctx.command_path} [OPTIONS]" + (f" {arg_str}" if arg_str else "")
     out = [
         "NAME",
@@ -280,8 +284,8 @@ def format_leaf_full(cmd: click.Command, ctx: click.Context, path: str) -> str:
             f"SAFETY:      {' '.join(f'[{s}]' for s in meta.safety)}",
             f"CONSTRAINTS: {meta.constraints}",
         ])
-    args_list = [p for p in cmd.params if isinstance(p, click.Argument)]
-    opts_list = [p for p in cmd.params if not isinstance(p, click.Argument)]
+    args_list = [p for p in cmd.params if _is_argument(p)]
+    opts_list = [p for p in cmd.params if not _is_argument(p)]
     if args_list:
         out.extend(["", "ARGUMENTS"])
         for p in args_list:
@@ -290,6 +294,8 @@ def format_leaf_full(cmd: click.Command, ctx: click.Context, path: str) -> str:
     if opts_list:
         out.extend(["", "OPTIONS"])
         for p in opts_list:
+            if getattr(p, "hidden", False):
+                continue
             req = "required" if p.required else (
                 f"default={p.default}" if p.default not in (None, False) else "optional"
             )
@@ -325,6 +331,9 @@ class RichHelpGroup(typer.core.TyperGroup):
     def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         cleaned, mode = preprocess_help_args(list(args))
         _store_mode(ctx, mode)
+        if not cleaned and self.no_args_is_help and not ctx.resilient_parsing:
+            click.echo(ctx.get_help(), color=ctx.color)
+            ctx.exit(0)
         return super().parse_args(ctx, cleaned)
 
     def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command | None:

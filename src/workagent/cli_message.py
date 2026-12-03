@@ -68,6 +68,7 @@ def message_list(
     json_output: bool = typer.Option(False, "--json", help="Output as JSON."),
     csv_output: bool = typer.Option(False, "--csv", help="Output as CSV."),
 ) -> None:
+    """List registered chat messages."""
     items = [{"id": r["id"], "message_id": r["message_id"], "thread_id": r["thread_id"],
               "app": r["app_name"], "sender": r["sender_username"],
               "repos": ",".join(r.get("repos") or []),

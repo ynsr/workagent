@@ -431,13 +431,13 @@ def link_list(
     csv_output: bool = typer.Option(False, "--csv", help="Output as CSV (stdout; logs go to stderr)."),
     include_deleted: bool = typer.Option(False, "--include-deleted", help="Include soft-deleted worktree links."),
 ) -> None:
-    from . import cli as _cli  # shim: status fns stay in cli.py
     """List tracker↔repo relations and worktree links.
 
     Example:
       workagent link list
       workagent link list --json
     """
+    from . import cli as _cli  # shim: status fns stay in cli.py
     trackers_map = store.load_trackers()
     links = store.load_links(include_deleted=include_deleted)
     _cli._fetch_origins(links, refresh_pr)
