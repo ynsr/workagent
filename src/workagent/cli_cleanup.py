@@ -53,7 +53,7 @@ from .cli_prodtest_gate import (  # noqa: F401 (re-export)
 )
 from .cli_cleanup_gc import (  # noqa: F401 (re-export)
     _dry_run_local_items, _format_cascade_items, destroy_deleted,
-    gc_soft_deleted, purge_orphans)
+    gc_soft_deleted, prune_stale_worktrees, purge_orphans)
 _COMP = _init_completions()
 _complete_refs = _COMP["refs"]
 

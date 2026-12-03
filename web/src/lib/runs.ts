@@ -29,7 +29,7 @@ export function needsConfirm(command: string, args: readonly string[]): boolean 
     case "backup":
       return rest[0] === "import"
     case "link":
-      return rest[0] === "destroy-deleted"
+      return rest[0] === "destroy-deleted" || rest[0] === "prune-worktrees"
     default:
       return false
   }
@@ -58,7 +58,7 @@ export function commandAction(
       return rest[0] === "remove" ? "repo remove" : null
     case "link":
       if (rest[0] === "remove") return "link remove"
-      if (rest[0] === "destroy-deleted") return "link destroy"
+      if (rest[0] === "destroy-deleted" || rest[0] === "prune-worktrees") return "link destroy"
       return null
     default:
       return null

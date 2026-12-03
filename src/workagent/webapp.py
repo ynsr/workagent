@@ -98,6 +98,19 @@ from .web_runs import (  # noqa: F401,E402
     _resume_shell_command,
 )
 
+def _stale_worktree_min_age_days() -> int:
+    from .cli_cleanup_gc import stale_worktree_min_age_days
+    return stale_worktree_min_age_days()
+
+
+def _maintenance_interval_seconds() -> float:
+    raw = os.environ.get("WORKAGENT_MAINTENANCE_INTERVAL_SECONDS", "86400").strip()
+    try:
+        return max(60.0, float(raw))
+    except ValueError:
+        return 86400.0
+
+
 def run_startup_maintenance() -> dict:
     """Blocking maintenance previously done inline in run_server/startup.
 
@@ -136,6 +149,15 @@ def run_startup_maintenance() -> dict:
                   file=sys.stderr)
     except Exception as e:
         print(f"warning: orphan sweep failed: {e}", file=sys.stderr)
+    stale_worktrees: list = []
+    try:
+        from .cli_cleanup import prune_stale_worktrees
+        stale_worktrees = prune_stale_worktrees(min_age_days=_stale_worktree_min_age_days())
+        cleaned = [r for r in stale_worktrees if r.get("status") in ("pruned", "removed")]
+        if cleaned:
+            print(f"gc: cleaned {len(cleaned)} stale git worktree(s)", file=sys.stderr)
+    except Exception as e:
+        print(f"warning: stale worktree prune failed: {e}", file=sys.stderr)
     try:
         from . import run_store as _rs
         pruned = _rs.prune_finished()
@@ -146,7 +168,8 @@ def run_startup_maintenance() -> dict:
         prune_run_events(db_path(), keep_runs=500)
     except Exception as e:
         print(f"warning: run_events prune failed: {e}", file=sys.stderr)
-    return {"purged": purged, "orphans": orphans, "pruned": pruned}
+    return {"purged": purged, "orphans": orphans, "pruned": pruned,
+            "stale_worktrees": stale_worktrees}
 
 def _run_maintenance_logged() -> None:
     """run_startup_maintenance wrapper surfacing outcome on stderr."""
@@ -228,6 +251,15 @@ def create_app(static_dir: Path, host: str, port: int,
     async def _lifespan(_app: FastAPI):
         cdc_hub.start()
         scheduler_loop.start()
+        maint_stop = threading.Event()
+        def _periodic_maintenance() -> None:
+            interval = _maintenance_interval_seconds()
+            while not maint_stop.wait(interval):
+                _run_maintenance_logged()
+        maint_thread = threading.Thread(
+            target=_periodic_maintenance, name="workagent-maintenance", daemon=True,
+        )
+        maint_thread.start()
         watcher_stop: asyncio.Event | None = None
         watcher_task: asyncio.Task | None = None
         if watch_enabled:
@@ -239,6 +271,7 @@ def create_app(static_dir: Path, host: str, port: int,
         try:
             yield
         finally:
+            maint_stop.set()
             scheduler_loop.stop()
             if watcher_stop is not None:
                 watcher_stop.set()

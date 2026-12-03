@@ -83,9 +83,9 @@ SPECS: dict[str, dict[str, Any]] = {
     "repo": {"confirm": False, "force": True,
              "key": lambda args: (f"repo:pull:{_first_positional(args[1:])}"
                                   if args[:1] == ["pull"] else "config")},
-    "link": {"confirm": False, "force": False, "confirm_subs": ("destroy-deleted",),
+    "link": {"confirm": False, "force": False, "confirm_subs": ("destroy-deleted", "prune-worktrees"),
              "key": lambda args: ("link:" + args[0]
-                                  if args[:1] in (["destroy-deleted"], ["purge-orphans"])
+                                  if args[:1] in (["destroy-deleted"], ["purge-orphans"], ["prune-worktrees"])
                                   else "config")},
     "tracker": {"confirm": False, "force": False, "key": "config"},
     "action": {"confirm": False, "force": False, "confirm_subs": ("run", "delete"),
@@ -134,6 +134,7 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
     "link undelete": ("--json",),
     "link gc": ("--dry-run", "--json"),
     "link purge-orphans": ("--dry-run", "--json"),
+    "link prune-worktrees": ("--dry-run", "--force", "--yes", "--json"),
     "link destroy-deleted": ("--all", "--dry-run", "--json", "--yes"),
     "link list": ("--worktree", "--refresh-pr", "--json", "--csv", "--include-deleted"),
     "tracker add": ("--json", "--fetch", "--no-fetch"),
@@ -223,6 +224,7 @@ VAL_FLAGS: dict[str, tuple[str, ...]] = {
     "repo pull": (),
     "repo update": ("--default-branch", "--release-branch", "--pre-release", "--overlay-buttons", "--ci-ignore"),
     "link remove": ("--repo",),
+    "link prune-worktrees": ("--repo", "--min-age-days"),
     "tracker add": ("--vendor", "--remote-url"),
     "tracker update": ("--vendor", "--remote-url"),
     "action add": ("--name", "--label", "--icon", "--prompt", "--pre-execution", "--post-execution", "--default-options", "--sort-order", "--category"),
@@ -260,7 +262,7 @@ VAL_FLAGS: dict[str, tuple[str, ...]] = {
     "schedule run-due": (),
 }
 SUBCOMMANDS: dict[str, set[str]] = {"repo": {"add", "list", "pull", "remove", "update"},
-                                    "link": {"list", "set", "remove", "deactivate", "reactivate", "undelete", "destroy-deleted"},
+                                    "link": {"list", "set", "remove", "deactivate", "reactivate", "undelete", "destroy-deleted", "prune-worktrees"},
                                     "tracker": {"add", "list", "remove", "update"},
                                     "action": {"add", "list", "show", "run", "update", "delete", "suggest-icon"},
                                     "flow": {"template", "list", "show", "run"},

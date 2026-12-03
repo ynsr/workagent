@@ -383,6 +383,7 @@ Request:
   first. The Launch Start form exposes an Implement/Plan segmented toggle
   (persisted in launch prefs); flow `start` steps accept `plan: true` config
   (FlowWizard/ChainEditor checkbox).
+- `link prune-worktrees [--repo NAME|PATH] [--min-age-days N] [--dry-run] [--force] [--yes] [--json]`: prunes missing git worktree metadata and removes clean untracked stale git worktrees across registered repos (`confirm: true` unless `--dry-run`, target key `link:prune-worktrees`).
 - `link destroy-deleted [REF] [--all] [--dry-run] [--json]`: permanently destroys
   soft-deleted rows INCLUDING surviving local state — worktree dir teardown,
   local branch delete, AI harness transcript folders deleted from

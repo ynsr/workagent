@@ -608,6 +608,40 @@ def link_purge_orphans(
     _print_result(counts, False)
 
 
+@link_app.command("prune-worktrees")
+@_catch_harness_errors
+def link_prune_worktrees(
+    repo: Optional[str] = typer.Option(None, "--repo", help="Limit scan to a single registered repo name or path."),
+    min_age_days: int = typer.Option(0, "--min-age-days", help="Only remove untracked worktrees older than N days (default 0 = remove all clean untracked worktrees regardless of age)."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="List stale git worktrees without removing them."),
+    force: bool = typer.Option(False, "--force", help="Also remove dirty or locked untracked worktrees."),
+    yes: bool = typer.Option(False, "--yes", help="Accepted for scripting parity; prune-worktrees never prompts."),
+    json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
+) -> None:
+    """Find and remove stale git worktrees not tracked by workagent.
+
+    Prunes missing/prunable git worktree metadata and removes clean untracked
+    worktrees across registered repos. By default (--min-age-days 0), all
+    clean untracked worktrees regardless of age are removed; pass
+    --min-age-days N to keep recent ones. Tracked (active, inactive, or
+    soft-deleted) worktrees and main repo directories are never touched.
+    """
+    from . import cli_cleanup as _cleanup
+    _ = yes
+    rows = _cleanup.prune_stale_worktrees(
+        repo_filter=repo, min_age_days=min_age_days, dry_run=dry_run, force=force,
+    )
+    if json_output:
+        print(json.dumps({"results": rows}, indent=2, ensure_ascii=False))
+        return
+    acted = sum(1 for r in rows if r.get("status") in ("pruned", "removed", "dry-run"))
+    skipped = len(rows) - acted
+    label = "would clean" if dry_run else "cleaned"
+    _print_rows(rows, json_output, False, ["repo", "path", "branch", "status", "reason"],
+                "Stale git worktrees", "(no stale git worktrees found)",
+                caption=f"{acted} {label}, {skipped} skipped" if rows else None)
+
+
 @link_app.command("destroy-deleted")
 @_catch_harness_errors
 def link_destroy_deleted(
