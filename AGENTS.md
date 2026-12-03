@@ -73,6 +73,6 @@ workagent --help | doctor | serve --host 127.0.0.1 --port 3344
 
 ## CLI Help Contract
 - `-h` / `--help` is TTY-aware: non-TTY → plain-text `full` man-page (`--help-full`); TTY → `compact` (`--help-compact` / `--help --compact`). Override with `WORKAGENT_HELP=full|compact`.
-- Strict `full` section order: root (`NAME` → `USAGE` → `WORKFLOWS (COMMON USER STORIES)` → `COMMANDS` → `CONTRACT & GOTCHAS`), group (`NAME` → `USAGE` → `SUBCOMMANDS` → `EXIT CODES`), leaf (`NAME` → `USAGE` → `SAFETY:` + `CONSTRAINTS:` → `ARGUMENTS`/`OPTIONS` → `EXAMPLES` → `EXIT CODES`).
-- Per-command fields: `Summary:`, `Safety:` (closed tags: `read-only`, `mutates-local`, `mutates-remote`, `destructive`, `invokes-harness`), `Required:`, `Key flags:`, `Constraints:`, `Examples:`. Zero ANSI or box-drawing chars.
+- Strict `full` section order: root (`NAME:` + `USAGE:` → `WORKFLOWS` → `COMMANDS` → `CONTRACT & GOTCHAS`), group (`NAME:` + `USAGE:` → `SUBCOMMANDS` → `EXIT CODES:`), leaf (`NAME:` + `USAGE:` → `SAFETY: | CONSTRAINTS:` → `ARGUMENTS`/`OPTIONS` → `EXAMPLES:` → `EXIT CODES:`).
+- Dense per-command format (2–3 lines): `<cmd> [<safety>] — <summary>`, `req: ... | flags: ... | note: ...` (omitting `none`), `ex: ... ; ...`. Closed safety tags: `read-only`, `mutates-local`, `mutates-remote`, `destructive`, `invokes-harness`. Zero ANSI or box-drawing chars.
 - Any change adding/modifying commands, flags, workflows, or constraints MUST update `src/workagent/cli_help_catalog.py` / `cli_help_subcommands*.py` (sanitized examples only) and pass `tests/test_cli_help.py`.

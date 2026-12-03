@@ -87,10 +87,10 @@ Leaf help (e.g. `workagent start -h`) prints synopsis, `Safety`, `Constraints`, 
 
 To prevent `--help` output from drifting over time, `full` mode MUST follow this exact structural grammar across `workagent`, `cli-app-generator`, and all fleet repos:
 
-- **Root `full` section order**: `NAME` → `USAGE` → `WORKFLOWS (COMMON USER STORIES)` → `COMMANDS` → `CONTRACT & GOTCHAS` (ending with `Exit codes:`).
-- **Group `full` section order**: `NAME` → `USAGE` → optional `WORKFLOW` → `SUBCOMMANDS` → `EXIT CODES`.
-- **Leaf `full` section order**: `NAME` → `USAGE` → `SAFETY:` + `CONSTRAINTS:` → optional `ARGUMENTS` → optional `OPTIONS` → `EXAMPLES` → `EXIT CODES`.
-- **Per-command block field order**: `Summary:` → `Safety:` → `Required:` → `Key flags:` → `Constraints:` → `Examples:` (indented under the command name).
+- **Root `full` section order**: `NAME:` + `USAGE:` → `WORKFLOWS` → `COMMANDS` → `CONTRACT & GOTCHAS` (ending with `Exit codes:`).
+- **Group `full` section order**: `NAME:` → `USAGE:` (+ optional `| WORKFLOW:`) → `SUBCOMMANDS` → `EXIT CODES:`.
+- **Leaf `full` section order**: `NAME:` → `USAGE:` → `SAFETY: [<tags>] | CONSTRAINTS:` → optional `ARGUMENTS` → optional `OPTIONS` → `EXAMPLES:` → `EXIT CODES:`.
+- **Dense per-command block (2–3 lines)**: `<cmd> [<safety>] — <summary>`, `req: <required> | flags: <key_flags> | note: <constraints>` (omitting `none` fields), `ex: <ex1> ; <ex2>`. Group block (2 lines): `<group> (group) — <summary>  (details: <prog> <group> --help-full)`, `subs: <sub1, ...> | flow: <workflow>`.
 - **Closed `Safety:` tag vocabulary**: only `read-only`, `mutates-local`, `mutates-remote`, `destructive`, `invokes-harness` (rendered in brackets, e.g. `[mutates-local] [invokes-harness]`).
 - **Plain-text invariant**: zero ANSI escape sequences (`\x1b[...m`) and zero Rich box-drawing characters (`╭╰│├└`).
 

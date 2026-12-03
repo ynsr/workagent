@@ -119,23 +119,24 @@ def test_strict_format_root_group_and_leaf():
 
     root_res = runner.invoke(app, ["--help-full"])
     assert root_res.exit_code == 0
-    root_markers = ["NAME", "USAGE", "WORKFLOWS (COMMON USER STORIES)", "COMMANDS", "CONTRACT & GOTCHAS", "Exit codes:"]
+    assert len(root_res.output.splitlines()) <= 120
+    root_markers = ["NAME:", "USAGE:", "WORKFLOWS", "COMMANDS", "CONTRACT & GOTCHAS", "Exit codes:"]
     positions = [root_res.output.index(m) for m in root_markers]
     assert positions == sorted(positions), "Root sections out of order"
-    for field in ("Summary:", "Safety:", "Required:", "Key flags:", "Constraints:", "Examples:"):
+    for field in ("req:", "flags:", "note:", "ex:"):
         assert field in root_res.output
     assert "watch-and-exec" not in root_res.output
     assert "_run-supervised" not in root_res.output
 
     group_res = runner.invoke(app, ["flow", "template", "-h", "--full"])
     assert group_res.exit_code == 0
-    group_markers = ["NAME", "USAGE", "SUBCOMMANDS", "EXIT CODES"]
+    group_markers = ["NAME:", "USAGE:", "SUBCOMMANDS", "EXIT CODES:"]
     gpos = [group_res.output.index(m) for m in group_markers]
     assert gpos == sorted(gpos), "Group sections out of order"
 
     leaf_res = runner.invoke(app, ["start", "--help-full"])
     assert leaf_res.exit_code == 0
-    leaf_markers = ["NAME\n", "\nUSAGE\n", "\nSAFETY:", "\nCONSTRAINTS:", "\nARGUMENTS\n", "\nOPTIONS\n", "\nEXAMPLES\n", "\nEXIT CODES\n"]
+    leaf_markers = ["NAME:", "\nUSAGE:", "\nSAFETY:", "CONSTRAINTS:", "\nARGUMENTS\n", "\nOPTIONS\n", "\nEXAMPLES:", "\nEXIT CODES:"]
     lpos = [leaf_res.output.index(m) for m in leaf_markers]
     assert lpos == sorted(lpos), "Leaf sections out of order"
 
@@ -150,7 +151,7 @@ def test_compact_help_includes_tip_and_no_args_respects_mode():
 
     no_args_full = runner.invoke(app, [], env={"WORKAGENT_HELP": "full"})
     assert no_args_full.exit_code in (0, 2)
-    assert "WORKFLOWS (COMMON USER STORIES)" in no_args_full.output
+    assert "WORKFLOWS" in no_args_full.output
 
     no_args_compact = runner.invoke(app, [], env={"WORKAGENT_HELP": "compact"})
     assert no_args_compact.exit_code in (0, 2)

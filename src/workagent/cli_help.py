@@ -144,17 +144,21 @@ def _param_label(p: click.Parameter) -> str:
 
 def _render_command_block(name: str, meta: HelpMeta | None, fallback_help: str) -> list[str]:
     summary = meta.summary if meta else ((fallback_help.splitlines() or [""])[0])
-    lines = [f"  {name}"]
-    lines.append(f"    Summary:     {summary}")
-    if meta:
-        lines.append(f"    Safety:      {' '.join(f'[{s}]' for s in meta.safety)}")
-        lines.append(f"    Required:    {meta.required}")
-        lines.append(f"    Key flags:   {meta.key_flags}")
-        lines.append(f"    Constraints: {meta.constraints}")
-        if meta.examples:
-            lines.append("    Examples:")
-            for ex in meta.examples:
-                lines.append(f"      {ex}")
+    if not meta:
+        return [f"  {name} — {summary}"]
+    tags = ", ".join(meta.safety)
+    lines = [f"  {name} [{tags}] — {summary}"]
+    parts: list[str] = []
+    if meta.required and meta.required != "none":
+        parts.append(f"req: {meta.required}")
+    if meta.key_flags and meta.key_flags != "none":
+        parts.append(f"flags: {meta.key_flags}")
+    if meta.constraints and meta.constraints != "none":
+        parts.append(f"note: {meta.constraints}")
+    if parts:
+        lines.append(f"    {' | '.join(parts)}")
+    if meta.examples:
+        lines.append(f"    ex: {' ; '.join(meta.examples)}")
     return lines
 
 
@@ -183,18 +187,13 @@ def format_root_full(group: click.Group, ctx: click.Context) -> str:
 
     prog = ctx.info_name or "workagent"
     out: list[str] = [
-        "NAME",
-        f"  {prog} — {((group.help or '').splitlines() or [''])[0]}",
-        "",
-        "USAGE",
-        f"  {prog} [GLOBAL OPTIONS] COMMAND [ARGS]...",
-        "  Global options: --version, -v/--verbose, -q/--quiet, -h/--help, --help-full, --help-compact",
+        f"NAME: {prog} — {((group.help or '').splitlines() or [''])[0]}",
+        f"USAGE: {prog} [GLOBAL OPTIONS] COMMAND [ARGS]...  (global: --version, -v, -q, -h/--help, --help-full, --help-compact)",
     ]
     if workflows:
-        out.extend(["", "WORKFLOWS (COMMON USER STORIES)"])
+        out.extend(["", "WORKFLOWS"])
         for idx, (title, chain) in enumerate(workflows, 1):
-            out.append(f"  {idx}. {title}:")
-            out.append(f"     {chain}")
+            out.append(f"  {idx}. {title}: {chain}")
 
     by_panel: dict[str, list[tuple[str, click.Command]]] = {p: [] for p in panel_order}
     other: list[tuple[str, click.Command]] = []
@@ -219,17 +218,16 @@ def format_root_full(group: click.Group, ctx: click.Context) -> str:
             if isinstance(sub, click.Group):
                 gmeta = group_meta.get(name)
                 sctx = click.Context(sub, info_name=name, parent=ctx)
-                leaves = [n for n, _ in _collect_group_leaves(sub, sctx, name)]
-                summary = gmeta.summary if gmeta else (sub.help or "").splitlines()[0]
-                out.append(f"  {name} (group)")
-                out.append(f"    Summary:     {summary}")
-                out.append(f"    Subcommands: {', '.join(leaves)}")
+                leaves = [n.split(" ", 1)[1] if " " in n else n for n, _ in _collect_group_leaves(sub, sctx, name)]
+                summary = gmeta.summary if gmeta else ((sub.help or "").splitlines() or [""])[0]
+                out.append(f"  {name} (group) — {summary}  (details: {prog} {name} --help-full)")
+                sub_line = f"    subs: {', '.join(leaves)}"
                 if gmeta and gmeta.workflow:
-                    out.append(f"    Workflow:    {gmeta.workflow}")
-                out.append(f"    Details:     {prog} {name} --help-full")
+                    sub_line += f" | flow: {gmeta.workflow}"
+                out.append(sub_line)
             else:
                 out.extend(_render_command_block(name, help_meta.get(name), sub.help or ""))
-            out.append("")
+        out.append("")
 
     if contract:
         out.append("CONTRACT & GOTCHAS")
@@ -244,22 +242,20 @@ def format_group_full(group: click.Group, ctx: click.Context, path: str) -> str:
     group_meta: dict[str, GroupMeta] = _CATALOG["group_meta"]  # type: ignore[assignment]
     gmeta = group_meta.get(path)
     summary = gmeta.summary if gmeta else ((group.help or "").splitlines() or [""])[0]
-    out = [
-        "NAME",
-        f"  {ctx.command_path} — {summary}",
-        "",
-        "USAGE",
-        f"  {ctx.command_path} SUBCOMMAND [ARGS]...",
-    ]
+    usage = f"USAGE: {ctx.command_path} SUBCOMMAND [ARGS]..."
     if gmeta and gmeta.workflow:
-        out.extend(["", "WORKFLOW", f"  {gmeta.workflow}"])
-    out.extend(["", "SUBCOMMANDS"])
+        usage += f" | WORKFLOW: {gmeta.workflow}"
+    out = [
+        f"NAME: {ctx.command_path} — {summary}",
+        usage,
+        "",
+        "SUBCOMMANDS",
+    ]
     for full, sub in _collect_group_leaves(group, ctx, path):
         out.extend(_render_command_block(full, help_meta.get(full), sub.help or ""))
-        out.append("")
     out.extend([
-        "EXIT CODES",
-        "  0=ok | 1=error | 2=usage / needs human input | 130=interrupted",
+        "",
+        "EXIT CODES: 0=ok | 1=error | 2=usage / needs human input | 130=interrupted",
     ])
     return "\n".join(out).rstrip() + "\n"
 
@@ -270,20 +266,14 @@ def format_leaf_full(cmd: click.Command, ctx: click.Context, path: str) -> str:
     meta = help_meta.get(path)
     summary = meta.summary if meta else ((cmd.help or "").splitlines() or [""])[0]
     arg_str = " ".join(_param_label(p) for p in cmd.params if _is_argument(p))
-    usage_line = f"  {ctx.command_path} [OPTIONS]" + (f" {arg_str}" if arg_str else "")
+    usage_line = f"USAGE: {ctx.command_path} [OPTIONS]" + (f" {arg_str}" if arg_str else "")
     out = [
-        "NAME",
-        f"  {ctx.command_path} — {summary}",
-        "",
-        "USAGE",
+        f"NAME: {ctx.command_path} — {summary}",
         usage_line,
     ]
     if meta:
-        out.extend([
-            "",
-            f"SAFETY:      {' '.join(f'[{s}]' for s in meta.safety)}",
-            f"CONSTRAINTS: {meta.constraints}",
-        ])
+        tags = ", ".join(meta.safety)
+        out.append(f"SAFETY: [{tags}] | CONSTRAINTS: {meta.constraints}")
     args_list = [p for p in cmd.params if _is_argument(p)]
     opts_list = [p for p in cmd.params if not _is_argument(p)]
     if args_list:
@@ -301,14 +291,8 @@ def format_leaf_full(cmd: click.Command, ctx: click.Context, path: str) -> str:
             )
             out.append(f"  {_param_label(p):<30} [{req}] {getattr(p, 'help', '') or ''}")
     if meta and meta.examples:
-        out.extend(["", "EXAMPLES"])
-        for ex in meta.examples:
-            out.append(f"  {ex}")
-    out.extend([
-        "",
-        "EXIT CODES",
-        "  0=ok | 1=error | 2=usage / WAITING_USER_RESPONSE | 130=interrupted",
-    ])
+        out.extend(["", f"EXAMPLES: {' ; '.join(meta.examples)}"])
+    out.append("EXIT CODES: 0=ok | 1=error | 2=usage / WAITING_USER_RESPONSE | 130=interrupted")
     return "\n".join(out).rstrip() + "\n"
 
 
