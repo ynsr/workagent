@@ -72,7 +72,8 @@ workagent --help | doctor | serve --host 127.0.0.1 --port 3344
 - Every nested `AGENTS.md` (except root index and `vendored/`) needs a matching `.agents/rules/` symlink, `trigger: glob` + `globs:` frontmatter, and ≤12,000 chars per file including root — enforced by `tests/test_ai_rules.py`.
 
 ## CLI Help Contract
-- `-h` / `--help` is TTY-aware: non-TTY → plain-text `full` man-page (`--help-full`); TTY → `compact` (`--help-compact` / `--help --compact`). Override with `WORKAGENT_HELP=full|compact`.
-- Strict `full` section order: root (`NAME:` + `USAGE:` → `WORKFLOWS` → `COMMANDS` → `CONTRACT & GOTCHAS`), group (`NAME:` + `USAGE:` → `SUBCOMMANDS` → `EXIT CODES:`), leaf (`NAME:` + `USAGE:` → `SAFETY: | CONSTRAINTS:` → `ARGUMENTS`/`OPTIONS` → `EXAMPLES:` → `EXIT CODES:`).
+- `-h` / `--help` is TTY-aware at every depth (root, group, nested group, leaf): non-TTY → plain-text `full` man-page (`--help-full`); TTY → `compact` (`--help-compact` / `--help --compact`). Override with `WORKAGENT_HELP=full|compact`.
+- Strict `full` section order: root (`NAME:` + `USAGE:` → `WORKFLOWS` → `COMMANDS` → `CONTRACT & GOTCHAS`), group (`NAME:` + `USAGE:` → `SUBCOMMANDS`), leaf (`NAME:` + `USAGE:` → `SAFETY:` → `ARGUMENTS`/`OPTIONS` → `EXAMPLES:`).
+- Root dedup: direct child groups render as 2-line stubs (`<full> (group) — ...` + `subs: ... | flow: ...`), never flattened; omit `EXIT CODES:` on groups/leaves unless `extra_exit_codes` is set; omit `| CONSTRAINTS:` when empty/`none`; filter `-h/--help`, `--help-full`, `--help-compact`, `--version`, `-v/--verbose`, `-q/--quiet` from leaf `OPTIONS`.
 - Dense per-command format (2–3 lines): `<cmd> [<safety>] — <summary>`, `req: ... | flags: ... | note: ...` (omitting `none`), `ex: ... ; ...`. Closed safety tags: `read-only`, `mutates-local`, `mutates-remote`, `destructive`, `invokes-harness`. Zero ANSI or box-drawing chars.
 - Any change adding/modifying commands, flags, workflows, or constraints MUST update `src/workagent/cli_help_catalog.py` / `cli_help_subcommands*.py` (sanitized examples only) and pass `tests/test_cli_help.py`.

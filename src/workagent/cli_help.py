@@ -40,12 +40,14 @@ class HelpMeta:
     key_flags: str = "none"
     constraints: str = "none"
     examples: tuple[str, ...] = ()
+    extra_exit_codes: str = ""
 
 
 @dataclass(frozen=True)
 class GroupMeta:
     summary: str
     workflow: str = ""
+    extra_exit_codes: str = ""
 
 
 _CATALOG: dict[str, object] = {
@@ -128,6 +130,23 @@ def _store_mode(ctx: click.Context, mode: str | None) -> None:
         ctx.find_root().meta["help_mode"] = mode
 
 
+_GLOBAL_OPTION_NAMES = frozenset({
+    "-h",
+    "--help",
+    "--help-full",
+    "--help-compact",
+    "--version",
+    "-v",
+    "--verbose",
+    "-q",
+    "--quiet",
+})
+
+
+def _is_group(cmd: object) -> bool:
+    return isinstance(cmd, (click.Group, typer.core.TyperGroup))
+
+
 def _is_argument(p: click.Parameter) -> bool:
     return getattr(p, "param_type_name", None) == "argument" or isinstance(p, click.Argument)
 
@@ -170,11 +189,32 @@ def _collect_group_leaves(group: click.Group, ctx: click.Context, prefix: str) -
             continue
         full = f"{prefix} {name}".strip()
         sctx = click.Context(sub, info_name=name, parent=ctx)
-        if isinstance(sub, click.Group):
+        if _is_group(sub):
             out.extend(_collect_group_leaves(sub, sctx, full))
         else:
             out.append((full, sub))
     return out
+
+
+def _render_group_stub(
+    full_path: str,
+    sub: click.Command,
+    sctx: click.Context,
+    prog: str,
+    gmeta: GroupMeta | None,
+) -> list[str]:
+    prefix = f"{full_path} "
+    leaves = [
+        n[len(prefix) :] if n.startswith(prefix) else n
+        for n, _ in _collect_group_leaves(sub, sctx, full_path)  # type: ignore[arg-type]
+    ]
+    summary = gmeta.summary if gmeta else ((sub.help or "").splitlines() or [""])[0]
+    lines = [f"  {full_path} (group) — {summary}  (details: {prog} {full_path} --help-full)"]
+    sub_line = f"    subs: {', '.join(leaves)}"
+    if gmeta and gmeta.workflow:
+        sub_line += f" | flow: {gmeta.workflow}"
+    lines.append(sub_line)
+    return lines
 
 
 def format_root_full(group: click.Group, ctx: click.Context) -> str:
@@ -215,16 +255,10 @@ def format_root_full(group: click.Group, ctx: click.Context) -> str:
             continue
         out.append(f"  [{panel}]")
         for name, sub in items:
-            if isinstance(sub, click.Group):
+            if _is_group(sub):
                 gmeta = group_meta.get(name)
                 sctx = click.Context(sub, info_name=name, parent=ctx)
-                leaves = [n.split(" ", 1)[1] if " " in n else n for n, _ in _collect_group_leaves(sub, sctx, name)]
-                summary = gmeta.summary if gmeta else ((sub.help or "").splitlines() or [""])[0]
-                out.append(f"  {name} (group) — {summary}  (details: {prog} {name} --help-full)")
-                sub_line = f"    subs: {', '.join(leaves)}"
-                if gmeta and gmeta.workflow:
-                    sub_line += f" | flow: {gmeta.workflow}"
-                out.append(sub_line)
+                out.extend(_render_group_stub(name, sub, sctx, prog, gmeta))
             else:
                 out.extend(_render_command_block(name, help_meta.get(name), sub.help or ""))
         out.append("")
@@ -242,6 +276,7 @@ def format_group_full(group: click.Group, ctx: click.Context, path: str) -> str:
     group_meta: dict[str, GroupMeta] = _CATALOG["group_meta"]  # type: ignore[assignment]
     gmeta = group_meta.get(path)
     summary = gmeta.summary if gmeta else ((group.help or "").splitlines() or [""])[0]
+    prog = ctx.find_root().info_name or "workagent"
     usage = f"USAGE: {ctx.command_path} SUBCOMMAND [ARGS]..."
     if gmeta and gmeta.workflow:
         usage += f" | WORKFLOW: {gmeta.workflow}"
@@ -251,12 +286,18 @@ def format_group_full(group: click.Group, ctx: click.Context, path: str) -> str:
         "",
         "SUBCOMMANDS",
     ]
-    for full, sub in _collect_group_leaves(group, ctx, path):
-        out.extend(_render_command_block(full, help_meta.get(full), sub.help or ""))
-    out.extend([
-        "",
-        "EXIT CODES: 0=ok | 1=error | 2=usage / needs human input | 130=interrupted",
-    ])
+    for name in group.list_commands(ctx):
+        sub = group.get_command(ctx, name)
+        if sub is None or sub.hidden:
+            continue
+        full = f"{path} {name}".strip()
+        if _is_group(sub):
+            sctx = click.Context(sub, info_name=name, parent=ctx)
+            out.extend(_render_group_stub(full, sub, sctx, prog, group_meta.get(full)))
+        else:
+            out.extend(_render_command_block(full, help_meta.get(full), sub.help or ""))
+    if gmeta and gmeta.extra_exit_codes:
+        out.extend(["", f"EXIT CODES: (see root; + {gmeta.extra_exit_codes})"])
     return "\n".join(out).rstrip() + "\n"
 
 
@@ -273,9 +314,18 @@ def format_leaf_full(cmd: click.Command, ctx: click.Context, path: str) -> str:
     ]
     if meta:
         tags = ", ".join(meta.safety)
-        out.append(f"SAFETY: [{tags}] | CONSTRAINTS: {meta.constraints}")
+        safety_line = f"SAFETY: [{tags}]"
+        if meta.constraints and meta.constraints != "none":
+            safety_line += f" | CONSTRAINTS: {meta.constraints}"
+        out.append(safety_line)
     args_list = [p for p in cmd.params if _is_argument(p)]
-    opts_list = [p for p in cmd.params if not _is_argument(p)]
+    opts_list = [
+        p
+        for p in cmd.params
+        if not _is_argument(p)
+        and not getattr(p, "hidden", False)
+        and not (set(p.opts) | set(p.secondary_opts)) & _GLOBAL_OPTION_NAMES
+    ]
     if args_list:
         out.extend(["", "ARGUMENTS"])
         for p in args_list:
@@ -284,15 +334,14 @@ def format_leaf_full(cmd: click.Command, ctx: click.Context, path: str) -> str:
     if opts_list:
         out.extend(["", "OPTIONS"])
         for p in opts_list:
-            if getattr(p, "hidden", False):
-                continue
             req = "required" if p.required else (
                 f"default={p.default}" if p.default is not None and p.default is not False else "optional"
             )
             out.append(f"  {_param_label(p):<30} [{req}] {getattr(p, 'help', '') or ''}")
     if meta and meta.examples:
         out.extend(["", f"EXAMPLES: {' ; '.join(meta.examples)}"])
-    out.append("EXIT CODES: 0=ok | 1=error | 2=usage / WAITING_USER_RESPONSE | 130=interrupted")
+    if meta and meta.extra_exit_codes:
+        out.append(f"EXIT CODES: (see root; + {meta.extra_exit_codes})")
     return "\n".join(out).rstrip() + "\n"
 
 
@@ -367,6 +416,6 @@ def upgrade_command_tree(cmd: click.Command, path: tuple[str, ...] = ()) -> None
         meta = help_meta.get(" ".join(path))
         if meta and getattr(cmd, "rich_help_panel", None) is None and len(path) == 1:
             cmd.rich_help_panel = meta.panel
-    if isinstance(cmd, click.Group):
+    if _is_group(cmd):
         for name, sub in (cmd.commands or {}).items():
             upgrade_command_tree(sub, path + (name,))

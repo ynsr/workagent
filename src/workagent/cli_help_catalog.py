@@ -56,8 +56,8 @@ CONTRACT_GOTCHAS: tuple[tuple[str, str], ...] = (
 
 GROUP_META: dict[str, GroupMeta] = {
     "message": GroupMeta("Manage registered chat messages and message-grounded AI actions.", "message add -> message verify-jira / message draft-reply"),
-    "message action": GroupMeta("Run message-scoped custom actions."),
-    "message flow": GroupMeta("Run message-scoped flow templates."),
+    "message action": GroupMeta("Run message-scoped custom actions.", "message list -> message action run <label> <msg>"),
+    "message flow": GroupMeta("Run message-scoped flow templates.", "message list -> message flow run <label> <msg>"),
     "schedule": GroupMeta("Manage recurring Cron/RRULE schedules.", "schedule add -> schedule list -> schedule run-due --dry-run"),
     "repo": GroupMeta("Manage registered offline repos.", "repo add -> repo list -> repo update / repo pull"),
     "tracker": GroupMeta("Manage issue trackers.", "tracker add -> link set -> tracker list"),

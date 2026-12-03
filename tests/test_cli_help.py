@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 
 import click
+import typer.core
+import typer.main
 from typer.testing import CliRunner
 
 from workagent.cli_help import (
@@ -78,22 +80,27 @@ def test_catalog_entries_have_required_fields_and_are_sanitized():
             assert "workagent " in ex, f"{path} example should show workagent invocation: {ex}"
 
 
+def _is_group(cmd: object) -> bool:
+    return isinstance(cmd, (click.Group, typer.core.TyperGroup))
+
+
 def _walk_visible_paths():
-    import typer.main
     from workagent.cli import app
 
     root = typer.main.get_command(app)
-    paths: list[list[str]] = [[]]
+    paths: list[tuple[list[str], bool]] = [([], True)]
 
     def _walk(cmd, prefix):
-        if not isinstance(cmd, click.Group):
+        if not _is_group(cmd):
             return
         for name, sub in (cmd.commands or {}).items():
             if sub.hidden:
                 continue
             p = [*prefix, name]
-            paths.append(p)
-            _walk(sub, p)
+            is_grp = _is_group(sub)
+            paths.append((p, is_grp))
+            if is_grp:
+                _walk(sub, p)
 
     _walk(root, [])
     return paths
@@ -103,7 +110,9 @@ def test_every_visible_command_supports_all_help_variants():
     from workagent.cli import app
 
     runner = CliRunner()
-    for path in _walk_visible_paths():
+    paths = _walk_visible_paths()
+    assert len(paths) > 40, f"Expected full recursive tree, got {len(paths)}"
+    for path, _ in paths:
         for suffix in (["-h"], ["--help"], ["--help-full"], ["--help-compact"], ["--help", "--compact"], ["-h", "--full"]):
             res = runner.invoke(app, [*path, *suffix])
             assert res.exit_code == 0, f"{path} {suffix} exited {res.exit_code}: {res.output}"
@@ -123,22 +132,119 @@ def test_strict_format_root_group_and_leaf():
     root_markers = ["NAME:", "USAGE:", "WORKFLOWS", "COMMANDS", "CONTRACT & GOTCHAS", "Exit codes:"]
     positions = [root_res.output.index(m) for m in root_markers]
     assert positions == sorted(positions), "Root sections out of order"
-    for field in ("req:", "flags:", "note:", "ex:"):
+    for field in ("req:", "flags:", "note:", "ex:", "(group) —", "subs:"):
         assert field in root_res.output
     assert "watch-and-exec" not in root_res.output
     assert "_run-supervised" not in root_res.output
 
+    flow_res = runner.invoke(app, ["flow", "--help-full"])
+    assert flow_res.exit_code == 0
+    assert "flow template (group) —" in flow_res.output
+    assert "subs:" in flow_res.output
+    assert "  flow template add [" not in flow_res.output
+    assert "EXIT CODES:" not in flow_res.output
+
     group_res = runner.invoke(app, ["flow", "template", "-h", "--full"])
     assert group_res.exit_code == 0
-    group_markers = ["NAME:", "USAGE:", "SUBCOMMANDS", "EXIT CODES:"]
+    group_markers = ["NAME:", "USAGE:", "SUBCOMMANDS"]
     gpos = [group_res.output.index(m) for m in group_markers]
     assert gpos == sorted(gpos), "Group sections out of order"
+    assert "EXIT CODES:" not in group_res.output
 
     leaf_res = runner.invoke(app, ["start", "--help-full"])
     assert leaf_res.exit_code == 0
-    leaf_markers = ["NAME:", "\nUSAGE:", "\nSAFETY:", "CONSTRAINTS:", "\nARGUMENTS\n", "\nOPTIONS\n", "\nEXAMPLES:", "\nEXIT CODES:"]
+    leaf_markers = ["NAME:", "\nUSAGE:", "\nSAFETY:", "CONSTRAINTS:", "\nARGUMENTS\n", "\nOPTIONS\n", "\nEXAMPLES:"]
     lpos = [leaf_res.output.index(m) for m in leaf_markers]
     assert lpos == sorted(lpos), "Leaf sections out of order"
+    assert "EXIT CODES:" not in leaf_res.output
+
+
+def test_leaf_help_dedups_constraints_global_options_and_exit_codes(monkeypatch):
+    from workagent.cli_help import HelpMeta, format_leaf_full
+
+    cmd = click.Command(
+        "demo",
+        params=[
+            click.Option(["-h", "--help"], is_flag=True, help="Show help."),
+            click.Option(["--version"], is_flag=True, help="Show version."),
+            click.Option(["-v", "--verbose"], is_flag=True, help="Verbose."),
+            click.Option(["-q", "--quiet"], is_flag=True, help="Quiet."),
+            click.Option(["--limit"], default=10, type=int, help="Max rows."),
+        ],
+    )
+    ctx = click.Context(cmd, info_name="demo")
+    monkeypatch.setitem(
+        __import__("workagent.cli_help", fromlist=["_CATALOG"])._CATALOG["help_meta"],
+        "demo",
+        HelpMeta(summary="Demo cmd.", panel="Core", safety=("read-only",), constraints="none"),
+    )
+    out = format_leaf_full(cmd, ctx, "demo")
+    assert "CONSTRAINTS:" not in out
+    assert "EXIT CODES:" not in out
+    assert "--limit" in out
+    for gflag in ("--help", "--version", "--verbose", "--quiet"):
+        assert gflag not in out
+
+    monkeypatch.setitem(
+        __import__("workagent.cli_help", fromlist=["_CATALOG"])._CATALOG["help_meta"],
+        "demo",
+        HelpMeta(summary="Demo cmd.", panel="Core", safety=("read-only",), extra_exit_codes="3=custom"),
+    )
+    out_extra = format_leaf_full(cmd, ctx, "demo")
+    assert "EXIT CODES: (see root; + 3=custom)" in out_extra
+
+
+def test_recursive_tree_help_strict_and_deduped():
+    from workagent.cli import app
+    from workagent.cli_help_catalog import GROUP_META, HELP_META, init_catalog
+
+    init_catalog()
+    runner = CliRunner()
+    paths = _walk_visible_paths()
+    seen_keys = {" ".join(p) for p, _ in paths if p}
+    for expected in (
+        "flow",
+        "flow template",
+        "flow template add",
+        "message",
+        "message action",
+        "message action run",
+        "message flow",
+        "message flow run",
+        "repo",
+        "action",
+        "tracker",
+        "link",
+        "schedule",
+        "service",
+        "prodtest",
+        "backup",
+        "config",
+        "completions",
+    ):
+        assert expected in seen_keys, f"Missing expected node {expected}"
+
+    forbidden_opt_re = re.compile(r"^\s+(?:-h\b|--help\b|--help-full\b|--help-compact\b|--version\b|-v\b|--verbose\b|-q\b|--quiet\b)", re.MULTILINE)
+    for path, is_grp in paths:
+        if not path:
+            continue
+        key = " ".join(path)
+        res = runner.invoke(app, [*path, "--help-full"])
+        assert res.exit_code == 0, f"{key} failed: {res.output}"
+        assert not ANSI_RE.search(res.output), f"ANSI in {key}"
+        assert not BOX_RE.search(res.output), f"Box chars in {key}"
+        assert res.output.startswith(f"NAME: workagent {key} — "), f"Bad NAME in {key}: {res.output[:100]}"
+        assert f"\nUSAGE: workagent {key} " in res.output, f"Bad USAGE in {key}"
+        assert "EXIT CODES:" not in res.output, f"Duplicated EXIT CODES in {key}"
+        if is_grp:
+            assert key in GROUP_META, f"Missing GroupMeta for {key}"
+            assert "\nSUBCOMMANDS\n" in res.output, f"Missing SUBCOMMANDS in {key}"
+        else:
+            assert key in HELP_META, f"Missing HelpMeta for {key}"
+            assert "\nSAFETY: [" in res.output, f"Missing SAFETY in {key}"
+            if "\nOPTIONS\n" in res.output:
+                opts_section = res.output.split("\nOPTIONS\n", 1)[1]
+                assert not forbidden_opt_re.search(opts_section), f"Global option leaked into OPTIONS for {key}:\n{opts_section}"
 
 
 def test_compact_help_includes_tip_and_no_args_respects_mode():
@@ -159,26 +265,20 @@ def test_compact_help_includes_tip_and_no_args_respects_mode():
 
 
 def test_all_visible_commands_have_help_meta():
-    import typer.main
     from workagent.cli import app
-    from workagent.cli_help_catalog import HELP_META
+    from workagent.cli_help_catalog import GROUP_META, HELP_META
 
-    root = typer.main.get_command(app)
-    missing = []
+    missing_leaves = []
+    missing_groups = []
+    for path, is_grp in _walk_visible_paths():
+        if not path:
+            continue
+        key = " ".join(path)
+        if is_grp:
+            if key not in GROUP_META:
+                missing_groups.append(key)
+        elif key not in HELP_META:
+            missing_leaves.append(key)
 
-    def _walk(cmd, prefix):
-        if not isinstance(cmd, click.Group):
-            return
-        for name, sub in (cmd.commands or {}).items():
-            if sub.hidden:
-                continue
-            p = [*prefix, name]
-            if isinstance(sub, click.Group):
-                _walk(sub, p)
-            else:
-                key = " ".join(p)
-                if key not in HELP_META:
-                    missing.append(key)
-
-    _walk(root, [])
-    assert not missing, f"Commands missing HelpMeta: {missing}"
+    assert not missing_groups, f"Groups missing GroupMeta: {missing_groups}"
+    assert not missing_leaves, f"Commands missing HelpMeta: {missing_leaves}"
