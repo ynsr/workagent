@@ -1,0 +1,240 @@
+"""Structured help catalog for workagent (workflows, panels, top-level commands)."""
+from __future__ import annotations
+
+from .cli_help import GroupMeta, HelpMeta, register_help_catalog
+from .cli_help_subcommands import SUBCOMMAND_HELP_META
+
+WORKFLOWS: tuple[tuple[str, str], ...] = (
+    (
+        "Issue to Release",
+        "candidates --json -> start <ref> --launch --no-tty --yes -> status <ref> --json "
+        "-> review <ref> --launch --no-tty -> sync <ref> --yes -> cleanup <ref> --yes -> release <repo> --yes",
+    ),
+    (
+        "Automated Flow",
+        "flow template list --json -> flow run <template> <ref> --dry-run --json "
+        "-> flow run <template> <ref> --yes --json -> flow show <flow_id> --json",
+    ),
+    (
+        "Adopt Existing Worktree",
+        "register <path> --issue <KEY> -> status <ref> --json -> adhoc <ref> --prompt \"...\" --launch",
+    ),
+    (
+        "Watch & Fix CI / Review Comments",
+        "watch --once --json -> review <ref> --launch --no-tty / sync <ref> --yes",
+    ),
+    (
+        "Post-Release Prodtest",
+        "prodtest plan <ref> --launch -> release <repo> --yes -> prodtest run <ref> --launch",
+    ),
+    (
+        "First-Time Repo & Tracker Setup",
+        "repo add --name <n> --path <p> -> tracker add <t> -> link set <t> <n> -> doctor --json",
+    ),
+    (
+        "Chat Message Triage",
+        "message add --message-id <id> ... -> message verify-jira <msg> / message draft-reply <msg>",
+    ),
+)
+
+PANEL_ORDER: tuple[str, ...] = (
+    "Core Lifecycle",
+    "Inspection & Navigation",
+    "Automation & Flows",
+    "Configuration & Admin",
+)
+
+CONTRACT_GOTCHAS: tuple[tuple[str, str], ...] = (
+    ("Output:", "stdout = data only; logs, prompts, and errors -> stderr. Pass --json (or --csv) when parsing."),
+    ("Inputs:", "Refs accept full issue/PR URL, OWNER/REPO#NUM, Jira key (PROJ-123), branch, or worktree substring."),
+    ("Precedence:", "CLI flag > WORKAGENT_* env var > ~/.config/workagent/config.json > default."),
+    ("Harness:", "Pass raw harness args after bare `--` (e.g. workagent start PROJ-123 -- --model ...)."),
+    ("Safety:", "Preview destructive actions (cleanup, release, link destroy-deleted) with --dry-run before --yes/--force."),
+    ("Help mode:", "Non-TTY defaults to full; TTY defaults to compact. Override via --help-full, --help-compact, or WORKAGENT_HELP."),
+    ("Exit codes:", "0=ok | 1=error | 2=usage or WAITING_USER_RESPONSE (stop and ask user) | 130=interrupted."),
+)
+
+GROUP_META: dict[str, GroupMeta] = {
+    "message": GroupMeta("Manage registered chat messages and message-grounded AI actions.", "message add -> message verify-jira / message draft-reply"),
+    "message action": GroupMeta("Run message-scoped custom actions."),
+    "message flow": GroupMeta("Run message-scoped flow templates."),
+    "schedule": GroupMeta("Manage recurring Cron/RRULE schedules.", "schedule add -> schedule list -> schedule run-due --dry-run"),
+    "repo": GroupMeta("Manage registered offline repos.", "repo add -> repo list -> repo update / repo pull"),
+    "tracker": GroupMeta("Manage issue trackers.", "tracker add -> link set -> tracker list"),
+    "link": GroupMeta("View and manage tracker↔repo relations and worktree links.", "link list -> link set / link deactivate / link gc --dry-run"),
+    "service": GroupMeta("Run the web UI as a user systemd service.", "service install -> service status -> service logs"),
+    "action": GroupMeta("Manage and run custom actions.", "action list -> action run <label> <ref>"),
+    "prodtest": GroupMeta("Generate and run post-release production test plans.", "prodtest plan <ref> -> release <repo> -> prodtest run <ref>"),
+    "flow": GroupMeta("Chain actions Start -> ... -> Cleanup -> Release.", "flow template list -> flow run <template> <ref> -> flow show <id>"),
+    "flow template": GroupMeta("Manage flow templates.", "flow template list -> flow template add / clone / compose"),
+    "backup": GroupMeta("Backup and restore actions + flow templates.", "backup export -> backup import --yes"),
+    "config": GroupMeta("Show or update workagent configuration.", "config show --json -> config set <key> <value>"),
+    "completions": GroupMeta("Print or install shell completion scripts.", "completions show bash | completions install --yes"),
+}
+
+_TOP_HELP_META: dict[str, HelpMeta] = {
+    "start": HelpMeta(
+        summary="Create/reuse a git-wt worktree from an issue and launch the harness.",
+        panel="Core Lifecycle",
+        safety=("mutates-local", "invokes-harness"),
+        required="<ref> (issue key, URL, OWNER/REPO#NUM, or bare number)",
+        key_flags="--repo <name|path|url>, --base <branch>, --launch/-L, --terminal, --no-tty, --dry-run, --yes, --json, --plan, --extra-prompt",
+        constraints="--launch and --terminal are mutually exclusive; non-default --base reuses that branch instead of creating one; non-TTY needs --repo/--yes if cwd is unlinked.",
+        examples=(
+            "workagent start PROJ-123 --repo my-service --launch --no-tty --yes",
+            "workagent start OWNER/REPO#22 --dry-run --json",
+        ),
+    ),
+    "review": HelpMeta(
+        summary="Create/reuse a worktree from a PR/MR and launch review.",
+        panel="Core Lifecycle",
+        safety=("mutates-local", "invokes-harness"),
+        required="none (optional <ref>; interactive pick if omitted on TTY)",
+        key_flags="--repo, --launch/-L, --terminal, --no-tty, --dry-run, --yes, --json, --harness, --acp",
+        constraints="--launch and --terminal are mutually exclusive; non-TTY requires explicit <ref>.",
+        examples=(
+            "workagent review https://github.com/OWNER/REPO/pull/33 --launch --no-tty",
+            "workagent review PROJ-123 --dry-run --json",
+        ),
+    ),
+    "sync": HelpMeta(
+        summary="Bring a worktree branch up to date with its base branch.",
+        panel="Core Lifecycle",
+        safety=("mutates-local", "mutates-remote"),
+        required="none (optional <ref> or --all)",
+        key_flags="-m/--merge, --rebase, --all, --harness, --yes, --dry-run, --json",
+        constraints="-m/--merge and --rebase are mutually exclusive; dirty worktrees abort with exit 1.",
+        examples=(
+            "workagent sync PROJ-123 --yes --json",
+            "workagent sync --all --dry-run --json",
+        ),
+    ),
+    "cleanup": HelpMeta(
+        summary="Close issue and remove worktree, local branch, and PR/MR.",
+        panel="Core Lifecycle",
+        safety=("destructive", "mutates-local", "mutates-remote"),
+        required="none (optional <ref>; interactive pick on TTY)",
+        key_flags="--force, --yes, --dry-run, --json, --merged, --released, --hard-delete",
+        constraints="Irreversible once confirmed; always preview with --dry-run and pass --force --yes non-interactively.",
+        examples=(
+            "workagent cleanup PROJ-123 --dry-run --json",
+            "workagent cleanup OWNER/REPO#22 --force --yes",
+        ),
+    ),
+    "release": HelpMeta(
+        summary="Ship default branch to release via pinned-SHA FF-only MR merge.",
+        panel="Core Lifecycle",
+        safety=("mutates-remote",),
+        required="<repo>",
+        key_flags="--yes, --dry-run, --json, --checks, --diff, --ci-timeout, --no-status",
+        constraints="FF-only (never squash); preview with --dry-run or --checks/--diff before --yes.",
+        examples=(
+            "workagent release my-service --dry-run --json",
+            "workagent release my-service --yes --json",
+        ),
+    ),
+    "watch": HelpMeta(
+        summary="Watch active worktrees for failing CI or unresolved PR review comments.",
+        panel="Core Lifecycle",
+        safety=("read-only", "invokes-harness"),
+        key_flags="--once, --dry-run, --interval, --repo, --json",
+        constraints="Use --once --json in scripts/agents so it exits instead of polling forever.",
+        examples=("workagent watch --once --json", "workagent watch --once --dry-run"),
+    ),
+    "orchestrate": HelpMeta(
+        summary="Launch a conversational multi-worktree orchestrator session.",
+        panel="Core Lifecycle",
+        safety=("invokes-harness",),
+        key_flags="--repo, --prompt, --launch, --terminal, --harness, --acp, --run-mode",
+        constraints="--launch and --terminal are mutually exclusive.",
+        examples=("workagent orchestrate --repo my-service --prompt 'Triage open PRs' --launch",),
+    ),
+    "status": HelpMeta(
+        summary="Show linked issue↔PR↔worktree state.",
+        panel="Inspection & Navigation",
+        safety=("read-only",),
+        key_flags="<ref>, --worktree, --refresh-pr, --json, --csv",
+        constraints="Uses cached PR state unless --refresh-pr is set; pass --json or --csv for parsing.",
+        examples=("workagent status --json", "workagent status PROJ-123 --refresh-pr --json"),
+    ),
+    "candidates": HelpMeta(
+        summary="List unlinked open PR/MRs and my recent issues.",
+        panel="Inspection & Navigation",
+        safety=("read-only",),
+        key_flags="--json, --csv, --reset-cache, --issues-days, --issues-scope",
+        constraints="Pass --json or --csv for machine parsing.",
+        examples=("workagent candidates --json", "workagent candidates --issues-days 30 --csv"),
+    ),
+    "cd": HelpMeta(
+        summary="Print the linked worktree root path for a ref.",
+        panel="Inspection & Navigation",
+        safety=("read-only",),
+        required="<ref>",
+        key_flags="--json",
+        constraints="Stdout contains only the path (or JSON).",
+        examples=("workagent cd PROJ-123", "workagent cd PROJ-123 --json"),
+    ),
+    "open": HelpMeta(
+        summary="Open the linked worktree directory in the OS file manager.",
+        panel="Inspection & Navigation",
+        safety=("read-only",),
+        required="<ref>",
+        constraints="Requires a desktop session.",
+        examples=("workagent open PROJ-123",),
+    ),
+    "register": HelpMeta(
+        summary="Adopt an existing unregistered git worktree as a workagent link.",
+        panel="Inspection & Navigation",
+        safety=("mutates-local",),
+        required="<path>",
+        key_flags="--key, --issue, --repo, --yes, --json",
+        constraints="Path must be a linked git worktree, not the main checkout.",
+        examples=("workagent register ~/worktrees/my-service/feat/PROJ-123--fix --issue PROJ-123 --yes --json",),
+    ),
+    "adhoc": HelpMeta(
+        summary="Run an adhoc prompt on one or more linked worktrees sequentially.",
+        panel="Automation & Flows",
+        safety=("mutates-local", "invokes-harness"),
+        required="<refs>",
+        key_flags="--prompt, --launch, --terminal, --harness, --acp, --run-mode, --continue-run",
+        constraints="--launch and --terminal are mutually exclusive.",
+        examples=("workagent adhoc PROJ-123 --prompt 'Run pytest and summarize failures' --launch",),
+    ),
+    "doctor": HelpMeta(
+        summary="Check install sync and external tool availability.",
+        panel="Inspection & Navigation",
+        safety=("read-only",),
+        key_flags="--json",
+        constraints="Exits 1 if install receipt is stale or missing.",
+        examples=("workagent doctor", "workagent doctor --json"),
+    ),
+    "migrate": HelpMeta(
+        summary="One-shot idempotent migration from legacy JSON files to state.db.",
+        panel="Configuration & Admin",
+        safety=("mutates-local",),
+        key_flags="--json",
+        constraints="Safe to re-run (no-op once migrated).",
+        examples=("workagent migrate --json",),
+    ),
+    "serve": HelpMeta(
+        summary="Start the local web UI server (feature parity with the CLI).",
+        panel="Configuration & Admin",
+        safety=("read-only",),
+        key_flags="--host, --port, --static-dir, --allowed-host",
+        constraints="Requires web extra (fastapi, uvicorn) and built web/dist; non-loopback --host is unauthenticated.",
+        examples=("workagent serve --host 127.0.0.1 --port 3344",),
+    ),
+}
+
+HELP_META: dict[str, HelpMeta] = {**_TOP_HELP_META, **SUBCOMMAND_HELP_META}
+
+
+def init_catalog() -> None:
+    """Register workagent's complete help catalog with cli_help."""
+    register_help_catalog(
+        workflows=WORKFLOWS,
+        panel_order=PANEL_ORDER,
+        contract_gotchas=CONTRACT_GOTCHAS,
+        group_meta=GROUP_META,
+        help_meta=HELP_META,
+    )
