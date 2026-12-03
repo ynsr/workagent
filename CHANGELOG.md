@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Scope agent rules per directory with automatic links and size checks [no-issue]
 - Avoid duplicate sync run rows in flows, unify parent and child run log coloring, and fix unreadable text in light theme [197]
 - Separate validation judge output, quote generated commands, default to Flows sorted by recent run, and link flow steps in a compact layout [197]
 - Fix duplicate flow step rows and persist live run logs to the database so they stream and survive server restarts [229]
