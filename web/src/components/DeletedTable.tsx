@@ -15,6 +15,7 @@ export function DeletedTable({
   actions,
   repos,
   onDestroyDeleted,
+  onPruneStale,
   selection,
   filter = EMPTY_WORKTREE_FILTERS,
 }: {
@@ -22,6 +23,7 @@ export function DeletedTable({
   actions: StatusTableActions
   repos?: Repo[]
   onDestroyDeleted?: (keys: string[]) => void
+  onPruneStale?: () => void
   selection?: StatusTableSelection
   filter?: WorktreeFilterState
 }) {
@@ -38,18 +40,37 @@ export function DeletedTable({
     const visible = new Set(Object.keys(filtered))
     return [...(selection?.selected ?? new Set<string>())].filter((k) => visible.has(k)).sort()
   }, [filtered, selection?.selected])
-  if (keys.length === 0) return null
+  if (keys.length === 0 && !onPruneStale) return null
   return (
     <section className="mt-4 rounded-md border bg-muted/40">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium"
-      >
-        <Trash2 aria-hidden className="size-3.5 text-muted-foreground" />
-        {open ? "Hide" : "Show"} deleted worktrees ({keys.length})
-      </button>
-      {open ? (
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+        {keys.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => setOpen((o) => !o)}
+            className="flex items-center gap-2 text-left text-sm font-medium"
+          >
+            <Trash2 aria-hidden className="size-3.5 text-muted-foreground" />
+            {open ? "Hide" : "Show"} deleted worktrees ({keys.length})
+          </button>
+        ) : (
+          <span className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+            <Trash2 aria-hidden className="size-3.5" />
+            No deleted worktrees
+          </span>
+        )}
+        {onPruneStale ? (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onPruneStale}
+            title="Prune missing git worktree metadata and remove clean untracked stale git worktrees across registered repos."
+          >
+            Prune stale worktrees
+          </Button>
+        ) : null}
+      </div>
+      {open && keys.length > 0 ? (
         <div className="grid gap-2 px-3 pb-3">
           <div className="flex flex-wrap items-center gap-2">
             {onDestroyDeleted && visibleSelected.length > 0 ? (

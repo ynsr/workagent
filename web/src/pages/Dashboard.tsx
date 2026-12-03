@@ -624,7 +624,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
       action: "link destroy",
       title: `Destroy ${key} permanently?`,
       description:
-        "Removes the worktree directory, deletes the local branch, and drops the database row plus its runs. Remote branches are NOT touched. This cannot be undone.",
+        "Removes the worktree directory, deletes the local branch, prunes associated stale git worktrees, and drops the database row plus its runs. Remote branches are NOT touched. This cannot be undone.",
       destructive: true,
       confirmLabel: `Destroy ${key}`,
       details: [{ label: "Scope", value: key }],
@@ -684,6 +684,8 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         }
       }
     }
+    let destroyedCount = 0
+    let failedCount = 0
     for (const key of [...keys].sort()) {
       try {
         const { run_id } = await createDestroyRun(key)
@@ -691,7 +693,9 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
           action: { label: "View", onClick: () => navigate(`/runs/${run_id}`) },
         })
         await waitForTerminal(run_id)
+        destroyedCount += 1
       } catch (err) {
+        failedCount += 1
         toast.error(`${key}: ${errorText(err)}`)
       } finally {
         // Refresh per row: a destroyed row must leave the table (and the
@@ -699,6 +703,36 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         // selectable and a second Destroy click queues an overlapping loop.
         await qc.invalidateQueries({ queryKey: queryKeys.statusAll })
       }
+    }
+    if (destroyedCount > 0 || failedCount > 0) {
+      const summary = failedCount > 0
+        ? `Destroyed ${destroyedCount} worktree(s), ${failedCount} failed`
+        : `Destroyed ${destroyedCount} worktree(s)`
+      if (failedCount > 0) toast.error(summary)
+      else toast.success(summary)
+    }
+  }
+
+  async function handlePruneStaleWorktrees() {
+    const ok = await confirm({
+      action: "link destroy",
+      title: "Prune stale git worktrees?",
+      description:
+        "Prunes missing git worktree metadata and removes clean untracked git worktrees across registered repos. Tracked, dirty, and locked worktrees are left untouched.",
+      destructive: true,
+      confirmLabel: "Prune stale worktrees",
+    })
+    if (!ok) return
+    try {
+      const { run_id } = await createRun.mutateAsync({
+        command: "link",
+        args: ["prune-worktrees"],
+        confirm: true,
+      })
+      runCreated(run_id, "Stale git worktree cleanup started")
+      void qc.invalidateQueries({ queryKey: queryKeys.statusAll })
+    } catch (err) {
+      toast.error(errorText(err))
     }
   }
 
@@ -972,6 +1006,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         repos={repos}
         filter={sharedFilter}
         onDestroyDeleted={handleDestroyDeletedMany}
+        onPruneStale={handlePruneStaleWorktrees}
         selection={{ selected: deletedSel, onSelectionChange: setDeletedSel }}
         actions={{
           onDestroyDeleted: handleDestroyDeleted,

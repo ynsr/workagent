@@ -65,7 +65,8 @@ def test_startup_maintenance_runs_gc_and_prune(isolated_config, monkeypatch):
     assert "defer_backfill" not in seen  # migrations stay synchronous
     assert out == {"purged": [{"key": "k"}],
                    "orphans": {"runs": 1, "transcripts": ["/t.jsonl"]},
-                   "pruned": 2}
+                   "pruned": 2,
+                   "stale_worktrees": []}
 
 def test_startup_maintenance_never_raises_on_migration_failure(
     isolated_config, monkeypatch, capsys
@@ -84,7 +85,8 @@ def test_startup_maintenance_never_raises_on_migration_failure(
     assert out == {"purged": [],
                    "orphans": {"runs": 0, "flows": 0, "messages": 0,
                                "parent_links": 0, "transcripts": []},
-                   "pruned": 0}
+                   "pruned": 0,
+                   "stale_worktrees": []}
     assert "migration failed" in capsys.readouterr().err
 
 def test_init_db_defer_backfill_skips_inline_git(isolated_config, monkeypatch):

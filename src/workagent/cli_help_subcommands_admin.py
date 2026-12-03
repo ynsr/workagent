@@ -241,6 +241,14 @@ ADMIN_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         constraints="Preview with --dry-run first.",
         examples=("workagent link purge-orphans --dry-run --json",),
     ),
+    "link prune-worktrees": HelpMeta(
+        summary="Find and remove stale git worktrees not tracked by workagent.",
+        panel="Configuration & Admin",
+        safety=("destructive", "mutates-local"),
+        key_flags="--repo, --min-age-days, --dry-run, --force, --yes, --json",
+        constraints="Preview with --dry-run first. Skips dirty/locked unless --force.",
+        examples=("workagent link prune-worktrees --dry-run --json",),
+    ),
     "link destroy-deleted": HelpMeta(
         summary="Permanently destroy soft-deleted rows (worktree dir + local branch + row).",
         panel="Configuration & Admin",
