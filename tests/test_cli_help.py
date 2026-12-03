@@ -1,6 +1,7 @@
 """Tests for agent-grade rich --help / -h rendering and mode resolution."""
 from __future__ import annotations
 
+import json
 import re
 
 import click
@@ -21,6 +22,7 @@ BOX_RE = re.compile(r"[╭╰│├└]")
 def test_preprocess_help_args_variants():
     assert preprocess_help_args(["--help-full"]) == (["--help"], "full")
     assert preprocess_help_args(["--help-compact"]) == (["--help"], "compact")
+    assert preprocess_help_args(["--help-json"]) == (["--help"], "json")
     assert preprocess_help_args(["--help", "--compact"]) == (["--help"], "compact")
     assert preprocess_help_args(["-h", "--concise"]) == (["-h"], "compact")
     assert preprocess_help_args(["--help", "--full"]) == (["--help"], "full")
@@ -52,6 +54,7 @@ def test_allowed_safety_tags_closed_vocabulary():
         "mutates-remote",
         "destructive",
         "invokes-harness",
+        "idempotent",
     })
 
 
@@ -75,6 +78,9 @@ def test_catalog_entries_have_required_fields_and_are_sanitized():
         assert meta.safety, f"{path} missing safety tags"
         invalid = set(meta.safety) - ALLOWED_SAFETY_TAGS
         assert not invalid, f"{path} invalid safety tags: {invalid}"
+        assert not ("read-only" in meta.safety and "idempotent" in meta.safety), (
+            f"{path} cannot be both read-only and idempotent"
+        )
         assert meta.examples, f"{path} missing examples"
         for ex in meta.examples:
             assert "workagent " in ex, f"{path} example should show workagent invocation: {ex}"
@@ -224,7 +230,40 @@ def test_recursive_tree_help_strict_and_deduped():
     ):
         assert expected in seen_keys, f"Missing expected node {expected}"
 
-    forbidden_opt_re = re.compile(r"^\s+(?:-h\b|--help\b|--help-full\b|--help-compact\b|--version\b|-v\b|--verbose\b|-q\b|--quiet\b)", re.MULTILINE)
+    forbidden_opt_re = re.compile(
+        r"^\s+(?:-h\b|--help\b|--help-full\b|--help-compact\b|--help-json\b|--version\b|-v\b|--verbose\b|-q\b|--quiet\b)",
+        re.MULTILINE,
+    )
+    root_res = runner.invoke(app, ["--help-full"])
+    assert root_res.exit_code == 0
+    assert len(root_res.output.splitlines()) <= 120
+    assert len(root_res.output) <= 12000
+
+    readonly_data_leaves = {
+        "status",
+        "candidates",
+        "cd",
+        "doctor",
+        "repo list",
+        "flow list",
+        "flow show",
+        "flow template list",
+        "flow template show",
+        "action list",
+        "action show",
+        "tracker list",
+        "link list",
+        "message list",
+        "message show",
+        "schedule list",
+        "prodtest list",
+        "prodtest status",
+        "service status",
+        "service logs",
+        "config show",
+        "completions show",
+    }
+
     for path, is_grp in paths:
         if not path:
             continue
@@ -237,14 +276,53 @@ def test_recursive_tree_help_strict_and_deduped():
         assert f"\nUSAGE: workagent {key} " in res.output, f"Bad USAGE in {key}"
         assert "EXIT CODES:" not in res.output, f"Duplicated EXIT CODES in {key}"
         if is_grp:
+            assert len(res.output.splitlines()) <= 80, f"Group {key} exceeds 80 lines"
+            assert len(res.output) <= 6500, f"Group {key} exceeds 6500 chars"
             assert key in GROUP_META, f"Missing GroupMeta for {key}"
             assert "\nSUBCOMMANDS\n" in res.output, f"Missing SUBCOMMANDS in {key}"
         else:
+            assert len(res.output.splitlines()) <= 55, f"Leaf {key} exceeds 55 lines"
+            assert len(res.output) <= 4500, f"Leaf {key} exceeds 4500 chars"
             assert key in HELP_META, f"Missing HelpMeta for {key}"
             assert "\nSAFETY: [" in res.output, f"Missing SAFETY in {key}"
+            if key in readonly_data_leaves:
+                assert "\nOUTPUT: " in res.output, f"Missing OUTPUT: on read-only data leaf {key}"
+            if key in {"start", "status", "config show"}:
+                assert "\nENV: " in res.output and "(precedence: flag > env > default)" in res.output
             if "\nOPTIONS\n" in res.output:
                 opts_section = res.output.split("\nOPTIONS\n", 1)[1]
                 assert not forbidden_opt_re.search(opts_section), f"Global option leaked into OPTIONS for {key}:\n{opts_section}"
+
+
+def test_help_json_across_root_groups_and_leaves():
+    from workagent.cli import app
+
+    runner = CliRunner()
+    for path, is_grp in _walk_visible_paths():
+        res = runner.invoke(app, [*path, "--help-json"])
+        assert res.exit_code == 0, f"{path} --help-json exited {res.exit_code}: {res.output}"
+        assert not ANSI_RE.search(res.output), f"ANSI in --help-json for {path}"
+        data = json.loads(res.output)
+        if not path:
+            assert {"name", "usage", "workflows", "commands", "contract"} <= set(data.keys())
+        elif is_grp:
+            assert data["kind"] == "group"
+            assert {"name", "kind", "summary", "usage", "workflow", "subcommands"} <= set(data.keys())
+        else:
+            assert data["kind"] == "leaf"
+            assert {
+                "name",
+                "kind",
+                "summary",
+                "usage",
+                "safety",
+                "constraints",
+                "output",
+                "env",
+                "arguments",
+                "options",
+                "examples",
+            } <= set(data.keys())
 
 
 def test_compact_help_includes_tip_and_no_args_respects_mode():

@@ -21,6 +21,7 @@ ADMIN_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--thread <id>, --json, --csv",
         constraints="Rich table by default; pass --json or --csv for parsing.",
         examples=("workagent message list --json", "workagent message list --thread th-1 --csv"),
+        output_shape="json=[{id,message_id,thread_id,sender,repo}] | csv=id,message_id,...",
     ),
     "message show": HelpMeta(
         summary="Show one registered message.",
@@ -30,6 +31,7 @@ ADMIN_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json",
         constraints="Fails with exit 1 if ref does not match any stored message.",
         examples=("workagent message show msg-101 --json",),
+        output_shape="json={id,message_id,thread_id,content,...}",
     ),
     "message update": HelpMeta(
         summary="Update a registered message.",
@@ -111,6 +113,7 @@ ADMIN_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json, --csv",
         constraints="Rich table by default; pass --json or --csv for parsing.",
         examples=("workagent repo list --json",),
+        output_shape="json=[{name,path,default_branch,release_branch}] | csv=name,path,...",
     ),
     "repo update": HelpMeta(
         summary="Update a registered repo's branches and automation flags.",
@@ -143,7 +146,7 @@ ADMIN_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
     "tracker add": HelpMeta(
         summary="Create or update an issue tracker.",
         panel="Configuration & Admin",
-        safety=("mutates-local",),
+        safety=("mutates-local", "idempotent"),
         required="<tracker>",
         key_flags="--vendor, --remote-url, --fetch, --json",
         constraints="Tracker key format: jira:<PROJ>, github:<OWNER/REPO>, or gitlab:<group/repo>.",
@@ -165,6 +168,7 @@ ADMIN_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json, --csv",
         constraints="Rich table by default; pass --json or --csv for parsing.",
         examples=("workagent tracker list --json",),
+        output_shape="json=[{tracker,vendor,enabled,repo_count}] | csv=tracker,vendor,...",
     ),
     "tracker remove": HelpMeta(
         summary="Delete an issue tracker (its repo links cascade).",
@@ -183,11 +187,12 @@ ADMIN_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--worktree, --refresh-pr, --include-deleted, --json, --csv",
         constraints="Uses cached PR state unless --refresh-pr is passed.",
         examples=("workagent link list --json", "workagent link list --worktree --include-deleted"),
+        output_shape="json=[{tracker,repo}|{key,branch,worktree,active}] | csv=...",
     ),
     "link set": HelpMeta(
         summary="Link a tracker to a repo.",
         panel="Configuration & Admin",
-        safety=("mutates-local",),
+        safety=("mutates-local", "idempotent"),
         required="<tracker> <repo>",
         key_flags="--json",
         constraints="Both tracker and repo must exist.",
@@ -205,7 +210,7 @@ ADMIN_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
     "link deactivate": HelpMeta(
         summary="Deactivate a worktree link (DB flag only; files/branch/PR untouched).",
         panel="Configuration & Admin",
-        safety=("mutates-local",),
+        safety=("mutates-local", "idempotent"),
         required="<ref>",
         key_flags="--json",
         constraints="Pure DB flag flip; reversible with link reactivate.",
@@ -214,7 +219,7 @@ ADMIN_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
     "link reactivate": HelpMeta(
         summary="Reactivate a deactivated worktree link.",
         panel="Configuration & Admin",
-        safety=("mutates-local",),
+        safety=("mutates-local", "idempotent"),
         required="<ref>",
         key_flags="--json",
         constraints="Pure DB flag flip.",
@@ -247,7 +252,7 @@ ADMIN_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
     "link undelete": HelpMeta(
         summary="Restore a soft-deleted worktree link.",
         panel="Configuration & Admin",
-        safety=("mutates-local",),
+        safety=("mutates-local", "idempotent"),
         required="<ref>",
         key_flags="--json",
         constraints="Clears deleted_at before link gc or destroy-deleted runs.",
@@ -257,7 +262,7 @@ ADMIN_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
     "service install": HelpMeta(
         summary="Install and enable the web UI user systemd service.",
         panel="Configuration & Admin",
-        safety=("mutates-local",),
+        safety=("mutates-local", "idempotent"),
         key_flags="--host, --port, --yes, --dry-run, --json, --no-backup",
         constraints="Non-loopback --host is unauthenticated; pass --yes non-interactively.",
         examples=("workagent service install --host 127.0.0.1 --port 3344 --yes",),
@@ -301,6 +306,7 @@ ADMIN_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json",
         constraints="Non-zero exit if service is inactive.",
         examples=("workagent service status --json",),
+        output_shape="json={active,unit,substate}",
     ),
     "service logs": HelpMeta(
         summary="Show journal logs for the user service.",
@@ -309,5 +315,6 @@ ADMIN_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--lines, --follow",
         constraints="Pages only on a TTY; avoid --follow in non-interactive scripts.",
         examples=("workagent service logs --lines 100",),
+        output_shape="stdout=<journal_lines>",
     ),
 }

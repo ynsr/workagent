@@ -50,8 +50,8 @@ CONTRACT_GOTCHAS: tuple[tuple[str, str], ...] = (
     ("Precedence:", "CLI flag > WORKAGENT_* env var > ~/.config/workagent/config.json > default."),
     ("Harness:", "Pass raw harness args after bare `--` (e.g. workagent start PROJ-123 -- --model ...)."),
     ("Safety:", "Preview destructive actions (cleanup, release, link destroy-deleted) with --dry-run before --yes/--force."),
-    ("Help mode:", "Non-TTY defaults to full; TTY defaults to compact. Override via --help-full, --help-compact, or WORKAGENT_HELP."),
-    ("Exit codes:", "0=ok | 1=error | 2=usage or WAITING_USER_RESPONSE (stop and ask user) | 130=interrupted."),
+    ("Help mode:", "Non-TTY defaults to full; TTY defaults to compact. Override via --help-full, --help-compact, --help-json, or WORKAGENT_HELP."),
+    ("Exit codes:", "0=ok | 1=error (check stderr) | 2=usage / WAITING_USER_RESPONSE (answer prompt or pass --yes) | 130=interrupted."),
 )
 
 GROUP_META: dict[str, GroupMeta] = {
@@ -84,6 +84,7 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
             "workagent start PROJ-123 --repo my-service --launch --no-tty --yes",
             "workagent start OWNER/REPO#22 --dry-run --json",
         ),
+        env_vars="WORKAGENT_ALWAYS_JUDGE, WORKAGENT_MAX_RETRIES, WORKAGENT_CONFIG_DIR",
     ),
     "review": HelpMeta(
         summary="Create/reuse a worktree from a PR/MR and launch review.",
@@ -96,11 +97,12 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
             "workagent review https://github.com/OWNER/REPO/pull/33 --launch --no-tty",
             "workagent review PROJ-123 --dry-run --json",
         ),
+        env_vars="WORKAGENT_ALWAYS_JUDGE, WORKAGENT_MAX_RETRIES, WORKAGENT_CONFIG_DIR",
     ),
     "sync": HelpMeta(
         summary="Bring a worktree branch up to date with its base branch.",
         panel="Core Lifecycle",
-        safety=("mutates-local", "mutates-remote"),
+        safety=("mutates-local", "mutates-remote", "idempotent"),
         required="none (optional <ref> or --all)",
         key_flags="-m/--merge, --rebase, --all, --harness, --yes, --dry-run, --json",
         constraints="-m/--merge and --rebase are mutually exclusive; dirty worktrees abort with exit 1.",
@@ -108,6 +110,7 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
             "workagent sync PROJ-123 --yes --json",
             "workagent sync --all --dry-run --json",
         ),
+        env_vars="WORKAGENT_ALWAYS_JUDGE, WORKAGENT_MAX_RETRIES, WORKAGENT_CONFIG_DIR",
     ),
     "cleanup": HelpMeta(
         summary="Close issue and remove worktree, local branch, and PR/MR.",
@@ -156,6 +159,8 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
         key_flags="<ref>, --worktree, --refresh-pr, --json, --csv",
         constraints="Uses cached PR state unless --refresh-pr is set; pass --json or --csv for parsing.",
         examples=("workagent status --json", "workagent status PROJ-123 --refresh-pr --json"),
+        output_shape="json=[{key,branch,worktree,pr_url,ci_status}] | csv=key,branch,...",
+        env_vars="WORKAGENT_STATUS_TTL_SECONDS, WORKAGENT_STATUS_OPEN_TTL_SECONDS, WORKAGENT_CI_TTL_SECONDS, WORKAGENT_CONFIG_DIR",
     ),
     "candidates": HelpMeta(
         summary="List unlinked open PR/MRs and my recent issues.",
@@ -164,6 +169,8 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json, --csv, --reset-cache, --issues-days, --issues-scope",
         constraints="Pass --json or --csv for machine parsing.",
         examples=("workagent candidates --json", "workagent candidates --issues-days 30 --csv"),
+        output_shape="json={prs:[...],issues:[...]} | csv=kind,key,title,...",
+        env_vars="WORKAGENT_PRS_CACHE_TTL_SECONDS, WORKAGENT_PRS_CACHE_SWR_SECONDS, WORKAGENT_CONFIG_DIR",
     ),
     "cd": HelpMeta(
         summary="Print the linked worktree root path for a ref.",
@@ -173,6 +180,7 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json",
         constraints="Stdout contains only the path (or JSON).",
         examples=("workagent cd PROJ-123", "workagent cd PROJ-123 --json"),
+        output_shape="stdout=<worktree_path> | json={path}",
     ),
     "open": HelpMeta(
         summary="Open the linked worktree directory in the OS file manager.",
@@ -185,7 +193,7 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
     "register": HelpMeta(
         summary="Adopt an existing unregistered git worktree as a workagent link.",
         panel="Inspection & Navigation",
-        safety=("mutates-local",),
+        safety=("mutates-local", "idempotent"),
         required="<path>",
         key_flags="--key, --issue, --repo, --yes, --json",
         constraints="Path must be a linked git worktree, not the main checkout.",
@@ -207,14 +215,16 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json",
         constraints="Exits 1 if install receipt is stale or missing.",
         examples=("workagent doctor", "workagent doctor --json"),
+        output_shape="json={ok,install_sync,tools:{...}}",
     ),
     "migrate": HelpMeta(
         summary="One-shot idempotent migration from legacy JSON files to state.db.",
         panel="Configuration & Admin",
-        safety=("mutates-local",),
+        safety=("mutates-local", "idempotent"),
         key_flags="--json",
         constraints="Safe to re-run (no-op once migrated).",
         examples=("workagent migrate --json",),
+        env_vars="WORKAGENT_CONFIG_DIR",
     ),
     "serve": HelpMeta(
         summary="Start the local web UI server (feature parity with the CLI).",

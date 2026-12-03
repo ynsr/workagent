@@ -13,6 +13,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json, --csv",
         constraints="Rich table by default; pass --json or --csv for parsing.",
         examples=("workagent schedule list --json",),
+        output_shape="json=[{id,name,cron,target_kind,target_label,enabled}] | csv=id,name,...",
     ),
     "schedule add": HelpMeta(
         summary="Create a new recurring Cron/RRULE schedule.",
@@ -66,6 +67,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json, --csv",
         constraints="Rich table by default; pass --json or --csv for parsing.",
         examples=("workagent action list --json",),
+        output_shape="json=[{label,name,category,protected}] | csv=label,name,...",
     ),
     "action show": HelpMeta(
         summary="Show one custom action.",
@@ -75,6 +77,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json",
         constraints="Fails with exit 1 if label is unknown.",
         examples=("workagent action show fix-lint --json",),
+        output_shape="json={label,name,prompt,category,...}",
     ),
     "action update": HelpMeta(
         summary="Update a custom action (rename via --new-label; flow steps cascade).",
@@ -136,6 +139,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json",
         constraints="Pass --json for machine parsing.",
         examples=("workagent prodtest list --json",),
+        output_shape="json=[{key,status,plan_path,release_sha,last_run_at}]",
     ),
     "prodtest status": HelpMeta(
         summary="Print one prodtest item.",
@@ -145,6 +149,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json",
         constraints="Pass --json for machine parsing.",
         examples=("workagent prodtest status PROJ-123 --json",),
+        output_shape="json={key,status,plan_path,release_sha,...}",
     ),
     "prodtest delete": HelpMeta(
         summary="Delete one prodtest item row.",
@@ -180,6 +185,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--worktree, --json, --csv",
         constraints="Pass --json or --csv for parsing.",
         examples=("workagent flow list --json",),
+        output_shape="json=[{id,template_label,worktree,status,started_at}] | csv=id,template_label,...",
     ),
     "flow show": HelpMeta(
         summary="Show one flow run (steps, per-step results, repo snapshot).",
@@ -189,6 +195,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json",
         constraints="Use flow_id from flow run or flow list.",
         examples=("workagent flow show 42 --json",),
+        output_shape="json={id,template_label,status,steps:[...]}",
     ),
     "flow template add": HelpMeta(
         summary="Add a flow template.",
@@ -206,6 +213,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json, --csv",
         constraints="Pass --json or --csv for parsing.",
         examples=("workagent flow template list --json",),
+        output_shape="json=[{label,name,steps,protected}] | csv=label,name,...",
     ),
     "flow template show": HelpMeta(
         summary="Show one flow template.",
@@ -215,6 +223,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json",
         constraints="Fails with exit 1 if label is unknown.",
         examples=("workagent flow template show standard --json",),
+        output_shape="json={label,name,steps,harness,...}",
     ),
     "flow template update": HelpMeta(
         summary="Update a flow template (rename via --new-label; flows history retargeted).",
@@ -293,15 +302,18 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json",
         constraints="Pass --json for machine parsing.",
         examples=("workagent config show --json",),
+        output_shape="json={harness,model,effort,...}",
+        env_vars="WORKAGENT_CONFIG_DIR",
     ),
     "config set": HelpMeta(
         summary="Update a configuration value.",
         panel="Configuration & Admin",
-        safety=("mutates-local",),
+        safety=("mutates-local", "idempotent"),
         required="<key> <value>",
         key_flags="--json",
         constraints="Writes to ~/.config/workagent/config.json (or WORKAGENT_CONFIG_DIR).",
         examples=("workagent config set harness agy --json",),
+        env_vars="WORKAGENT_CONFIG_DIR",
     ),
     # ── completions ───────────────────────────────────────────────────
     "completions show": HelpMeta(
@@ -311,11 +323,12 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         required="<shell> (bash|zsh|fish)",
         constraints="Source via eval in ~/.bashrc or ~/.zshrc.",
         examples=("workagent completions show bash",),
+        output_shape="stdout=<shell_completion_script>",
     ),
     "completions install": HelpMeta(
         summary="Install the completion eval line into your shell rc file.",
         panel="Configuration & Admin",
-        safety=("mutates-local",),
+        safety=("mutates-local", "idempotent"),
         key_flags="<shell>, --rcfile, --yes",
         constraints="Idempotent; keeps a .bak backup; pass --yes non-interactively.",
         examples=("workagent completions install zsh --yes",),

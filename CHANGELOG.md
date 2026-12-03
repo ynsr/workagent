@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Add v2 agent help rules (`OUTPUT:`, `ENV:`, `idempotent` safety tag, line/char budgets, and `--help-json` introspection) [no-issue]
 - Expand --help-full recursively across all subcommand groups and leaves while deduplicating root-level options and exit codes [no-issue]
 - Add TTY-aware agent-grade --help/-h with strict man-page format and compact mode [no-issue]
 - Scope agent rules per directory with automatic links and size checks [no-issue]

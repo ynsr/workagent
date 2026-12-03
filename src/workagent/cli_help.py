@@ -1,6 +1,7 @@
 """Agent-grade rich --help / -h engine (plain-text man-page vs compact TTY)."""
 from __future__ import annotations
 
+import json
 import os
 import sys
 from dataclasses import dataclass
@@ -17,11 +18,13 @@ ALLOWED_SAFETY_TAGS = frozenset({
     "mutates-remote",
     "destructive",
     "invokes-harness",
+    "idempotent",
 })
 
 _DIRECT_HELP_FLAGS = {
     "--help-full": "full",
     "--help-compact": "compact",
+    "--help-json": "json",
 }
 
 _MODIFIER_FLAGS = {
@@ -41,6 +44,8 @@ class HelpMeta:
     constraints: str = "none"
     examples: tuple[str, ...] = ()
     extra_exit_codes: str = ""
+    output_shape: str = ""
+    env_vars: str = ""
 
 
 @dataclass(frozen=True)
@@ -114,12 +119,12 @@ def resolve_help_mode(
     """Precedence: explicit flag > WORKAGENT_HELP > CLI_HELP_MODE > TTY auto-detect."""
     root = ctx.find_root()
     explicit = root.meta.get("help_mode")
-    if explicit in {"full", "compact"}:
+    if explicit in {"full", "compact", "json"}:
         return explicit
     environ = env if env is not None else os.environ
     for var in ("WORKAGENT_HELP", "CLI_HELP_MODE"):
         val = (environ.get(var) or "").strip().lower()
-        if val in {"full", "compact"}:
+        if val in {"full", "compact", "json"}:
             return val
     tty = sys.stdout.isatty() if is_tty is None else is_tty
     return "compact" if tty else "full"
@@ -135,6 +140,7 @@ _GLOBAL_OPTION_NAMES = frozenset({
     "--help",
     "--help-full",
     "--help-compact",
+    "--help-json",
     "--version",
     "-v",
     "--verbose",
@@ -228,7 +234,7 @@ def format_root_full(group: click.Group, ctx: click.Context) -> str:
     prog = ctx.info_name or "workagent"
     out: list[str] = [
         f"NAME: {prog} — {((group.help or '').splitlines() or [''])[0]}",
-        f"USAGE: {prog} [GLOBAL OPTIONS] COMMAND [ARGS]...  (global: --version, -v, -q, -h/--help, --help-full, --help-compact)",
+        f"USAGE: {prog} [GLOBAL OPTIONS] COMMAND [ARGS]...  (global: --version, -v, -q, -h/--help, --help-full, --help-compact, --help-json)",
     ]
     if workflows:
         out.extend(["", "WORKFLOWS"])
@@ -318,6 +324,11 @@ def format_leaf_full(cmd: click.Command, ctx: click.Context, path: str) -> str:
         if meta.constraints and meta.constraints != "none":
             safety_line += f" | CONSTRAINTS: {meta.constraints}"
         out.append(safety_line)
+        if meta.output_shape:
+            out.append(f"OUTPUT: {meta.output_shape}")
+        if meta.env_vars:
+            env_line = meta.env_vars if "precedence:" in meta.env_vars else f"{meta.env_vars} (precedence: flag > env > default)"
+            out.append(f"ENV: {env_line}")
     args_list = [p for p in cmd.params if _is_argument(p)]
     opts_list = [
         p
@@ -345,6 +356,143 @@ def format_leaf_full(cmd: click.Command, ctx: click.Context, path: str) -> str:
     return "\n".join(out).rstrip() + "\n"
 
 
+def _leaf_params_json(cmd: click.Command) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    arguments: list[dict[str, object]] = []
+    options: list[dict[str, object]] = []
+    for p in cmd.params:
+        if getattr(p, "hidden", False):
+            continue
+        if _is_argument(p):
+            arguments.append({
+                "name": p.name,
+                "label": _param_label(p),
+                "required": bool(p.required),
+                "default": None if p.required else p.default,
+                "help": getattr(p, "help", "") or "",
+            })
+        else:
+            if (set(p.opts) | set(p.secondary_opts)) & _GLOBAL_OPTION_NAMES:
+                continue
+            options.append({
+                "name": p.name,
+                "flags": list(p.opts) + list(p.secondary_opts),
+                "label": _param_label(p),
+                "required": bool(p.required),
+                "default": p.default,
+                "help": getattr(p, "help", "") or "",
+            })
+    return arguments, options
+
+
+def format_root_json(group: click.Group, ctx: click.Context) -> str:
+    _ensure_catalog()
+    help_meta: dict[str, HelpMeta] = _CATALOG["help_meta"]  # type: ignore[assignment]
+    group_meta: dict[str, GroupMeta] = _CATALOG["group_meta"]  # type: ignore[assignment]
+    workflows: tuple[tuple[str, str], ...] = _CATALOG["workflows"]  # type: ignore[assignment]
+    contract: tuple[tuple[str, str], ...] = _CATALOG["contract_gotchas"]  # type: ignore[assignment]
+    prog = ctx.info_name or "workagent"
+    commands: list[dict[str, object]] = []
+    for name in group.list_commands(ctx):
+        sub = group.get_command(ctx, name)
+        if sub is None or sub.hidden:
+            continue
+        if _is_group(sub):
+            gmeta = group_meta.get(name)
+            sctx = click.Context(sub, info_name=name, parent=ctx)
+            leaves = [n.split(" ", 1)[1] if " " in n else n for n, _ in _collect_group_leaves(sub, sctx, name)]
+            commands.append({
+                "name": name,
+                "kind": "group",
+                "summary": gmeta.summary if gmeta else ((sub.help or "").splitlines() or [""])[0],
+                "workflow": gmeta.workflow if gmeta else "",
+                "subcommands": leaves,
+            })
+        else:
+            meta = help_meta.get(name)
+            commands.append({
+                "name": name,
+                "kind": "leaf",
+                "panel": meta.panel if meta else "",
+                "summary": meta.summary if meta else ((sub.help or "").splitlines() or [""])[0],
+                "safety": list(meta.safety) if meta else [],
+                "examples": list(meta.examples) if meta else [],
+            })
+    payload = {
+        "name": prog,
+        "usage": f"{prog} [GLOBAL OPTIONS] COMMAND [ARGS]...",
+        "workflows": [{"title": t, "chain": c} for t, c in workflows],
+        "commands": commands,
+        "contract": {k.rstrip(":"): v for k, v in contract},
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+
+
+def format_group_json(group: click.Group, ctx: click.Context, path: str) -> str:
+    _ensure_catalog()
+    help_meta: dict[str, HelpMeta] = _CATALOG["help_meta"]  # type: ignore[assignment]
+    group_meta: dict[str, GroupMeta] = _CATALOG["group_meta"]  # type: ignore[assignment]
+    gmeta = group_meta.get(path)
+    subcommands: list[dict[str, object]] = []
+    for name in group.list_commands(ctx):
+        sub = group.get_command(ctx, name)
+        if sub is None or sub.hidden:
+            continue
+        full = f"{path} {name}".strip()
+        if _is_group(sub):
+            sgmeta = group_meta.get(full)
+            sctx = click.Context(sub, info_name=name, parent=ctx)
+            prefix = f"{full} "
+            leaves = [n[len(prefix) :] if n.startswith(prefix) else n for n, _ in _collect_group_leaves(sub, sctx, full)]
+            subcommands.append({
+                "name": full,
+                "kind": "group",
+                "summary": sgmeta.summary if sgmeta else ((sub.help or "").splitlines() or [""])[0],
+                "workflow": sgmeta.workflow if sgmeta else "",
+                "subcommands": leaves,
+            })
+        else:
+            meta = help_meta.get(full)
+            subcommands.append({
+                "name": full,
+                "kind": "leaf",
+                "summary": meta.summary if meta else ((sub.help or "").splitlines() or [""])[0],
+                "safety": list(meta.safety) if meta else [],
+                "examples": list(meta.examples) if meta else [],
+            })
+    payload = {
+        "name": ctx.command_path,
+        "kind": "group",
+        "summary": gmeta.summary if gmeta else ((group.help or "").splitlines() or [""])[0],
+        "usage": f"{ctx.command_path} SUBCOMMAND [ARGS]...",
+        "workflow": gmeta.workflow if gmeta else "",
+        "subcommands": subcommands,
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+
+
+def format_leaf_json(cmd: click.Command, ctx: click.Context, path: str) -> str:
+    _ensure_catalog()
+    help_meta: dict[str, HelpMeta] = _CATALOG["help_meta"]  # type: ignore[assignment]
+    meta = help_meta.get(path)
+    arg_str = " ".join(_param_label(p) for p in cmd.params if _is_argument(p))
+    usage_line = f"{ctx.command_path} [OPTIONS]" + (f" {arg_str}" if arg_str else "")
+    arguments, options = _leaf_params_json(cmd)
+    payload = {
+        "name": ctx.command_path,
+        "kind": "leaf",
+        "summary": meta.summary if meta else ((cmd.help or "").splitlines() or [""])[0],
+        "usage": usage_line,
+        "safety": list(meta.safety) if meta else [],
+        "constraints": meta.constraints if (meta and meta.constraints and meta.constraints != "none") else "",
+        "output": meta.output_shape if meta else "",
+        "env": meta.env_vars if meta else "",
+        "arguments": arguments,
+        "options": options,
+        "examples": list(meta.examples) if meta else [],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+
+
 class RichHelpCommand(typer.core.TyperCommand):
     def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         cleaned, mode = preprocess_help_args(list(args))
@@ -352,8 +500,12 @@ class RichHelpCommand(typer.core.TyperCommand):
         return super().parse_args(ctx, cleaned)
 
     def format_help(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
-        if resolve_help_mode(ctx) == "full":
-            path = ctx.command_path.split(" ", 1)[1] if " " in ctx.command_path else ""
+        mode = resolve_help_mode(ctx)
+        path = ctx.command_path.split(" ", 1)[1] if " " in ctx.command_path else ""
+        if mode == "json":
+            formatter.write(format_leaf_json(self, ctx, path))
+            return
+        if mode == "full":
             formatter.write(format_leaf_full(self, ctx, path))
             return
         super().format_help(ctx, formatter)
@@ -390,8 +542,15 @@ class RichHelpGroup(typer.core.TyperGroup):
         return names
 
     def format_help(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
-        if resolve_help_mode(ctx) == "full":
-            path = ctx.command_path.split(" ", 1)[1] if " " in ctx.command_path else ""
+        mode = resolve_help_mode(ctx)
+        path = ctx.command_path.split(" ", 1)[1] if " " in ctx.command_path else ""
+        if mode == "json":
+            if not path:
+                formatter.write(format_root_json(self, ctx))
+            else:
+                formatter.write(format_group_json(self, ctx, path))
+            return
+        if mode == "full":
             if not path:
                 formatter.write(format_root_full(self, ctx))
             else:
