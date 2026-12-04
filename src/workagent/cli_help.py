@@ -163,7 +163,7 @@ def _param_label(p: click.Parameter) -> str:
         return f"<{p.name}>" if p.required else f"[{p.name}]"
     opts = "/".join(list(p.opts) + list(p.secondary_opts))
     if not getattr(p, "is_flag", False):
-        type_name = getattr(p.type, "name", "value")
+        type_name = getattr(getattr(p, "type", None), "name", "value")
         opts = f"{opts} <{type_name}>"
     return opts
 
