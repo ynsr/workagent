@@ -1352,6 +1352,17 @@ def test_resolve_model_effort_uses_defaults_only_for_default_harness(monkeypatch
     assert backend.resolve_model_effort("omp", None, None) == (None, None)
     assert backend.resolve_model_effort("agy", "claude", None) == ("claude", "high")
     assert backend.resolve_model_effort("agy", None, "low") == ("gemini-pro", "low")
+    assert backend.resolve_model_effort("agy", "no-model", "no-effort") == (None, None)
+    assert backend.resolve_model_effort("agy", "no-model", None) == (None, "high")
+    assert backend.resolve_model_effort("agy", None, "no-effort") == ("gemini-pro", None)
+
+    argv = backend.command_argv("agy", "hello", no_tty=True, model="no-model", effort="no-effort")
+    assert "--model" not in argv
+    assert "--effort" not in argv
+
+    monkeypatch.setattr(store, "default_model", lambda: "no-model")
+    monkeypatch.setattr(store, "default_effort", lambda: "no-effort")
+    assert backend.resolve_model_effort("agy", None, None) == (None, None)
 
 
 def test_backend_launch_quotes_logged_command(tmp_path, monkeypatch, capsys):

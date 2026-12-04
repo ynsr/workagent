@@ -806,3 +806,90 @@ def test_discover_options_populates_model_efforts_and_disk_cache(isolated_config
     assert store.cached_model_efforts("agy", "gemini-pro-orchestrator-neon") == []
     assert store.cached_model_efforts("agy", "unseen-model") is None
     assert store.cached_model_efforts("agy", "gemini-4-neon", max_age_s=-1) is None
+
+
+def test_harness_options_probe_timeout_config(isolated_config, monkeypatch):
+    from workagent import store
+
+    monkeypatch.delenv("WORKAGENT_OPTIONS_PROBE_TIMEOUT_SECONDS", raising=False)
+    assert store.harness_options_probe_timeout_s() == float(store.HARNESS_OPTIONS_PROBE_TIMEOUT_S)
+
+    cfg = store.load_config()
+    cfg["options_probe_timeout_s"] = 22.5
+    store.save_config(cfg)
+    assert store.harness_options_probe_timeout_s() == 22.5
+
+    # Env var takes precedence over config.json
+    monkeypatch.setenv("WORKAGENT_OPTIONS_PROBE_TIMEOUT_SECONDS", "30")
+    assert store.harness_options_probe_timeout_s() == 30.0
+
+    # Invalid env var falls back to config.json, invalid config falls back to default
+    monkeypatch.setenv("WORKAGENT_OPTIONS_PROBE_TIMEOUT_SECONDS", "not-a-number")
+    assert store.harness_options_probe_timeout_s() == 22.5
+    monkeypatch.setenv("WORKAGENT_OPTIONS_PROBE_TIMEOUT_SECONDS", "-5")
+    assert store.harness_options_probe_timeout_s() == 22.5
+
+    monkeypatch.delenv("WORKAGENT_OPTIONS_PROBE_TIMEOUT_SECONDS", raising=False)
+    for bad in (0, -1, True, "abc", float("nan")):
+        cfg["options_probe_timeout_s"] = bad
+        store.save_config(cfg)
+        assert store.harness_options_probe_timeout_s() == float(store.HARNESS_OPTIONS_PROBE_TIMEOUT_S)
+
+
+def test_discover_options_uses_configured_timeout(isolated_config, monkeypatch):
+    from workagent.acp_harness import OmpAcpHarness
+
+    seen_client_timeouts = []
+    seen_req_timeouts = []
+
+    class _FakeClient:
+        def request(self, method, params=None, timeout_s=None):
+            seen_req_timeouts.append((method, timeout_s))
+            if method == "session/new":
+                return {"sessionId": "s1", "configOptions": []}
+            return {}
+
+        def close(self):
+            pass
+
+    h = OmpAcpHarness()
+    monkeypatch.setattr("workagent.acp_harness.check_binary", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        h,
+        "_open_client",
+        lambda env_file, workdir, timeout_s: seen_client_timeouts.append(timeout_s) or _FakeClient(),
+    )
+    monkeypatch.setenv("WORKAGENT_OPTIONS_PROBE_TIMEOUT_SECONDS", "42")
+
+    h.discover_options()
+    assert seen_client_timeouts == [42.0]
+    assert seen_req_timeouts == [
+        ("initialize", 42.0),
+        ("authenticate", 42.0),
+        ("session/new", 42.0),
+    ]
+
+
+def test_fallback_options_for_agy_and_omp():
+    from workagent.acp_harness import OmpAcpHarness
+    from workagent.agy_harness import AgyAcpHarness
+
+    agy = AgyAcpHarness()
+    fb1 = agy.fallback_options()
+    fb2 = agy.fallback_options()
+    assert len(fb1.models) >= 3
+    assert len(fb1.efforts) >= 3
+    assert fb1.current_model == "gemini-4-neon"
+    assert fb1.current_effort == "medium"
+    assert fb1.model_efforts["gemini-pro-orchestrator-neon"] == []
+    assert fb1.model_efforts["gemini-4-neon"] == fb1.efforts
+    # Independent copies
+    fb1.models.pop()
+    assert len(fb2.models) > len(fb1.models)
+
+    omp = OmpAcpHarness()
+    omp_fb = omp.fallback_options()
+    assert len(omp_fb.models) >= 3
+    assert len(omp_fb.efforts) >= 3
+    assert omp_fb.current_effort == "auto"
+    assert all(m["id"] in omp_fb.model_efforts for m in omp_fb.models)

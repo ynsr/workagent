@@ -210,6 +210,11 @@ class Harness(abc.ABC):
         from .acp_harness import HarnessOptions as _Options
         return _Options()
 
+    def fallback_options(self):
+        """Predefined fallback model/effort selection when ACP discovery fails."""
+        from .acp_harness import HarnessOptions as _Options
+        return _Options()
+
     def model_effort_cli_args(self, model: str | None,
                               effort: str | None) -> list[str]:
         """Non-ACP CLI flags for --model/--effort (default: none)."""
@@ -254,18 +259,33 @@ def get_harness(name: str | None = None) -> Harness:
         exit_code=2)
 
 
+NO_MODEL = "no-model"
+NO_EFFORT = "no-effort"
+
+
 def resolve_model_effort(harness: str | None = None,
                          model: str | None = None,
                          effort: str | None = None) -> tuple[str | None, str | None]:
-    """Fall back to configured default_model/default_effort when targeting default_harness."""
+    """Fall back to configured default_model/default_effort when targeting default_harness.
+
+    Sentinel values ``no-model`` / ``no-effort`` explicitly suppress ``--model`` /
+    ``--effort`` even when defaults are configured.
+    """
     from . import store as _store
     def_h = _store.default_harness()
     eff_h = harness or def_h
-    if eff_h == def_h:
-        if not model:
-            model = _store.default_model() or None
-        if not effort:
-            effort = _store.default_effort() or None
+    model_none = (model or "").strip().lower() == NO_MODEL
+    effort_none = (effort or "").strip().lower() == NO_EFFORT
+    if model_none:
+        model = None
+    elif eff_h == def_h and not model:
+        cfg_model = _store.default_model() or None
+        model = None if (cfg_model or "").strip().lower() == NO_MODEL else cfg_model
+    if effort_none:
+        effort = None
+    elif eff_h == def_h and not effort:
+        cfg_effort = _store.default_effort() or None
+        effort = None if (cfg_effort or "").strip().lower() == NO_EFFORT else cfg_effort
     return model, effort
 
 

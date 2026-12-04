@@ -8,6 +8,9 @@ import { useHarnessOptions } from "@/hooks/useHarnessOptions"
 import { useConfig } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 
+export const NO_MODEL_ID = "no-model"
+export const NO_EFFORT_ID = "no-effort"
+
 export interface HarnessPickerProps {
   idPrefix?: string
   harness: string
@@ -48,7 +51,8 @@ function isEffortUnsupportedForModel(
   perModelEfforts: Array<{ id: string; name: string }> | undefined,
   effort: string,
 ): boolean {
-  return Boolean(effort && perModelEfforts !== undefined && !perModelEfforts.some((e) => e.id === effort))
+  if (!effort || effort === NO_EFFORT_ID) return false
+  return Boolean(perModelEfforts !== undefined && !perModelEfforts.some((e) => e.id === effort))
 }
 
 /** Combined minimalist popover picker for Harness, Model, and Effort.
@@ -107,7 +111,7 @@ export function HarnessPicker({
 
   const { data, isPending, isError } = useHarnessOptions(harness, !harnessOnly)
   const models = useMemo(() => data?.models ?? [], [data?.models])
-  const effectiveModel = model || data?.current_model || ""
+  const effectiveModel = model === NO_MODEL_ID ? "" : (model || data?.current_model || "")
   const perModelEfforts = getPerModelEfforts(data?.model_efforts, effectiveModel)
   const modelUnsupportedEffort = perModelEfforts !== undefined && perModelEfforts.length === 0
   const efforts = perModelEfforts !== undefined ? perModelEfforts : (data?.efforts ?? [])
@@ -138,19 +142,37 @@ export function HarnessPicker({
       id: "",
       name: data?.current_model ? `Default (${data.current_model})` : "Default",
     }
+    const noModelRow = {
+      id: NO_MODEL_ID,
+      name: "No model",
+    }
     const matching = q
       ? models.filter((m) => (m.name || m.id).toLowerCase().includes(q) || m.id.toLowerCase().includes(q))
       : models
+    const head: Array<{ id: string; name: string }> = []
     if (!q || defaultRow.name.toLowerCase().includes(q) || "default".includes(q)) {
-      return [defaultRow, ...matching]
+      head.push(defaultRow)
     }
-    return matching
+    if (!q || "no model".includes(q) || NO_MODEL_ID.includes(q)) {
+      head.push(noModelRow)
+    }
+    return [...head, ...matching]
   }, [models, search, data?.current_model])
 
   const selectedHarnessOpt = harnessOptions.find((o) => o.value === harness)
   const harnessDisplay = selectedHarnessOpt?.label ?? (harness || (defaultLabel ?? `Default (${def})`))
-  const modelDisplay = model ? (models.find((m) => m.id === model)?.name ?? model) : "Default"
-  const effortDisplay = effort ? (efforts.find((e) => e.id === effort)?.name ?? effort) : "Default"
+  const modelDisplay =
+    model === NO_MODEL_ID
+      ? "No model"
+      : model
+        ? (models.find((m) => m.id === model)?.name ?? model)
+        : "Default"
+  const effortDisplay =
+    effort === NO_EFFORT_ID
+      ? "No effort"
+      : effort
+        ? (efforts.find((e) => e.id === effort)?.name ?? effort)
+        : "Default"
   const flowDefaultActive = allowFlowDefault && useFlowDefault
   const triggerText = flowDefaultActive
     ? "Flow Default"
@@ -201,7 +223,10 @@ export function HarnessPicker({
 
   function pickModel(id: string) {
     onModelChange?.(id)
-    const nextEfforts = getPerModelEfforts(data?.model_efforts, id || data?.current_model || "")
+    const nextEfforts = getPerModelEfforts(
+      data?.model_efforts,
+      id === NO_MODEL_ID ? "" : (id || data?.current_model || ""),
+    )
     if (isEffortUnsupportedForModel(nextEfforts, effort)) {
       onEffortChange?.("")
     }
@@ -421,6 +446,10 @@ export function HarnessPicker({
                             data?.current_effort && efforts.some((e) => e.id === data.current_effort)
                               ? `Default (${data.current_effort})`
                               : "Default",
+                        },
+                        {
+                          id: NO_EFFORT_ID,
+                          name: "No effort",
                         },
                         ...efforts,
                       ].map((item) => {

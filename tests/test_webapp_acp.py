@@ -263,6 +263,80 @@ def test_harness_options_refresh_bypasses_cache(client, monkeypatch):
     assert r3.status_code == 200 and r3.json()["cached"] is False and r3.json()["models"][0]["id"] == "m2"
 
 
+def test_harness_options_uses_fallback_on_probe_error(client, monkeypatch):
+    from workagent import backend, web_runs_routes
+    from workagent.acp_harness import HarnessOptions
+
+    web_runs_routes._OPTIONS_CACHE.clear()
+
+    class _AcpWithFallback:
+        name = "agy"
+        label = "Agy"
+        binary = "agy-guard"
+        supports_acp = True
+
+        def discover_options(self, env_file=None):
+            raise TimeoutError("timed out")
+
+        def fallback_options(self):
+            return HarnessOptions(
+                models=[{"id": "gemini-4-neon", "name": "Gemini 4 Neon"}],
+                efforts=[{"id": "medium", "name": "Medium"}],
+                model_efforts={"gemini-4-neon": [{"id": "medium", "name": "Medium"}]},
+                current_model="gemini-4-neon",
+                current_effort="medium",
+            )
+
+    monkeypatch.setattr(backend, "HARNESSES", {"agy": _AcpWithFallback()})
+    r = client.get("/api/harnesses/agy/options")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["supported"] is True
+    assert body["fallback"] is True
+    assert body["cached"] is False
+    assert "option probe failed" in body["warning"]
+    assert body["models"] == [{"id": "gemini-4-neon", "name": "Gemini 4 Neon"}]
+    assert body["efforts"] == [{"id": "medium", "name": "Medium"}]
+    assert body["current_model"] == "gemini-4-neon"
+    assert body["current_effort"] == "medium"
+    assert "agy" not in web_runs_routes._OPTIONS_CACHE
+
+
+def test_harness_options_uses_fallback_on_empty_discovery(client, monkeypatch):
+    from workagent import backend, web_runs_routes
+    from workagent.acp_harness import HarnessOptions
+
+    web_runs_routes._OPTIONS_CACHE.clear()
+
+    class _AcpEmpty:
+        name = "agy"
+        label = "Agy"
+        binary = "agy-guard"
+        supports_acp = True
+
+        def discover_options(self, env_file=None):
+            return HarnessOptions()
+
+        def fallback_options(self):
+            return HarnessOptions(
+                models=[{"id": "gemini-4-neon", "name": "Gemini 4 Neon"}],
+                efforts=[{"id": "low", "name": "Low"}],
+                model_efforts={"gemini-4-neon": [{"id": "low", "name": "Low"}]},
+                current_model="gemini-4-neon",
+                current_effort="low",
+            )
+
+    monkeypatch.setattr(backend, "HARNESSES", {"agy": _AcpEmpty()})
+    r = client.get("/api/harnesses/agy/options")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["fallback"] is True
+    assert body["cached"] is False
+    assert "no models" in body["warning"]
+    assert body["models"] == [{"id": "gemini-4-neon", "name": "Gemini 4 Neon"}]
+    assert "agy" not in web_runs_routes._OPTIONS_CACHE
+
+
 def test_run_input_enforces_pending_question_and_qid(client, monkeypatch, tmp_path, isolated_config):
     import json
     from workagent import web_runs

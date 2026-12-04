@@ -1,5 +1,9 @@
 # Changelog
 ## Unreleased
+
+## 0.3.0 — 2026-12-04
+- Add No model and No effort picker options to omit --model/--effort flags [239]
+- Add configurable ACP options probe timeout and predefined fallback models/efforts for harnesses [239]
 - Add `workagent flow schema --json` and `INPUT:` help sections documenting `--steps`, `--step-config`, and dynamic field discovery [no-issue]
 - Guard one-block-per-command and group stub `subs:` alignment across all CLI levels in help tests [no-issue]
 - Omit validation and judge log entries from run output whenever no AI judgment step ran [no-issue]
