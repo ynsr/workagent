@@ -1248,3 +1248,177 @@ def test_validate_headless_retry_prompts_omit_verdict_when_no_judgment(monkeypat
     assert len(prompts_retry) == 3
     assert "JOB_DONE" not in prompts_retry[1]
     assert "JOB_DONE" not in prompts_retry[2]
+
+
+def _make_judge_log_harness(name: str, needs_judge: bool):
+    class _FakeHarness:
+        watches_headless = False
+        judge_argv = ["--judge"]
+
+        def __init__(self):
+            self.name = name
+
+        def need_judgment(self):
+            return needs_judge
+
+        def command_argv(self, prompt, *a, **k):
+            return [name, "-p", prompt]
+
+        def session_file_flag(self, path):
+            return ["--session", path] if path else []
+
+        def extract_last_assistant_text(self, path, max_chars=None):
+            from pathlib import Path
+            if path and Path(path).is_file():
+                return Path(path).read_text(encoding="utf-8")
+            return "all done\nJOB_DONE"
+
+    return _FakeHarness()
+
+
+def test_run_harness_omits_judge_logs_when_need_judgment_false(
+    isolated_config, tmp_path, monkeypatch, capsys
+):
+    """When need_judgment() is False, no validation event or judge log block is emitted."""
+    from pathlib import Path
+    from workagent import backend, cli_harness, cli_validate as cv, store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    monkeypatch.setenv("WORKAGENT_ALWAYS_JUDGE", "1")
+    monkeypatch.setattr(backend, "get_harness",
+                        lambda name=None: _make_judge_log_harness("agy", False))
+    monkeypatch.setattr(cv, "dirty_gate",
+                        lambda *a, **k: {"dirty": False, "porcelain": ""})
+    monkeypatch.setattr(cv, "run_deterministic_gates",
+                        lambda *a, **k: {"passed": True, "checks": {}, "reasons": []})
+    launch_calls = []
+
+    def fake_launch(harness_name, prompt, cwd, no_tty, args, **kw):
+        launch_calls.append(prompt)
+        sf = kw.get("session_file")
+        if sf:
+            Path(sf).write_text("completed cleanly", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(backend, "launch", fake_launch)
+    result = {"command": "review", "branch": "feat/no-judge", "key": "github:o/r#1"}
+    cli_harness._run_harness(
+        "agy", "review this", str(tmp_path), str(tmp_path),
+        no_tty=True, launch=True, result=result, json_output=True,
+        run_key="github:o/r#1", run_mode="headless",
+    )
+    err = capsys.readouterr().err
+    assert len(launch_calls) == 1
+    assert "--- validation: judge ---" not in err
+    assert "--- end validation: judge ---" not in err
+
+    runs = sq.list_runs(db, include_deleted_worktrees=True)
+    assert len(runs) == 1
+    row = runs[0]
+    assert row["exit_code"] == 0
+    assert row["validation"]["verdict"] == "JOB_DONE"
+    assert row["validation"]["runs"][0]["trace"]["phase"] == "judge-skipped"
+
+    evs = sq.list_run_events(db, row["id"])
+    assert not any(ev["kind"] == "validation" for ev in evs)
+    assert not any("validation:" in ev["payload"] for ev in evs)
+
+
+def test_run_harness_omits_judge_logs_when_judge_skipped(
+    isolated_config, tmp_path, monkeypatch, capsys
+):
+    """When _judge_may_skip bypasses the judge, no validation event or judge log block is emitted."""
+    from pathlib import Path
+    from workagent import backend, cli_harness, cli_validate as cv, store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    monkeypatch.delenv("WORKAGENT_ALWAYS_JUDGE", raising=False)
+    monkeypatch.setattr(backend, "get_harness",
+                        lambda name=None: _make_judge_log_harness("omp", True))
+    monkeypatch.setattr(cv, "dirty_gate",
+                        lambda *a, **k: {"dirty": False, "porcelain": ""})
+    monkeypatch.setattr(cv, "run_deterministic_gates",
+                        lambda *a, **k: {"passed": True, "checks": {}, "reasons": []})
+    launch_calls = []
+
+    def fake_launch(harness_name, prompt, cwd, no_tty, args, **kw):
+        launch_calls.append(prompt)
+        sf = kw.get("session_file")
+        if sf:
+            Path(sf).write_text("synced\nJOB_DONE", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(backend, "launch", fake_launch)
+    result = {"command": "sync", "branch": "feat/skip-judge", "key": "github:o/r#2"}
+    cli_harness._run_harness(
+        "omp", "sync branch", str(tmp_path), str(tmp_path),
+        no_tty=True, launch=True, result=result, json_output=True,
+        run_key="github:o/r#2", run_mode="headless",
+    )
+    err = capsys.readouterr().err
+    assert len(launch_calls) == 1
+    assert "--- validation: judge ---" not in err
+    assert "--- end validation: judge ---" not in err
+
+    runs = sq.list_runs(db, include_deleted_worktrees=True)
+    assert len(runs) == 1
+    row = runs[0]
+    assert row["exit_code"] == 0
+    assert row["validation"]["verdict"] == "JOB_DONE"
+    assert row["validation"]["runs"][0]["trace"]["phase"] == "judge-skipped"
+
+    evs = sq.list_run_events(db, row["id"])
+    assert not any(ev["kind"] == "validation" for ev in evs)
+    assert not any("validation:" in ev["payload"] for ev in evs)
+
+
+def test_run_harness_emits_judge_logs_when_judge_runs(
+    isolated_config, tmp_path, monkeypatch, capsys
+):
+    """When run_judge actually executes, both judge log block and validation event are emitted."""
+    from pathlib import Path
+    from workagent import backend, cli_harness, cli_validate as cv, store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    monkeypatch.setattr(backend, "get_harness",
+                        lambda name=None: _make_judge_log_harness("omp", True))
+    monkeypatch.setattr(cv, "dirty_gate",
+                        lambda *a, **k: {"dirty": False, "porcelain": ""})
+    monkeypatch.setattr(cv, "run_deterministic_gates",
+                        lambda *a, **k: {"passed": True, "checks": {}, "reasons": []})
+    launch_calls = []
+
+    def fake_launch(harness_name, prompt, cwd, no_tty, args, **kw):
+        launch_calls.append(args)
+        sf = kw.get("session_file")
+        if sf:
+            Path(sf).write_text("looks good\nJOB_DONE", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(backend, "launch", fake_launch)
+    result = {"command": "review", "branch": "feat/run-judge", "key": "github:o/r#3"}
+    cli_harness._run_harness(
+        "omp", "review this PR", str(tmp_path), str(tmp_path),
+        no_tty=True, launch=True, result=result, json_output=True,
+        run_key="github:o/r#3", run_mode="headless",
+    )
+    err = capsys.readouterr().err
+    assert len(launch_calls) == 2
+    assert "--- validation: judge ---" in err
+    assert "--- end validation: judge ---" in err
+
+    runs = sq.list_runs(db, include_deleted_worktrees=True)
+    assert len(runs) == 1
+    row = runs[0]
+    assert row["exit_code"] == 0
+    assert row["validation"]["verdict"] == "JOB_DONE"
+    assert row["validation"]["runs"][0]["trace"]["phase"] == "judge"
+
+    evs = sq.list_run_events(db, row["id"])
+    val_evs = [ev for ev in evs if ev["kind"] == "validation"]
+    assert len(val_evs) == 1
+    assert val_evs[0]["stream"] == "system"
+    assert val_evs[0]["payload"] == "validation: JOB_DONE (attempts=1)"
