@@ -279,6 +279,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
     # the preview shows the exact same wrapped command.
     env_path = _env.ensure_env_file(env_file)
     harness = backend.get_harness(harness_name)
+    model, effort = backend.resolve_model_effort(harness_name, model, effort)
     if model and effort:
         supported_efforts = store.cached_model_efforts(harness.name, model)
         if supported_efforts is not None:
@@ -312,7 +313,6 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             result["session_file"] = session_file
         except Exception:
             pass
-    model, effort = backend.resolve_model_effort(harness_name, model, effort)
     preview_extra = harness.session_file_flag(session_file) if session_file else []
     preview_args = _HARNESS_ARGS + preview_extra if preview_extra else _HARNESS_ARGS
     preview_no_tty = no_tty and launch
@@ -629,6 +629,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                                       session_file=current_path,
                                       on_conversation_id=on_cid,
                                       model=model, effort=effort,
+                                      resolved=True,
                                       **_launch_kw)
                 minted = _sq.newest_transcript(scope_dir) if scope_dir is not None else None
                 if minted is not None and minted != before:
@@ -759,6 +760,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                            env_file=str(env_path) if env_path else None, watch=watch,
                            session_file=session_path,
                            model=model, effort=effort,
+                           resolved=True,
                            **_launch_kw)
             minted = _sq.newest_transcript(scope_dir) if scope_dir is not None else None
             if minted is not None and minted != before and run_id:

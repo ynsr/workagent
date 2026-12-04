@@ -487,3 +487,109 @@ def test_run_follow_up_spawns_linked_continuation_run(client, monkeypatch, tmp_p
     r_missing = client.post("/api/runs/does-not-exist/follow-up", json={"prompt": "hi"})
     assert r_missing.status_code == 404
 
+
+def test_worktree_terminal_resolves_no_model_no_effort(client, monkeypatch, tmp_path, isolated_config):
+    from workagent import store
+
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    (wt / ".git").mkdir()
+    key = "jira:IPG-9"
+    store.record_link(key, {"worktree": str(wt), "branch": "feat/x",
+                            "issue": "https://x/jira/IPG-9"})
+
+    monkeypatch.setattr(store, "default_harness", lambda: "agy")
+    monkeypatch.setattr(store, "default_model", lambda: "gemini-pro")
+    monkeypatch.setattr(store, "default_effort", lambda: "high")
+
+    captured: list[str] = []
+
+    def fake_spawn(cmd, worktree):
+        captured.append(cmd)
+        return 4242
+
+    monkeypatch.setattr("workagent.cli_harness.spawn_in_terminal", fake_spawn)
+
+    r = client.post(f"/api/worktrees/{key}/terminal",
+                    json={"mode": "harness", "harness": "agy",
+                          "model": "no-model", "effort": "no-effort"})
+    assert r.status_code == 200, r.text
+    assert captured
+    assert "no-model" not in captured[0]
+    assert "no-effort" not in captured[0]
+    assert "--model" not in captured[0]
+    assert "--effort" not in captured[0]
+
+
+def test_harness_options_empty_models_prefers_stale_cache_over_fallback(client, monkeypatch):
+    from workagent import acp_harness, backend, web_runs_routes
+
+    web_runs_routes._OPTIONS_CACHE.clear()
+    stale_body = {
+        "harness": "agy",
+        "supported": True,
+        "models": [{"id": "cached-model", "name": "Cached Model"}],
+        "efforts": [{"id": "high", "name": "High"}],
+        "model_efforts": {},
+        "current_model": "cached-model",
+        "current_effort": "high",
+    }
+    web_runs_routes._OPTIONS_CACHE["agy"] = (0.0, stale_body)
+
+    class EmptyModelsHarness:
+        name = "agy"
+        label = "Agy"
+        binary = "agy-guard"
+        supports_acp = True
+
+        def discover_options(self, env_file=None):
+            return acp_harness.HarnessOptions(
+                models=[],
+                efforts=[{"id": "low", "name": "Low"}],
+            )
+
+        def fallback_options(self):
+            return acp_harness.HarnessOptions(
+                models=[{"id": "fb-model", "name": "Fallback"}],
+                efforts=[],
+            )
+
+    monkeypatch.setattr(backend, "HARNESSES", {"agy": EmptyModelsHarness()})
+    r = client.get("/api/harnesses/agy/options?refresh=1")
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["cached"] is True
+    assert data["models"] == [{"id": "cached-model", "name": "Cached Model"}]
+    assert "no models" in data["warning"]
+
+
+def test_harness_options_empty_models_with_efforts_uses_fallback_when_no_cache(client, monkeypatch):
+    from workagent import acp_harness, backend, web_runs_routes
+
+    web_runs_routes._OPTIONS_CACHE.clear()
+
+    class EmptyModelsHarness:
+        name = "agy"
+        label = "Agy"
+        binary = "agy-guard"
+        supports_acp = True
+
+        def discover_options(self, env_file=None):
+            return acp_harness.HarnessOptions(
+                models=[],
+                efforts=[{"id": "low", "name": "Low"}],
+            )
+
+        def fallback_options(self):
+            return acp_harness.HarnessOptions(
+                models=[{"id": "fb-model", "name": "Fallback"}],
+                efforts=[{"id": "high", "name": "High"}],
+            )
+
+    monkeypatch.setattr(backend, "HARNESSES", {"agy": EmptyModelsHarness()})
+    r = client.get("/api/harnesses/agy/options")
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["fallback"] is True
+    assert data["models"] == [{"id": "fb-model", "name": "Fallback"}]
+

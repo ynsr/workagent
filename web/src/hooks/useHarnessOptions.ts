@@ -10,7 +10,7 @@ export function useHarnessOptions(harness: string, enabled = true) {
     queryKey: queryKeys.harnessOptions(name),
     queryFn: () => api.harnessOptions(name),
     enabled,
-    staleTime: 10 * 60 * 1000,
+    staleTime: (query) => (query.state.data?.fallback ? 0 : 10 * 60 * 1000),
     gcTime: 10 * 60 * 1000,
     retry: false,
   })

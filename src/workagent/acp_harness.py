@@ -524,6 +524,11 @@ class AcpHarness(Harness, abc.ABC):
     def _apply_model_effort(self, client: AcpClient, session_id: str,
                             model: str | None, effort: str | None,
                             known: HarnessOptions | None) -> None:
+        from . import backend as _backend
+        if model and model.strip().lower() == _backend.NO_MODEL:
+            model = None
+        if effort and effort.strip().lower() == _backend.NO_EFFORT:
+            effort = None
         mid, eid = self.model_config_id(), self.effort_config_id()
         known_models = {m["id"] for m in (known.models if known else [])}
         known_efforts = {e["id"] for e in (known.efforts if known else [])}
@@ -874,10 +879,11 @@ class OmpAcpHarness(_OmpOptionMixin, AcpHarness):
         return "thinking"
 
     def model_effort_cli_args(self, model: str | None, effort: str | None) -> list[str]:
+        from . import backend as _backend
         args: list[str] = []
-        if model:
+        if model and model.strip().lower() != _backend.NO_MODEL:
             args.append(f"--model={model}")
-        if effort:
+        if effort and effort.strip().lower() != _backend.NO_EFFORT:
             args.append(f"--thinking={effort}")
         return args
 

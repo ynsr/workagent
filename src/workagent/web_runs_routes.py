@@ -403,6 +403,7 @@ def _open_terminal_watch(worktree: str, session_file: str, run_id: int | None,
     from . import store as _store
     from .cli_harness import spawn_in_terminal as _spawn_term
     hname = harness_name or _store.default_harness()
+    model, effort = _backend.resolve_model_effort(hname, model, effort)
     scope = scope_dir or (str(_Path(session_file).parent) if session_file else "")
     harness_argv = _backend.get_harness(hname).bare_terminal_argv(
         scope, model=model, effort=effort)
@@ -533,7 +534,11 @@ def _cached_harness_options(name: str, refresh: bool = False) -> tuple[dict, boo
                     "warning": f"option probe failed: {exc}"}
             return (body, False, str(exc))
         body = _options_to_body(name, opts)
-        if not body["models"] and not body["efforts"]:
+        if not body["models"]:
+            if hit is not None:
+                fallback = copy.deepcopy(hit[1])
+                fallback["warning"] = "option probe returned no models"
+                return (fallback, True, "option probe returned no models")
             fb_body = _fallback_options_body(
                 name, harness, "option probe returned no models; using fallback options"
             )

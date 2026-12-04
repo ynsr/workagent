@@ -317,7 +317,8 @@ def launch(harness: str | None = None, prompt: str = "", workdir: str = "", no_t
            watch: dict | None = None,
            timeout_s: int | None = None,
            session_file: str | None = None,
-           on_conversation_id: Callable[[str], None] | None = None) -> int:
+           on_conversation_id: Callable[[str], None] | None = None,
+           resolved: bool = False) -> int:
     """Exec the harness in the worktree. Returns its exit code.
 
     TTY mode: chdirs into the worktree and replaces this process (os.execvp)
@@ -331,7 +332,8 @@ def launch(harness: str | None = None, prompt: str = "", workdir: str = "", no_t
     the env file parsed into the child environment.
     The full argv is echoed to stderr first so run logs capture it.
     """
-    model, effort = resolve_model_effort(harness, model, effort)
+    if not resolved:
+        model, effort = resolve_model_effort(harness, model, effort)
     argv = get_harness(harness).command_argv(prompt, no_tty, extra_args,
                                                 model=model, effort=effort)
     print(f"$ {shlex.join(argv)}", file=sys.stderr, flush=True)

@@ -285,10 +285,11 @@ class AgyAcpHarness(_AgyOptionMixin, AcpHarness):
 
     def model_effort_cli_args(self, model: str | None,
                               effort: str | None) -> list[str]:
+        from . import backend as _backend
         args: list[str] = []
-        if model:
+        if model and model.strip().lower() != _backend.NO_MODEL:
             args += ["--model", model]
-        if effort:
+        if effort and effort.strip().lower() != _backend.NO_EFFORT:
             args += ["--effort", effort]
         return args
 

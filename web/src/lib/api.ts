@@ -419,6 +419,7 @@ export interface HarnessOptions {
   current_effort: string
   warning?: string
   cached?: boolean
+  fallback?: boolean
 }
 
 /** Pending ACP question on a run (from ACP:{"t":"question",...} in the log). */
