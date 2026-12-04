@@ -45,6 +45,7 @@ class HelpMeta:
     examples: tuple[str, ...] = ()
     extra_exit_codes: str = ""
     output_shape: str = ""
+    input_shape: str = ""
     env_vars: str = ""
 
 
@@ -324,6 +325,11 @@ def format_leaf_full(cmd: click.Command, ctx: click.Context, path: str) -> str:
         if meta.constraints and meta.constraints != "none":
             safety_line += f" | CONSTRAINTS: {meta.constraints}"
         out.append(safety_line)
+        if meta.input_shape:
+            input_lines = meta.input_shape.splitlines()
+            out.append(f"INPUT: {input_lines[0]}")
+            for cont in input_lines[1:]:
+                out.append(f"  {cont}")
         if meta.output_shape:
             out.append(f"OUTPUT: {meta.output_shape}")
         if meta.env_vars:
@@ -484,6 +490,7 @@ def format_leaf_json(cmd: click.Command, ctx: click.Context, path: str) -> str:
         "usage": usage_line,
         "safety": list(meta.safety) if meta else [],
         "constraints": meta.constraints if (meta and meta.constraints and meta.constraints != "none") else "",
+        "input": meta.input_shape if meta else "",
         "output": meta.output_shape if meta else "",
         "env": meta.env_vars if meta else "",
         "arguments": arguments,

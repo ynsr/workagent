@@ -383,5 +383,68 @@ def _find_resumable(template_label: str, ref: str, key: str):
     return _run._find_resumable(template_label, ref, key)
 
 
+@flow_app.command("schema")
+def flow_schema(
+    json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
+) -> None:
+    """Print the JSON schema for flow `--steps` and `--step-config`."""
+    def _flags_map(specs: tuple[tuple[str, str, str], ...], extra: dict[str, str] | None = None) -> dict[str, str]:
+        out = {k: typ for k, _, typ in specs}
+        if extra:
+            out.update(extra)
+        return out
+
+    harness_extra = {"use_flow_default": "bool (inherit flow harness/model/effort)"}
+    config_by_kind = {
+        "start": _flags_map(_futil.START_FLAGS, harness_extra),
+        "review": _flags_map(_futil.REVIEW_FLAGS, harness_extra),
+        "fix_comments": _flags_map(_futil.REVIEW_FLAGS, harness_extra),
+        "sync": _flags_map(_futil.SYNC_FLAGS, harness_extra),
+        "action": _flags_map(_futil.ACTION_FLAGS, harness_extra),
+        "prodtest_plan": _flags_map(_futil.PRODTEST_PLAN_FLAGS, harness_extra),
+        "cleanup": {"merge_only": "bool (merge PR/MR without teardown)"},
+        "release": _flags_map(_futil.RELEASE_FLAGS),
+    }
+    payload = {
+        "step_object": {
+            "kind": f"enum({'|'.join(sf.STEP_KINDS)}) [required]",
+            "execution_mode": f"enum({'|'.join(sf.EXECUTION_MODES)}) [optional; default 'parallel' for start, else 'sequential']",
+            "action_label": "str [required when kind=='action']",
+            "config": "object [optional; per-kind keys in config_by_kind]",
+        },
+        "kinds": list(sf.STEP_KINDS),
+        "execution_modes": list(sf.EXECUTION_MODES),
+        "sequential_only_kinds": list(sf.SEQUENTIAL_ONLY_STEPS),
+        "harness_kinds": list(sf.HARNESS_STEP_KINDS),
+        "ordering_rules": [
+            "at least 1 step object",
+            "'release' must be the last step and requires a prior 'cleanup' step",
+            "'review' followed later by 'cleanup' requires 'fix_comments' between them",
+            "'start', 'action', and 'prodtest_plan' must come before 'cleanup'",
+        ],
+        "banned_config_keys": {
+            "all_steps": list(sf._BANNED_STEP_FLAGS),
+            "cleanup": list(sf._BANNED_CLEANUP_FLAGS),
+        },
+        "config_by_kind": config_by_kind,
+        "field_discovery": {
+            "template": "workagent flow template list --json (and workagent flow template show <label> --json for an existing step chain)",
+            "repo": "workagent repo list --json",
+            "related_repo": "workagent repo list --json",
+            "action_label": "workagent action list --json",
+            "harness": "workagent config show --json (default) & workagent doctor --json (availability; supported: agy, omp)",
+            "model": "Discovered dynamically via the selected harness ACP session (or GET /api/harnesses when workagent serve is running); non-ACP harnesses pass --model through",
+            "effort": "Discovered dynamically via the selected harness ACP session (or GET /api/harnesses when workagent serve is running); non-ACP harnesses pass --effort through",
+        },
+        "step_config": '{"<step_index>": {<config_keys>}} (per-run overrides keyed by 0-based step index)',
+        "example": [
+            {"kind": "start", "execution_mode": "parallel", "config": {"repo": "app-repo", "use_flow_default": True, "related_repo": ["shared-lib"]}},
+            {"kind": "review", "execution_mode": "parallel", "config": {"model": "gemini-4-neon", "effort": "medium"}},
+            {"kind": "fix_comments", "execution_mode": "parallel", "config": {"model": "gemini-4-hydrogen"}},
+        ],
+    }
+    _print_result(payload, json_output)
+
+
 # Run/list/show engine lives in cli_flow_run.py (500-line cap split).
 from . import cli_flow_run as _run_mod  # noqa: F401  (registers flow run/list/show)

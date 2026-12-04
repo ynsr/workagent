@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Add `workagent flow schema --json` and `INPUT:` help sections documenting `--steps`, `--step-config`, and dynamic field discovery [no-issue]
 - Guard one-block-per-command and group stub `subs:` alignment across all CLI levels in help tests [no-issue]
 - Omit validation and judge log entries from run output whenever no AI judgment step ran [no-issue]
 - Clean up stale git worktrees during Destroy, on a 24-hour schedule, and via `link prune-worktrees` and the web UI button [236]

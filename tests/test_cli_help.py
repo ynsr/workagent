@@ -247,6 +247,7 @@ def test_recursive_tree_help_strict_and_deduped():
         "repo list",
         "flow list",
         "flow show",
+        "flow schema",
         "flow template list",
         "flow template show",
         "action list",
@@ -413,3 +414,36 @@ def test_one_block_per_command_no_merged_or_omitted():
                 _check_group(sub, [*path, name])
 
     _check_group(root, [])
+
+
+def test_flow_schema_and_input_help_and_valid_examples():
+    import shlex
+    from workagent.cli import app
+    from workagent.cli_help_catalog import HELP_META
+    from workagent.store_flows import STEP_KINDS, validate_template
+
+    runner = CliRunner()
+    for cmd_path in (["flow", "run"], ["flow", "template", "add"], ["flow", "template", "update"]):
+        res = runner.invoke(app, [*cmd_path, "--help-full"])
+        assert res.exit_code == 0, res.output
+        assert "\nINPUT: " in res.output, f"Missing INPUT: in {' '.join(cmd_path)}"
+        assert len(res.output.splitlines()) <= 55
+        assert len(res.output) <= 4500
+
+    schema_res = runner.invoke(app, ["flow", "schema", "--json"])
+    assert schema_res.exit_code == 0, schema_res.output
+    schema = json.loads(schema_res.output)
+    assert set(schema["kinds"]) == set(STEP_KINDS)
+    assert set(schema["config_by_kind"].keys()) == set(STEP_KINDS)
+    assert {"template", "repo", "related_repo", "action_label", "harness", "model", "effort"} <= set(schema["field_discovery"].keys())
+    validated = validate_template(schema["example"])
+    assert len(validated) == len(schema["example"])
+
+    for key in ("flow run", "flow template add"):
+        for ex in HELP_META[key].examples:
+            tokens = shlex.split(ex)
+            if "--steps" in tokens:
+                idx = tokens.index("--steps")
+                steps_raw = tokens[idx + 1]
+                parsed = json.loads(steps_raw)
+                assert validate_template(parsed), f"Invalid --steps example in {key}: {ex}"

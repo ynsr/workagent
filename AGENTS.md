@@ -73,7 +73,7 @@ workagent --help | doctor | serve --host 127.0.0.1 --port 3344
 
 ## CLI Help Contract
 - `-h` / `--help` is TTY-aware at every depth (root, group, nested group, leaf): non-TTY → plain-text `full` man-page (`--help-full`); TTY → `compact` (`--help-compact` / `--help --compact`). `--help-json` emits structured JSON from the same catalog (exit 0, zero ANSI). Override with `WORKAGENT_HELP=full|compact|json`.
-- Strict `full` section order: root (`NAME:` + `USAGE:` → `WORKFLOWS` → `COMMANDS` → `CONTRACT & GOTCHAS`), group (`NAME:` + `USAGE:` → `SUBCOMMANDS`), leaf (`NAME:` + `USAGE:` → `SAFETY:` → `OUTPUT:` (read/list/status leaves) → `ENV:` (command-specific env vars) → `ARGUMENTS`/`OPTIONS` → `EXAMPLES:`).
+- Strict `full` section order: root (`NAME:` + `USAGE:` → `WORKFLOWS` → `COMMANDS` → `CONTRACT & GOTCHAS`), group (`NAME:` + `USAGE:` → `SUBCOMMANDS`), leaf (`NAME:` + `USAGE:` → `SAFETY:` → `INPUT:` (JSON/YAML/DSL inputs + discovery) → `OUTPUT:` (read/list/status leaves) → `ENV:` (command-specific env vars) → `ARGUMENTS`/`OPTIONS` → `EXAMPLES:`).
 - Root dedup: direct child groups render as 2-line stubs (`<full> (group) — ...` + `subs: ... | flow: ...`), never flattened; omit `EXIT CODES:` on groups/leaves unless `extra_exit_codes` is set; omit `| CONSTRAINTS:` when empty/`none`; filter `-h/--help`, `--help-full`, `--help-compact`, `--help-json`, `--version`, `-v/--verbose`, `-q/--quiet` from leaf `OPTIONS`.
 - Budgets: root `<=120` lines / `<=12000` chars; group `<=80` lines / `<=6500` chars; leaf `<=55` lines / `<=4500` chars.
 - One block per command: every direct subcommand gets its own entry in root COMMANDS / group SUBCOMMANDS, generated from the command tree/metadata (never merged as `a / b`, never omitted).

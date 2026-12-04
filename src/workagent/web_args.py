@@ -172,6 +172,7 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
     "flow template suggest-icon": ("--yes", "--json"),
     "flow list": ("--json", "--csv"),
     "flow show": ("--json",),
+    "flow schema": ("--json",),
     "flow run": ("--dry-run", "--yes", "--json", "--fresh", "--acp", "--no-auto-register"),
     "backup export": ("--json",),
     "backup import": ("--yes", "--json"),
