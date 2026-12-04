@@ -360,3 +360,56 @@ def test_all_visible_commands_have_help_meta():
 
     assert not missing_groups, f"Groups missing GroupMeta: {missing_groups}"
     assert not missing_leaves, f"Commands missing HelpMeta: {missing_leaves}"
+
+
+def test_one_block_per_command_no_merged_or_omitted():
+    from workagent.cli import app
+
+    runner = CliRunner()
+    root = typer.main.get_command(app)
+    merged_re = re.compile(r"^  (?:\S+ )*[\w-]+ / [\w-]+", re.MULTILINE)
+
+    def _collect_leaves(grp: click.Command, pfx: list[str], fallback_name: str) -> list[str]:
+        gctx = click.Context(grp, info_name=pfx[-1] if pfx else fallback_name)
+        leaves: list[str] = []
+        for cname in grp.list_commands(gctx):  # type: ignore[attr-defined]
+            csub = grp.get_command(gctx, cname)  # type: ignore[attr-defined]
+            if csub is None or getattr(csub, "hidden", False):
+                continue
+            if _is_group(csub):
+                leaves.extend(_collect_leaves(csub, [*pfx, cname], cname))
+            else:
+                leaves.append(" ".join([*pfx, cname]))
+        return leaves
+
+    def _check_group(cmd: click.Command, path: list[str]) -> None:
+        ctx = click.Context(cmd, info_name=path[-1] if path else "workagent")
+        children = [
+            name
+            for name in cmd.list_commands(ctx)  # type: ignore[attr-defined]
+            if (sub := cmd.get_command(ctx, name)) is not None and not getattr(sub, "hidden", False)  # type: ignore[attr-defined]
+        ]
+        res = runner.invoke(app, [*path, "--help-full"])
+        assert res.exit_code == 0, f"{path} failed: {res.output}"
+        if not path:
+            section = res.output.split("\nCOMMANDS\n", 1)[1].split("\nCONTRACT & GOTCHAS\n", 1)[0]
+        else:
+            section = res.output.split("\nSUBCOMMANDS\n", 1)[1]
+
+        merged = merged_re.findall(section)
+        assert not merged, f"Merged command entries in {path or ['<root>']}: {merged}"
+
+        for name in children:
+            sub = cmd.get_command(ctx, name)  # type: ignore[attr-defined]
+            assert sub is not None
+            entry_re = re.compile(rf"^  (?:\S+ )*{re.escape(name)} [\[(—]", re.MULTILINE)
+            assert entry_re.search(section), f"Missing own block for '{name}' in {path or ['<root>']}"
+            if _is_group(sub):
+                full = " ".join([*path, name])
+                stub_m = re.search(rf"^  {re.escape(full)} \(group\) — .*\n    subs: ([^\n|]+)", section, re.MULTILINE)
+                assert stub_m, f"Missing group stub for '{full}' in {path or ['<root>']}"
+                listed_subs = [s.strip() for s in stub_m.group(1).split(",")]
+                assert listed_subs == _collect_leaves(sub, [], name), f"subs mismatch for {full}"
+                _check_group(sub, [*path, name])
+
+    _check_group(root, [])
