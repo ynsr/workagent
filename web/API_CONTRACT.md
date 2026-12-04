@@ -509,15 +509,18 @@ Includes every `Run` field (`harness_name`, `resume_command`, `transcript_ready`
 the DB-persisted output (last 2000 lines, `truncated` when the live buffer
 had dropped older lines) — the log survives `serve` restarts.
 
-### `GET /api/harnesses/{name}/options` → model/effort discovery (issue #112)
+### `GET /api/harnesses/{name}/options` → model/effort discovery (issue #112, #239)
 ACP-discovered options via `<bin> acp` (`initialize` + `session/new` in a
-temp cwd, 10-min server TTL). 404 unknown harness (`{"error": {"code":
+temp cwd, 10-min server TTL; per-request probe timeout configurable via
+`WORKAGENT_OPTIONS_PROBE_TIMEOUT_SECONDS` or `config.json` `options_probe_timeout_s`,
+default 15s). 404 unknown harness (`{"error": {"code":
 "not_found"}}`); 200 + `supported: false` for non-ACP harnesses (no probe);
-200 + `warning` when the probe fails. Shape:
+200 + `warning` (and `fallback: true` with predefined harness models/efforts
+when available, not cached) when the probe fails or returns no models/efforts. Shape:
 `{"harness", "supported", "models": [{"id", "name"}], "efforts": [...],
 "model_efforts": {"<model_id>": [{"id", "name"}]},
 "current_model", "current_effort", "cached"}` (`warning` only on probe
-failure). `model_efforts` maps each discovered model id to its supported
+failure; `fallback` only when predefined fallback options are used). `model_efforts` maps each discovered model id to its supported
 effort options (empty array when the model does not support effort levels;
 also persisted to `harness_options_cache.json` for fast CLI pre-flight
 checks). `?refresh=1` bypasses the TTL cache and re-probes the harness

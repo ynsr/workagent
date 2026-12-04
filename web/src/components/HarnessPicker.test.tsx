@@ -349,4 +349,31 @@ describe("HarnessPicker", () => {
     await user.click(screen.getByRole("button", { name: /^Harness, model, and effort/ }))
     expect(screen.queryByRole("option", { name: /Flow Default/ })).not.toBeInTheDocument()
   })
+
+  it("supports selecting No model and No effort options", async () => {
+    const user = userEvent.setup()
+    const onModel = vi.fn()
+    const onEffort = vi.fn()
+    renderPicker(
+      <HarnessPicker
+        idPrefix="none-opt"
+        harness="agy"
+        model="no-model"
+        effort="no-effort"
+        onHarnessChange={vi.fn()}
+        onModelChange={onModel}
+        onEffortChange={onEffort}
+      />,
+    )
+    const trigger = screen.getByRole("button", { name: /^Harness, model, and effort/ })
+    expect(trigger).toHaveTextContent("agy · No model · No effort")
+
+    await user.click(trigger)
+    await user.click(screen.getByRole("option", { name: "No model" }))
+    expect(onModel).toHaveBeenCalledWith("no-model")
+
+    await user.click(screen.getByRole("button", { name: "Effort" }))
+    await user.click(screen.getByRole("option", { name: "No effort" }))
+    expect(onEffort).toHaveBeenCalledWith("no-effort")
+  })
 })

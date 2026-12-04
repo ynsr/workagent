@@ -93,7 +93,7 @@ class AcpClient:
 
     def __init__(self, argv: list[str], workdir: str = "",
                  env_file: str | None = None,
-                 timeout_s: int | None = None,
+                 timeout_s: float | int | None = None,
                  on_notification: Callable[[dict], None] | None = None) -> None:
         from . import env as _env
         check_binary(argv[0])
@@ -453,30 +453,36 @@ class AcpHarness(Harness, abc.ABC):
 
     # ── ACP lifecycle ──
     def _open_client(self, env_file: str | None, workdir: str,
-                     timeout_s: int | None) -> AcpClient:
+                     timeout_s: float | int | None) -> AcpClient:
         return AcpClient(self.acp_argv(), workdir=workdir,
                          env_file=env_file, timeout_s=timeout_s)
 
-    def discover_options(self, env_file: str | None = None) -> HarnessOptions:
+    def discover_options(self, env_file: str | None = None,
+                         timeout_s: float | None = None) -> HarnessOptions:
         """Probe `<bin> acp` (initialize + session/new + per-model efforts in a temp cwd)."""
         import tempfile
         import time
         check_binary(self.acp_argv()[0])
+        if timeout_s is not None:
+            probe_timeout = float(timeout_s)
+        else:
+            from . import store as _store
+            probe_timeout = float(_store.harness_options_probe_timeout_s())
         with tempfile.TemporaryDirectory(prefix="workagent-acp-probe-") as directory:
-            client = self._open_client(env_file, directory, timeout_s=5)
+            client = self._open_client(env_file, directory, timeout_s=probe_timeout)
             try:
-                client.request("initialize", {"protocolVersion": 1}, timeout_s=5)
+                client.request("initialize", {"protocolVersion": 1}, timeout_s=probe_timeout)
                 auth = self.authenticate_method()
                 if auth:
-                    client.request("authenticate", {"methodId": auth}, timeout_s=5)
-                result = client.request("session/new", {"cwd": directory, "mcpServers": []}, timeout_s=5)
+                    client.request("authenticate", {"methodId": auth}, timeout_s=probe_timeout)
+                result = client.request("session/new", {"cwd": directory, "mcpServers": []}, timeout_s=probe_timeout)
                 opts = self.parse_options(result if isinstance(result, dict) else {})
                 sid = str(result.get("sessionId") or "") if isinstance(result, dict) else ""
                 if opts.current_model:
                     opts.model_efforts[opts.current_model] = list(opts.efforts)
                 if sid and opts.models:
                     mid_cfg = self.model_config_id()
-                    deadline = time.monotonic() + 5.0
+                    deadline = time.monotonic() + probe_timeout
                     for m in opts.models:
                         remaining = deadline - time.monotonic()
                         if remaining <= 0:
@@ -518,6 +524,11 @@ class AcpHarness(Harness, abc.ABC):
     def _apply_model_effort(self, client: AcpClient, session_id: str,
                             model: str | None, effort: str | None,
                             known: HarnessOptions | None) -> None:
+        from . import backend as _backend
+        if model and model.strip().lower() == _backend.NO_MODEL:
+            model = None
+        if effort and effort.strip().lower() == _backend.NO_EFFORT:
+            effort = None
         mid, eid = self.model_config_id(), self.effort_config_id()
         known_models = {m["id"] for m in (known.models if known else [])}
         known_efforts = {e["id"] for e in (known.efforts if known else [])}
@@ -819,6 +830,23 @@ class AcpHarness(Harness, abc.ABC):
         return []
 
 
+_OMP_FALLBACK_MODELS: tuple[dict[str, str], ...] = (
+    {"id": "claude-sonnet-4", "name": "Claude Sonnet 4"},
+    {"id": "claude-opus-4", "name": "Claude Opus 4"},
+    {"id": "gpt-5", "name": "GPT-5"},
+    {"id": "gemini-2.5-pro", "name": "Gemini 2.5 Pro"},
+)
+
+_OMP_FALLBACK_EFFORTS: tuple[dict[str, str], ...] = (
+    {"id": "off", "name": "Off"},
+    {"id": "auto", "name": "Auto"},
+    {"id": "low", "name": "Low"},
+    {"id": "medium", "name": "Medium"},
+    {"id": "high", "name": "High"},
+    {"id": "xhigh", "name": "XHigh"},
+)
+
+
 class OmpAcpHarness(_OmpOptionMixin, AcpHarness):
     """OMP harness: all 4 modes + ACP hooks (`omp`, `--approval-mode=yolo`)."""
 
@@ -829,6 +857,21 @@ class OmpAcpHarness(_OmpOptionMixin, AcpHarness):
                              "--no-rules", "--no-context-files",
                              "--no-lsp", "--no-extensions", "--no-pty"]
 
+    def fallback_options(self) -> HarnessOptions:
+        models = [dict(m) for m in _OMP_FALLBACK_MODELS]
+        efforts = [dict(e) for e in _OMP_FALLBACK_EFFORTS]
+        model_efforts = {
+            m["id"]: [dict(e) for e in _OMP_FALLBACK_EFFORTS]
+            for m in _OMP_FALLBACK_MODELS
+        }
+        return HarnessOptions(
+            models=models,
+            efforts=efforts,
+            current_model="",
+            current_effort="auto",
+            model_efforts=model_efforts,
+        )
+
     def model_config_id(self) -> str:
         return "model"
 
@@ -836,10 +879,11 @@ class OmpAcpHarness(_OmpOptionMixin, AcpHarness):
         return "thinking"
 
     def model_effort_cli_args(self, model: str | None, effort: str | None) -> list[str]:
+        from . import backend as _backend
         args: list[str] = []
-        if model:
+        if model and model.strip().lower() != _backend.NO_MODEL:
             args.append(f"--model={model}")
-        if effort:
+        if effort and effort.strip().lower() != _backend.NO_EFFORT:
             args.append(f"--thinking={effort}")
         return args
 

@@ -403,6 +403,7 @@ def _open_terminal_watch(worktree: str, session_file: str, run_id: int | None,
     from . import store as _store
     from .cli_harness import spawn_in_terminal as _spawn_term
     hname = harness_name or _store.default_harness()
+    model, effort = _backend.resolve_model_effort(hname, model, effort)
     scope = scope_dir or (str(_Path(session_file).parent) if session_file else "")
     harness_argv = _backend.get_harness(hname).bare_terminal_argv(
         scope, model=model, effort=effort)
@@ -458,6 +459,38 @@ def _options_ttl_s() -> float:
     return float(_store.harness_options_ttl_s())
 
 
+def _options_to_body(name: str, opts) -> dict:
+    model_efforts = {
+        str(mid): [{"id": str(e.get("id", "")), "name": str(e.get("name", e.get("id", "")))}
+                   for e in (elist or [])]
+        for mid, elist in (getattr(opts, "model_efforts", None) or {}).items()
+    }
+    return {
+        "harness": name,
+        "supported": True,
+        "models": [{"id": str(m.get("id", "")), "name": str(m.get("name", m.get("id", "")))}
+                   for m in (getattr(opts, "models", None) or [])],
+        "efforts": [{"id": str(e.get("id", "")), "name": str(e.get("name", e.get("id", "")))}
+                    for e in (getattr(opts, "efforts", None) or [])],
+        "model_efforts": model_efforts,
+        "current_model": str(getattr(opts, "current_model", "") or ""),
+        "current_effort": str(getattr(opts, "current_effort", "") or ""),
+    }
+
+
+def _fallback_options_body(name: str, harness, warning: str) -> dict | None:
+    fb_fn = getattr(harness, "fallback_options", None)
+    if not callable(fb_fn):
+        return None
+    fb = fb_fn()
+    if not fb or (not getattr(fb, "models", None) and not getattr(fb, "efforts", None)):
+        return None
+    body = _options_to_body(name, fb)
+    body["warning"] = warning
+    body["fallback"] = True
+    return body
+
+
 def _cached_harness_options(name: str, refresh: bool = False) -> tuple[dict, bool, str | None]:
     """ACP-discovered model/effort options (WORKAGENT_OPTIONS_TTL_SECONDS, default 10m).
 
@@ -492,24 +525,25 @@ def _cached_harness_options(name: str, refresh: bool = False) -> tuple[dict, boo
                 fallback = copy.deepcopy(hit[1])
                 fallback["warning"] = f"option probe failed: {exc}"
                 return (fallback, True, str(exc))
+            fb_body = _fallback_options_body(name, harness, f"option probe failed: {exc}")
+            if fb_body is not None:
+                return (fb_body, False, str(exc))
             body = {"harness": name, "supported": True,
                     "models": [], "efforts": [], "model_efforts": {},
                     "current_model": "", "current_effort": "",
                     "warning": f"option probe failed: {exc}"}
             return (body, False, str(exc))
-        model_efforts = {
-            str(mid): [{"id": str(e.get("id", "")), "name": str(e.get("name", e.get("id", "")))}
-                       for e in (elist or [])]
-            for mid, elist in (getattr(opts, "model_efforts", None) or {}).items()
-        }
-        body = {"harness": name, "supported": True,
-                "models": [{"id": str(m.get("id", "")), "name": str(m.get("name", m.get("id", "")))}
-                           for m in (opts.models or [])],
-                "efforts": [{"id": str(e.get("id", "")), "name": str(e.get("name", e.get("id", "")))}
-                            for e in (opts.efforts or [])],
-                "model_efforts": model_efforts,
-                "current_model": str(opts.current_model or ""),
-                "current_effort": str(opts.current_effort or "")}
+        body = _options_to_body(name, opts)
+        if not body["models"]:
+            if hit is not None:
+                fallback = copy.deepcopy(hit[1])
+                fallback["warning"] = "option probe returned no models"
+                return (fallback, True, "option probe returned no models")
+            fb_body = _fallback_options_body(
+                name, harness, "option probe returned no models; using fallback options"
+            )
+            if fb_body is not None:
+                return (fb_body, False, "option probe returned no models")
         with _OPTIONS_LOCK:
             _OPTIONS_CACHE[name] = (time.monotonic(), copy.deepcopy(body))
         return (copy.deepcopy(body), False, None)

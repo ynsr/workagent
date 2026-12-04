@@ -1352,6 +1352,17 @@ def test_resolve_model_effort_uses_defaults_only_for_default_harness(monkeypatch
     assert backend.resolve_model_effort("omp", None, None) == (None, None)
     assert backend.resolve_model_effort("agy", "claude", None) == ("claude", "high")
     assert backend.resolve_model_effort("agy", None, "low") == ("gemini-pro", "low")
+    assert backend.resolve_model_effort("agy", "no-model", "no-effort") == (None, None)
+    assert backend.resolve_model_effort("agy", "no-model", None) == (None, "high")
+    assert backend.resolve_model_effort("agy", None, "no-effort") == ("gemini-pro", None)
+
+    argv = backend.command_argv("agy", "hello", no_tty=True, model="no-model", effort="no-effort")
+    assert "--model" not in argv
+    assert "--effort" not in argv
+
+    monkeypatch.setattr(store, "default_model", lambda: "no-model")
+    monkeypatch.setattr(store, "default_effort", lambda: "no-effort")
+    assert backend.resolve_model_effort("agy", None, None) == (None, None)
 
 
 def test_backend_launch_quotes_logged_command(tmp_path, monkeypatch, capsys):
@@ -1367,3 +1378,49 @@ def test_backend_launch_quotes_logged_command(tmp_path, monkeypatch, capsys):
     assert rc == 0
     err = capsys.readouterr().err
     assert "$ omp -p --prompt 'line1\nPrint \"Hey.\"'" in err
+
+
+def test_cli_harness_no_model_no_effort_not_reinjected_with_defaults(
+    tmp_path, monkeypatch, isolated_config, capsys
+):
+    from workagent import cli_harness, store
+
+    monkeypatch.setattr(store, "default_harness", lambda: "agy")
+    monkeypatch.setattr(store, "default_model", lambda: "gemini-pro")
+    monkeypatch.setattr(store, "default_effort", lambda: "high")
+    monkeypatch.setattr(store, "cached_model_efforts", lambda h, m: ["low", "high"])
+
+    seen: list[tuple[str | None, str | None, bool]] = []
+
+    def fake_launch(harness=None, prompt="", workdir="", no_tty=False,
+                    extra_args=None, model=None, effort=None, **kw):
+        resolved = kw.get("resolved", False)
+        seen.append((model, effort, resolved))
+        if not resolved:
+            model, effort = backend.resolve_model_effort(harness, model, effort)
+        return 0
+
+    monkeypatch.setattr(backend, "launch", fake_launch)
+    monkeypatch.setattr(cli_harness, "_HARNESS_ARGS", [])
+
+    # Headless launch with no-model / no-effort
+    res = {"worktree": str(tmp_path), "branch": "feat/1--test", "harness": "agy"}
+    try:
+        cli_harness._run_harness(
+            "agy", "hello", str(tmp_path), str(tmp_path),
+            launch=True, no_tty=True, json_output=False, result=res,
+            model="no-model", effort="no-effort",
+        )
+    except HarnessError:
+        pass
+    assert seen[-1] == (None, None, True)
+    assert "does not support --effort" not in capsys.readouterr().err
+
+    # TTY launch with cached model + no-effort
+    cli_harness._run_harness(
+        "agy", "hello", str(tmp_path), str(tmp_path),
+        launch=True, no_tty=False, json_output=False, result=res,
+        model="gemini-pro", effort="no-effort",
+    )
+    assert seen[-1] == ("gemini-pro", None, True)
+    assert "does not support --effort" not in capsys.readouterr().err

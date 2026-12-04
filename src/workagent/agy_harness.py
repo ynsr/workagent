@@ -235,6 +235,23 @@ def resolve_worktree_for_run(row: dict, *extra_candidates: str) -> str:
     return ""
 
 
+_AGY_FALLBACK_MODELS: tuple[dict[str, str], ...] = (
+    {"id": "gemini-4-neon", "name": "Gemini 4 Neon"},
+    {"id": "gemini-pro-orchestrator-neon", "name": "Gemini Pro Orchestrator (Neon)"},
+    {"id": "gemini-3.8-pro-high", "name": "Gemini 3.8 Pro High"},
+    {"id": "gemini-3.8-flash-low", "name": "Gemini 3.8 Flash Low"},
+    {"id": "gemini-4-hydrogen-medium", "name": "Gemini 4 Hydrogen Medium"},
+)
+
+_AGY_FALLBACK_EFFORTS: tuple[dict[str, str], ...] = (
+    {"id": "low", "name": "Low"},
+    {"id": "medium", "name": "Medium"},
+    {"id": "high", "name": "High"},
+    {"id": "xhigh", "name": "XHigh"},
+    {"id": "max", "name": "Max"},
+)
+
+
 class AgyAcpHarness(_AgyOptionMixin, AcpHarness):
     name = "agy"
     label = "Antigravity (agy-guard)"
@@ -245,6 +262,21 @@ class AgyAcpHarness(_AgyOptionMixin, AcpHarness):
 
     supports_acp: bool = True
 
+    def fallback_options(self) -> HarnessOptions:
+        models = [dict(m) for m in _AGY_FALLBACK_MODELS]
+        efforts = [dict(e) for e in _AGY_FALLBACK_EFFORTS]
+        model_efforts = {
+            m["id"]: ([] if m["id"] == "gemini-pro-orchestrator-neon" else [dict(e) for e in _AGY_FALLBACK_EFFORTS])
+            for m in _AGY_FALLBACK_MODELS
+        }
+        return HarnessOptions(
+            models=models,
+            efforts=efforts,
+            current_model="gemini-4-neon",
+            current_effort="medium",
+            model_efforts=model_efforts,
+        )
+
     def model_config_id(self) -> str:
         return "model"
 
@@ -253,10 +285,11 @@ class AgyAcpHarness(_AgyOptionMixin, AcpHarness):
 
     def model_effort_cli_args(self, model: str | None,
                               effort: str | None) -> list[str]:
+        from . import backend as _backend
         args: list[str] = []
-        if model:
+        if model and model.strip().lower() != _backend.NO_MODEL:
             args += ["--model", model]
-        if effort:
+        if effort and effort.strip().lower() != _backend.NO_EFFORT:
             args += ["--effort", effort]
         return args
 

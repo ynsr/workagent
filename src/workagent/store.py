@@ -9,6 +9,7 @@ Layout (~/.config/workagent/, override with WORKAGENT_CONFIG_DIR):
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 import time
@@ -113,12 +114,40 @@ def load_disabled_tracker_domains() -> list[str]:
 
 
 HARNESS_OPTIONS_CACHE_TTL_S = 600
+HARNESS_OPTIONS_PROBE_TIMEOUT_S = 15
 
 
 def harness_options_ttl_s() -> int:
     """Shared TTL for in-memory and file harness-options caches (default 600s)."""
     from .swr import cache_ttl as _cache_ttl
     return _cache_ttl("WORKAGENT_OPTIONS_TTL_SECONDS", HARNESS_OPTIONS_CACHE_TTL_S)
+
+
+def _parse_positive_timeout(raw: object) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, str):
+        raw = raw.strip()
+        if not raw:
+            return None
+    try:
+        val = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(val) or val <= 0:
+        return None
+    return val
+
+
+def harness_options_probe_timeout_s() -> float:
+    """Per-request timeout for ACP options discovery (default 15s)."""
+    env_val = _parse_positive_timeout(os.environ.get("WORKAGENT_OPTIONS_PROBE_TIMEOUT_SECONDS"))
+    if env_val is not None:
+        return env_val
+    cfg_val = _parse_positive_timeout(load_config().get("options_probe_timeout_s"))
+    if cfg_val is not None:
+        return cfg_val
+    return float(HARNESS_OPTIONS_PROBE_TIMEOUT_S)
 
 
 def _harness_options_cache_path() -> Path:
