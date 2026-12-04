@@ -641,7 +641,11 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                 return {"exit_code": code, "transcript": text,
                         "transcript_path": current_path}
 
+            judge_invoked = False
+
             def run_judge(judge_prompt):
+                nonlocal judge_invoked
+                judge_invoked = True
                 with tempfile.TemporaryDirectory(prefix="workagent-judge-") as directory:
                     judge_path = str(Path(directory) / "judge.jsonl")
                     flags = harness.session_file_flag(judge_path)
@@ -707,10 +711,17 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                                     "kind": "response",
                                     "payload": ln,
                                 })
-                    ev_batch.append(
-                        {"stream": "system", "kind": "validation",
-                         "payload": f"validation: {verdict} (attempts={validation.get('attempts', len(v_runs))})"}
+                    judge_ran = judge_invoked or any(
+                        isinstance(r, dict)
+                        and isinstance(r.get("trace"), dict)
+                        and r["trace"].get("phase") == "judge"
+                        for r in v_runs
                     )
+                    if judge_ran:
+                        ev_batch.append(
+                            {"stream": "system", "kind": "validation",
+                             "payload": f"validation: {verdict} (attempts={validation.get('attempts', len(v_runs))})"}
+                        )
                     parent_env = (os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
                     try:
                         parent_rid = int(parent_env) if parent_env else None

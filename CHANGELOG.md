@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Omit validation and judge log entries from run output whenever no AI judgment step ran [no-issue]
 - Clean up stale git worktrees during Destroy, on a 24-hour schedule, and via `link prune-worktrees` and the web UI button [236]
 - Add v2 agent help rules (`OUTPUT:`, `ENV:`, `idempotent` safety tag, line/char budgets, and `--help-json` introspection) [no-issue]
 - Expand --help-full recursively across all subcommand groups and leaves while deduplicating root-level options and exit codes [no-issue]
