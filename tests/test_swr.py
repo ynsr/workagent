@@ -1,5 +1,6 @@
 import logging
 import threading
+import time
 
 from workagent import swr
 
@@ -41,6 +42,12 @@ def test_background_exception_is_logged(caplog):
             "cached", False, _boom, "k-boom", allow_background=True
         )
         assert done.wait(2.0)
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            with swr._LOCK:
+                if "k-boom" not in swr._IN_FLIGHT:
+                    break
+            time.sleep(0.005)
     assert val == "cached"
     assert served_stale is True
     assert any("k-boom" in r.message and "boom" in r.message for r in caplog.records)
