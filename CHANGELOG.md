@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Preserve recent log lines and error messages by dropping oldest lines when run logs exceed the cap [241]
 
 ## 0.3.0 — 2026-12-04
 - Add No model and No effort picker options to omit --model/--effort flags [239]

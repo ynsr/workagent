@@ -1694,27 +1694,42 @@ def append_run_events(path: Path, run_id: int, events: list[dict], *,
     """Batch-insert events for *run_id* in a single transaction.
 
     Assigns monotonic `seq` starting from `COALESCE(MAX(seq), -1) + 1`.
-    Stops inserting once `seq >= max_events` and sets `runs.truncated = 1`.
+    When total events exceed `max_events`, drops oldest rows (head-truncation)
+    to keep the newest `max_events` rows and sets `runs.truncated = 1`.
     Never raises; returns number of rows inserted.
     """
-    if not events or not run_id or not path.exists():
+    if not events or not run_id or max_events <= 0 or not path.exists():
         return 0
     try:
         import time as _time
         with connect(path) as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT COALESCE(MAX(seq), -1) FROM run_events WHERE run_id = ?",
+                "SELECT COUNT(*), COALESCE(MAX(seq), -1) FROM run_events WHERE run_id = ?",
                 (run_id,),
             ).fetchone()
-            next_seq = int(row[0]) + 1 if row else 0
-            if next_seq >= max_events:
-                conn.execute("UPDATE runs SET truncated = 1 WHERE id = ? AND truncated = 0",
-                             (run_id,))
-                return 0
-            remaining = max_events - next_seq
-            to_insert = events[:remaining]
-            hit_cap = len(events) > remaining or (next_seq + len(to_insert)) >= max_events
+            existing_count = int(row[0]) if row else 0
+            max_seq = int(row[1]) if row else -1
+            next_seq = max_seq + 1
+            if len(events) > max_events:
+                dropped = len(events) - max_events
+                to_insert = events[-max_events:]
+                next_seq += dropped
+                hit_cap = True
+                if existing_count > 0:
+                    conn.execute("DELETE FROM run_events WHERE run_id = ?", (run_id,))
+            else:
+                to_insert = events
+                overflow = existing_count + len(to_insert) - max_events
+                hit_cap = overflow > 0
+                if overflow > 0:
+                    conn.execute(
+                        "DELETE FROM run_events WHERE id IN ("
+                        "  SELECT id FROM run_events WHERE run_id = ?"
+                        "  ORDER BY seq ASC LIMIT ?"
+                        ")",
+                        (run_id, overflow),
+                    )
             now = _time.time()
             rows_data = []
             for ev in to_insert:
