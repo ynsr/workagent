@@ -157,15 +157,15 @@ def _is_git_worktree(path: Path) -> bool:
 def _start_args(repo: Path, branch: str | None, issue: str | None, slug: str | None,
                 link: str | None, base: str | None) -> list[str]:
     args = ["git-wt", "start", "--json", "--repo", str(repo)]
-    if link:
-        args += ["--link", link]
-    elif branch:
+    if branch:
         args += ["--branch", branch]
-    else:
+    elif issue or slug:
         if issue:
             args += ["--issue", issue]
         if slug:
             args += ["--slug", slug]
+    elif link:
+        args += ["--link", link]
     if base:
         args += ["--base", base]
     return args

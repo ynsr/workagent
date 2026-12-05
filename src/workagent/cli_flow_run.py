@@ -674,8 +674,9 @@ def flow_run(
                                            exit_code=2)
                 except HarnessError as e:
                     _step_finished = True
-                    _finish_step_run(child_rid, e.exit_code,
-                                     [f"{kind} step failed: {e}"])
+                    msg = f"{kind} step failed: {e}"
+                    eprint(msg)
+                    _finish_step_run(child_rid, e.exit_code, [msg])
                     results.append(_step_result(kind, "failed", str(e), child_rid))
                     store.update_flow(fid, status="failed", current_step=idx,
                                       step_results=results)
