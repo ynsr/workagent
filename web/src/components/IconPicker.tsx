@@ -25,7 +25,7 @@ export const ACTION_ICONS = [
 ]
 
 /**
- * Searchable Lucide icon dropdown: a button trigger (icon preview + name)
+ * Searchable icon dropdown: a button trigger (icon preview + name)
  * opens a Radix Popover with a filter input + icon grid. Typing an unknown
  * name + Enter commits it as custom text (the backend accepts free text).
  */

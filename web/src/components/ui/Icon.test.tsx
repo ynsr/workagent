@@ -1,7 +1,8 @@
 import { render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import { ACTION_ICONS } from "@/components/IconPicker"
-import { ACTION_ICON_REGISTRY, Check, Zap, resolveActionIcon } from "./icon"
+import { Check, Zap } from "./icon"
+import { ACTION_ICON_REGISTRY, resolveActionIcon } from "./action-icons"
 
 describe("ui/icon", () => {
   it("sets aria-hidden='true' by default when unlabeled and preserves aria-label when provided", () => {
@@ -14,7 +15,7 @@ describe("ui/icon", () => {
 
     const unlabeled = screen.getByTestId("unlabeled")
     expect(unlabeled.getAttribute("aria-hidden")).toBe("true")
-    expect(unlabeled.getAttribute("stroke-width") ?? unlabeled.getAttribute("stroke")).toBeTruthy()
+    expect(unlabeled.getAttribute("stroke-width")).toBe("1.5")
 
     const labeled = screen.getByTestId("labeled")
     expect(labeled.getAttribute("aria-label")).toBe("Verified")
