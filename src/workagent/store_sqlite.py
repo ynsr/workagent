@@ -1702,34 +1702,12 @@ def append_run_events(path: Path, run_id: int, events: list[dict], *,
         return 0
     try:
         import time as _time
+        from .run_events_writer import prepare_head_truncation
         with connect(path) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute(
-                "SELECT COUNT(*), COALESCE(MAX(seq), -1) FROM run_events WHERE run_id = ?",
-                (run_id,),
-            ).fetchone()
-            existing_count = int(row[0]) if row else 0
-            max_seq = int(row[1]) if row else -1
-            next_seq = max_seq + 1
-            if len(events) > max_events:
-                dropped = len(events) - max_events
-                to_insert = events[-max_events:]
-                next_seq += dropped
-                hit_cap = True
-                if existing_count > 0:
-                    conn.execute("DELETE FROM run_events WHERE run_id = ?", (run_id,))
-            else:
-                to_insert = events
-                overflow = existing_count + len(to_insert) - max_events
-                hit_cap = overflow > 0
-                if overflow > 0:
-                    conn.execute(
-                        "DELETE FROM run_events WHERE id IN ("
-                        "  SELECT id FROM run_events WHERE run_id = ?"
-                        "  ORDER BY seq ASC LIMIT ?"
-                        ")",
-                        (run_id, overflow),
-                    )
+            to_insert, next_seq, hit_cap = prepare_head_truncation(
+                conn, run_id, events, max_events
+            )
             now = _time.time()
             rows_data = []
             for ev in to_insert:
