@@ -504,3 +504,88 @@ def test_flow_step_failure_prints_error_to_stderr(tmp_path, monkeypatch):
     assert res.exit_code == 1
     assert "start step failed: git-wt failed: boom" in res.output
 
+
+def test_flow_start_step_backfills_worktree_ref_while_running(tmp_path, monkeypatch):
+    """Issue #246: while a flow's start step is still running (inside harness),
+    flows.worktree_ref and parent/step runs.worktree_ref must already be populated
+    right after store.record_link so WorktreeDetail shows active flow steps and
+    Runs/Flows lists are not empty."""
+    import json
+    import workagent.cli_flow as cli_mod
+    import workagent.cli_start as start_mod
+    import workagent.gitwt as gitwt_mod
+    import workagent.refs as refs_mod
+    import workagent.repos as repos_mod
+    import workagent.store as store
+    import workagent.store_flows as sf
+    import workagent.store_sqlite as sq
+
+    db = tmp_path / "state.db"
+    monkeypatch.setattr("workagent.store_sqlite.db_path", lambda: db)
+    for var in ("WORKAGENT_RUN_ID", "WORKAGENT_PARENT_RUN_ID",
+                "WORKAGENT_STEP_RUN_ID", "WORKAGENT_FLOW_ID"):
+        monkeypatch.delenv(var, raising=False)
+    sq.init_db(db)
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    wt_dir = tmp_path / "wt-246"
+    wt_dir.mkdir()
+    sf.create_template(db, name="E2E",
+                       steps=json.dumps([{"kind": "start", "config": {"repo": str(repo_dir)}}]))
+
+    monkeypatch.setattr(cli_mod, "_resolve_ref",
+                        lambda *a, **k: ("", {}, {"kind": "issue"}))
+    monkeypatch.setattr(refs_mod, "fetch_issue",
+                        lambda parsed, **k: {"title": "Fix bug", "body": "desc", "id": "246",
+                                             "url": "https://github.com/o/r/issues/246"})
+    monkeypatch.setattr(repos_mod, "resolve_repo", lambda *a, **k: repo_dir)
+    monkeypatch.setattr(repos_mod, "register_repo", lambda *a, **k: None)
+    monkeypatch.setattr(repos_mod, "default_branch", lambda *a, **k: "main")
+    monkeypatch.setattr(gitwt_mod, "start_worktree",
+                        lambda *a, **k: {"worktree_path": str(wt_dir), "branch": "246--fix-bug"})
+    monkeypatch.setattr(start_mod, "_start_post_status", lambda *a, **k: None)
+
+    observed: dict = {}
+
+    def _fake_harness(*args, **kwargs):
+        flows = store.list_flows()
+        observed["flow_refs"] = [f.get("worktree_ref") for f in flows]
+        runs = sq.list_runs(db, include_output=False)
+        observed["run_refs"] = [(r.get("command"), r.get("worktree_ref")) for r in runs]
+
+    monkeypatch.setattr(start_mod, "_run_harness", _fake_harness)
+    res = _invoke(["flow", "run", "e2e", "https://github.com/o/r/issues/246", "--yes"], monkeypatch)
+    assert res.exit_code == 0, res.output
+    assert observed["flow_refs"] == ["github:o/r#246"]
+    assert observed["run_refs"]
+    assert all(wref == "github:o/r#246" for _, wref in observed["run_refs"]), observed["run_refs"]
+
+
+def test_web_run_summary_refreshes_worktree_ref_from_db(tmp_path, monkeypatch):
+    """Issue #246: live web Registry Run spawned with empty db_worktree_ref/worktree
+    must pick up worktree_ref and worktree path once SQLite is backfilled."""
+    import workagent.store as store
+    import workagent.store_sqlite as sq
+    from workagent import web_runs
+
+    db = tmp_path / "state.db"
+    monkeypatch.setattr("workagent.store_sqlite.db_path", lambda: db)
+    for var in ("WORKAGENT_RUN_ID", "WORKAGENT_PARENT_RUN_ID",
+                "WORKAGENT_STEP_RUN_ID", "WORKAGENT_FLOW_ID"):
+        monkeypatch.delenv(var, raising=False)
+    sq.init_db(db)
+    store.record_link("github:o/r#246", {
+        "worktree": "/tmp/wt-246", "branch": "246--fix", "repo": "/tmp/repo",
+    })
+    rid = sq.insert_run(db, "flow", ["run", "e2e", "https://github.com/o/r/issues/246"], None,
+                        worktree_ref=None, state="running")
+    run = web_runs.Run(
+        id="live-1", command="flow", args=["run", "e2e", "https://github.com/o/r/issues/246"],
+        target="flow:e2e", state="running", worktree="", db_run_id=rid, db_worktree_ref="",
+    )
+    sq.adopt_run(db, rid, worktree_ref="github:o/r#246")
+    summary = web_runs._summary(run)
+    assert run.db_worktree_ref == "github:o/r#246"
+    assert summary["worktree"] == "/tmp/wt-246"
+
+
