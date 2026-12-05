@@ -453,8 +453,40 @@ def _pending_question_from_texts(texts: list[str]) -> dict | None:
     return pending
 
 
+def _refresh_live_worktree_ref(run: Run) -> str:
+    """Backfill run.db_worktree_ref and run.worktree from SQLite when still empty."""
+    with run.lock:
+        ref = str(run.db_worktree_ref or "").strip()
+        db_run_id = run.db_run_id
+        has_worktree = bool(run.worktree)
+    if not ref and db_run_id:
+        try:
+            from . import store_sqlite as _sq
+            db = _sq.db_path()
+            if db.exists():
+                row = _sq.get_run(db, db_run_id, include_deleted_worktrees=True)
+                ref = str((row or {}).get("worktree_ref") or "").strip()
+                if ref:
+                    with run.lock:
+                        run.db_worktree_ref = ref
+        except Exception:
+            pass
+    if ref and not has_worktree:
+        try:
+            from . import store as _store
+            entry = _store.load_links().get(ref)
+            if isinstance(entry, dict) and entry.get("worktree"):
+                with run.lock:
+                    if not run.worktree:
+                        run.worktree = str(entry["worktree"])
+        except Exception:
+            pass
+    return ref
+
+
 def _summary(run: Run, lines: list[tuple[int, str]] | None = None) -> dict:
     from . import store as _store
+    _refresh_live_worktree_ref(run)
     worktree = run.worktree
     if not worktree and run.state != "running" and run.command in ("start", "review"):
         # Replays after the child recorded its link: the global `start` key

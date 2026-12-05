@@ -5,6 +5,7 @@ for its side effect. Autocompletion callbacks come from cli_core.
 """
 from __future__ import annotations
 
+import os
 import sys
 
 from pathlib import Path
@@ -26,6 +27,43 @@ from .cli_core import (
 from .cli_harness import _guard_harness, _launch_in_worktree, _run_harness, append_extra_prompt, is_exec_mode
 from .cli_review import _ensure_branch_worktree, _preview_branch_key
 from .errors import HarnessError
+
+def _backfill_active_flow_and_runs(key: str) -> None:
+    """Best-effort: stamp worktree_ref onto the active flow and parent/step runs
+    as soon as `record_link` persists the worktree, before the harness blocks."""
+    if not key:
+        return
+    raw_fid = (os.environ.get("WORKAGENT_FLOW_ID") or "").strip()
+    if raw_fid:
+        try:
+            fid = int(raw_fid)
+            if fid > 0:
+                store.update_flow(fid, worktree_ref=key)
+        except Exception:
+            pass
+    run_ids: set[int] = set()
+    for var in ("WORKAGENT_RUN_ID", "WORKAGENT_PARENT_RUN_ID", "WORKAGENT_STEP_RUN_ID"):
+        raw = (os.environ.get(var) or "").strip()
+        if raw:
+            try:
+                val = int(raw)
+                if val > 0:
+                    run_ids.add(val)
+            except ValueError:
+                pass
+    if run_ids:
+        try:
+            from . import store_sqlite as _sq
+            db = _sq.db_path()
+            if db.exists():
+                for rid in run_ids:
+                    try:
+                        _sq.adopt_run(db, rid, worktree_ref=key)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
 
 def _resolve_repo_for_compare(explicit: str) -> str:
     """Registry/local-path view of --repo for the reuse comparison.
@@ -161,6 +199,7 @@ def start(
             from . import issue_status as _st
             _issue_ref = str(existing.get("issue_url", "") or existing.get("issue", "") or ref)
             _st.set_issue_status(_issue_ref, "in progress", dry_run=False)
+        _backfill_active_flow_and_runs(key)
         if register_only is True:
             _print_result({"worktree_path": str(existing.get("worktree", "")),
                            "branch": str(existing.get("branch", "")),
@@ -263,6 +302,7 @@ def start(
     if related_paths:
         rec["related_repos"] = [str(p) for _, p in related_paths]
     store.record_link(key, rec)
+    _backfill_active_flow_and_runs(key)
     # Remember the repo under a derived name for future --repo picks.
     try:
         repos.register_repo(repos.repo_name(r), r)
@@ -424,6 +464,7 @@ def _start_from_pr(ref: str, parsed: dict, repo: str | None, depth: int,
         return
     key, worktree, branch = _ensure_branch_worktree(
         repo_dir, head_ref, base_branch, pr_url)
+    _backfill_active_flow_and_runs(key)
     result = {"worktree_path": worktree, "branch": branch,
               "base": base_branch, "key": key, "pr_url": pr_url,
               "harness": harness_name, "command": "start"}

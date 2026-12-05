@@ -609,10 +609,12 @@ def flow_run(
                 if child_rid:
                     print(f"{_STEP_MARKER}{child_rid}", file=_sys.stderr, flush=True)
                 eprint(banner)
+                _prev_flow_env = _os.environ.get("WORKAGENT_FLOW_ID")
                 _prev_parent_env = _os.environ.get("WORKAGENT_PARENT_RUN_ID")
                 _prev_step_env = _os.environ.get("WORKAGENT_STEP_INDEX")
                 _prev_step_rid_env = _os.environ.get("WORKAGENT_STEP_RUN_ID")
                 _step_parent_id = _flow_parent_rid or child_rid
+                _os.environ["WORKAGENT_FLOW_ID"] = str(fid)
                 if _step_parent_id:
                     _os.environ["WORKAGENT_PARENT_RUN_ID"] = str(_step_parent_id)
                 _os.environ["WORKAGENT_STEP_INDEX"] = str(idx)
@@ -628,10 +630,10 @@ def flow_run(
                             if new_key and new_key != key:
                                 key = new_key
                                 store.update_flow(fid, worktree_ref=key)
-                                if _standalone_top_rid:
+                                if _flow_parent_rid:
                                     try:
                                         from . import store_sqlite as _sq
-                                        _sq.adopt_run(_sq.db_path(), _standalone_top_rid,
+                                        _sq.adopt_run(_sq.db_path(), _flow_parent_rid,
                                                       worktree_ref=key)
                                     except Exception:
                                         pass
@@ -692,6 +694,10 @@ def flow_run(
                     if child_rid:
                         print(_STEP_MARKER, file=_sys.stderr, flush=True)
                     _ADOPT_RUN_ID.reset(_adopt_token)
+                    if _prev_flow_env is None:
+                        _os.environ.pop("WORKAGENT_FLOW_ID", None)
+                    else:
+                        _os.environ["WORKAGENT_FLOW_ID"] = _prev_flow_env
                     if _prev_parent_env is None:
                         _os.environ.pop("WORKAGENT_PARENT_RUN_ID", None)
                     else:

@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Show active flow steps and populate Runs and Flows lists on WorktreeDetail while a new worktree flow is still in its start step [246]
 - Avoid duplicating AI harness session output in run logs by suppressing redundant summary stdout printing [245]
 - Fix Jira start failures by passing resolved issue/slug to git-wt instead of --link, and print flow step errors to stderr [243]
 - Preserve recent log lines and error messages by dropping oldest lines when run logs exceed the cap [241]

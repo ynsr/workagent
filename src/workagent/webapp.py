@@ -342,7 +342,7 @@ def create_app(static_dir: Path, host: str, port: int,
         try:
             from datetime import datetime
             from . import store_sqlite as _sq
-            from .web_runs import _finish_state, _pending_question_from_texts
+            from .web_runs import _finish_state, _pending_question_from_texts, _refresh_live_worktree_ref
 
             with registry.lock:
                 live_runs = list(registry.runs.values())
@@ -351,7 +351,7 @@ def create_app(static_dir: Path, host: str, port: int,
             for r in live_runs:
                 if r.db_run_id:
                     seen_db_ids.add(r.db_run_id)
-                wref = str(r.db_worktree_ref or "").strip()
+                wref = _refresh_live_worktree_ref(r)
                 if not wref:
                     continue
                 pending = None
