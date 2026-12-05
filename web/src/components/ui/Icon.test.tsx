@@ -40,4 +40,18 @@ describe("ui/icon", () => {
     expect(resolveActionIcon(null)).toBe(Zap)
     expect(resolveActionIcon(undefined)).toBe(Zap)
   })
+
+  it("applies default size unless explicit size/h/w class is provided, ignoring min-w/max-h", () => {
+    render(
+      <div>
+        <Check data-testid="min-w" className="min-w-0 max-h-full" />
+        <Check data-testid="explicit-size" className="size-3.5" />
+        <Check data-testid="variant-h" className="sm:h-5" />
+      </div>,
+    )
+
+    expect(screen.getByTestId("min-w").getAttribute("class")).toContain("size-4")
+    expect(screen.getByTestId("explicit-size").getAttribute("class")).not.toContain("size-4")
+    expect(screen.getByTestId("variant-h").getAttribute("class")).not.toContain("size-4")
+  })
 })
