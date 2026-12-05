@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { Workflow } from "lucide-react"
+import { Workflow } from "@/components/ui/icon"
 import { ActionIcon } from "@/components/ActionIcon"
 import { chainRunsParallel, runChainOnWorktrees } from "@/lib/flowExecution"
 import { FlowWizard } from "@/components/FlowWizard"

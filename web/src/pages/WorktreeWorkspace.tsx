@@ -12,7 +12,7 @@ import {
   PanelRightOpen,
   Send,
   Workflow,
-} from "lucide-react"
+} from "@/components/ui/icon"
 import { AcpTranscript } from "@/components/AcpTranscript"
 import { FlowStepper } from "@/components/FlowStepper"
 import { SpawnedWorkersCard } from "@/components/SpawnedWorkersCard"

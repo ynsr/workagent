@@ -10,7 +10,7 @@ import {
   Rocket,
   SearchX,
   Table2,
-} from "lucide-react"
+} from "@/components/ui/icon"
 import { CandidatesCard } from "@/components/CandidatesCard"
 import { LaunchDrawer } from "@/components/LaunchDrawer"
 import { Launch } from "@/pages/Launch"

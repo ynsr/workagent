@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { Bot } from "lucide-react"
+import { Bot } from "@/components/ui/icon"
 import { api } from "@/lib/api"
 import { queryKeys, useWorktreeWatcher } from "@/lib/queries"
 import { errorText } from "@/components/StatusFeedback"

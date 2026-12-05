@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { useListHotkeys } from "@/hooks/useHotkeys"
-import { Copy, Download, FlaskConical } from "lucide-react"
+import { Copy, Download, FlaskConical } from "@/components/ui/icon"
 import { LaunchDrawer } from "@/components/LaunchDrawer"
 import { ProdtestPlanViewer } from "@/components/ProdtestPlanViewer"
 import { ProdtestLaunch } from "@/pages/ProdtestLaunch"

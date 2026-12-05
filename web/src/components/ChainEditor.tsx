@@ -1,6 +1,6 @@
 import { useRef, useState } from "react"
 import { arrayMove } from "@dnd-kit/sortable"
-import { ChevronDown, GripVertical, Plus, Trash2 } from "lucide-react"
+import { ChevronDown, GripVertical, Plus, Trash2 } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"

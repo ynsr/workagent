@@ -10,7 +10,7 @@ import {
   Sparkles,
   Trash2,
   Wrench,
-} from "lucide-react"
+} from "@/components/ui/icon"
 import { toast } from "sonner"
 import { prUrl, type PrCheckRow, type PrReviewThreadRow, type WorktreeEntry, type WorktreeEventRow } from "@/lib/api"
 import { isFailingCheck, resolveFixCiPrompt } from "@/lib/fixCiPrompt"

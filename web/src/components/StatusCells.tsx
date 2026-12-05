@@ -1,4 +1,4 @@
-import { MessagesSquare } from "lucide-react"
+import { MessagesSquare } from "@/components/ui/icon"
 import { Link } from "react-router-dom"
 import type { WorktreeMap } from "@/lib/api"
 import { Badge } from "@/components/ui/badge"

@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { ClipboardList, FlaskConical, Play, Trash2, Zap } from "lucide-react"
+import { ClipboardList, FlaskConical, Play, Trash2, Zap } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"

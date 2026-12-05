@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { CircleHelp } from "lucide-react"
+import { CircleHelp } from "@/components/ui/icon"
 
 import { Tooltip } from "@/components/ui/tooltip"
 

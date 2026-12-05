@@ -3,7 +3,7 @@ import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { Copy, Download, Pencil, Plus, Tags, Trash2 } from "lucide-react"
+import { Copy, Download, Pencil, Plus, Tags, Trash2 } from "@/components/ui/icon"
 import { CopyCell } from "@/components/CopyCell"
 import { PageHeader } from "@/components/PageHeader"
 import {

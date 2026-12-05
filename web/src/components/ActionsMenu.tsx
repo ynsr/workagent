@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { Zap } from "lucide-react"
+import { Zap } from "@/components/ui/icon"
 import { ActionIcon } from "@/components/ActionIcon"
 import { ImmediateRunDialog } from "@/components/ImmediateRunForm"
 import { Button } from "@/components/ui/button"

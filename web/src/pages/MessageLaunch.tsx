@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
-import { Rocket } from "lucide-react"
+import { Rocket } from "@/components/ui/icon"
 import { PageHeader } from "@/components/PageHeader"
 import { HarnessPicker } from "@/components/HarnessPicker"
 import { RunModeSelect } from "@/components/StartForm"

@@ -87,11 +87,11 @@ describe("StatusActions DedicatedOverlay icons", () => {
     )
 
     const shipBtn = screen.getByRole("button", { name: "Run flow Ship It on jira:DEMO-1" })
-    expect(shipBtn.querySelector("svg.lucide-rocket")).not.toBeNull()
-    expect(shipBtn.querySelector("svg.lucide-workflow")).toBeNull()
+    expect(shipBtn.querySelector('svg[data-icon="Rocket"]')).not.toBeNull()
+    expect(shipBtn.querySelector('svg[data-icon="Workflow"]')).toBeNull()
 
     const fallbackBtn = screen.getByRole("button", { name: "Run flow No Icon on jira:DEMO-1" })
-    expect(fallbackBtn.querySelector("svg.lucide-zap")).not.toBeNull()
+    expect(fallbackBtn.querySelector('svg[data-icon="Zap"]')).not.toBeNull()
   })
 
   it("keeps disabled ActionIcon focusable so its tooltip reason opens and guards clicks", async () => {

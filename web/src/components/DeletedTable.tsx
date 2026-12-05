@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { Trash2 } from "lucide-react"
+import { Trash2 } from "@/components/ui/icon"
 import type { Repo, WorktreeMap } from "@/lib/api"
 import { StatusTable, type StatusTableActions, type StatusTableSelection } from "@/components/StatusTable"
 import { Button } from "@/components/ui/button"

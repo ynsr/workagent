@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
-import { Monitor, Moon, RotateCcw, Sun } from "lucide-react"
+import { Monitor, Moon, RotateCcw, Sun } from "@/components/ui/icon"
 import { HarnessPicker } from "@/components/HarnessPicker"
 import { PageHeader } from "@/components/PageHeader"
 import { errorText } from "@/components/StatusFeedback"

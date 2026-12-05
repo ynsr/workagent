@@ -1,6 +1,6 @@
 import { Fragment } from "react"
 import { Link } from "react-router-dom"
-import { Layers } from "lucide-react"
+import { Layers } from "@/components/ui/icon"
 import { Badge } from "@/components/ui/badge"
 import type { RunState, SpawnedRunSummary } from "@/lib/api"
 import { shortId } from "@/lib/format"

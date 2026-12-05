@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { Copy, Download, Pencil, Play, Trash2, Zap } from "lucide-react"
+import { Copy, Download, Pencil, Play, Trash2, Zap } from "@/components/ui/icon"
 import { ActionIcon } from "@/components/ActionIcon"
 import { ActionFormCard } from "@/components/ActionForm"
 import { ImmediateRunDialog, ImmediateRunForm } from "@/components/ImmediateRunForm"

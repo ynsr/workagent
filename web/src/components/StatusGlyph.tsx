@@ -1,4 +1,4 @@
-import { Check, CircleAlert, Circle, GitMerge, GitPullRequest, LoaderCircle, X } from "lucide-react"
+import { Check, CircleAlert, Circle, GitMerge, GitPullRequest, LoaderCircle, X } from "@/components/ui/icon"
 import type { ReactNode } from "react"
 
 import { cn } from "@/lib/utils"

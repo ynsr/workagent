@@ -13,7 +13,7 @@ import {
   Settings2,
   ShieldAlert,
   SquareTerminal,
-} from "lucide-react"
+} from "@/components/ui/icon"
 import { CommandPalette } from "@/components/CommandPalette"
 import { RunWatcher } from "@/components/RunWatcher"
 import { useServerEvents } from "@/hooks/useServerEvents"

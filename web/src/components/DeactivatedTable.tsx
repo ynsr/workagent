@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { Pause } from "lucide-react"
+import { Pause } from "@/components/ui/icon"
 import type { WorktreeMap } from "@/lib/api"
 import { StatusTable, type StatusTableActions } from "@/components/StatusTable"
 import { EMPTY_WORKTREE_FILTERS, filterWorktreeKeys, type WorktreeFilterState } from "@/lib/worktreeFilter"

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { Check, ChevronsUpDown } from "lucide-react"
+import { Check, ChevronsUpDown } from "@/components/ui/icon"
 import { Label } from "@/components/ui/label"
 import { FieldHelp } from "@/components/FieldHelp"
 import { Button } from "@/components/ui/button"
