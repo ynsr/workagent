@@ -197,3 +197,17 @@ def test_start_args_prefers_issue_slug_over_link(tmp_path):
     )
     assert "--link" in link_only and "https://github.com/o/r/issues/22" in link_only
 
+    # --branch takes precedence over issue, slug, and link when all are given.
+    branch_wins = gitwt._start_args(
+        repo,
+        branch="feat/custom",
+        issue="IPG-1132",
+        slug="add-login",
+        link="https://tribe.jibit.cloud/browse/IPG-1132",
+        base=None,
+    )
+    assert "--branch" in branch_wins and "feat/custom" in branch_wins
+    assert "--issue" not in branch_wins
+    assert "--slug" not in branch_wins
+    assert "--link" not in branch_wins
+
