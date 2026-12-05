@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, useLocation } from "react-router-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -125,19 +125,25 @@ describe("App consolidated navigation and backward-compatible routes", () => {
     expect(screen.getByRole("dialog", { name: "New Task" })).toBeInTheDocument()
     const aside = document.querySelector("aside")!
     await user.click(aside.querySelector('a[href="/"]')!)
-    expect(screen.queryByRole("dialog", { name: "New Task" })).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "New Task" })).not.toBeInTheDocument(),
+    )
     cleanup()
 
     renderAt("/message-launch")
     expect(screen.getByRole("dialog", { name: "Run on Message" })).toBeInTheDocument()
     await user.click(document.querySelector('aside a[href="/messages"]')!)
-    expect(screen.queryByRole("dialog", { name: "Run on Message" })).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Run on Message" })).not.toBeInTheDocument(),
+    )
     cleanup()
 
     renderAt("/prodtest-launch")
     expect(screen.getByRole("dialog", { name: "Plan / Run Prodtest" })).toBeInTheDocument()
     await user.click(document.querySelector('aside a[href="/prodtests"]')!)
-    expect(screen.queryByRole("dialog", { name: "Plan / Run Prodtest" })).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Plan / Run Prodtest" })).not.toBeInTheDocument(),
+    )
   })
 
   it("redirects legacy tab routes to canonical URLs while preserving query params", () => {

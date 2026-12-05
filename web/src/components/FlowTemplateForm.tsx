@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Plus } from "lucide-react"
+import { Plus } from "@/components/ui/icon"
 import { toast } from "sonner"
 import { useNavigate } from "react-router-dom"
 import { ChainEditor, validateChain } from "@/components/ChainEditor"

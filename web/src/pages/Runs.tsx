@@ -2,7 +2,7 @@ import { useMemo } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { useListHotkeys } from "@/hooks/useHotkeys"
 import { toast } from "sonner"
-import { Copy, SquareTerminal, XCircle } from "lucide-react"
+import { Copy, SquareTerminal, XCircle } from "@/components/ui/icon"
 import { PageHeader } from "@/components/PageHeader"
 import { RunsTable, type RunsTableRow } from "@/components/RunsTable"
 import { RunResumeActions, useCopyFeedback } from "@/components/RunActions"
@@ -251,7 +251,6 @@ export function Runs() {
     <div>
       <PageHeader
         title="Runs"
-        description="Every workagent run, persisted with its live log — running, failed, and finished."
         actions={
           <Button variant="outline" size="sm" onClick={handleCopyJson}>
             <Copy aria-hidden /> {copied ? "Copied" : "JSON"}

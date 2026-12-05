@@ -9,9 +9,8 @@ import {
   RefreshCw,
   Rocket,
   SearchX,
-  SquareTerminal,
   Table2,
-} from "lucide-react"
+} from "@/components/ui/icon"
 import { CandidatesCard } from "@/components/CandidatesCard"
 import { LaunchDrawer } from "@/components/LaunchDrawer"
 import { Launch } from "@/pages/Launch"
@@ -36,6 +35,7 @@ import {
   TableSkeleton,
   errorText,
 } from "@/components/StatusFeedback"
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Button } from "@/components/ui/button"
 import { CheckRow } from "@/components/FieldHelp"
 import { Switch } from "@/components/ui/switch"
@@ -837,7 +837,6 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     <div className="min-w-0">
       <PageHeader
         title="Dashboard"
-        description="Linked issue ↔ PR ↔ worktrees. Updates live over SSE with periodic fallback polling."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" onClick={() => setLaunchOpen(true)}>
@@ -1057,21 +1056,19 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
       <div className="mt-6">
         <ReleaseCard />
       </div>
-      <details className="mt-3 rounded-md border px-3 py-2 text-xs text-muted-foreground">
-        <summary className="cursor-pointer font-medium text-foreground">
-          Remote calls &amp; cache TTLs
-        </summary>
-        <ul className="mt-2 list-disc space-y-1 pl-5">
-          <li><span className="font-mono">gh pr list</span> / <span className="font-mono">glab mr list</span> per branch — PR result cached 3d, no-PR result 30min (refresh: Refresh PR).</li>
-          <li>CI pipeline lookup per PR branch — cached 10min.</li>
-          <li>Linked-issue status (jira/gh) — cached 10min (refresh: Refresh PR).</li>
-          <li>Tracker issue lists (jira / gh) — cached 1h (Issues/Candidates pages).</li>
-        </ul>
-      </details>
-      <p className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
-        <SquareTerminal className="size-3.5" aria-hidden />
-        Sync, Review and Cleanup run as child processes — follow them under Runs.
-      </p>
+      <Accordion type="single" collapsible className="mt-3 rounded-md border border-border/70 px-3">
+        <AccordionItem value="cache-ttls">
+          <AccordionTrigger className="py-2 text-xs">Remote calls &amp; cache TTLs</AccordionTrigger>
+          <AccordionContent>
+            <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+              <li><span className="font-mono">gh pr list</span> / <span className="font-mono">glab mr list</span> per branch — PR result cached 3d, no-PR result 30min (refresh: Refresh PR).</li>
+              <li>CI pipeline lookup per PR branch — cached 10min.</li>
+              <li>Linked-issue status (jira/gh) — cached 10min (refresh: Refresh PR).</li>
+              <li>Tracker issue lists (jira / gh) — cached 1h (Issues/Candidates pages).</li>
+            </ul>
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
       {cleanupTarget ? (
         <CleanupDialog
           worktreeKey={cleanupTarget}

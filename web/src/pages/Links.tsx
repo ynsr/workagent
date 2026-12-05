@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { Link2, Plus, RefreshCw, Unlink, UserPlus } from "lucide-react"
+import { Link2, Plus, RefreshCw, Unlink, UserPlus } from "@/components/ui/icon"
 import { CandidatesCard } from "@/components/CandidatesCard"
 import { PageHeader } from "@/components/PageHeader"
 import { StatusTable } from "@/components/StatusTable"
@@ -150,7 +150,7 @@ export function Links() {
     <div className="grid min-w-0 gap-6">
       <PageHeader
         title="Links"
-        description="Tracker ↔ repo mappings, linked worktrees, and registering existing worktrees."
+        description="Map trackers to repos and register worktrees."
         actions={
           <>
             <Button size="sm" onClick={() => setActiveForm("set")}>

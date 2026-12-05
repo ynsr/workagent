@@ -2,20 +2,21 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { RefreshCw, Rocket, ShieldAlert, Workflow } from "lucide-react"
+import { RefreshCw, Rocket, ShieldAlert, Workflow } from "@/components/ui/icon"
 import { PageHeader } from "@/components/PageHeader"
 import { FlowWizard } from "@/components/FlowWizard"
 import { ActionDialog } from "@/components/LinkDialogs"
 import { SearchableSelect } from "@/components/SearchableSelect"
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useConfirm } from "@/lib/confirm"
 import { errorText } from "@/components/StatusFeedback"
 import { queryKeys, useConfig, useCreateRun, useFlowTemplates, useLinks, useRepos } from "@/lib/queries"
 import { api, type FlowTemplateRow } from "@/lib/api"
-import { cn } from "@/lib/utils"
 
 import { CheckRow, FieldHelp } from "@/components/FieldHelp"
 import { HarnessPicker } from "@/components/HarnessPicker"
@@ -633,7 +634,6 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
       {embedded ? null : (
         <PageHeader
           title="Launch"
-          description="Start an agent from an issue ref/URL, review a PR/MR ref/URL, run a flow template, or sync a linked worktree. Runs headless as a child process of workagent serve."
           actions={null}
         />
       )}
@@ -643,28 +643,15 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
             <CardTitle>{copy.title}</CardTitle>
             <CardDescription>{copy.refHint}</CardDescription>
           </div>
-          <div
-            role="tablist"
-            aria-label="Launch mode"
-            className="mt-3 inline-flex max-w-full flex-wrap rounded-lg border p-1"
-          >
-            {MODES.map((m) => (
-              <button
-                key={m}
-                role="tab"
-                aria-selected={mode === m}
-                onClick={() => switchMode(m)}
-                className={cn(
-                  "min-h-9 shrink-0 rounded-md px-4 text-sm font-medium transition-colors",
-                  mode === m
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {COPY[m].label}
-              </button>
-            ))}
-          </div>
+          <Tabs value={mode} onValueChange={(v) => switchMode(v as Mode)} className="mt-3">
+            <TabsList variant="segmented" aria-label="Launch mode" className="max-w-full flex-wrap">
+              {MODES.map((m) => (
+                <TabsTrigger key={m} variant="segmented" value={m}>
+                  {COPY[m].label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
         </CardHeader>
         <CardContent className="grid min-h-[420px] content-start gap-5">
           {mode === "start" || mode === "register" ? (
@@ -735,16 +722,6 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
                 description="Continue the latest review session instead of starting a fresh fix session."
               />
             ) : null}
-            {mode === "review" ? (
-              <CheckRow
-                id="launch-no-status"
-                checked={form.noStatus}
-                onChange={(v) => update("noStatus", v)}
-                label="Skip status updates"
-                flag="--no-status"
-                description="Skip automatic tracker issue status transitions."
-              />
-            ) : null}
             {mode !== "start" && mode !== "register" ? (
               <HarnessPicker
                 idPrefix="launch"
@@ -757,7 +734,37 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
               />
             ) : null}
           </div>
-          {mode === "sync" ? <ExtraPromptField form={form} onChange={update} /> : null}
+          {mode === "review" ? (
+            <Accordion type="single" collapsible className="rounded-md border border-border/70 px-3">
+              <AccordionItem value="more-options">
+                <AccordionTrigger summary={form.noStatus ? "skip status" : "Defaults"}>
+                  More options
+                </AccordionTrigger>
+                <AccordionContent className="pt-2">
+                  <CheckRow
+                    id="launch-no-status"
+                    checked={form.noStatus}
+                    onChange={(v) => update("noStatus", v)}
+                    label="Skip status updates"
+                    flag="--no-status"
+                    description="Skip automatic tracker issue status transitions."
+                  />
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
+          ) : null}
+          {mode === "sync" ? (
+            <Accordion type="single" collapsible className="rounded-md border border-border/70 px-3">
+              <AccordionItem value="more-options">
+                <AccordionTrigger summary={form.extraPrompt.trim() ? "extra prompt" : "Defaults"}>
+                  More options
+                </AccordionTrigger>
+                <AccordionContent className="pt-2">
+                  <ExtraPromptField form={form} onChange={update} />
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
+          ) : null}
           <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-sm text-amber-800 dark:text-amber-200">
             <p className="flex items-start gap-2">
               <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0" />

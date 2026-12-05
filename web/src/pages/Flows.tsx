@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
-import { CheckCircle2, Circle, Loader2, Workflow, XCircle } from "lucide-react"
+import { CheckCircle2, Circle, Loader2, Workflow, XCircle } from "@/components/ui/icon"
 import { toast } from "sonner"
 import { getVerbose } from "@/lib/settings"
 import { PageHeader } from "@/components/PageHeader"
@@ -127,7 +127,6 @@ export function Flows() {
     <div>
       <PageHeader
         title="Flows"
-        description="Flow runs (Start → … → Release), newest first. Scope to one worktree with ?worktree=."
       />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="min-w-52 flex-1 sm:max-w-xs">

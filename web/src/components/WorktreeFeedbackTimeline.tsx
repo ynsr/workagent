@@ -10,7 +10,7 @@ import {
   Sparkles,
   Trash2,
   Wrench,
-} from "lucide-react"
+} from "@/components/ui/icon"
 import { toast } from "sonner"
 import { prUrl, type PrCheckRow, type PrReviewThreadRow, type WorktreeEntry, type WorktreeEventRow } from "@/lib/api"
 import { isFailingCheck, resolveFixCiPrompt } from "@/lib/fixCiPrompt"
@@ -204,8 +204,8 @@ export function WorktreeFeedbackTimeline({
       className="space-y-3 rounded-md border border-border/60 p-3"
     >
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          Feedback Timeline
+        <h3 className="text-xs font-medium text-muted-foreground">
+          Feedback timeline
         </h3>
         <div className="flex flex-wrap items-center gap-1.5">
           {failingChecks.length > 0 ? (

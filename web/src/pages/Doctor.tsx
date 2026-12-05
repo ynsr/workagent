@@ -1,4 +1,4 @@
-import { CheckCircle2, CircleAlert, Stethoscope } from "lucide-react"
+import { CheckCircle2, CircleAlert, Stethoscope } from "@/components/ui/icon"
 import { CopyCell } from "@/components/CopyCell"
 import { PageHeader } from "@/components/PageHeader"
 import {
@@ -33,7 +33,7 @@ export function Doctor() {
       <div>
         <PageHeader
           title="Doctor"
-          description="Environment status, config drift, and external tool availability."
+          description="Environment health and tool availability."
         />
         <TableSkeleton rows={5} />
       </div>
@@ -45,7 +45,7 @@ export function Doctor() {
       <div>
         <PageHeader
           title="Doctor"
-          description="Environment status, config drift, and external tool availability."
+          description="Environment health and tool availability."
         />
         <ErrorState error={error} onRetry={() => void refetch()} />
       </div>
@@ -60,7 +60,7 @@ export function Doctor() {
     <div className="relative">
       <PageHeader
         title="Doctor"
-        description="Environment status, config drift, and external tool availability."
+        description="Environment health and tool availability."
       />
       {isFetching && !isPending ? <RefreshOverlay /> : null}
       {isError ? (

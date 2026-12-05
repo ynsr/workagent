@@ -196,3 +196,22 @@ table[data-slot="table"] td[data-slot="table-cell"] {
   background: oklch(0.4 0.02 267);
   border-radius: 4px;
 }
+
+/* AO transient glass surface (CommandPalette, popovers) with solid fallbacks. */
+.surface-glass {
+  background: var(--popover);
+}
+@supports (backdrop-filter: blur(1px)) {
+  .surface-glass {
+    background: color-mix(in oklch, var(--popover) 60%, transparent);
+    backdrop-filter: blur(28px) saturate(1.6);
+    -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .surface-glass {
+    background: var(--popover);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

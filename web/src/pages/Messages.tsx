@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { useListHotkeys } from "@/hooks/useHotkeys"
-import { ChevronDown, ChevronRight, Copy, Download, MessageSquare, Plus } from "lucide-react"
+import { ChevronDown, ChevronRight, Copy, Download, MessageSquare, Plus } from "@/components/ui/icon"
 import { LaunchDrawer } from "@/components/LaunchDrawer"
 import { MessageLaunch } from "@/pages/MessageLaunch"
 import { Badge } from "@/components/ui/badge"
@@ -139,7 +139,6 @@ export function Messages({ initialLaunchOpen = false }: { initialLaunchOpen?: bo
     <div>
       <PageHeader
         title="Messages"
-        description="Registered chat messages (message add / custom-prompt / verify-jira / draft-reply). Runs go through POST /api/runs."
         actions={
           <>
             <Button size="sm" onClick={() => setLaunchOpen(true)}>

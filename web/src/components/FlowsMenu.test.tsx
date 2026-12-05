@@ -68,11 +68,11 @@ describe("FlowsMenu icons", () => {
     renderFlowsMenu()
 
     const deployBtn = screen.getByRole("button", { name: "Deploy Flow" })
-    expect(deployBtn.querySelector("svg.lucide-rocket")).not.toBeNull()
-    expect(deployBtn.querySelector("svg.lucide-workflow")).toBeNull()
+    expect(deployBtn.querySelector('svg[data-icon="Rocket"]')).not.toBeNull()
+    expect(deployBtn.querySelector('svg[data-icon="Workflow"]')).toBeNull()
 
     const fallbackBtn = screen.getByRole("button", { name: "Fallback Flow" })
-    expect(fallbackBtn.querySelector("svg.lucide-zap")).not.toBeNull()
+    expect(fallbackBtn.querySelector('svg[data-icon="Zap"]')).not.toBeNull()
   })
 
   it("renders the flow template icon in the Flows popover menu", async () => {
@@ -84,6 +84,6 @@ describe("FlowsMenu icons", () => {
     const menuItems = screen.getAllByRole("button", { name: /Deploy Flow/ })
     const dropdownItem = menuItems.find((el) => el.getAttribute("type") === "button" && el.className.includes("w-full"))
     expect(dropdownItem).toBeDefined()
-    expect(dropdownItem?.querySelector("svg.lucide-rocket")).not.toBeNull()
+    expect(dropdownItem?.querySelector('svg[data-icon="Rocket"]')).not.toBeNull()
   })
 })

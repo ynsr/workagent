@@ -164,6 +164,10 @@ describe("FlowWizard start step constraints", () => {
     cleanup()
     const user = userEvent.setup()
     const { unmount } = renderWizard()
+    const moreTrigger = screen.getByRole("button", { name: /More options/i })
+    expect(moreTrigger).toHaveAttribute("aria-expanded", "false")
+    expect(moreTrigger).toHaveTextContent("Template default")
+    await user.click(moreTrigger)
     await user.click(screen.getAllByRole("button", { name: /^Harness, model, and effort/ })[0]!)
     expect(screen.getByRole("radio", { name: "Use template / default" })).toBeInTheDocument()
     await user.click(screen.getByRole("radio", { name: "omp" }))
@@ -183,8 +187,9 @@ describe("FlowWizard start step constraints", () => {
     unmount()
   })
 
-  it("seeds harness, model, and effort from template defaults", () => {
+  it("seeds harness, model, and effort from template defaults", async () => {
     cleanup()
+    const user = userEvent.setup()
     const tpl = {
       ...TEMPLATE,
       default_harness: "omp",
@@ -192,6 +197,9 @@ describe("FlowWizard start step constraints", () => {
       default_effort: "high",
     } as unknown as FlowTemplateRow
     const { unmount } = renderWizard(tpl)
+    const moreTrigger = screen.getByRole("button", { name: /More options/i })
+    expect(moreTrigger).toHaveTextContent("omp · m1 · high")
+    await user.click(moreTrigger)
     const trigger = screen.getAllByRole("button", { name: /^Harness, model, and effort/ })[0]!
     expect(trigger).toHaveTextContent("omp · m1 · high")
     unmount()
@@ -208,6 +216,9 @@ describe("FlowWizard start step constraints", () => {
       steps: [{ kind: "sync", config: { use_flow_default: true } }],
     } as unknown as FlowTemplateRow
     const { unmount } = renderWizard(tpl)
+    const moreTrigger = screen.getByRole("button", { name: /More options/i })
+    expect(moreTrigger).toHaveTextContent("omp · m1 · high")
+    await user.click(moreTrigger)
     const triggers = screen.getAllByRole("button", { name: /^Harness, model, and effort/ })
     expect(triggers[0]).toHaveTextContent("omp · m1 · high")
     expect(triggers[1]).toHaveTextContent("Flow Default")

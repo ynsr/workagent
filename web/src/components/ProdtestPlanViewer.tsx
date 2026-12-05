@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { toast } from "sonner"
-import { AlertTriangle, CheckCircle2, Copy, FileCode2, ListChecks } from "lucide-react"
+import { AlertTriangle, CheckCircle2, Copy, FileCode2, ListChecks } from "@/components/ui/icon"
 import { useProdtestPlan } from "@/lib/queries"
 import { copyToClipboard } from "@/lib/format"
 import { HighlightedLine } from "@/lib/syntaxHighlight"
@@ -110,7 +110,7 @@ export function ProdtestPlanViewer({
         <div className="space-y-3">
           {data.preconditions.length > 0 ? (
             <div className="rounded-md border bg-muted/20 p-3">
-              <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="mb-1.5 text-xs font-semibold text-muted-foreground">
                 Preconditions ({data.preconditions.length})
               </div>
               <ul className="space-y-1 text-xs">

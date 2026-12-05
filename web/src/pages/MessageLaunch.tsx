@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
-import { Rocket } from "lucide-react"
+import { Rocket } from "@/components/ui/icon"
 import { PageHeader } from "@/components/PageHeader"
 import { HarnessPicker } from "@/components/HarnessPicker"
 import { RunModeSelect } from "@/components/StartForm"
@@ -198,7 +198,7 @@ export function MessageLaunch({ embedded = false }: { embedded?: boolean } = {})
       {embedded ? null : (
         <PageHeader
           title="Message Launch"
-          description="Run an agent grounded in a registered chat message — custom-prompt, verify-jira, draft-reply, or run a message action/flow. Runs headless as a child process of workagent serve."
+          description="Run an agent on a registered chat message."
           actions={null}
         />
       )}

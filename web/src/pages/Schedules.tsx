@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
-import { CalendarClock, Play, Plus, Sparkles, Trash2, Edit2 } from "lucide-react"
+import { CalendarClock, Play, Plus, Sparkles, Trash2, Edit2 } from "@/components/ui/icon"
 import {
   api,
   type CreateScheduleInput,

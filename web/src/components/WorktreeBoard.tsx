@@ -1,3 +1,7 @@
+/**
+ * WorktreeBoard lanes and card ordering are strictly state-derived
+ * (`kanban_column` + `ATTENTION_PRIORITY`) and must not use manual drag-and-drop.
+ */
 import { useMemo } from "react"
 import type { KanbanColumn, Repo, WorktreeEntry, WorktreeMap } from "@/lib/api"
 import type { StatusTableActions } from "@/components/StatusTable"

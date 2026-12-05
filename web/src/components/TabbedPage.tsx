@@ -1,6 +1,6 @@
-import { useId, type ReactNode } from "react"
+import type { ReactNode } from "react"
 import { useSearchParams } from "react-router-dom"
-import { cn } from "@/lib/utils"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 export interface TabDefinition<T extends string> {
   readonly id: T
@@ -15,7 +15,6 @@ export interface TabbedPageProps<T extends string> {
 }
 
 export function TabbedPage<T extends string>({ label, tabs, initialTab }: TabbedPageProps<T>) {
-  const baseId = useId()
   const [params, setParams] = useSearchParams()
   const tabParam = params.get("tab")
   const matched = tabs.find((t) => t.id === tabParam)
@@ -28,44 +27,23 @@ export function TabbedPage<T extends string>({ label, tabs, initialTab }: Tabbed
   }
 
   return (
-    <div>
-      <div
-        role="tablist"
+    <Tabs value={activeTab.id} onValueChange={(v) => selectTab(v as T)}>
+      <TabsList
+        variant="segmented"
         aria-label={label}
-        className="mb-4 inline-flex max-w-full flex-wrap rounded-lg border p-1"
+        className="mb-4 max-w-full flex-wrap"
       >
-        {tabs.map((t) => {
-          const isSelected = activeTab.id === t.id
-          const tabId = `${baseId}-tab-${t.id}`
-          const panelId = `${baseId}-panel-${t.id}`
-          return (
-            <button
-              key={t.id}
-              id={tabId}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              aria-controls={panelId}
-              onClick={() => selectTab(t.id)}
-              className={cn(
-                "min-h-9 shrink-0 rounded-md px-4 text-sm font-medium transition-colors",
-                isSelected
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {t.label}
-            </button>
-          )
-        })}
-      </div>
-      <div
-        id={`${baseId}-panel-${activeTab.id}`}
-        role="tabpanel"
-        aria-labelledby={`${baseId}-tab-${activeTab.id}`}
-      >
-        {activeTab.content()}
-      </div>
-    </div>
+        {tabs.map((t) => (
+          <TabsTrigger key={t.id} variant="segmented" value={t.id}>
+            {t.label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+      {tabs.map((t) => (
+        <TabsContent key={t.id} value={t.id}>
+          {t.id === activeTab.id ? t.content() : null}
+        </TabsContent>
+      ))}
+    </Tabs>
   )
 }

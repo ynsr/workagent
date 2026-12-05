@@ -1,16 +1,28 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import * as DialogPrimitive from "@radix-ui/react-dialog"
 import {
   Compass,
   FolderGit2,
   GitBranch,
   Library,
-  Search,
+  Moon,
+  Plus,
+  Settings,
   SquareTerminal,
+  Sun,
   Zap,
-} from "lucide-react"
+} from "@/components/ui/icon"
+import {
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+} from "@/components/ui/command"
 import { useHotkeys } from "@/hooks/useHotkeys"
+import { shortId } from "@/lib/format"
 import {
   useActions,
   useFlowTemplates,
@@ -20,15 +32,15 @@ import {
   useStatusDeleted,
   useStatusInactive,
 } from "@/lib/queries"
-import { shortId } from "@/lib/format"
-import { cn } from "@/lib/utils"
+import { useTheme } from "@/lib/theme"
 
 export type PaletteCategory =
+  | "Quick actions"
   | "Worktrees"
   | "Repos"
-  | "Flow Templates"
+  | "Flow templates"
   | "Actions"
-  | "Recent Runs"
+  | "Recent runs"
   | "Navigation"
 
 export interface PaletteItem {
@@ -60,25 +72,28 @@ const NAV_ROUTES = [
 ] as const
 
 const CATEGORY_ORDER: PaletteCategory[] = [
+  "Quick actions",
   "Worktrees",
   "Repos",
-  "Flow Templates",
+  "Flow templates",
   "Actions",
-  "Recent Runs",
+  "Recent runs",
   "Navigation",
 ]
 
 function categoryIcon(category: PaletteCategory) {
   switch (category) {
+    case "Quick actions":
+      return Zap
     case "Worktrees":
       return GitBranch
     case "Repos":
       return FolderGit2
-    case "Flow Templates":
+    case "Flow templates":
       return Library
     case "Actions":
       return Zap
-    case "Recent Runs":
+    case "Recent runs":
       return SquareTerminal
     case "Navigation":
       return Compass
@@ -132,9 +147,8 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
 function CommandPaletteContent({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate()
+  const { resolved, setTheme } = useTheme()
   const [query, setQuery] = useState("")
-  const [activeIndex, setActiveIndex] = useState(0)
-  const inputRef = useRef<HTMLInputElement>(null)
 
   const { data: activeStatus } = useStatusAll()
   const { data: inactiveStatus } = useStatusInactive()
@@ -153,7 +167,40 @@ function CommandPaletteContent({ onOpenChange }: { onOpenChange: (open: boolean)
     const out: PaletteItem[] = []
     const seenWorktrees = new Set<string>()
 
-    const addWorktree = (key: string, entry: { branch?: string; repo?: string; pr?: string; deleted_at?: string; active?: number }, statusLabel: string) => {
+    out.push(
+      {
+        id: "quick:theme",
+        category: "Quick actions",
+        label: resolved === "dark" ? "Switch to light theme" : "Switch to dark theme",
+        keywords: "theme appearance dark light mode",
+        onSelect: () => {
+          setTheme(resolved === "dark" ? "light" : "dark")
+          onOpenChange(false)
+        },
+      },
+      {
+        id: "quick:launch",
+        category: "Quick actions",
+        label: "New task",
+        subtitle: "/launch",
+        keywords: "launch start issue new task",
+        onSelect: () => go("/launch"),
+      },
+      {
+        id: "quick:settings",
+        category: "Quick actions",
+        label: "Open settings",
+        subtitle: "/settings",
+        keywords: "settings preferences config",
+        onSelect: () => go("/settings"),
+      },
+    )
+
+    const addWorktree = (
+      key: string,
+      entry: { branch?: string; repo?: string; pr?: string; deleted_at?: string; active?: number },
+      statusLabel: string,
+    ) => {
       if (seenWorktrees.has(key)) return
       seenWorktrees.add(key)
       out.push({
@@ -195,7 +242,7 @@ function CommandPaletteContent({ onOpenChange }: { onOpenChange: (open: boolean)
     for (const tpl of flowTemplates?.templates ?? []) {
       out.push({
         id: `flow-tpl:${tpl.label}`,
-        category: "Flow Templates",
+        category: "Flow templates",
         label: tpl.name || tpl.label,
         subtitle: tpl.label,
         keywords: `${tpl.label} ${tpl.name} ${tpl.category ?? ""}`,
@@ -220,7 +267,7 @@ function CommandPaletteContent({ onOpenChange }: { onOpenChange: (open: boolean)
     for (const run of recentRuns) {
       out.push({
         id: `run:${run.id}`,
-        category: "Recent Runs",
+        category: "Recent runs",
         label: `${run.command} · ${run.target || shortId(run.id)}`,
         subtitle: shortId(run.id),
         badge: run.state,
@@ -241,166 +288,93 @@ function CommandPaletteContent({ onOpenChange }: { onOpenChange: (open: boolean)
     }
 
     return out
-  }, [activeStatus, inactiveStatus, deletedStatus, repos, flowTemplates, actions, runs])
+  }, [
+    resolved,
+    setTheme,
+    activeStatus,
+    inactiveStatus,
+    deletedStatus,
+    repos,
+    flowTemplates,
+    actions,
+    runs,
+  ])
 
-  const filtered = useMemo(() => filterPaletteItems(allItems, query), [allItems, query])
-
-  // Group filtered items preserving CATEGORY_ORDER and assign flatIndex in rendered order
-  const { grouped, flatItems } = useMemo(() => {
+  const grouped = useMemo(() => {
     const byCat = new Map<PaletteCategory, PaletteItem[]>()
     for (const cat of CATEGORY_ORDER) byCat.set(cat, [])
-    for (const item of filtered) {
+    for (const item of allItems) {
       byCat.get(item.category)?.push(item)
     }
-    const flat: PaletteItem[] = []
-    const groups: { category: PaletteCategory; entries: { item: PaletteItem; flatIndex: number }[] }[] = []
-    for (const cat of CATEGORY_ORDER) {
-      const catItems = byCat.get(cat) ?? []
-      if (catItems.length === 0) continue
-      const entries = catItems.map((item) => {
-        const flatIndex = flat.length
-        flat.push(item)
-        return { item, flatIndex }
-      })
-      groups.push({ category: cat, entries })
-    }
-    return { grouped: groups, flatItems: flat }
-  }, [filtered])
+    return CATEGORY_ORDER.map((category) => ({
+      category,
+      items: byCat.get(category) ?? [],
+    })).filter((g) => g.items.length > 0)
+  }, [allItems])
 
-  useEffect(() => {
-    requestAnimationFrame(() => inputRef.current?.focus())
-  }, [])
-
-  useEffect(() => {
-    setActiveIndex(0)
-  }, [query])
-
-  function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
-    if (e.key === "ArrowDown" || (e.ctrlKey && e.key.toLowerCase() === "n")) {
-      e.preventDefault()
-      if (flatItems.length > 0) {
-        setActiveIndex((cur) => (cur + 1) % flatItems.length)
-      }
-      return
+  function renderItemIcon(item: PaletteItem) {
+    if (item.id === "quick:theme") {
+      return resolved === "dark" ? Sun : Moon
     }
-    if (e.key === "ArrowUp" || (e.ctrlKey && e.key.toLowerCase() === "p")) {
-      e.preventDefault()
-      if (flatItems.length > 0) {
-        setActiveIndex((cur) => (cur - 1 + flatItems.length) % flatItems.length)
-      }
-      return
-    }
-    if (e.key === "Enter") {
-      e.preventDefault()
-      const chosen = flatItems[activeIndex]
-      if (chosen) chosen.onSelect()
-      return
-    }
+    if (item.id === "quick:launch") return Plus
+    if (item.id === "quick:settings") return Settings
+    return categoryIcon(item.category)
   }
 
-  const activeItem = flatItems[activeIndex]
-
   return (
-    <DialogPrimitive.Root open onOpenChange={onOpenChange}>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px]" />
-        <DialogPrimitive.Content
-          aria-label="Command Palette"
-          className="fixed left-1/2 top-[15%] z-50 w-[min(92vw,38rem)] -translate-x-1/2 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl outline-none"
-        >
-          <DialogPrimitive.Title className="sr-only">Command Palette</DialogPrimitive.Title>
-          <DialogPrimitive.Description className="sr-only">
-            Search worktrees, repos, flow templates, actions, recent runs, and navigation routes.
-          </DialogPrimitive.Description>
-
-          <div className="flex items-center gap-2 border-b px-3.5 py-2.5">
-            <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-            <input
-              ref={inputRef}
-              type="text"
-              role="combobox"
-              aria-expanded={true}
-              aria-controls="command-palette-listbox"
-              aria-autocomplete="list"
-              aria-activedescendant={activeItem ? `palette-item-${activeItem.id}` : undefined}
-              placeholder="Jump to worktree, repo, flow, action, run, or page…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={handleKeyDown}
-              className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-            />
-            <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline-block">
-              ESC
-            </kbd>
-          </div>
-
-          <div
-            id="command-palette-listbox"
-            role="listbox"
-            aria-label="Command results"
-            className="max-h-[60vh] overflow-y-auto p-2"
-          >
-            {grouped.length === 0 ? (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                No matching commands for “{query}”.
-              </p>
-            ) : (
-              grouped.map((group) => {
-                const Icon = categoryIcon(group.category)
+    <CommandDialog
+      open
+      onOpenChange={onOpenChange}
+      label="Command palette"
+      commandProps={{ loop: true }}
+    >
+      <CommandInput
+        autoFocus
+        placeholder="Jump to worktree, repo, flow, action, run, or page…"
+        value={query}
+        onValueChange={setQuery}
+      />
+      <CommandList>
+        <CommandEmpty>No matching commands for “{query}”.</CommandEmpty>
+        {grouped.map((group, idx) => (
+          <Fragment key={group.category}>
+            {idx > 0 ? <CommandSeparator /> : null}
+            <CommandGroup heading={group.category}>
+              {group.items.map((item) => {
+                const Icon = renderItemIcon(item)
                 return (
-                  <div key={group.category} className="mb-2 last:mb-0">
-                    <div className="px-2 py-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                      {group.category}
-                    </div>
-                    <div className="space-y-0.5">
-                      {group.entries.map(({ item, flatIndex }) => {
-                        const isActive = flatIndex === activeIndex
-                        return (
-                          <button
-                            key={item.id}
-                            id={`palette-item-${item.id}`}
-                            type="button"
-                            role="option"
-                            aria-selected={isActive}
-                            onMouseEnter={() => setActiveIndex(flatIndex)}
-                            onClick={() => item.onSelect()}
-                            className={cn(
-                              "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors",
-                              isActive
-                                ? "bg-accent text-accent-foreground"
-                                : "text-foreground hover:bg-accent/60",
-                            )}
-                          >
-                            <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                            <span className="min-w-0 flex-1 truncate font-medium">
-                              {item.label}
-                            </span>
-                            {item.subtitle ? (
-                              <span className="max-w-[40%] truncate font-mono text-xs text-muted-foreground">
-                                {item.subtitle}
-                              </span>
-                            ) : null}
-                            {item.badge ? (
-                              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                {item.badge}
-                              </span>
-                            ) : null}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
+                  <CommandItem
+                    key={item.id}
+                    value={`${item.label} ${item.subtitle ?? ""} ${item.badge ?? ""} ${item.keywords ?? ""} ${item.id}`}
+                    onSelect={() => item.onSelect()}
+                  >
+                    <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                      <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                      <span className="truncate font-medium">{item.label}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      {item.subtitle ? (
+                        <span className="max-w-[200px] truncate font-mono text-xs text-muted-foreground">
+                          {item.subtitle}
+                        </span>
+                      ) : null}
+                      {item.badge ? (
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                          {item.badge}
+                        </span>
+                      ) : null}
+                    </span>
+                  </CommandItem>
                 )
-              })
-            )}
-          </div>
-
-          <div className="flex items-center justify-between border-t bg-muted/30 px-3.5 py-2 text-[11px] text-muted-foreground">
-            <span>↑↓ navigate · ↵ select · Esc close</span>
-            <span>⌘K / Ctrl+K</span>
-          </div>
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+              })}
+            </CommandGroup>
+          </Fragment>
+        ))}
+      </CommandList>
+      <div className="flex items-center justify-between border-t border-border/70 bg-muted/30 px-3.5 py-2 text-[11px] text-muted-foreground">
+        <span>↑↓ navigate · ↵ select · Esc close</span>
+        <span>⌘K / Ctrl+K</span>
+      </div>
+    </CommandDialog>
   )
 }

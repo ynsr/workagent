@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { ChevronsUpDown } from "lucide-react"
+import { ChevronsUpDown } from "@/components/ui/icon"
 import { ActionIcon } from "@/components/ActionIcon"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
 
-/** Curated icon list for the picker (all verified against installed lucide-react). */
+/** Curated icon list for the picker (all verified in ACTION_ICON_REGISTRY). */
 export const ACTION_ICONS = [
   "Zap", "Sparkles", "WandSparkles", "Star", "Gem", "Lightbulb", "Bot", "Brain",
   "FileText", "Files", "FilePlus", "FileSearch", "ScrollText", "ClipboardList", "ClipboardCheck", "BookOpen",
@@ -25,7 +25,7 @@ export const ACTION_ICONS = [
 ]
 
 /**
- * Searchable Lucide icon dropdown: a button trigger (icon preview + name)
+ * Searchable icon dropdown: a button trigger (icon preview + name)
  * opens a Radix Popover with a filter input + icon grid. Typing an unknown
  * name + Enter commits it as custom text (the backend accepts free text).
  */

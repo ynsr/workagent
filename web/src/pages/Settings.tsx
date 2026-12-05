@@ -1,17 +1,11 @@
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
-import { Monitor, Moon, RotateCcw, Sun } from "lucide-react"
+import { Monitor, Moon, RotateCcw, Sun } from "@/components/ui/icon"
 import { HarnessPicker } from "@/components/HarnessPicker"
 import { PageHeader } from "@/components/PageHeader"
 import { errorText } from "@/components/StatusFeedback"
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Button } from "@/components/ui/button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { useConfig, useCreateRun } from "@/lib/queries"
@@ -149,47 +143,39 @@ export function Settings() {
     <div className="mx-auto grid max-w-3xl gap-6">
       <PageHeader
         title="Settings"
-        description="Theme, run verbosity, and confirmation opt-outs — all stored locally in this browser."
       />
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Theme</CardTitle>
-          <CardDescription>
-            Follows the system preference by default; your choice is stored per browser.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div role="radiogroup" aria-label="Theme" className="flex gap-2">
+      <div className="rounded-lg bg-card divide-y divide-border/70">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+          <span className="text-[13px] font-medium">Theme</span>
+          <div
+            role="radiogroup"
+            aria-label="Theme"
+            className="inline-flex h-8 items-center gap-0.5 rounded-md border border-border/70 bg-muted/40 p-0.5"
+          >
             {THEME_OPTIONS.map(({ value, label, icon: Icon }) => (
               <button
                 key={value}
+                type="button"
                 role="radio"
                 aria-checked={theme === value}
                 onClick={() => setTheme(value)}
                 className={cn(
-                  "flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg border px-4 text-sm font-medium transition-colors",
+                  "inline-flex h-7 items-center justify-center gap-1.5 rounded-sm px-2.5 text-[13px] font-medium transition-colors",
                   theme === value
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                <Icon aria-hidden className="size-4" />
+                <Icon aria-hidden className="size-3.5" />
                 {label}
               </button>
             ))}
           </div>
-        </CardContent>
-      </Card>
+        </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Default AI Harness</CardTitle>
-          <CardDescription>
-            Coding agent CLI, model, and effort used when <span className="font-mono text-[13px]">--harness</span>, <span className="font-mono text-[13px]">--model</span>, or <span className="font-mono text-[13px]">--effort</span> is not passed.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+          <span className="text-[13px] font-medium">Default AI Harness</span>
           <HarnessPicker
             idPrefix="settings-default"
             allowDefault={false}
@@ -201,67 +187,64 @@ export function Settings() {
             onEffortChange={(next) => void handleDefaultEffort(next)}
             label="Default harness"
           />
-        </CardContent>
-      </Card>
+        </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Verbose runs</CardTitle>
-          <CardDescription>
-            Prepends <span className="font-mono text-[13px]">-v</span> to every run
-            started from the web UI (shows the exact commands in the run log).
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="flex items-center justify-between rounded-md border px-3 py-2">
-            <Label htmlFor="verbose-switch" className="font-normal">
-              Pass <span className="font-mono text-[13px]">-v</span> to workagent commands
-            </Label>
-            <Switch
-              checked={verbose}
-              onCheckedChange={handleVerbose}
-              aria-label="Verbose runs"
-            />
-          </div>
-        </CardContent>
-      </Card>
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+          <Label htmlFor="verbose-switch" className="flex items-center gap-2 text-[13px] font-medium">
+            <span>Verbose runs</span>
+            <span className="font-mono text-xs font-normal text-muted-foreground">-v</span>
+          </Label>
+          <Switch
+            id="verbose-switch"
+            checked={verbose}
+            onCheckedChange={handleVerbose}
+            aria-label="Verbose runs"
+          />
+        </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Confirmation opt-outs</CardTitle>
-          <CardDescription>
-            Actions you told the app not to re-confirm ("Don't ask again for this
-            action"). Force runs always confirm, regardless of these.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-3">
-          {OPTOUT_ACTIONS.map((action) => (
-            <div
-              key={action}
-              className="flex items-center justify-between rounded-md border px-3 py-2"
+        <Accordion type="single" collapsible className="px-4">
+          <AccordionItem value="optouts">
+            <AccordionTrigger
+              summary={(() => {
+                const count = Object.values(optOuts).filter((v) => v === true).length
+                return count > 0 ? `${count} active` : "None"
+              })()}
             >
-              <Label htmlFor={`optout-${action}`} className="font-normal">
-                {OPTOUT_LABELS[action]}
-              </Label>
-              <Switch
-                checked={optOuts[action] === true}
-                onCheckedChange={(v) => handleOptOut(action, v)}
-                aria-label={`Ask again for ${OPTOUT_LABELS[action]}`}
-              />
-            </div>
-          ))}
-          <div className="flex justify-end">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleResetOptOuts}
-              disabled={Object.values(optOuts).every((v) => v !== true)}
-            >
-              <RotateCcw aria-hidden /> Reset all
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+              Confirmation opt-outs
+            </AccordionTrigger>
+            <AccordionContent className="grid gap-3 pt-1">
+              <div className="divide-y divide-border/70">
+                {OPTOUT_ACTIONS.map((action) => (
+                  <div
+                    key={action}
+                    className="flex items-center justify-between py-2"
+                  >
+                    <Label htmlFor={`optout-${action}`} className="text-[13px] font-normal">
+                      {OPTOUT_LABELS[action]}
+                    </Label>
+                    <Switch
+                      id={`optout-${action}`}
+                      checked={optOuts[action] === true}
+                      onCheckedChange={(v) => handleOptOut(action, v)}
+                      aria-label={`Ask again for ${OPTOUT_LABELS[action]}`}
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="flex justify-end">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleResetOptOuts}
+                  disabled={Object.values(optOuts).every((v) => v !== true)}
+                >
+                  <RotateCcw aria-hidden /> Reset all
+                </Button>
+              </div>
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      </div>
     </div>
   )
 }

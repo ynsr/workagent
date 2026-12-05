@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react"
-import { Check, ChevronDown, ChevronRight, Cpu, Search, Sparkles, Terminal } from "lucide-react"
+import { Check, ChevronDown, ChevronRight, Cpu, Search, Sparkles, Terminal } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Pressable } from "@/components/ui/pressable"

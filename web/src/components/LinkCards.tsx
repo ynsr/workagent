@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react"
 import { CheckRow } from "@/components/FieldHelp"
 import { Input } from "@/components/ui/input"
-import { Link2, Plus, Unlink, UserPlus, X } from "lucide-react"
+import { Link2, Plus, Unlink, UserPlus, X } from "@/components/ui/icon"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import {

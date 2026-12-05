@@ -189,4 +189,20 @@ describe("Launch harness integration", () => {
       confirm: true,
     })
   })
+
+  it("folds secondary StartForm fields into More options accordion with quiet override summary", async () => {
+    const user = userEvent.setup()
+    renderLaunch("/launch?mode=start&ref=IPG-42")
+
+    const moreTrigger = screen.getByRole("button", { name: /More options/i })
+    expect(moreTrigger).toHaveAttribute("aria-expanded", "false")
+    expect(moreTrigger).toHaveTextContent("Defaults")
+    expect(screen.queryByLabelText(/Base branch/i)).not.toBeInTheDocument()
+
+    await user.click(moreTrigger)
+    expect(moreTrigger).toHaveAttribute("aria-expanded", "true")
+    const baseInput = screen.getByPlaceholderText("repo default")
+    await user.type(baseInput, "release")
+    expect(moreTrigger).toHaveTextContent("base: release")
+  })
 })

@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components -- constants/helpers exported beside components (shadcn convention) */
 import type { ReactNode } from "react"
-import { AlertCircle, RefreshCw } from "lucide-react"
+import { AlertCircle, RefreshCw } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ApiError } from "@/lib/api"

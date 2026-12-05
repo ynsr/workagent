@@ -7,6 +7,7 @@ import { ThemeProvider } from "./lib/theme"
 import { ConfirmProvider } from "./lib/confirm"
 import { Toaster } from "./components/ui/sonner"
 import { TooltipProvider } from "./components/ui/tooltip"
+import { MotionRoot } from "./components/ui/motion"
 import App from "./App"
 
 import "@fontsource-variable/inter"
@@ -20,14 +21,16 @@ createRoot(rootElement).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <TooltipProvider>
-          <ConfirmProvider>
-            <BrowserRouter>
-              <App />
-            </BrowserRouter>
-            <Toaster position="bottom-right" />
-          </ConfirmProvider>
-        </TooltipProvider>
+        <MotionRoot>
+          <TooltipProvider>
+            <ConfirmProvider>
+              <BrowserRouter>
+                <App />
+              </BrowserRouter>
+              <Toaster position="bottom-right" />
+            </ConfirmProvider>
+          </TooltipProvider>
+        </MotionRoot>
       </ThemeProvider>
     </QueryClientProvider>
   </StrictMode>,

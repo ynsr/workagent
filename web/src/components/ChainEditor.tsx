@@ -1,8 +1,10 @@
-import { useState } from "react"
-import { ChevronDown, GripVertical, Plus, Trash2 } from "lucide-react"
+import { useRef, useState } from "react"
+import { arrayMove } from "@dnd-kit/sortable"
+import { ChevronDown, GripVertical, Plus, Trash2 } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { SortableDragHandle, SortableItem, SortableList } from "@/components/ui/sortable"
 import { HarnessPicker } from "@/components/HarnessPicker"
 import { RelatedReposSelect } from "@/components/RelatedReposSelect"
 import { SearchableSelect } from "@/components/SearchableSelect"
@@ -612,11 +614,24 @@ export function ChainEditor({
   showExecutionMode = true,
   flowDefaults,
 }: ChainEditorProps) {
-  const [dragIndex, setDragIndex] = useState<number | null>(null)
+  const stepIdsRef = useRef(new WeakMap<FlowStep, string>())
+  const nextStepIdRef = useRef(1)
   const errors = mode === "edit" ? validateChain(steps) : []
+
+  function getStepId(step: FlowStep): string {
+    let id = stepIdsRef.current.get(step)
+    if (!id) {
+      id = `flow-step-${nextStepIdRef.current++}`
+      stepIdsRef.current.set(step, id)
+    }
+    return id
+  }
 
   function setStep(i: number, next: FlowStep) {
     if (!onChange) return
+    const prev = steps[i]
+    const prevId = prev ? stepIdsRef.current.get(prev) : undefined
+    if (prevId) stepIdsRef.current.set(next, prevId)
     onChange(steps.map((s, j) => (j === i ? next : s)))
   }
   function addStep() {
@@ -627,13 +642,9 @@ export function ChainEditor({
     if (!onChange) return
     onChange(steps.filter((_, j) => j !== i))
   }
-  function moveStep(from: number, to: number) {
-    if (!onChange || from === to) return
-    const next = [...steps]
-    const [moved] = next.splice(from, 1)
-    if (!moved) return
-    next.splice(to, 0, moved)
-    onChange(next)
+  function handleReorder(oldIndex: number, newIndex: number) {
+    if (!onChange || oldIndex === newIndex) return
+    onChange(arrayMove(steps, oldIndex, newIndex))
   }
   function setOverride(i: number, next: Record<string, unknown>) {
     if (!onOverridesChange) return
@@ -657,139 +668,149 @@ export function ChainEditor({
         <p className="text-sm text-muted-foreground">
           {mode === "edit" ? "No steps yet — add the first step below." : "This template has no steps."}
         </p>
-      ) : (
-        <ol className="grid gap-3">
-          {steps.map((step, i) => (
-            <li
-              key={i}
-              draggable={mode === "edit"}
-              onDragStart={mode === "edit" ? () => setDragIndex(i) : undefined}
-              onDragOver={mode === "edit" ? (e) => e.preventDefault() : undefined}
-              onDrop={mode === "edit" ? (e) => {
-                e.preventDefault()
-                if (dragIndex !== null) moveStep(dragIndex, i)
-                setDragIndex(null)
-              } : undefined}
-              className="rounded-md border p-3"
-            >
-              <div className="mb-2 flex items-center gap-2">
-                {mode === "edit" ? (
-                  <span
-                    className="cursor-grab text-muted-foreground"
-                    title="Drag to reorder"
-                    aria-label={`Reorder step ${i + 1}`}
-                  >
-                    <GripVertical aria-hidden className="size-4" />
-                  </span>
-                ) : null}
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-xs">
-                  {i + 1}
+      ) : (() => {
+        const renderStepBody = (step: FlowStep, i: number) => (
+          <>
+            <div className="mb-2 flex items-center gap-2">
+              {mode === "edit" ? (
+                <SortableDragHandle label={`Reorder step ${i + 1}`}>
+                  <GripVertical aria-hidden className="size-4" />
+                </SortableDragHandle>
+              ) : null}
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted font-mono text-xs">
+                {i + 1}
+              </span>
+              {mode === "edit" ? (
+                <select
+                  value={step.kind}
+                  onChange={(e) => setStep(i, { ...step, kind: e.target.value })}
+                  aria-label={`Step ${i + 1} kind`}
+                  className="flex h-9 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 font-mono text-[13px] shadow-xs outline-none focus-visible:border-ring"
+                >
+                  {STEP_KINDS.map((k) => (
+                    <option key={k} value={k}>{k}</option>
+                  ))}
+                </select>
+              ) : (
+                <span className="min-w-0 flex-1 font-mono text-[13px] font-medium">
+                  {step.kind}
+                  {step.action_label ? (
+                    <span className="text-muted-foreground"> · {step.action_label}</span>
+                  ) : null}
                 </span>
-                {mode === "edit" ? (
-                  <select
-                    value={step.kind}
-                    onChange={(e) => setStep(i, { ...step, kind: e.target.value })}
-                    aria-label={`Step ${i + 1} kind`}
-                    className="flex h-9 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 font-mono text-[13px] shadow-xs outline-none focus-visible:border-ring"
+              )}
+              {mode === "launch" && showExecutionMode ? (() => {
+                const eff = effectiveExecutionMode(step)
+                return (
+                  <span
+                    title={eff === "parallel" ? "Runs concurrently across worktrees" : (SEQUENTIAL_ONLY_STEPS as readonly string[]).includes(step.kind) ? `${step.kind} steps always run sequentially across worktrees` : "Runs one worktree at a time"}
+                    className={eff === "parallel"
+                      ? "shrink-0 rounded-full bg-primary px-2 py-0.5 font-mono text-[11px] font-medium text-primary-foreground"
+                      : "shrink-0 rounded-full border px-2 py-0.5 font-mono text-[11px] text-muted-foreground"}
                   >
-                    {STEP_KINDS.map((k) => (
-                      <option key={k} value={k}>{k}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="min-w-0 flex-1 font-mono text-[13px] font-medium">
-                    {step.kind}
-                    {step.action_label ? (
-                      <span className="text-muted-foreground"> · {step.action_label}</span>
-                    ) : null}
+                    {eff === "parallel" ? "∥ parallel" : "→ sequential"}
                   </span>
-                )}
-                {mode === "launch" && showExecutionMode ? (() => {
-                  const eff = effectiveExecutionMode(step)
-                  return (
-                    <span
-                      title={eff === "parallel" ? "Runs concurrently across worktrees" : (SEQUENTIAL_ONLY_STEPS as readonly string[]).includes(step.kind) ? `${step.kind} steps always run sequentially across worktrees` : "Runs one worktree at a time"}
-                      className={eff === "parallel"
-                        ? "shrink-0 rounded-full bg-primary px-2 py-0.5 font-mono text-[11px] font-medium text-primary-foreground"
-                        : "shrink-0 rounded-full border px-2 py-0.5 font-mono text-[11px] text-muted-foreground"}
-                    >
-                      {eff === "parallel" ? "∥ parallel" : "→ sequential"}
-                    </span>
-                  )
-                })() : null}
-                {mode === "edit" ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    title={`Remove step ${i + 1}`}
-                    onClick={() => removeStep(i)}
-                  >
-                    <Trash2 aria-hidden />
-                  </Button>
-                ) : null}
+                )
+              })() : null}
+              {mode === "edit" ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  title={`Remove step ${i + 1}`}
+                  onClick={() => removeStep(i)}
+                >
+                  <Trash2 aria-hidden />
+                </Button>
+              ) : null}
+            </div>
+            {mode === "edit" && step.kind === "action" ? (
+              <div className="mb-2 grid gap-1.5">
+                <Label htmlFor={`chain-step-${i}-action`}>Action</Label>
+                <select
+                  id={`chain-step-${i}-action`}
+                  value={step.action_label ?? ""}
+                  onChange={(e) => setStep(i, { ...step, action_label: e.target.value })}
+                  className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring"
+                >
+                  <option value="">Select an action…</option>
+                  {knownActions.map((a) => (
+                    <option key={a.label} value={a.label}>{a.name} ({a.label})</option>
+                  ))}
+                </select>
               </div>
-              {mode === "edit" && step.kind === "action" ? (
-                <div className="mb-2 grid gap-1.5">
-                  <Label htmlFor={`chain-step-${i}-action`}>Action</Label>
-                  <select
-                    id={`chain-step-${i}-action`}
-                    value={step.action_label ?? ""}
-                    onChange={(e) => setStep(i, { ...step, action_label: e.target.value })}
-                    className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring"
-                  >
-                    <option value="">Select an action…</option>
-                    {knownActions.map((a) => (
-                      <option key={a.label} value={a.label}>{a.name} ({a.label})</option>
-                    ))}
-                  </select>
-                </div>
-              ) : null}
-              {mode === "edit" && showExecutionMode ? (
-                <div className="mb-2 flex items-center gap-2" role="radiogroup" aria-label={`Step ${i + 1} execution mode`}>
-                  <span className="text-xs text-muted-foreground">Runs</span>
-                  {EXECUTION_MODES.map((m) => {
-                    const active = effectiveExecutionMode(step) === m
-                    const forced = (SEQUENTIAL_ONLY_STEPS as readonly string[]).includes(step.kind)
-                    return (
-                      <button
-                        key={m}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        aria-label={`Step ${i + 1} ${m}`}
-                        disabled={forced && m === "parallel"}
-                        title={forced && m === "parallel" ? `${step.kind} steps always run sequentially across worktrees` : m === "parallel" ? "Run concurrently across worktrees" : "Run one worktree at a time"}
-                        onClick={() => {
-                          if (m === defaultExecutionMode(step.kind)) {
-                            const next = { ...step }
-                            delete next.execution_mode
-                            setStep(i, next)
-                          } else {
-                            setStep(i, { ...step, execution_mode: m })
-                          }
-                        }}
-                        className={active
-                          ? "rounded-full bg-primary px-2.5 py-0.5 text-xs font-medium text-primary-foreground"
-                          : "rounded-full border px-2.5 py-0.5 text-xs text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"}
-                      >
-                        {m === "parallel" ? "Parallel" : "Sequential"}
-                      </button>
-                    )
-                  })}
-                </div>
-              ) : null}
-              <StepConfigForm
-                kind={step.kind}
-                config={mode === "edit" && onOverridesChange ? { ...(step.config ?? {}), ...(overrides[i] ?? {}) } : (step.config ?? {})}
-                onChange={(config) => mode === "edit" && onOverridesChange ? setOverride(i, config) : setStep(i, { ...step, config })}
-                idPrefix={`chain-step-${i}`}
-                requiredRepo={mode === "edit" && onOverridesChange ? step.kind === "start" : undefined}
-                flowDefaults={flowDefaults}
-              />
-            </li>
-          ))}
-        </ol>
-      )}
+            ) : null}
+            {mode === "edit" && showExecutionMode ? (
+              <div className="mb-2 flex items-center gap-2" role="radiogroup" aria-label={`Step ${i + 1} execution mode`}>
+                <span className="text-xs text-muted-foreground">Runs</span>
+                {EXECUTION_MODES.map((m) => {
+                  const active = effectiveExecutionMode(step) === m
+                  const forced = (SEQUENTIAL_ONLY_STEPS as readonly string[]).includes(step.kind)
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      aria-label={`Step ${i + 1} ${m}`}
+                      disabled={forced && m === "parallel"}
+                      title={forced && m === "parallel" ? `${step.kind} steps always run sequentially across worktrees` : m === "parallel" ? "Run concurrently across worktrees" : "Run one worktree at a time"}
+                      onClick={() => {
+                        if (m === defaultExecutionMode(step.kind)) {
+                          const next = { ...step }
+                          delete next.execution_mode
+                          setStep(i, next)
+                        } else {
+                          setStep(i, { ...step, execution_mode: m })
+                        }
+                      }}
+                      className={active
+                        ? "rounded-full bg-primary px-2.5 py-0.5 text-xs font-medium text-primary-foreground"
+                        : "rounded-full border px-2.5 py-0.5 text-xs text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"}
+                    >
+                      {m === "parallel" ? "Parallel" : "Sequential"}
+                    </button>
+                  )
+                })}
+              </div>
+            ) : null}
+            <StepConfigForm
+              kind={step.kind}
+              config={mode === "edit" && onOverridesChange ? { ...(step.config ?? {}), ...(overrides[i] ?? {}) } : (step.config ?? {})}
+              onChange={(config) => mode === "edit" && onOverridesChange ? setOverride(i, config) : setStep(i, { ...step, config })}
+              idPrefix={`chain-step-${i}`}
+              requiredRepo={mode === "edit" && onOverridesChange ? step.kind === "start" : undefined}
+              flowDefaults={flowDefaults}
+            />
+          </>
+        )
+
+        if (mode === "edit") {
+          return (
+            <SortableList items={steps} getId={getStepId} onReorder={handleReorder}>
+              <ol className="grid gap-3">
+                {steps.map((step, i) => {
+                  const id = getStepId(step)
+                  return (
+                    <SortableItem key={id} id={id} className="rounded-md border p-3">
+                      {renderStepBody(step, i)}
+                    </SortableItem>
+                  )
+                })}
+              </ol>
+            </SortableList>
+          )
+        }
+
+        return (
+          <ol className="grid gap-3">
+            {steps.map((step, i) => (
+              <li key={i} className="rounded-md border p-3">
+                {renderStepBody(step, i)}
+              </li>
+            ))}
+          </ol>
+        )
+      })()}
       {mode === "edit" ? (
         <div>
           <Button variant="outline" size="sm" onClick={addStep}>

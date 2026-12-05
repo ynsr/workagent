@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { CircleHelp, Sparkles } from "lucide-react"
+import { CircleHelp, Sparkles } from "@/components/ui/icon"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { errorText } from "@/components/StatusFeedback"

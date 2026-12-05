@@ -175,7 +175,7 @@ describe("HarnessPicker", () => {
     await user.click(screen.getByRole("button", { name: /^Harness, model, and effort/ }))
     const search = screen.getByLabelText("Search models")
     await user.click(search)
-    await user.keyboard("{ArrowDown}{ArrowDown}")
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}")
     const activeId = search.getAttribute("aria-activedescendant")
     expect(activeId).toBeTruthy()
     expect(document.getElementById(activeId!)).toHaveTextContent("Gemini 4 Hydrogen")

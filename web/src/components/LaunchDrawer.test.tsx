@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { LaunchDrawer } from "./LaunchDrawer"
@@ -50,7 +50,7 @@ describe("LaunchDrawer", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument()
 
     await user.keyboard("{Escape}")
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
     expect(trigger).toHaveFocus()
   })
 

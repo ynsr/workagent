@@ -1,3 +1,4 @@
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useRepoTabs } from "@/lib/useRepoTabs"
 
 type RepoTabs = ReturnType<typeof useRepoTabs>
@@ -5,25 +6,28 @@ type RepoTabs = ReturnType<typeof useRepoTabs>
 /** "All repos" + per-repo pill tabs (?repo=), with an "(other)" bucket.
  * Shared by Runs (StatusTable keeps its own count-in-label variant). */
 export function RepoTabsRow({ repoTabs }: { repoTabs: RepoTabs }) {
-  const btn = (active: boolean) =>
-    active
-      ? "min-h-11 rounded-full bg-primary px-3.5 text-sm font-medium text-primary-foreground"
-      : "min-h-11 rounded-full border px-3.5 text-sm text-muted-foreground hover:text-foreground"
+  const activeValue = repoTabs.repoFilter || "__all__"
   return (
-    <div role="group" aria-label="Filter by repo" className="mb-4 flex flex-wrap gap-1.5">
-      <button type="button" aria-pressed={!repoTabs.repoFilter} onClick={() => repoTabs.setRepo("")} className={btn(!repoTabs.repoFilter)}>
-        All repos
-      </button>
-      {repoTabs.tabs.names.map((n) => (
-        <button type="button" key={n} aria-pressed={repoTabs.repoFilter === n} onClick={() => repoTabs.setRepo(n)} className={btn(repoTabs.repoFilter === n)}>
-          {n} ({repoTabs.tabs.counts.get(n) ?? 0})
-        </button>
-      ))}
-      {repoTabs.tabs.other > 0 ? (
-        <button type="button" aria-pressed={repoTabs.repoFilter === "(other)"} onClick={() => repoTabs.setRepo("(other)")} className={btn(repoTabs.repoFilter === "(other)")}>
-          (other) ({repoTabs.tabs.other})
-        </button>
-      ) : null}
-    </div>
+    <Tabs
+      value={activeValue}
+      onValueChange={(v) => repoTabs.setRepo(v === "__all__" ? "" : v)}
+      className="mb-4"
+    >
+      <TabsList variant="pills" aria-label="Filter by repo">
+        <TabsTrigger variant="pills" value="__all__">
+          All repos
+        </TabsTrigger>
+        {repoTabs.tabs.names.map((n) => (
+          <TabsTrigger key={n} variant="pills" value={n}>
+            {n} ({repoTabs.tabs.counts.get(n) ?? 0})
+          </TabsTrigger>
+        ))}
+        {repoTabs.tabs.other > 0 ? (
+          <TabsTrigger variant="pills" value="(other)">
+            (other) ({repoTabs.tabs.other})
+          </TabsTrigger>
+        ) : null}
+      </TabsList>
+    </Tabs>
   )
 }
