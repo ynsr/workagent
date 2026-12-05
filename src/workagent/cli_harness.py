@@ -574,6 +574,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             _launch_kw["timeout_s"] = timeout_s
         exit_code = 0
         validation = None
+        last_output = ""
 
         def _on_acp_session_id(sid: str) -> None:
             result["acp_session_id"] = sid
@@ -781,7 +782,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
         if no_tty and run_key:
             _publish_headless_summary(
                 result, json_output, harness_name=harness_name,
-                suppress_stdout=bool(validation and (validation.get("runs") or [{}])[-1].get("output")),
+                suppress_stdout=bool(last_output),
             )
 
     except Exception:
