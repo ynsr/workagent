@@ -171,3 +171,43 @@ def test_ensure_upstream_drops_legacy_fake_ref(tmp_path):
         ["git", "rev-parse", "--verify", "--quiet",
          "refs/remotes/origin/feat/fake"],
         cwd=str(wt), capture_output=True, check=False).returncode != 0
+
+
+def test_start_args_prefers_issue_slug_over_link(tmp_path):
+    """Issue #243: when issue/slug are already resolved, pass --issue/--slug
+    instead of --link so git-wt doesn't re-fetch via legacy `jira-cli`."""
+    repo = tmp_path / "proj"
+    args = gitwt._start_args(
+        repo,
+        branch=None,
+        issue="IPG-1132",
+        slug="add-login",
+        link="https://tribe.jibit.cloud/browse/IPG-1132",
+        base="develop",
+    )
+    assert "--link" not in args
+    assert "--issue" in args and "IPG-1132" in args
+    assert "--slug" in args and "add-login" in args
+    assert "--base" in args and "develop" in args
+
+    # Fallback to --link only when neither branch nor issue/slug is given.
+    link_only = gitwt._start_args(
+        repo, branch=None, issue=None, slug=None,
+        link="https://github.com/o/r/issues/22", base=None,
+    )
+    assert "--link" in link_only and "https://github.com/o/r/issues/22" in link_only
+
+    # --branch takes precedence over issue, slug, and link when all are given.
+    branch_wins = gitwt._start_args(
+        repo,
+        branch="feat/custom",
+        issue="IPG-1132",
+        slug="add-login",
+        link="https://tribe.jibit.cloud/browse/IPG-1132",
+        base=None,
+    )
+    assert "--branch" in branch_wins and "feat/custom" in branch_wins
+    assert "--issue" not in branch_wins
+    assert "--slug" not in branch_wins
+    assert "--link" not in branch_wins
+

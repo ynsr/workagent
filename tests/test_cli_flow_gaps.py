@@ -479,3 +479,28 @@ def test_backfill_terminal_transcripts_sees_pause_row_past_run_cap(tmp_path,
     u.backfill_terminal_transcripts(7, "wt-cap", "wt-cap")
     row = sq.get_run(db, pause, include_deleted_worktrees=True)
     assert (row or {}).get("file_path") == str(minted)
+
+
+def test_flow_step_failure_prints_error_to_stderr(tmp_path, monkeypatch):
+    """Issue #243: a failing flow step must print the error to stderr so
+    CLI and Web UI output logs show why the step failed."""
+    from workagent.errors import HarnessError
+    import workagent.cli_flow as cli_mod
+
+    db = tmp_path / "state.db"
+    monkeypatch.setattr("workagent.store_sqlite.db_path", lambda: db)
+    import workagent.store_sqlite as sq
+    sq.init_db(db)
+    from workagent import store_flows as sf
+    sf.create_template(db, name="E2E", steps='[{"kind": "start"}]')
+
+    def _boom(*a, **k):
+        raise HarnessError("git-wt failed: boom")
+
+    monkeypatch.setattr(cli_mod, "_run_start_step", _boom)
+    monkeypatch.setattr(cli_mod, "_resolve_ref",
+                        lambda *a, **k: ("", {}, {"kind": "issue"}))
+    res = _invoke(["flow", "run", "e2e", "jira:X-1", "--yes"], monkeypatch)
+    assert res.exit_code == 1
+    assert "start step failed: git-wt failed: boom" in res.output
+
