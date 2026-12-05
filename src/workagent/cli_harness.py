@@ -683,15 +683,15 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             verdict = validation["verdict"]
             exit_code = 2 if verdict == "WAITING_USER_RESPONSE" else (
                 0 if verdict in ("JOB_DONE", "INTENTIONALLY_UNCOMMITTED_CHANGES") else 1)
+            v_runs = validation.get("runs") or []
+            last_output = str(v_runs[-1].get("output") or "") if v_runs else ""
             if run_id and db.exists():
                 try:
                     _sq.set_run_validation(db, run_id, {
                         "verdict": verdict,
-                        "attempts": validation.get("attempts", len(validation.get("runs") or [])),
-                        "runs": validation.get("runs") or [],
+                        "attempts": validation.get("attempts", len(v_runs)),
+                        "runs": v_runs,
                     })
-                    v_runs = validation.get("runs") or []
-                    last_output = str(v_runs[-1].get("output") or "") if v_runs else ""
                     _sq.update_run(db, run_id,
                                    output=[f"harness command: {full_cmd}", last_output],
                                    append=True)
@@ -699,19 +699,13 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                         {"stream": "system", "kind": "command",
                          "payload": f"harness command: {full_cmd}"},
                     ]
-                    if last_output:
-                        existing_evs = _sq.list_run_events(db, run_id, limit=50)
-                        has_stdout = any(
-                            ev.get("stream") == "stdout" and ev.get("kind") in ("log", "response")
-                            for ev in existing_evs
-                        )
-                        if not has_stdout:
-                            for ln in last_output.splitlines():
-                                ev_batch.append({
-                                    "stream": "stdout",
-                                    "kind": "response",
-                                    "payload": ln,
-                                })
+                    if last_output and not _sq.has_run_stdout_event(db, run_id):
+                        for ln in last_output.splitlines():
+                            ev_batch.append({
+                                "stream": "stdout",
+                                "kind": "response",
+                                "payload": ln,
+                            })
                     judge_ran = judge_invoked or any(
                         isinstance(r, dict)
                         and isinstance(r.get("trace"), dict)
@@ -785,7 +779,10 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                 cost_usd=usage.get("cost_usd"),
             )
         if no_tty and run_key:
-            _publish_headless_summary(result, json_output, harness_name=harness_name)
+            _publish_headless_summary(
+                result, json_output, harness_name=harness_name,
+                suppress_stdout=bool(validation and (validation.get("runs") or [{}])[-1].get("output")),
+            )
 
     except Exception:
         if run_id:
@@ -829,11 +826,13 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
 
 
 def _publish_headless_summary(result: dict, json_output: bool = False,
-                              harness_name: str | None = None) -> None:
+                              harness_name: str | None = None,
+                              *, suppress_stdout: bool = False) -> None:
     """Print the run summary and post it to the linked issue (best effort).
 
     Headless runs only (no_tty): parses the last assistant text from the
-    minted transcript, prints it to stdout (human) or as result["summary"]
+    minted transcript, prints it to stdout (human, unless *suppress_stdout* is
+    set because the harness already streamed it) or as result["summary"]
     (--json), and posts it to the worktree record's issue_url when present.
     Never raises; failures warn on stderr.
     """
@@ -852,7 +851,7 @@ def _publish_headless_summary(result: dict, json_output: bool = False,
                    f"(branch {result.get('branch', '')}); no transcript summary.")
     if json_output:
         result["summary"] = summary
-    else:
+    elif not suppress_stdout:
         print(summary)
     key = str(result.get("key", "") or "")
     if not key:

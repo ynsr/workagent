@@ -1778,6 +1778,24 @@ def list_run_events(path: Path, run_id: int, *, after_id: int = 0,
         return []
 
 
+def has_run_stdout_event(path: Path, run_id: int) -> bool:
+    """True when *run_id* (as parent or step) already has a stdout log/response event."""
+    if not run_id or not path.exists():
+        return False
+    try:
+        with connect(path) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM run_events"
+                " WHERE (run_id = ? OR step_run_id = ?)"
+                "   AND stream = 'stdout' AND kind IN ('log', 'response')"
+                " LIMIT 1",
+                (run_id, run_id),
+            ).fetchone()
+        return row is not None
+    except Exception:
+        return False
+
+
 def list_acp_event_texts(path: Path, run_id: int) -> list[str]:
     """Return only ACP event payloads for *run_id* (lightweight pending_question query)."""
     if not run_id or not path.exists():
