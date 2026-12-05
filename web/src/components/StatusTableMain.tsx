@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
-import { Search, XCircle } from "lucide-react"
+import { Search, XCircle } from "@/components/ui/icon"
 import type { FlowRow, Repo, WorktreeMap } from "@/lib/api"
 import { FlowStepper } from "@/components/FlowStepper"
 import { repoKeyForItem } from "@/lib/useRepoTabs"

@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react"
 import { Link } from "react-router-dom"
-import { ChevronDown, ChevronRight } from "lucide-react"
+import { ChevronDown, ChevronRight } from "@/components/ui/icon"
 import { CopyCell } from "@/components/CopyCell"
 import { RunStateBadge } from "@/components/StateBadge"
 import { Card, CardContent } from "@/components/ui/card"

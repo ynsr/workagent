@@ -11,7 +11,7 @@ import {
   SquareTerminal,
   Sun,
   Zap,
-} from "lucide-react"
+} from "@/components/ui/icon"
 import {
   CommandDialog,
   CommandEmpty,

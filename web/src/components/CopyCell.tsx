@@ -1,6 +1,6 @@
 import type { ReactNode } from "react"
 import { toast } from "sonner"
-import { Copy } from "lucide-react"
+import { Copy } from "@/components/ui/icon"
 import { copyToClipboard } from "@/lib/format"
 import { errorText } from "@/components/StatusFeedback"
 import { cn } from "@/lib/utils"

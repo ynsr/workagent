@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, Download, RefreshCw, Rocket, Wrench } from "lucide-react"
+import { AlertCircle, Download, RefreshCw, Rocket, Wrench } from "@/components/ui/icon"
 import { toast } from "sonner"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"

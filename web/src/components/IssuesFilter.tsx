@@ -12,7 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { EmptyState } from "@/components/StatusFeedback"
-import { Ticket } from "lucide-react"
+import { Ticket } from "@/components/ui/icon"
 import type { IssueRow } from "@/lib/api"
 
 /** Scope toggles for the Recent issues filter (independent; All wins). */

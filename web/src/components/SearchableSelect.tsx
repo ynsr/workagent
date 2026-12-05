@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Check, ChevronsUpDown, Loader2, RefreshCw, TriangleAlert } from "lucide-react"
+import { Check, ChevronsUpDown, Loader2, RefreshCw, TriangleAlert } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {

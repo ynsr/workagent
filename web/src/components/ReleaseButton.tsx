@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ChevronDown, Rocket } from "lucide-react"
+import { ChevronDown, Rocket } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
 import { RefreshOverlay } from "@/components/StatusFeedback"
 import { useConfirmedRun } from "@/components/RunActions"

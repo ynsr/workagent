@@ -21,7 +21,7 @@ Compared `frontend/package.json` in AO (`faa1f180`, dev) with `web/package.json`
 | `@radix-ui/react-accordion`, `react-tabs` | Disclosure and tabs primitives | Progressive disclosure (rule 4) and tab semantics (`role=tab`, `aria-selected`) | **Adopted (#182 PR 1)** behind `ui/accordion.tsx` and `ui/tabs.tsx` |
 | `react-resizable-panels` | Sidebar and inspector resizing | Shell layout flexibility (hover-only 2px grip) | **Skip.** workagent has no sidebar/inspector shell; documented as "skip" in `03` |
 | `@dnd-kit/*` | Drag-and-drop kanban cards, queued messages | Board & ordered list interaction | **Adopted (#182 PR 1)** behind `ui/sortable.tsx` for `ChainEditor` step reordering (`WorktreeBoard` remains strictly state-derived) |
-| `@mynaui/icons-react` | AO's app-wide icon set (alongside Lucide) | Consistent 1.5px stroke icon system | **Next (#182 PR 2):** planned migration via `ui/icon.tsx` |
+| `@mynaui/icons-react` | AO's app-wide icon set | Consistent 1.5px stroke icon system | **Adopted (#182 PR 2)** behind `ui/icon.tsx` (`stroke={1.5}`, `ACTION_ICON_REGISTRY`); `lucide-react` removed |
 | `@react-symbols/icons` | File-type icons in the file tree | File tree only | **Skip** |
 | `zustand` | Client state (theme toggle, UI state) | None | **Skip.** React context and TanStack Query already cover it |
 | `react-i18next` / `i18next` | All strings go through a translator | Copy discipline (no concatenated sentences) | **Skip.** Not a design need; keep the copy rules |
@@ -47,7 +47,7 @@ These carry most of the "feel" and need no dependency: the `PILL` hover (done in
 | `class-variance-authority`, `clsx`, `tailwind-merge` | button, badge, `cn()` | Keep (AO uses the same trio) |
 | `tw-animate-css` | `index.css` | Keep (AO imports it too) |
 | `react-markdown`, `remark-gfm` | run transcripts, plan viewer | Keep |
-| `lucide-react` | 61 files | Keep. AO is on `^1.17`, workagent on `0.525`: icons used (`LoaderCircle`, `GitMerge`, ...) exist in both; upgrade is optional |
+| `lucide-react` | 0 files (removed) | Removed in #182 PR 2; replaced by `@mynaui/icons-react` via `ui/icon.tsx` |
 
 **Code-level, not package-level, cleanups unlocked by the redesign:** `components/ui/badge.tsx` is now unused by status display but still has 19 importers; unused `ui/alert.tsx` has been deleted and `FieldHelp`/`CheckRow` have been migrated to `Tooltip`. Follow-up work is tracked in [#181](https://github.com/ynsr/workagent/issues/181) (combined harness/model/effort picker) and [#182](https://github.com/ynsr/workagent/issues/182) (`cmdk`, `motion`, `react-accordion`, `react-tabs`, `dnd-kit`, `@mynaui/icons-react` migration).
 

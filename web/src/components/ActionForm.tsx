@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Pencil, Plus } from "lucide-react"
+import { Pencil, Plus } from "@/components/ui/icon"
 import { toast } from "sonner"
 import { useNavigate } from "react-router-dom"
 import { SegmentedControl, SuggestIconButton } from "@/components/FormControls"

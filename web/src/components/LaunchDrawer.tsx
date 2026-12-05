@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from "react"
-import { X } from "lucide-react"
+import { X } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
 import { SlideOverPanel } from "@/components/ui/motion"
 import { cn } from "@/lib/utils"

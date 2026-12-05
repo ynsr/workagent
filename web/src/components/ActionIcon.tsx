@@ -1,9 +1,7 @@
-import * as icons from "lucide-react"
-import { Zap } from "lucide-react"
+import { resolveActionIcon } from "@/components/ui/action-icons"
 
-/** Lucide icon by stored name; unknown/blank names fall back to Zap. */
+/** Icon by stored name; unknown/blank names fall back to Zap. */
 export function ActionIcon({ name, className }: { name?: string | null; className?: string }) {
-  const key = (name ?? "").trim()
-  const Cmp = (key && (icons as Record<string, unknown>)[key] as React.ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }> | undefined) || Zap
+  const Cmp = resolveActionIcon(name)
   return <Cmp className={className} aria-hidden />
 }

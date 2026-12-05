@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { Copy, Download, Pencil, Play, Trash2, Workflow } from "lucide-react"
+import { Copy, Download, Pencil, Play, Trash2, Workflow } from "@/components/ui/icon"
 import { ActionIcon } from "@/components/ActionIcon"
 import { PageHeader } from "@/components/PageHeader"
 import { ScriptBlock } from "@/components/ScriptBlock"

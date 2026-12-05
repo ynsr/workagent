@@ -12,7 +12,7 @@ import {
   Terminal,
   Trash2,
   Wrench,
-} from "lucide-react"
+} from "@/components/ui/icon"
 import type { KanbanColumn, WorktreeEntry } from "@/lib/api"
 import type { StatusTableActions } from "@/components/StatusTable"
 import { Button } from "@/components/ui/button"

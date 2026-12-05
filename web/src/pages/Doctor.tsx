@@ -1,4 +1,4 @@
-import { CheckCircle2, CircleAlert, Stethoscope } from "lucide-react"
+import { CheckCircle2, CircleAlert, Stethoscope } from "@/components/ui/icon"
 import { CopyCell } from "@/components/CopyCell"
 import { PageHeader } from "@/components/PageHeader"
 import {

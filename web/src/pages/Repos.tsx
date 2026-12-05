@@ -1,7 +1,7 @@
 import { useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { Copy, Download, FolderGit2, Plus, Settings2, Trash2 } from "lucide-react"
+import { Copy, Download, FolderGit2, Plus, Settings2, Trash2 } from "@/components/ui/icon"
 import { CopyCell } from "@/components/CopyCell"
 import { OverlayButtonsDialog } from "@/components/OverlayButtonsDialog"
 import { PageHeader } from "@/components/PageHeader"

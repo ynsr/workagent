@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { toast } from "sonner"
-import { AlertTriangle, CheckCircle2, Copy, FileCode2, ListChecks } from "lucide-react"
+import { AlertTriangle, CheckCircle2, Copy, FileCode2, ListChecks } from "@/components/ui/icon"
 import { useProdtestPlan } from "@/lib/queries"
 import { copyToClipboard } from "@/lib/format"
 import { HighlightedLine } from "@/lib/syntaxHighlight"
