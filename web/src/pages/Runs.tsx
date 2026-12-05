@@ -251,7 +251,6 @@ export function Runs() {
     <div>
       <PageHeader
         title="Runs"
-        description="Every workagent run, persisted with its live log — running, failed, and finished."
         actions={
           <Button variant="outline" size="sm" onClick={handleCopyJson}>
             <Copy aria-hidden /> {copied ? "Copied" : "JSON"}

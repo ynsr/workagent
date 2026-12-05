@@ -157,7 +157,6 @@ export function Actions() {
     <div>
       <PageHeader
         title="Actions"
-        description="Custom actions (action add / action run / action delete). Run them from the Dashboard Actions dropdown."
         actions={
           <>
             <Button variant="outline" size="sm" onClick={handleCopyJson}>

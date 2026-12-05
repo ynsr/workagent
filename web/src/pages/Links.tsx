@@ -150,7 +150,7 @@ export function Links() {
     <div className="grid min-w-0 gap-6">
       <PageHeader
         title="Links"
-        description="Tracker ↔ repo mappings, linked worktrees, and registering existing worktrees."
+        description="Map trackers to repos and register worktrees."
         actions={
           <>
             <Button size="sm" onClick={() => setActiveForm("set")}>

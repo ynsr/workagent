@@ -229,7 +229,6 @@ export function Trackers() {
     <div>
       <PageHeader
         title="Trackers"
-        description="Issue trackers (tracker list / tracker add / tracker remove). Repos link to these rows."
         actions={
           <>
             <Button variant="outline" size="sm" onClick={handleCopyJson}>

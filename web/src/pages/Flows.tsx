@@ -127,7 +127,6 @@ export function Flows() {
     <div>
       <PageHeader
         title="Flows"
-        description="Flow runs (Start → … → Release), newest first. Scope to one worktree with ?worktree=."
       />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="min-w-52 flex-1 sm:max-w-xs">

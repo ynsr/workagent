@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { SearchableSelect } from "@/components/SearchableSelect"
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { errorText } from "@/components/StatusFeedback"
@@ -308,9 +309,6 @@ export function StartFormFields({
                 }
               }}
             />
-            <p className="text-xs text-muted-foreground">
-              Pick a recent issue or type any ref; free text is kept.
-            </p>
           </>
         ) : (
           <Input
@@ -345,75 +343,92 @@ export function StartFormFields({
         ) : null}
       </div>
 
-      <RelatedReposSelect
-        idPrefix={idPrefix}
-        mainRepo={form.repo}
-        value={form.relatedRepos}
-        onChange={(v) => onChange("relatedRepos", v)}
-      />
-
-      <div className="grid gap-2">
-        <Label htmlFor={`${idPrefix}-base`}>
-          <FieldHelp label="Base branch" flag="--base" description="Base branch for the new worktree (default: repo default)." />
-        </Label>
-        <Input
-          id={`${idPrefix}-base`}
-          value={form.base}
-          onChange={(e) => onChange("base", e.target.value)}
-          placeholder="repo default"
-          spellCheck={false}
-        />
-      </div>
-      <div className="flex flex-wrap gap-x-6 gap-y-3">
-        {registerOnly ? null : (
-          <>
-            <StartActionSelect
-              idPrefix={idPrefix}
-              value={form.startAction}
-              onChange={(v) => onChange("startAction", v)}
-            />
-            <RunModeSelect
-              idPrefix={idPrefix}
-              value={form.runMode}
-              onChange={(v) => onChange("runMode", v)}
-            />
-            <HarnessPicker
-              idPrefix={idPrefix}
-              harness={form.harness}
-              model={form.model}
-              effort={form.effort}
-              onHarnessChange={(v) => { onChange("harness", v); onChange("model", ""); onChange("effort", "") }}
-              onModelChange={(v) => onChange("model", v)}
-              onEffortChange={(v) => onChange("effort", v)}
-            />
-          </>
-        )}
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            id={`${idPrefix}-no-status`}
-            type="checkbox"
-            checked={form.noStatus}
-            onChange={(e) => onChange("noStatus", e.target.checked)}
-            className="size-4 accent-current"
-          />
-          Skip status updates
-        </label>
-      </div>
       {registerOnly ? null : (
-        <div className="grid gap-2">
-          <Label htmlFor={`${idPrefix}-extra-prompt`}>
-            <FieldHelp label="Extra prompt" flag="--extra-prompt" description="Extra instructions appended to the agent prompt." />
-          </Label>
-          <Input
-            id={`${idPrefix}-extra-prompt`}
-            value={form.extraPrompt}
-            onChange={(e) => onChange("extraPrompt", e.target.value)}
-            placeholder="e.g. keep the diff minimal"
-            autoComplete="off"
-            spellCheck={false}
+        <div className="flex flex-wrap gap-x-6 gap-y-3">
+          <StartActionSelect
+            idPrefix={idPrefix}
+            value={form.startAction}
+            onChange={(v) => onChange("startAction", v)}
+          />
+          <RunModeSelect
+            idPrefix={idPrefix}
+            value={form.runMode}
+            onChange={(v) => onChange("runMode", v)}
+          />
+          <HarnessPicker
+            idPrefix={idPrefix}
+            harness={form.harness}
+            model={form.model}
+            effort={form.effort}
+            onHarnessChange={(v) => { onChange("harness", v); onChange("model", ""); onChange("effort", "") }}
+            onModelChange={(v) => onChange("model", v)}
+            onEffortChange={(v) => onChange("effort", v)}
           />
         </div>
       )}
+      <Accordion type="single" collapsible className="rounded-md border border-border/70 px-3">
+        <AccordionItem value="more-options">
+          <AccordionTrigger
+            summary={
+              [
+                form.base.trim() ? `base: ${form.base.trim()}` : "",
+                form.relatedRepos.length > 0 ? `+${form.relatedRepos.length} related` : "",
+                form.noStatus ? "skip status" : "",
+                !registerOnly && form.extraPrompt.trim() ? "extra prompt" : "",
+              ]
+                .filter(Boolean)
+                .join(" · ") || "Defaults"
+            }
+          >
+            More options
+          </AccordionTrigger>
+          <AccordionContent className="grid gap-4 pt-2">
+            <RelatedReposSelect
+              idPrefix={idPrefix}
+              mainRepo={form.repo}
+              value={form.relatedRepos}
+              onChange={(v) => onChange("relatedRepos", v)}
+            />
+            <div className="grid gap-2">
+              <Label htmlFor={`${idPrefix}-base`}>
+                <FieldHelp label="Base branch" flag="--base" description="Base branch for the new worktree (default: repo default)." />
+              </Label>
+              <Input
+                id={`${idPrefix}-base`}
+                value={form.base}
+                onChange={(e) => onChange("base", e.target.value)}
+                placeholder="repo default"
+                spellCheck={false}
+              />
+            </div>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                id={`${idPrefix}-no-status`}
+                type="checkbox"
+                checked={form.noStatus}
+                onChange={(e) => onChange("noStatus", e.target.checked)}
+                className="size-4 accent-current"
+              />
+              Skip status updates
+            </label>
+            {registerOnly ? null : (
+              <div className="grid gap-2">
+                <Label htmlFor={`${idPrefix}-extra-prompt`}>
+                  <FieldHelp label="Extra prompt" flag="--extra-prompt" description="Extra instructions appended to the agent prompt." />
+                </Label>
+                <Input
+                  id={`${idPrefix}-extra-prompt`}
+                  value={form.extraPrompt}
+                  onChange={(e) => onChange("extraPrompt", e.target.value)}
+                  placeholder="e.g. keep the diff minimal"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </div>
+            )}
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
     </>
   )
 }

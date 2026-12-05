@@ -19,6 +19,7 @@ import {
   TableSkeleton,
   errorText,
 } from "@/components/StatusFeedback"
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -197,7 +198,6 @@ export function FlowTemplates() {
     <div>
       <PageHeader
         title="Flow Templates"
-        description="Step chains (Start → … → Release). Run them from the Dashboard Flows dropdown or Launch."
         actions={
           <>
             <Button variant="outline" size="sm" onClick={handleCopyJson}>
@@ -415,12 +415,16 @@ export function FlowTemplates() {
                 <li className="text-sm text-muted-foreground">No steps.</li>
               ) : null}
             </ol>
-            <details className="text-xs text-muted-foreground">
-              <summary className="cursor-pointer underline underline-offset-2">Raw JSON</summary>
-              <pre className="mt-1 max-h-64 overflow-auto rounded-md border p-2 font-mono text-xs whitespace-pre-wrap">
-                {JSON.stringify(detail.steps, null, 2)}
-              </pre>
-            </details>
+            <Accordion type="single" collapsible className="rounded-md border border-border/70 px-3">
+              <AccordionItem value="raw-json">
+                <AccordionTrigger className="py-2 text-xs">Raw JSON</AccordionTrigger>
+                <AccordionContent>
+                  <pre className="max-h-64 overflow-auto rounded-md border p-2 font-mono text-xs whitespace-pre-wrap">
+                    {JSON.stringify(detail.steps, null, 2)}
+                  </pre>
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
           </div>
           {detail.pre_execution ? (
             <div className="grid gap-1 text-sm">

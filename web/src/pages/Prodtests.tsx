@@ -201,7 +201,6 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     <div>
       <PageHeader
         title="Prodtests"
-        description="Post-release production tests, decoupled from worktree flow (prodtest plan/run). Runs go through POST /api/runs."
         actions={
           <>
             <Button variant="outline" size="sm" onClick={handleExportJson}>

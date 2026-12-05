@@ -344,7 +344,6 @@ export function Repos() {
     <div>
       <PageHeader
         title="Repos"
-        description="Registered repositories (repo list / repo add / repo remove)."
         actions={
           <>
             <Button variant="outline" size="sm" onClick={handleCopyJson}>

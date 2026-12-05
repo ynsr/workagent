@@ -151,4 +151,27 @@ describe("Settings Default AI Harness", () => {
       confirm: false,
     })
   })
+
+  it("renders collapsible Confirmation opt-outs accordion with summary, switch toggle, and Reset all", async () => {
+    const user = userEvent.setup()
+    renderSettings()
+
+    const optOutTrigger = screen.getByRole("button", { name: /Confirmation opt-outs/i })
+    expect(optOutTrigger).toHaveAttribute("aria-expanded", "false")
+    expect(optOutTrigger).toHaveTextContent("None")
+
+    await user.click(optOutTrigger)
+    expect(optOutTrigger).toHaveAttribute("aria-expanded", "true")
+
+    const switches = screen.getAllByRole("switch")
+    // First switch is Verbose runs; subsequent switches are opt-out actions
+    expect(switches.length).toBeGreaterThan(1)
+    await user.click(switches[1]!)
+    expect(optOutTrigger).toHaveTextContent("1 active")
+
+    const resetBtn = screen.getByRole("button", { name: /Reset all/i })
+    expect(resetBtn).not.toBeDisabled()
+    await user.click(resetBtn)
+    expect(optOutTrigger).toHaveTextContent("None")
+  })
 })

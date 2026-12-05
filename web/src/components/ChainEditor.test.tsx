@@ -405,3 +405,78 @@ describe("ChainEditor step harness", () => {
     expect(steps[0]?.config).toEqual({ use_flow_default: true })
   })
 })
+
+describe("ChainEditor sortable reordering", () => {
+  it("renders focusable drag handles in edit mode without HTML5 draggable", () => {
+    const steps: FlowStep[] = [
+      { kind: "start", config: {} },
+      { kind: "review", config: {} },
+    ]
+    const { container } = render(
+      <ChainEditor mode="edit" steps={steps} onChange={() => {}} knownActions={ACTIONS} />,
+    )
+
+    expect(container.querySelectorAll("[draggable='true']")).toHaveLength(0)
+    const handle1 = within(container).getByRole("button", { name: "Reorder step 1" })
+    const handle2 = within(container).getByRole("button", { name: "Reorder step 2" })
+    expect(handle1.tabIndex).toBe(0)
+    expect(handle2.tabIndex).toBe(0)
+  })
+
+  it("reorders steps via keyboard Space -> ArrowDown -> Space and keeps select interactive", async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const steps: FlowStep[] = [
+      { kind: "start", config: {} },
+      { kind: "review", config: {} },
+    ]
+    const { container } = render(
+      <ChainEditor mode="edit" steps={steps} onChange={onChange} knownActions={ACTIONS} />,
+    )
+
+    // Select inside step still works without triggering drag
+    const select1 = within(container).getByLabelText("Step 1 kind")
+    await user.selectOptions(select1, "sync")
+    expect(onChange).toHaveBeenCalledWith([
+      { kind: "sync", config: {} },
+      { kind: "review", config: {} },
+    ])
+
+    onChange.mockClear()
+    const items = container.querySelectorAll("ol > li")
+    items.forEach((el, idx) => {
+      vi.spyOn(el, "getBoundingClientRect").mockReturnValue({
+        top: idx * 100,
+        bottom: idx * 100 + 80,
+        left: 0,
+        right: 400,
+        width: 400,
+        height: 80,
+        x: 0,
+        y: idx * 100,
+        toJSON: () => ({}),
+      })
+    })
+    const handle1 = within(container).getByRole("button", { name: "Reorder step 1" })
+    handle1.focus()
+    await user.keyboard(" ")
+    await user.keyboard("{ArrowDown}")
+    await user.keyboard(" ")
+
+    expect(onChange).toHaveBeenCalledWith([
+      { kind: "review", config: {} },
+      { kind: "start", config: {} },
+    ])
+  })
+
+  it("renders no drag handles in launch mode", () => {
+    const steps: FlowStep[] = [
+      { kind: "start", config: {} },
+      { kind: "review", config: {} },
+    ]
+    const { container } = render(
+      <ChainEditor mode="launch" steps={steps} knownActions={ACTIONS} />,
+    )
+    expect(within(container).queryByRole("button", { name: /Reorder step/ })).toBeNull()
+  })
+})

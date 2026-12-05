@@ -198,7 +198,7 @@ export function MessageLaunch({ embedded = false }: { embedded?: boolean } = {})
       {embedded ? null : (
         <PageHeader
           title="Message Launch"
-          description="Run an agent grounded in a registered chat message — custom-prompt, verify-jira, draft-reply, or run a message action/flow. Runs headless as a child process of workagent serve."
+          description="Run an agent on a registered chat message."
           actions={null}
         />
       )}

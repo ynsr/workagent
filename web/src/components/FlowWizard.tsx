@@ -8,7 +8,9 @@ import { modelEffortArgs } from "@/lib/harness"
 import { buildFlowTemplateDefaultsArgs } from "@/lib/messageRunConfig"
 import { chainRunsParallel, runChainOnWorktrees, summarizeExecution } from "@/lib/flowExecution"
 import { ActionDialog } from "@/components/LinkDialogs"
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Button } from "@/components/ui/button"
+import { QuietReveal } from "@/components/ui/motion"
 import { errorText } from "@/components/StatusFeedback"
 import { queryKeys, useActions, useCreateRun } from "@/lib/queries"
 import type { FlowStep, FlowTemplateRow } from "@/lib/api"
@@ -220,30 +222,41 @@ export function FlowWizard({
           })()}
         </p>
       ) : null}
-      <div className="mb-3">
-        <HarnessPicker
-          idPrefix="flow-wizard"
-          harness={harness}
-          model={model}
-          effort={effort}
-          onHarnessChange={(v) => { setHarness(v); setModel(""); setEffort("") }}
-          onModelChange={setModel}
-          onEffortChange={setEffort}
-          allowDefault
-          defaultLabel="Use template / default"
+      <QuietReveal>
+        <Accordion type="single" collapsible className="mb-3 rounded-md border border-border/70 px-3">
+          <AccordionItem value="more-options">
+            <AccordionTrigger
+              summary={[harness, model, effort].filter(Boolean).join(" · ") || "Template default"}
+            >
+              More options
+            </AccordionTrigger>
+            <AccordionContent className="grid gap-2 pt-2">
+              <HarnessPicker
+                idPrefix="flow-wizard"
+                harness={harness}
+                model={model}
+                effort={effort}
+                onHarnessChange={(v) => { setHarness(v); setModel(""); setEffort("") }}
+                onModelChange={setModel}
+                onEffortChange={setEffort}
+                allowDefault
+                defaultLabel="Use template / default"
+              />
+              <p className="text-[13px] text-muted-foreground">
+                Edits apply to this run unless saved.
+              </p>
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+        <ChainEditor
+          mode="edit"
+          steps={working}
+          onChange={setWorking}
+          knownActions={knownActions}
+          showExecutionMode={sorted.length > 1}
+          flowDefaults={{ harness, model, effort }}
         />
-      </div>
-      <p className="mb-2 text-[13px] text-muted-foreground">
-        Steps edited for this run only — the template is untouched.
-      </p>
-      <ChainEditor
-        mode="edit"
-        steps={working}
-        onChange={setWorking}
-        knownActions={knownActions}
-        showExecutionMode={sorted.length > 1}
-        flowDefaults={{ harness, model, effort }}
-      />
+      </QuietReveal>
     </ActionDialog>
   )
 }

@@ -204,8 +204,8 @@ export function WorktreeFeedbackTimeline({
       className="space-y-3 rounded-md border border-border/60 p-3"
     >
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          Feedback Timeline
+        <h3 className="text-xs font-medium text-muted-foreground">
+          Feedback timeline
         </h3>
         <div className="flex flex-wrap items-center gap-1.5">
           {failingChecks.length > 0 ? (

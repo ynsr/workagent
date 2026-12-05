@@ -123,7 +123,7 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
       {embedded ? null : (
         <PageHeader
           title="Prodtest Launch"
-          description="Plan or run a production test for an issue ref — decoupled from the worktree dev flow."
+          description="Plan or run a post-release production test."
           actions={null}
         />
       )}

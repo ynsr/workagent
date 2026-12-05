@@ -15,13 +15,13 @@ Compared `frontend/package.json` in AO (`faa1f180`, dev) with `web/package.json`
 | AO package | Purpose in AO | Impact on design language | Recommendation for workagent |
 | --- | --- | --- | --- |
 | `@fontsource-variable/geist`, `geist-mono` | Bundled UI and code fonts | Gives AO its crisp, dense-text look. Small effect compared with spacing and borders | **Optional.** Keep Inter/JetBrains Mono (decision logged). Switching is a two-line change; do it only if you want pixel parity |
-| `cmdk` | Command palette (Cmd+K) with keyboard selection | Part of the "fast, keyboard-first" feel; also the home of AO's glass surface | **Not needed.** workagent already has its own `CommandPalette.tsx`; adopt `cmdk` only if the custom one proves hard to maintain |
-| `motion` | Spring and cross-fade animation (shell, multi-step flows, "quiet reveal") | Smooth height springs in the Add Project flow; settle transitions | **Skip for now.** CSS transitions cover the `04` rules (120-150ms, transform/opacity). ~50KB cost; adopt only if you build multi-step flows needing height springs |
+| `cmdk` | Command palette (Cmd+K) with keyboard selection | Part of the "fast, keyboard-first" feel; also the home of AO's glass surface | **Adopted (#182 PR 1)** behind `ui/command.tsx` with `.surface-glass` and sentence-case groups |
+| `motion` | Spring and cross-fade animation (shell, multi-step flows, "quiet reveal") | Smooth height springs in the Add Project flow; settle transitions | **Adopted (#182 PR 1)** behind `ui/motion.tsx` (`MotionConfig reducedMotion="user"`, compositor-only `<=150ms`) |
 | `radix-ui` (monolith) | One package re-exporting all Radix primitives (ScrollArea, RadioGroup, ...) | None directly; it is packaging | **Not needed.** workagent uses the per-primitive `@radix-ui/react-*` packages. Mixing both is worse |
-| `@radix-ui/react-accordion`, `react-tabs` | Disclosure and tabs primitives | Progressive disclosure (rule 4) and tab semantics (`role=tab`, `aria-selected`) | **Add when needed**: accordion for the "More options" fold in the picker; tabs only if hand-rolled tabs (`RepoTabs`, `TabbedPage`) lack ARIA. Verify those first |
+| `@radix-ui/react-accordion`, `react-tabs` | Disclosure and tabs primitives | Progressive disclosure (rule 4) and tab semantics (`role=tab`, `aria-selected`) | **Adopted (#182 PR 1)** behind `ui/accordion.tsx` and `ui/tabs.tsx` |
 | `react-resizable-panels` | Sidebar and inspector resizing | Shell layout flexibility (hover-only 2px grip) | **Skip.** workagent has no sidebar/inspector shell; documented as "skip" in `03` |
-| `@dnd-kit/*` | Drag-and-drop kanban cards, queued messages | Board interaction | **Skip.** workagent's `WorktreeBoard` has no drag requirement |
-| `@mynaui/icons-react` | AO's app-wide icon set (alongside Lucide) | Slightly different icon style | **Skip.** One icon set only (rule 8 of `02`); keep Lucide |
+| `@dnd-kit/*` | Drag-and-drop kanban cards, queued messages | Board & ordered list interaction | **Adopted (#182 PR 1)** behind `ui/sortable.tsx` for `ChainEditor` step reordering (`WorktreeBoard` remains strictly state-derived) |
+| `@mynaui/icons-react` | AO's app-wide icon set (alongside Lucide) | Consistent 1.5px stroke icon system | **Next (#182 PR 2):** planned migration via `ui/icon.tsx` |
 | `@react-symbols/icons` | File-type icons in the file tree | File tree only | **Skip** |
 | `zustand` | Client state (theme toggle, UI state) | None | **Skip.** React context and TanStack Query already cover it |
 | `react-i18next` / `i18next` | All strings go through a translator | Copy discipline (no concatenated sentences) | **Skip.** Not a design need; keep the copy rules |
