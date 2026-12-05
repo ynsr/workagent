@@ -402,7 +402,7 @@ export function RunDetail() {
         ) : null}
         {run.truncated ? (
           <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-300">
-            output truncated server-side
+            earliest output truncated (showing latest lines)
           </span>
         ) : null}
       </div>

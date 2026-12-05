@@ -154,4 +154,29 @@ describe("RunDetail Re-run (issue #183)", () => {
       })
     })
   })
+
+  it("renders head-truncation badge when truncated is true", () => {
+    mockRunData.current = {
+      id: "run-185",
+      command: "start",
+      args: ["241"],
+      state: "failed",
+      exit_code: 1,
+      truncated: true,
+      created: 1_760_000_000,
+      target: "241",
+      session_file: "",
+      transcript_ready: false,
+      session_type: "",
+      worktree: "/tmp/wt",
+      last_seq: 1,
+      lines: [{ seq: 1, text: "fatal: error at end" }],
+    }
+
+    renderRunDetail()
+
+    expect(
+      screen.getByText(/earliest output truncated \(showing latest lines\)/i),
+    ).toBeInTheDocument()
+  })
 })

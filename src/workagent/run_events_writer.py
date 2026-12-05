@@ -62,6 +62,46 @@ def classify_line(clean_line: str) -> tuple[str, str]:
     return "stdout", "log"
 
 
+def prepare_head_truncation(
+    conn: sqlite3.Connection,
+    run_id: int,
+    batch: list,
+    max_events: int,
+) -> tuple[list, int, bool]:
+    """Delete oldest ``run_events`` rows if *batch* would exceed *max_events*.
+
+    Must be called inside an active transaction. Returns
+    ``(to_insert, next_seq, hit_cap)`` so callers keep ``seq`` monotonic.
+    """
+    row = conn.execute(
+        "SELECT COUNT(*), COALESCE(MAX(seq), -1) FROM run_events WHERE run_id = ?",
+        (run_id,),
+    ).fetchone()
+    existing_count = int(row[0]) if row else 0
+    max_seq = int(row[1]) if row else -1
+    next_seq = max_seq + 1
+    if len(batch) > max_events:
+        dropped = len(batch) - max_events
+        to_insert = batch[-max_events:]
+        next_seq += dropped
+        hit_cap = True
+        if existing_count > 0:
+            conn.execute("DELETE FROM run_events WHERE run_id = ?", (run_id,))
+    else:
+        to_insert = batch
+        overflow = existing_count + len(to_insert) - max_events
+        hit_cap = overflow > 0
+        if overflow > 0:
+            conn.execute(
+                "DELETE FROM run_events WHERE id IN ("
+                "  SELECT id FROM run_events WHERE run_id = ?"
+                "  ORDER BY seq ASC LIMIT ?"
+                ")",
+                (run_id, overflow),
+            )
+    return to_insert, next_seq, hit_cap
+
+
 class DbEventWriter:
     """Thread-safe batched writer into ``run_events`` with 250ms background flush."""
 
@@ -147,27 +187,17 @@ class DbEventWriter:
             return self._insert_batch(batch)
 
     def _insert_batch(self, batch: list[tuple[int | None, str, str, str, float]]) -> int:
+        if not batch or self.max_events <= 0:
+            return 0
         conn: sqlite3.Connection | None = None
         try:
             conn = sqlite3.connect(str(self.db_path), timeout=10.0)
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute(
-                "SELECT COALESCE(MAX(seq), -1) FROM run_events WHERE run_id = ?",
-                (self.run_id,),
-            ).fetchone()
-            next_seq = int(row[0]) + 1 if row else 0
-            if next_seq >= self.max_events:
-                conn.execute(
-                    "UPDATE runs SET truncated = 1 WHERE id = ? AND truncated = 0",
-                    (self.run_id,),
-                )
-                conn.commit()
-                return 0
-            remaining = self.max_events - next_seq
-            to_insert = batch[:remaining]
-            hit_cap = len(batch) > remaining or (next_seq + len(to_insert)) >= self.max_events
+            to_insert, next_seq, hit_cap = prepare_head_truncation(
+                conn, self.run_id, batch, self.max_events
+            )
             rows_data = []
             for sid, stream, kind, payload, ts in to_insert:
                 rows_data.append((self.run_id, sid, next_seq, stream, kind, payload, ts))

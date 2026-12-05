@@ -1694,27 +1694,20 @@ def append_run_events(path: Path, run_id: int, events: list[dict], *,
     """Batch-insert events for *run_id* in a single transaction.
 
     Assigns monotonic `seq` starting from `COALESCE(MAX(seq), -1) + 1`.
-    Stops inserting once `seq >= max_events` and sets `runs.truncated = 1`.
+    When total events exceed `max_events`, drops oldest rows (head-truncation)
+    to keep the newest `max_events` rows and sets `runs.truncated = 1`.
     Never raises; returns number of rows inserted.
     """
-    if not events or not run_id or not path.exists():
+    if not events or not run_id or max_events <= 0 or not path.exists():
         return 0
     try:
         import time as _time
+        from .run_events_writer import prepare_head_truncation
         with connect(path) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute(
-                "SELECT COALESCE(MAX(seq), -1) FROM run_events WHERE run_id = ?",
-                (run_id,),
-            ).fetchone()
-            next_seq = int(row[0]) + 1 if row else 0
-            if next_seq >= max_events:
-                conn.execute("UPDATE runs SET truncated = 1 WHERE id = ? AND truncated = 0",
-                             (run_id,))
-                return 0
-            remaining = max_events - next_seq
-            to_insert = events[:remaining]
-            hit_cap = len(events) > remaining or (next_seq + len(to_insert)) >= max_events
+            to_insert, next_seq, hit_cap = prepare_head_truncation(
+                conn, run_id, events, max_events
+            )
             now = _time.time()
             rows_data = []
             for ev in to_insert:

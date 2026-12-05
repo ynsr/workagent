@@ -68,9 +68,11 @@ def test_run_events_crud_cap_and_no_cdc(tmp_path: Path) -> None:
         {"stream": "acp", "kind": "acp", "payload": 'ACP: {"t":"question","qid":"q1","text":"hi"}', "step_run_id": step},
     ], max_events=3)
     assert n == 3
+    row = sq.get_run(db, parent, include_deleted_worktrees=True)
+    assert row is not None and row["truncated"] == 0
 
-    # Cap reached -> truncated = 1 and further inserts return 0
-    assert sq.append_run_events(db, parent, [{"payload": "overflow"}], max_events=3) == 0
+    # Overflow head-truncates oldest event, keeps newest 3, and sets truncated = 1
+    assert sq.append_run_events(db, parent, [{"payload": "overflow"}], max_events=3) == 1
     row = sq.get_run(db, parent, include_deleted_worktrees=True)
     assert row is not None and row["truncated"] == 1
 
@@ -82,7 +84,11 @@ def test_run_events_crud_cap_and_no_cdc(tmp_path: Path) -> None:
     assert "run_events" not in cdc_tables
 
     parent_evs = sq.list_run_events(db, parent)
-    assert len(parent_evs) == 3
+    assert [e["payload"] for e in parent_evs] == [
+        "step 0 log",
+        'ACP: {"t":"question","qid":"q1","text":"hi"}',
+        "overflow",
+    ]
     step_evs = sq.list_run_events(db, step)
     assert len(step_evs) == 2
     assert [e["payload"] for e in step_evs] == [
@@ -170,3 +176,37 @@ def test_canonical_db_run_id_and_db_backed_sse(isolated_config: Path) -> None:
     assert r2.status_code == 200
     assert "$ workagent status" not in r2.text
     assert '"text": "all good"' in r2.text
+
+
+def test_run_events_head_truncation_single_oversized_batch(tmp_path: Path) -> None:
+    db = _init_db(tmp_path)
+    rid = sq.insert_run(db, "release", ["projectx"], None, state="running")
+    sq.append_run_events(db, rid, [{"payload": "old-0"}], max_events=3)
+
+    inserted = sq.append_run_events(
+        db,
+        rid,
+        [{"payload": f"line-{i}"} for i in range(1, 6)],
+        max_events=3,
+    )
+    assert inserted == 3
+    row = sq.get_run(db, rid, include_deleted_worktrees=True)
+    assert row is not None and row["truncated"] == 1
+    evs = sq.list_run_events(db, rid)
+    assert [e["payload"] for e in evs] == ["line-3", "line-4", "line-5"]
+    assert [e["seq"] for e in evs] == [3, 4, 5]
+
+
+def test_db_event_writer_head_truncation_preserves_tail_error(tmp_path: Path) -> None:
+    db = _init_db(tmp_path)
+    rid = sq.insert_run(db, "release", ["projectx"], None, state="running")
+
+    writer = DbEventWriter(db, rid, batch_size=2, flush_interval=0.05, max_events=3)
+    for line in ["line 1", "line 2", "line 3", "line 4", "ERROR: release failed"]:
+        writer.feed_line(f"{line}\n")
+    writer.close()
+
+    row = sq.get_run(db, rid, include_deleted_worktrees=True)
+    assert row is not None and row["truncated"] == 1
+    evs = sq.list_run_events(db, rid)
+    assert [e["payload"] for e in evs] == ["line 3", "line 4", "ERROR: release failed"]
