@@ -195,6 +195,7 @@ export function Settings() {
             <span className="font-mono text-xs font-normal text-muted-foreground">-v</span>
           </Label>
           <Switch
+            id="verbose-switch"
             checked={verbose}
             onCheckedChange={handleVerbose}
             aria-label="Verbose runs"
@@ -222,6 +223,7 @@ export function Settings() {
                       {OPTOUT_LABELS[action]}
                     </Label>
                     <Switch
+                      id={`optout-${action}`}
                       checked={optOuts[action] === true}
                       onCheckedChange={(v) => handleOptOut(action, v)}
                       aria-label={`Ask again for ${OPTOUT_LABELS[action]}`}

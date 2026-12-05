@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+import { Fragment, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   Compass,
@@ -337,7 +337,7 @@ function CommandPaletteContent({ onOpenChange }: { onOpenChange: (open: boolean)
       <CommandList>
         <CommandEmpty>No matching commands for “{query}”.</CommandEmpty>
         {grouped.map((group, idx) => (
-          <div key={group.category}>
+          <Fragment key={group.category}>
             {idx > 0 ? <CommandSeparator /> : null}
             <CommandGroup heading={group.category}>
               {group.items.map((item) => {
@@ -368,7 +368,7 @@ function CommandPaletteContent({ onOpenChange }: { onOpenChange: (open: boolean)
                 )
               })}
             </CommandGroup>
-          </div>
+          </Fragment>
         ))}
       </CommandList>
       <div className="flex items-center justify-between border-t border-border/70 bg-muted/30 px-3.5 py-2 text-[11px] text-muted-foreground">

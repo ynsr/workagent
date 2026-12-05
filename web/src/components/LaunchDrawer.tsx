@@ -145,8 +145,6 @@ export function LaunchDrawer({
     return () => document.removeEventListener("keydown", handleKeyDown)
   }, [open])
 
-  if (!open) return null
-
   return (
     <SlideOverPanel
       open={open}

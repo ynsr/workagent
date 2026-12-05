@@ -629,6 +629,9 @@ export function ChainEditor({
 
   function setStep(i: number, next: FlowStep) {
     if (!onChange) return
+    const prev = steps[i]
+    const prevId = prev ? stepIdsRef.current.get(prev) : undefined
+    if (prevId) stepIdsRef.current.set(next, prevId)
     onChange(steps.map((s, j) => (j === i ? next : s)))
   }
   function addStep() {

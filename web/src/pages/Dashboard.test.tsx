@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, useLocation } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -149,7 +149,9 @@ describe("Dashboard bulk confirm harness", () => {
     expect(screen.getByRole("dialog", { name: "New Task" })).toBeInTheDocument()
 
     await user.keyboard("{Escape}")
-    expect(screen.queryByRole("dialog", { name: "New Task" })).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "New Task" })).not.toBeInTheDocument(),
+    )
     expect(trigger).toHaveFocus()
   })
 

@@ -11,6 +11,7 @@ export function Switch({
   disabled,
   ...props
 }: {
+  id?: string
   checked: boolean
   onCheckedChange: (checked: boolean) => void
   className?: string
