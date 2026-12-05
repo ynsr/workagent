@@ -459,16 +459,20 @@ def _refresh_live_worktree_ref(run: Run) -> str:
         ref = str(run.db_worktree_ref or "").strip()
         db_run_id = run.db_run_id
         has_worktree = bool(run.worktree)
-    if not ref and db_run_id:
+        is_running = run.state == "running"
+        final_checked = bool(getattr(run, "_worktree_ref_final_checked", False))
+    if not ref and db_run_id and (is_running or not final_checked):
         try:
             from . import store_sqlite as _sq
             db = _sq.db_path()
             if db.exists():
                 row = _sq.get_run(db, db_run_id, include_deleted_worktrees=True)
                 ref = str((row or {}).get("worktree_ref") or "").strip()
-                if ref:
-                    with run.lock:
+                with run.lock:
+                    if ref:
                         run.db_worktree_ref = ref
+                    elif run.state != "running":
+                        run._worktree_ref_final_checked = True  # type: ignore[attr-defined]
         except Exception:
             pass
     if ref and not has_worktree:

@@ -39,8 +39,8 @@ def _backfill_active_flow_and_runs(key: str) -> None:
             fid = int(raw_fid)
             if fid > 0:
                 store.update_flow(fid, worktree_ref=key)
-        except Exception:
-            pass
+        except Exception as exc:
+            eprint(f"[workagent] warning: failed to backfill flow {raw_fid}: {exc}")
     run_ids: set[int] = set()
     for var in ("WORKAGENT_RUN_ID", "WORKAGENT_PARENT_RUN_ID", "WORKAGENT_STEP_RUN_ID"):
         raw = (os.environ.get(var) or "").strip()
@@ -59,10 +59,10 @@ def _backfill_active_flow_and_runs(key: str) -> None:
                 for rid in run_ids:
                     try:
                         _sq.adopt_run(db, rid, worktree_ref=key)
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+                    except Exception as exc:
+                        eprint(f"[workagent] warning: failed to backfill run {rid}: {exc}")
+        except Exception as exc:
+            eprint(f"[workagent] warning: failed to backfill runs: {exc}")
 
 
 def _resolve_repo_for_compare(explicit: str) -> str:
