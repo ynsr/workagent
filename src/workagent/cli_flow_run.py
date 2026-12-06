@@ -471,96 +471,108 @@ def flow_run(
                     info.get("default_branch", "") or ""),
                 "release_branch": str(info.get("release_branch", "") or "")})
             flow = store.get_flow(fid, include_deleted_worktrees=True) or flow
-    store.update_flow(fid, status="running")
-    current = int(flow.get("current_step") or 0)
-    results = list(flow.get("step_results") or [])
-    if skip_steps:
-        wanted: set[int] = set()
-        for tok in str(skip_steps).split(","):
-            tok = tok.strip()
-            if not tok:
-                continue
-            try:
-                wanted.add(int(tok))
-            except ValueError:
-                _fail(f"--skip-steps takes comma-separated step indexes, got {tok!r}", EXIT_USAGE)
-        bad = sorted(i for i in wanted if i < 0 or i >= len(merged_steps))
-        if bad:
-            _fail(f"--skip-steps index out of range (0..{len(merged_steps) - 1}): {bad}", EXIT_USAGE)
-        for i in sorted(wanted):
-            if i < current:
-                continue  # already green — nothing to mark
-            if i > current:
-                _fail(f"--skip-steps {i} is beyond the resume cursor (step {current}) — "
-                      f"only the resume step can be marked done", EXIT_USAGE)
-            kind = merged_steps[i]["kind"]
-            if results and results[-1].get("kind") == kind and results[-1].get("status") == "paused":
-                results.pop()  # replace the stale paused entry for this step
-            results.append({"kind": kind, "status": "skipped",
-                            "detail": "marked done on resume (--skip-steps)"})
-            current = i + 1
-            if kind == "start":
-                # Skipped start = the human finished in the terminal (or the
-                # worktree already exists): adopt whatever the ref resolves
-                # to NOW so downstream steps get a real key. Without this
-                # the review step runs with key="" and fails "Needs input".
-                key, adopted = _futil.adopt_skipped_start_key(
-                    _resolve_ref, ref, key)
-                if adopted:
-                    entry = adopted
-                    wt_path = str(adopted.get("worktree", "") or wt_path)
-                    store.update_flow(fid, worktree_ref=key)
-                # Option A backfill: the detached terminal minted its .jsonl
-                # after the pause row was written. Re-resolve every
-                # flow-tagged pause session's minted transcript now.
-                try:
-                    _futil.backfill_terminal_transcripts(fid, key, ref)
-                except Exception:
-                    pass
     import contextlib as _contextlib
     import os as _os
+    import signal as _signal
     import sys as _sys
     from .cli_harness import _ADOPT_RUN_ID
     from .run_events_writer import STEP_MARKER_PREFIX as _STEP_MARKER, tee_stdio_to_db as _tee_stdio
+    _flow_terminal = False
     _flow_parent_rid: int | None = None
     _standalone_top_rid: int | None = None
     _standalone_db = None
-    _raw_run_id = (_os.environ.get("WORKAGENT_RUN_ID")
-                   or _os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
-    if _raw_run_id:
-        try:
-            _v = int(_raw_run_id)
-            if _v > 0:
-                _flow_parent_rid = _v
-        except ValueError:
-            pass
-    else:
-        try:
-            from . import store_sqlite as _sq
-            _db = _sq.db_path()
-            if _db.exists():
-                _top_args = ["run", tpl["label"]] + ([ref] if ref else [])
-                _standalone_top_rid = _sq.insert_run(
-                    _db, "flow", _top_args, None,
-                    worktree_ref=key or None,
-                    initiator_command="flow",
-                    session_type="flow",
-                    metadata={"origin": "cli-flow", "flow_id": fid,
-                              "template": tpl["label"]},
-                    state="running",
-                    output=[f"$ workagent flow {shlex.join(_top_args)}".strip()],
-                    flow_id=fid,
-                )
-                _flow_parent_rid = _standalone_top_rid
-                _standalone_db = _db
-        except Exception:
-            _standalone_top_rid = None
     _top_exit_code: int = 0
     _top_state: str = "finished"
     _tee_stack = _contextlib.ExitStack()
-    if _standalone_top_rid and _standalone_db is not None:
-        _tee_stack.enter_context(_tee_stdio(_standalone_db, _standalone_top_rid))
+    _prev_sigterm = None
+
+    def _on_sigterm(_signum, _frame):
+        raise SystemExit(128 + _signal.SIGTERM)
+
     try:
+        _prev_sigterm = _signal.signal(_signal.SIGTERM, _on_sigterm)
+    except (ValueError, OSError):
+        _prev_sigterm = None
+
+    store.update_flow(fid, status="running")
+    current = int(flow.get("current_step") or 0)
+    results = list(flow.get("step_results") or [])
+    try:
+        if skip_steps:
+            wanted: set[int] = set()
+            for tok in str(skip_steps).split(","):
+                tok = tok.strip()
+                if not tok:
+                    continue
+                try:
+                    wanted.add(int(tok))
+                except ValueError:
+                    _fail(f"--skip-steps takes comma-separated step indexes, got {tok!r}", EXIT_USAGE)
+            bad = sorted(i for i in wanted if i < 0 or i >= len(merged_steps))
+            if bad:
+                _fail(f"--skip-steps index out of range (0..{len(merged_steps) - 1}): {bad}", EXIT_USAGE)
+            for i in sorted(wanted):
+                if i < current:
+                    continue  # already green — nothing to mark
+                if i > current:
+                    _fail(f"--skip-steps {i} is beyond the resume cursor (step {current}) — "
+                          f"only the resume step can be marked done", EXIT_USAGE)
+                kind = merged_steps[i]["kind"]
+                if results and results[-1].get("kind") == kind and results[-1].get("status") == "paused":
+                    results.pop()  # replace the stale paused entry for this step
+                results.append({"kind": kind, "status": "skipped",
+                                "detail": "marked done on resume (--skip-steps)"})
+                current = i + 1
+                if kind == "start":
+                    # Skipped start = the human finished in the terminal (or the
+                    # worktree already exists): adopt whatever the ref resolves
+                    # to NOW so downstream steps get a real key. Without this
+                    # the review step runs with key="" and fails "Needs input".
+                    key, adopted = _futil.adopt_skipped_start_key(
+                        _resolve_ref, ref, key)
+                    if adopted:
+                        entry = adopted
+                        wt_path = str(adopted.get("worktree", "") or wt_path)
+                        store.update_flow(fid, worktree_ref=key)
+                    # Option A backfill: the detached terminal minted its .jsonl
+                    # after the pause row was written. Re-resolve every
+                    # flow-tagged pause session's minted transcript now.
+                    try:
+                        _futil.backfill_terminal_transcripts(fid, key, ref)
+                    except Exception:
+                        pass
+        _raw_run_id = (_os.environ.get("WORKAGENT_RUN_ID")
+                       or _os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
+        if _raw_run_id:
+            try:
+                _v = int(_raw_run_id)
+                if _v > 0:
+                    _flow_parent_rid = _v
+            except ValueError:
+                pass
+        else:
+            try:
+                from . import store_sqlite as _sq
+                _db = _sq.db_path()
+                if _db.exists():
+                    _top_args = ["run", tpl["label"]] + ([ref] if ref else [])
+                    _standalone_top_rid = _sq.insert_run(
+                        _db, "flow", _top_args, None,
+                        worktree_ref=key or None,
+                        initiator_command="flow",
+                        session_type="flow",
+                        metadata={"origin": "cli-flow", "flow_id": fid,
+                                  "template": tpl["label"]},
+                        state="running",
+                        output=[f"$ workagent flow {shlex.join(_top_args)}".strip()],
+                        flow_id=fid,
+                    )
+                    _flow_parent_rid = _standalone_top_rid
+                    _standalone_db = _db
+            except Exception:
+                _standalone_top_rid = None
+        if _standalone_top_rid and _standalone_db is not None:
+            _tee_stack.enter_context(_tee_stdio(_standalone_db, _standalone_top_rid))
         pre = (tpl.get("pre_execution") or "").strip()
         wt_path = str((entry or {}).get("worktree", "") or "")
         if pre and current == 0:
@@ -575,6 +587,7 @@ def flow_run(
                                       step_results=results + [{
                                           "kind": "pre_execution",
                                           "status": "failed", "detail": str(e)}])
+                    _flow_terminal = True
                     _fail(f"pre-execution failed: {e}", EXIT_GENERAL)
             # No worktree yet for issue flows: skip pre until step 0 lands
         with _flock.SequentialStepLock() as seq_lock:
@@ -682,13 +695,25 @@ def flow_run(
                     results.append(_step_result(kind, "failed", str(e), child_rid))
                     store.update_flow(fid, status="failed", current_step=idx,
                                       step_results=results)
+                    _flow_terminal = True
                     raise typer.Exit(e.exit_code)
                 except BaseException as exc:
                     if not _step_finished:
                         _step_finished = True
-                        code = getattr(exc, "exit_code", 1)
-                        _finish_step_run(child_rid, int(code) if isinstance(code, int) else 1,
-                                         [f"{kind} step aborted: {type(exc).__name__}"])
+                        raw_code = getattr(exc, "exit_code", getattr(exc, "code", 1))
+                        code = int(raw_code) if isinstance(raw_code, int) else 1
+                        if code != 0:
+                            if isinstance(exc, (typer.Exit, SystemExit)):
+                                detail = f"{kind} step failed (exit {code})"
+                            elif str(exc):
+                                detail = f"{kind} step failed: {type(exc).__name__}: {exc}"
+                            else:
+                                detail = f"{kind} step aborted: {type(exc).__name__}"
+                            _finish_step_run(child_rid, code, [detail])
+                            results.append(_step_result(kind, "failed", detail, child_rid))
+                            store.update_flow(fid, status="failed", current_step=idx,
+                                              step_results=results)
+                            _flow_terminal = True
                     raise
                 finally:
                     if child_rid:
@@ -740,6 +765,7 @@ def flow_run(
                     results.append(_step_result(kind, "paused", detail, child_rid))
                     store.update_flow(fid, status="paused", current_step=idx,
                                       step_results=results)
+                    _flow_terminal = True
                     cmd = outcome.get("command") or f"flow run {tpl['label']} {ref}"
                     try:
                         _futil.persist_terminal_pause(
@@ -784,23 +810,46 @@ def flow_run(
                                       step_results=results + [{
                                           "kind": "post_execution",
                                           "status": "failed", "detail": str(e)}])
+                    _flow_terminal = True
                     _fail(f"post-execution failed: {e}", EXIT_GENERAL)
         store.update_flow(fid, status="done", step_results=results)
+        _flow_terminal = True
         _print_result({"flow": fid, "status": "done",
                        "steps": len(merged_steps)}, json_output)
     except typer.Exit as _te:
         _top_exit_code = int(getattr(_te, "exit_code", 1) or 0)
         _top_state = "finished" if _top_exit_code in (0, 2) else "failed"
+        if not _flow_terminal and _top_exit_code != 0:
+            try:
+                store.update_flow(fid, status="failed")
+            except Exception:
+                pass
         raise
     except HarnessError as _he:
         _top_exit_code = int(getattr(_he, "exit_code", 1) or 1)
         _top_state = "finished" if _top_exit_code in (0, 2) else "failed"
+        if not _flow_terminal and _top_exit_code != 0:
+            try:
+                store.update_flow(fid, status="failed")
+            except Exception:
+                pass
         raise
-    except BaseException:
-        _top_exit_code = 1
+    except BaseException as _be:
+        _raw = getattr(_be, "code", 1)
+        _top_exit_code = int(_raw) if isinstance(_raw, int) else 1
         _top_state = "failed"
+        if not _flow_terminal:
+            try:
+                store.update_flow(fid, status="failed")
+            except Exception:
+                pass
         raise
     finally:
+        if _prev_sigterm is not None:
+            try:
+                _signal.signal(_signal.SIGTERM, _prev_sigterm)
+            except (ValueError, OSError):
+                pass
         _tee_stack.close()
         if _standalone_top_rid:
             try:

@@ -188,6 +188,37 @@ def _stamp_fixed_review(db, run: Run) -> None:
         pass
 
 
+def _reconcile_failed_flow_run(db: Path, parent_rid: int, exit_code: int | None) -> None:
+    """Best-effort: when a web-launched flow run exits non-zero (e.g. SIGKILL/SIGTERM),
+    mark any still-running child step runs and linked running flows as failed."""
+    try:
+        from . import store_flows as _sf, store_sqlite as _sq
+        if not db.exists():
+            return
+        flow_ids: set[int] = set()
+        with _sq.connect(db) as conn:
+            parent_row = conn.execute(
+                "SELECT flow_id FROM runs WHERE id = ?", (parent_rid,)
+            ).fetchone()
+            if parent_row and parent_row[0]:
+                flow_ids.add(int(parent_row[0]))
+            children = conn.execute(
+                "SELECT id, state, flow_id FROM runs WHERE parent_run_id = ?",
+                (parent_rid,),
+            ).fetchall()
+        for child_id, child_state, child_fid in children:
+            if child_fid:
+                flow_ids.add(int(child_fid))
+            if child_state == "running":
+                _sq.finish_run(db, int(child_id), "failed", exit_code=exit_code)
+        for fid in flow_ids:
+            flow = _sf.get_flow(db, fid, include_deleted_worktrees=True)
+            if flow is not None and flow.get("status") == "running":
+                _sf.update_flow(db, fid, status="failed")
+    except Exception:
+        pass
+
+
 def _mirror_run(run: Run) -> None:
     """Best-effort mirror of a web run into the runs table.
 
@@ -226,6 +257,8 @@ def _mirror_run(run: Run) -> None:
                 cost_usd=run.cost_usd,
             )
             _stamp_fixed_review(db, run)
+            if run.command == "flow" and run.exit_code not in (0, 2):
+                _reconcile_failed_flow_run(db, rid, run.exit_code)
         except Exception as e:
             print(f"[web] run mirror failed: {e}", file=sys.stderr, flush=True)
         return

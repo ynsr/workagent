@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Mark failed or terminated flows as failed instead of leaving them stuck in running status [255]
 - Add per-worktree refresh, PR title in details, latest flow stepper, and WorktreeBoard selection/reload [253]
 - Refresh in-progress CI statuses after 30s instead of 10m in StatusTable and ReleaseCard, and log background CI/review refresh errors [251]
 - Standardize all web UI icons on MynaUI 1.5px strokes via a shared icon wrapper and remove lucide-react [182]
