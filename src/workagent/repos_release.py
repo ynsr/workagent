@@ -375,8 +375,9 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
         base["reason"] = "default and release branch are the same"
         return base
     from . import store_sqlite as _sq
-    from .cli_repo_util import _ci_swr, _ci_ttl
+    from .cli_repo_util import _ci_running_ttl, _ci_swr, _ci_ttl
     import json as _json
+    import logging as _logging
 
     try:
         db = _sq.db_path()
@@ -417,8 +418,8 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
                     default_branch=default,
                     release_branch=release,
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            _logging.getLogger(__name__).warning("Background release CI refresh failed for %s: %s", repo_name, exc)
 
     cached_ci_json = cached_entry.get("ci_json", "") if branches_match else ""
     cached_ci_ts = cached_entry.get("ci_fetched_at", "") if branches_match else ""
@@ -435,12 +436,14 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
     if not force and cached_ci_data is not None and cached_ci_ts:
         try:
             ci_age = (datetime.now(timezone.utc) - datetime.fromisoformat(cached_ci_ts)).total_seconds()
-            if ci_age < _ci_ttl():
-                base["ci"] = str(cached_ci_data.get("ci") or cached_ci_data.get("status") or "")
+            ci_val = str(cached_ci_data.get("ci") or cached_ci_data.get("status") or "")
+            ci_fresh_ttl = _ci_running_ttl() if ci_val.lower() == "running" else _ci_ttl()
+            if ci_age < ci_fresh_ttl:
+                base["ci"] = ci_val
                 base["ci_url"] = str(cached_ci_data.get("ci_url") or "")
                 ci_served = True
             elif ci_age < _ci_swr():
-                base["ci"] = str(cached_ci_data.get("ci") or cached_ci_data.get("status") or "")
+                base["ci"] = ci_val
                 base["ci_url"] = str(cached_ci_data.get("ci_url") or "")
                 _swr.serve_stale_or_refresh(
                     cached_ci_data, False, _refresh_ci_bg, f"release-ci:{repo_name}",
@@ -534,6 +537,6 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
                     default_branch=default, release_branch=release,
                 )
             _, fetched_at = _sq.get_release_diff_cache(db, repo_name)
-        except Exception:
-            pass
+        except Exception as exc:
+            _logging.getLogger(__name__).warning("Failed to persist release diff cache for %s: %s", repo_name, exc)
     return _finish(count, False)

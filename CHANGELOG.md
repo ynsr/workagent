@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Refresh in-progress CI statuses after 30s instead of 10m in StatusTable and ReleaseCard, and log background CI/review refresh errors [251]
 - Standardize all web UI icons on MynaUI 1.5px strokes via a shared icon wrapper and remove lucide-react [182]
 - Simplify web UI pages, forms, settings, command palette, tabs, and flow step reordering with accessible disclosure and keyboard controls [182]
 - Show active flow steps and populate Runs and Flows lists on WorktreeDetail while a new worktree flow is still in its start step [246]

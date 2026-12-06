@@ -164,3 +164,39 @@ def test_gc_soft_deleted_preserves_shared_bare_key(isolated_config):
     assert "/repo1\x1fshared-gc" not in keys
     assert "/repo2\x1fshared-gc" in keys
     assert "shared-gc" in keys
+
+
+def test_running_ci_becomes_stale_after_short_ttl_while_terminal_stays_fresh(isolated_config):
+    sq.init_db(sq.db_path())
+    old_60s = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()
+    running_entry = {"ci": "running", "ci_sha": "tip1", "ci_checked_at": old_60s}
+    success_entry = {"ci": "success", "ci_sha": "tip1", "ci_checked_at": old_60s}
+    failure_entry = {"ci": "failure", "ci_sha": "tip1", "ci_checked_at": old_60s}
+    assert cli_status._ci_freshness(running_entry, "tip1") == "stale"
+    assert cli_status._ci_freshness(success_entry, "tip1") == "fresh"
+    assert cli_status._ci_freshness(failure_entry, "tip1") == "fresh"
+
+
+def test_running_ci_stale_kicks_swr_refresh_in_ci_cell(isolated_config, monkeypatch, tmp_path):
+    sq.init_db(sq.db_path())
+    repo = str(tmp_path)
+    store.cache_ci_status("feat/ci-run", "running", sha="tip1", ci_url="https://ci/1", repo=repo)
+    old_60s = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()
+    with sq.connect(sq.db_path()) as conn:
+        row = conn.execute("SELECT payload FROM pr_cache WHERE branch = ?", (store.pr_cache_key(repo, "feat/ci-run"),)).fetchone()
+        import json
+        payload = json.loads(row[0])
+        payload["ci_checked_at"] = old_60s
+        conn.execute("UPDATE pr_cache SET payload = ? WHERE branch = ?", (json.dumps(payload), store.pr_cache_key(repo, "feat/ci-run")))
+    kicked: list[str] = []
+    monkeypatch.setattr(
+        swr,
+        "serve_stale_or_refresh",
+        lambda stale, is_fresh, refresh, key, **kw: (kicked.append(key), (stale, True))[1],
+    )
+    entry = {"repo": repo, "branch": "feat/ci-run", "worktree": repo}
+    cells = {"pr_data": {"url": "https://github.com/o/r/pull/1"}, "_tip": "tip1"}
+    ci, ci_url = cli_status._ci_cell(entry, cells, refresh_pr=False, key="gh:1")
+    assert ci == "running"
+    assert ci_url == "https://ci/1"
+    assert kicked == [f"pr:ci:{store.pr_cache_key(repo, 'feat/ci-run')}"]

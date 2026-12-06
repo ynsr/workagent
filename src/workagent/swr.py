@@ -36,6 +36,8 @@ import os
 #:   defaults 1800 / 86400)
 #: - WORKAGENT_CI_TTL_SECONDS / WORKAGENT_CI_SWR_SECONDS
 #:   (CI pipeline + review stats + issue status cells; defaults 600 / 86400)
+#: - WORKAGENT_CI_RUNNING_TTL_SECONDS
+#:   (in-progress "running" CI cells in status & release; default 30s)
 #: - WORKAGENT_ISSUES_TTL_SECONDS / WORKAGENT_ISSUES_SWR_SECONDS
 #:   (tracker issue rows: gh/glab/jira issue-list queries; defaults 3600 / 86400)
 #: - WORKAGENT_PRS_CACHE_TTL_SECONDS / WORKAGENT_PRS_CACHE_SWR_SECONDS
