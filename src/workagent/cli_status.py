@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shlex
 import shutil
@@ -29,6 +30,7 @@ from .cli_repo_util import (
     _CI_STYLES,
     _CI_SYMBOLS,
     _PR_STYLES,
+    _ci_running_ttl,
     _ci_swr,
     _ci_ttl,
     _negative_swr,
@@ -42,6 +44,7 @@ from .cli_repo_util import (
 from .errors import HarnessError, run_cmd
 
 _COMP = _init_completions()
+logger = logging.getLogger(__name__)
 
 
 def _patched(name: str):
@@ -131,7 +134,9 @@ def _ci_freshness(
         return "expired"
     if branch_tip is not None and (cached.get("ci_sha") or "") != branch_tip:
         return "expired"
-    return _age_freshness(str(cached.get("ci_checked_at", "") or ""), _ci_ttl(), _ci_swr())
+    ci_state = str(cached.get("ci") or "").lower()
+    fresh_ttl = _ci_running_ttl() if ci_state in ("running", "not_started") else _ci_ttl()
+    return _age_freshness(str(cached.get("ci_checked_at", "") or ""), fresh_ttl, _ci_swr())
 
 
 def _ci_usable(cached: dict) -> bool:
@@ -436,8 +441,8 @@ def _ci_cell(entry: dict, cells: dict, refresh_pr: bool, key: str = "") -> tuple
                         key, ev_type, summary,
                         {"ci": ci, "prior_ci": prior_ci, "ci_url": ci_url, "failing_checks": failed_names},
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to persist CI checks/event for %s: %s", key, exc)
         return ci, ci_url
 
     if not refresh_pr and cached:
@@ -517,8 +522,8 @@ def _reviews_cell(entry: dict, cells: dict, refresh_pr: bool, key: str = "") -> 
                         "All review comments resolved",
                         {"unresolved": 0, "prior_unresolved": prior_unres},
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to persist review threads/event for %s: %s", key, exc)
         return stats
 
     has_rev = bool(cached and all(k in cached for k in ("reviews", "unresolved", "resolved")))

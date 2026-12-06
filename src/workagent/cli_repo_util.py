@@ -47,6 +47,19 @@ def _ci_ttl() -> int:
     return _cache_ttl("WORKAGENT_CI_TTL_SECONDS", 600)
 
 
+def _ci_running_ttl() -> int:
+    """Fresh TTL for in-progress (running) CI cells (default 30s).
+
+    Falls back to min(30, _ci_ttl()) when WORKAGENT_CI_RUNNING_TTL_SECONDS
+    is unset so running CI transitions (running -> failure/success) are picked
+    up promptly instead of staying cached for the full 10m terminal CI TTL.
+    """
+    import os
+    if str(os.environ.get("WORKAGENT_CI_RUNNING_TTL_SECONDS", "")).strip():
+        return _cache_ttl("WORKAGENT_CI_RUNNING_TTL_SECONDS", 30)
+    return min(30, _ci_ttl())
+
+
 def _status_swr() -> int:
     """SWR window for positive PR cells (env or max(ttl*10, 1d))."""
     return _cache_swr(_status_ttl(), "WORKAGENT_STATUS_SWR_SECONDS")

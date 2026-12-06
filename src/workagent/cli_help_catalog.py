@@ -160,7 +160,7 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
         constraints="Uses cached PR state unless --refresh-pr is set; pass --json or --csv for parsing.",
         examples=("workagent status --json", "workagent status PROJ-123 --refresh-pr --json"),
         output_shape="json=[{key,branch,worktree,pr_url,ci_status}] | csv=key,branch,...",
-        env_vars="WORKAGENT_STATUS_TTL_SECONDS, WORKAGENT_STATUS_OPEN_TTL_SECONDS, WORKAGENT_CI_TTL_SECONDS, WORKAGENT_CONFIG_DIR",
+        env_vars="WORKAGENT_STATUS_TTL_SECONDS, WORKAGENT_STATUS_OPEN_TTL_SECONDS, WORKAGENT_CI_TTL_SECONDS, WORKAGENT_CI_RUNNING_TTL_SECONDS, WORKAGENT_CONFIG_DIR",
     ),
     "candidates": HelpMeta(
         summary="List unlinked open PR/MRs and my recent issues.",
