@@ -36,7 +36,7 @@ const ENTRY: WorktreeEntry = {
   repo: "proj",
 }
 
-function renderDetail() {
+function renderDetail(opts?: { networkExposed?: boolean }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <MemoryRouter>
@@ -47,6 +47,7 @@ function renderDetail() {
           mode="view"
           onSave={vi.fn()}
           onClose={vi.fn()}
+          networkExposed={opts?.networkExposed}
         />
       </QueryClientProvider>
     </MemoryRouter>,
@@ -70,6 +71,7 @@ describe("WorktreeDetail terminal harness", () => {
     const user = userEvent.setup()
     renderDetail()
 
+    await user.click(screen.getByRole("button", { name: "Terminal" }))
     await user.click(screen.getByRole("button", { name: /^Harness, model, and effort/ }))
     await user.click(screen.getByRole("radio", { name: "omp" }))
     await user.keyboard("{Escape}")
@@ -94,6 +96,7 @@ describe("WorktreeDetail terminal harness", () => {
     const user = userEvent.setup()
     renderDetail()
 
+    await user.click(screen.getByRole("button", { name: "Terminal" }))
     await user.click(screen.getByRole("button", { name: "Harness" }))
 
     expect(fetchSpy).toHaveBeenCalledWith(
@@ -103,6 +106,17 @@ describe("WorktreeDetail terminal harness", () => {
         body: JSON.stringify({ mode: "harness" }),
       }),
     )
+  })
+
+  it("disables Harness and ProdTest with explanation when networkExposed is true", async () => {
+    const user = userEvent.setup()
+    renderDetail({ networkExposed: true })
+
+    await user.click(screen.getByRole("button", { name: "Terminal" }))
+
+    expect(screen.getByRole("button", { name: "Harness" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "ProdTest" })).toBeDisabled()
+    expect(screen.getByText("Disabled while server is network-exposed.")).toBeInTheDocument()
   })
 })
 

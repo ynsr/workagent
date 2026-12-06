@@ -200,9 +200,6 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   function setViewMode(next: DashboardView): void {
     setViewModeState(next)
     persistDashboardView(next)
-    if (next === "board") {
-      setSelected(new Set())
-    }
   }
   const [refreshingPr, setRefreshingPr] = useState(false)
   const [refreshingKeys, setRefreshingKeys] = useState<Set<string>>(new Set())

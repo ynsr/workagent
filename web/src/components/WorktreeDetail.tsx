@@ -2,11 +2,12 @@ import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { Copy, FolderOpen, Rocket, SquareTerminal, Workflow, Zap } from "@/components/ui/icon"
+import { ChevronDown, Copy, FolderOpen, Rocket, SquareTerminal, Workflow, Zap } from "@/components/ui/icon"
 import type { WorktreeEntry } from "@/lib/api"
 import { prLabel, prUrl } from "@/lib/api"
 import { queryKeys } from "@/lib/queries"
 import { Button } from "@/components/ui/button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   Card,
   CardContent,
@@ -295,110 +296,149 @@ export function WorktreeDetail({
         </>
         )}
       </CardContent>
-      <CardFooter className="flex flex-wrap items-center gap-2">
-        {worktreeKey && onOpenWorktree ? (
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label={
-              networkExposed
-                ? `Cannot open ${worktreeKey}: disabled while the server is network-exposed`
-                : `Open worktree folder of ${worktreeKey}`
-            }
-            title={
-              networkExposed
-                ? `Cannot open ${worktreeKey}: disabled while the server is network-exposed`
-                : `Open worktree folder of ${worktreeKey}`
-            }
-            disabled={networkExposed}
-            onClick={() => onOpenWorktree(worktreeKey)}
-          >
-            <FolderOpen aria-hidden className="size-4" />
-            Open
-          </Button>
-        ) : null}
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label={entry.worktree ? `Copy worktree path ${entry.worktree}` : "Nothing to copy"}
-          title={entry.worktree ? `Copy worktree path ${entry.worktree}` : "Nothing to copy"}
-          disabled={!entry.worktree?.trim()}
-          onClick={() => {
-            void copyToClipboard(entry.worktree ?? "")
-              .then(() => toast.success("Worktree path copied"))
-              .catch((err: unknown) => toast.error(errorText(err)))
-          }}
-        >
-          <Copy aria-hidden className="size-4" />
-          Path
-        </Button>
-        {worktreeKey && onOpenRun ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onOpenRun(worktreeKey)}
-          >
-            <Rocket aria-hidden className="size-4" />
-            Runs
-          </Button>
-        ) : null}
-        {worktreeKey ? (
-          <Button variant="default" size="sm" asChild>
-            <Link to={`/worktrees/${encodeURIComponent(worktreeKey)}`}>
-              Open Workspace
-            </Link>
-          </Button>
-        ) : null}
-        {worktreeKey && onOpenFlows ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onOpenFlows(worktreeKey)}
-          >
-            <Workflow aria-hidden className="size-4" />
-            Flows
-          </Button>
-        ) : null}
-        {worktreeKey && onAdhoc ? (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onAdhoc(worktreeKey)}
-            title={`Run adhoc prompt on ${worktreeKey}`}
-          >
-            <Zap aria-hidden className="size-4" />
-            Adhoc Prompt
-          </Button>
-        ) : null}
-        {worktreeKey ? <ActionsMenu selected={scoped} compact /> : null}
-        {worktreeKey ? (
-          <>
-            <span className="mx-1 h-5 w-px shrink-0 bg-border" aria-hidden />
-            <HarnessPicker
-              idPrefix="wd-terminal"
-              compact
-              allowDefault
-              harness={terminalHarness}
-              model={terminalModel}
-              effort={terminalEffort}
-              onHarnessChange={(v) => { setTerminalHarness(v); setTerminalModel(""); setTerminalEffort("") }}
-              onModelChange={setTerminalModel}
-              onEffortChange={setTerminalEffort}
-            />
-            <Button variant="outline" size="sm" disabled={launchTerminal.isPending || networkExposed} title="Open a bare AI harness in the OS terminal (no initial prompt)" onClick={() => launchMode("harness")}>
-              <SquareTerminal aria-hidden className="size-4" />
-              {pendingMode === "harness" && launchTerminal.isPending ? "Opening…" : "Harness"}
+      <CardFooter className="flex flex-col items-stretch gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {worktreeKey ? (
+            <Button variant="default" size="sm" asChild>
+              <Link to={`/worktrees/${encodeURIComponent(worktreeKey)}`}>
+                Open Workspace
+              </Link>
             </Button>
-            <Button variant="outline" size="sm" disabled={launchTerminal.isPending || networkExposed} title="Run the prod test plan in the OS terminal" onClick={() => launchMode("prodtest")}>
-              <SquareTerminal aria-hidden className="size-4" />
-              {pendingMode === "prodtest" && launchTerminal.isPending ? "Opening…" : "ProdTest"}
+          ) : null}
+          {worktreeKey && onOpenRun ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onOpenRun(worktreeKey)}
+            >
+              <Rocket aria-hidden className="size-4" />
+              Runs
             </Button>
-          </>
+          ) : null}
+          {worktreeKey && onOpenFlows ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onOpenFlows(worktreeKey)}
+            >
+              <Workflow aria-hidden className="size-4" />
+              Flows
+            </Button>
+          ) : null}
+          {worktreeKey && onOpenWorktree ? (
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={
+                networkExposed
+                  ? `Cannot open ${worktreeKey}: disabled while the server is network-exposed`
+                  : `Open worktree folder of ${worktreeKey}`
+              }
+              title={
+                networkExposed
+                  ? `Cannot open ${worktreeKey}: disabled while the server is network-exposed`
+                  : `Open worktree folder of ${worktreeKey}`
+              }
+              disabled={networkExposed}
+              onClick={() => onOpenWorktree(worktreeKey)}
+            >
+              <FolderOpen aria-hidden className="size-4" />
+              Open
+            </Button>
+          ) : null}
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={entry.worktree ? `Copy worktree path ${entry.worktree}` : "Nothing to copy"}
+            title={entry.worktree ? `Copy worktree path ${entry.worktree}` : "Nothing to copy"}
+            disabled={!entry.worktree?.trim()}
+            onClick={() => {
+              void copyToClipboard(entry.worktree ?? "")
+                .then(() => toast.success("Worktree path copied"))
+                .catch((err: unknown) => toast.error(errorText(err)))
+            }}
+          >
+            <Copy aria-hidden className="size-4" />
+            Path
+          </Button>
+          <Button variant="outline" size="sm" className="ml-auto" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+        {worktreeKey ? (
+          <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
+            {onAdhoc ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => onAdhoc(worktreeKey)}
+                title={`Run adhoc prompt on ${worktreeKey}`}
+              >
+                <Zap aria-hidden className="size-4" />
+                Adhoc Prompt
+              </Button>
+            ) : null}
+            <ActionsMenu selected={scoped} compact />
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  title={
+                    networkExposed
+                      ? "Terminal launches are disabled while the server is network-exposed"
+                      : "Launch harness or prodtest in OS terminal"
+                  }
+                >
+                  <SquareTerminal aria-hidden className="size-4" />
+                  Terminal
+                  <ChevronDown aria-hidden className="size-3.5 opacity-70" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-72 space-y-3 p-3" align="start">
+                <HarnessPicker
+                  idPrefix="wd-terminal"
+                  compact
+                  allowDefault
+                  harness={terminalHarness}
+                  model={terminalModel}
+                  effort={terminalEffort}
+                  onHarnessChange={(v) => { setTerminalHarness(v); setTerminalModel(""); setTerminalEffort("") }}
+                  onModelChange={setTerminalModel}
+                  onEffortChange={setTerminalEffort}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={launchTerminal.isPending || networkExposed}
+                    title="Open a bare AI harness in the OS terminal (no initial prompt)"
+                    onClick={() => launchMode("harness")}
+                  >
+                    <SquareTerminal aria-hidden className="size-4" />
+                    {pendingMode === "harness" && launchTerminal.isPending ? "Opening…" : "Harness"}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={launchTerminal.isPending || networkExposed}
+                    title="Run the prod test plan in the OS terminal"
+                    onClick={() => launchMode("prodtest")}
+                  >
+                    <SquareTerminal aria-hidden className="size-4" />
+                    {pendingMode === "prodtest" && launchTerminal.isPending ? "Opening…" : "ProdTest"}
+                  </Button>
+                </div>
+                {networkExposed ? (
+                  <p className="text-xs text-muted-foreground">
+                    Disabled while server is network-exposed.
+                  </p>
+                ) : null}
+              </PopoverContent>
+            </Popover>
+          </div>
         ) : null}
-        <span className="flex-1" />
-        <Button variant="outline" size="sm" onClick={onClose}>
-          Close
-        </Button>
       </CardFooter>
     </Card>
   )
