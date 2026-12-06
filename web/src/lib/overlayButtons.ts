@@ -16,6 +16,7 @@ export const FIXED_OVERLAY_BUTTONS: readonly { id: string; label: string }[] = [
   { id: "open-runs", label: "Open runs" },
   { id: "open-flows", label: "Open flows" },
   { id: "resume-session", label: "Resume transcript" },
+  { id: "refresh", label: "Refresh status" },
   { id: "dedicated", label: "Dedicated action/flow buttons" },
 ]
 

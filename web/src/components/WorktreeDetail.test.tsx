@@ -105,3 +105,41 @@ describe("WorktreeDetail terminal harness", () => {
     )
   })
 })
+
+describe("WorktreeDetail title", () => {
+  it("shows PR/MR title instead of branch name when pr_detail.title is present", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <WorktreeDetail
+            entry={{
+              ...ENTRY,
+              pr_detail: {
+                number: 42,
+                state: "open",
+                title: "Fix status refresh button",
+                author: "alice",
+                url: "https://example.com/pr/42",
+                tool: "gh",
+              },
+            }}
+            worktreeKey="jira:IPG-1"
+            mode="view"
+            onSave={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText("Fix status refresh button")).toBeInTheDocument()
+    // Branch name remains visible in the detail list
+    expect(screen.getByText("feat/test")).toBeInTheDocument()
+  })
+
+  it("falls back to branch name when no PR/MR title exists", () => {
+    renderDetail()
+    expect(screen.getAllByText("feat/test").length).toBeGreaterThanOrEqual(2)
+  })
+})

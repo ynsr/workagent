@@ -634,9 +634,9 @@ export const api = {
       `/api/status${qs({ refresh: opts?.refresh ? "true" : undefined, include_inactive: opts?.includeInactive ? "true" : undefined, include_deleted: opts?.includeDeleted ? "true" : undefined })}`,
     ),
 
-  /** GET /api/status?ref=… — single worktree detail. */
-  statusDetail: (ref: string) =>
-    request<WorktreeDetail>(`/api/status${qs({ ref })}`),
+  /** GET /api/status?ref=… — single worktree detail. `refresh` re-queries PR/CI/issue status. */
+  statusDetail: (ref: string, opts?: { refresh?: boolean }) =>
+    request<WorktreeDetail>(`/api/status${qs({ ref, refresh: opts?.refresh ? "true" : undefined })}`),
 
   /** GET /api/worktrees/{ref}/timeline — normalized PR checks, review threads, and events. */
   worktreeTimeline: (ref: string, limit?: number, opts?: { fetchLogs?: boolean }) =>

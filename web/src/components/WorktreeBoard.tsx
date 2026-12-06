@@ -2,9 +2,11 @@
  * WorktreeBoard lanes and card ordering are strictly state-derived
  * (`kanban_column` + `ATTENTION_PRIORITY`) and must not use manual drag-and-drop.
  */
-import { useMemo } from "react"
-import type { KanbanColumn, Repo, WorktreeEntry, WorktreeMap } from "@/lib/api"
-import type { StatusTableActions } from "@/components/StatusTable"
+import { useEffect, useMemo, useRef } from "react"
+import { XCircle } from "@/components/ui/icon"
+import type { FlowRow, KanbanColumn, Repo, WorktreeEntry, WorktreeMap } from "@/lib/api"
+import type { StatusTableActions, StatusTableSelection } from "@/components/StatusTable"
+import { latestFlowForWorktree } from "@/components/StatusTableMain"
 import { RepoTabsRow } from "@/components/RepoTabs"
 import { WorktreeBoardCard } from "@/components/WorktreeBoardCard"
 import { filterWorktreeKeys, type WorktreeFilterState } from "@/lib/worktreeFilter"
@@ -19,6 +21,8 @@ export interface WorktreeBoardProps {
   repoTabs?: RepoTabs & { repos: Repo[] }
   /** When true, render as a single stacked card list (used below md breakpoint). */
   stacked?: boolean
+  selection?: StatusTableSelection
+  flows?: FlowRow[]
 }
 
 const LANES: Array<{
@@ -63,7 +67,17 @@ export function WorktreeBoard({
   filter,
   repoTabs,
   stacked = false,
+  selection,
+  flows,
 }: WorktreeBoardProps) {
+  const sel = selection?.selected ?? new Set<string>()
+  function toggleSelect(key: string) {
+    if (!selection?.onSelectionChange) return
+    const next = new Set(sel)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    selection.onSelectionChange(next)
+  }
   const visibleKeys = useMemo(() => {
     if (!filter && !repoTabs?.repoFilter) return Object.keys(worktrees)
     const repoOf = repoTabs
@@ -106,9 +120,32 @@ export function WorktreeBoard({
   }, [visibleKeys, worktrees])
 
   const totalVisible = visibleKeys.length
+  const visibleJoined = visibleKeys.join("\0")
+  const lastVisible = useRef<string>("")
+  useEffect(() => {
+    if (lastVisible.current === visibleJoined) return
+    lastVisible.current = visibleJoined
+    selection?.onVisibleKeys?.(visibleKeys)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleJoined])
 
   return (
     <div data-testid={stacked ? "worktree-board-stacked" : "worktree-board"}>
+      {sel.size > 0 && selection?.onSelectionChange ? (
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border bg-muted px-3 py-1 text-sm">
+            <span>{sel.size} selected</span>
+            <button
+              type="button"
+              aria-label={`Clear selection (${sel.size} worktrees)`}
+              onClick={() => selection.onSelectionChange?.(new Set())}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <XCircle aria-hidden className="size-4" />
+            </button>
+          </span>
+        </div>
+      ) : null}
       {repoTabs ? <RepoTabsRow repoTabs={repoTabs} /> : null}
       {totalVisible === 0 ? (
         <p className="rounded-md border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
@@ -124,6 +161,9 @@ export function WorktreeBoard({
                 entry={entry}
                 actions={actions}
                 column={lane.id}
+                selected={sel.has(key)}
+                onToggleSelect={selection?.onSelectionChange ? toggleSelect : undefined}
+                latestFlow={latestFlowForWorktree(flows, key)}
               />
             )),
           )}
@@ -161,6 +201,9 @@ export function WorktreeBoard({
                         entry={entry}
                         actions={actions}
                         column={lane.id}
+                        selected={sel.has(key)}
+                        onToggleSelect={selection?.onSelectionChange ? toggleSelect : undefined}
+                        latestFlow={latestFlowForWorktree(flows, key)}
                       />
                     ))
                   )}

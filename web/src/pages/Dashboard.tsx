@@ -205,6 +205,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     }
   }
   const [refreshingPr, setRefreshingPr] = useState(false)
+  const [refreshingKeys, setRefreshingKeys] = useState<Set<string>>(new Set())
   const [cleanupTarget, setCleanupTarget] = useState<string | null>(null)
   // Bulk-action selection (StatusTable `?sel=` column). Empty = all linked.
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -271,6 +272,27 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
       toast.error(errorText(err))
     } finally {
       setRefreshingPr(false)
+    }
+  }
+
+  async function handleRefreshWorktree(key: string) {
+    setRefreshingKeys((prev) => {
+      const next = new Set(prev)
+      next.add(key)
+      return next
+    })
+    try {
+      await api.statusDetail(key, { refresh: true })
+      await qc.invalidateQueries({ queryKey: queryKeys.statusAll })
+      toast.success(`Refreshed ${key}`)
+    } catch (err) {
+      toast.error(errorText(err))
+    } finally {
+      setRefreshingKeys((prev) => {
+        const next = new Set(prev)
+        next.delete(key)
+        return next
+      })
     }
   }
 
@@ -819,6 +841,8 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     onOpenRun: handleOpenRun,
     onOpenFlows: (key: string) =>
       navigate("/flows?worktree=" + encodeURIComponent(key)),
+    onRefresh: handleRefreshWorktree,
+    refreshingKeys,
   }
   const [visibleKeys, setVisibleKeys] = useState<string[]>([])
   const { activeItem: focusedKey } = useListHotkeys({
@@ -992,6 +1016,8 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
               actions={tableActions}
               filter={sharedFilter}
               repoTabs={repos ? { ...repoTabs, repos } : undefined}
+              selection={{ selected, onSelectionChange: setSelected, onVisibleKeys: setVisibleKeys }}
+              flows={flowsData?.flows}
             />
           ) : (
             <>
@@ -1001,6 +1027,8 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
                   actions={tableActions}
                   filter={sharedFilter}
                   repoTabs={repos ? { ...repoTabs, repos } : undefined}
+                  selection={{ selected, onSelectionChange: setSelected, onVisibleKeys: setVisibleKeys }}
+                  flows={flowsData?.flows}
                   stacked
                 />
               </div>

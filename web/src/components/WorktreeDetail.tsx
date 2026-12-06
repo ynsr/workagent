@@ -177,11 +177,13 @@ export function WorktreeDetail({
     )
   }
 
+  const cardTitle = entry.pr_detail?.title?.trim() || entry.branch || "—"
+
   return (
     <Card>
       <CardHeader className="min-w-0 overflow-hidden">
         <div className="flex min-w-0 items-center justify-between gap-2 overflow-hidden">
-          <CardTitle className="min-w-0 flex-1 truncate overflow-hidden font-mono text-[13px]" title={entry.branch ?? undefined}>{entry.branch ?? "—"}</CardTitle>
+          <CardTitle className="min-w-0 flex-1 truncate overflow-hidden font-mono text-[13px]" title={cardTitle}>{cardTitle}</CardTitle>
           {worktreeKey && prodtestIssueKey ? (
             <div className="flex shrink-0 items-center gap-1" role="tablist" aria-label="Worktree inspector">
               <Button

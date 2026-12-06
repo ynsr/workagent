@@ -2,7 +2,7 @@ import type { ReactNode } from "react"
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { FileCheck, GitPullRequest, History, Play, RefreshCw, Rocket, Square, Trash2, Undo2, Workflow, Wrench, Zap } from "@/components/ui/icon"
+import { FileCheck, GitPullRequest, History, Play, RefreshCw, Repeat, Rocket, Square, Trash2, Undo2, Workflow, Wrench, Zap } from "@/components/ui/icon"
 import { ActionIcon as TemplateIcon } from "@/components/ActionIcon"
 import { FlowWizard } from "@/components/FlowWizard"
 import { ImmediateRunDialog, runsImmediately } from "@/components/ImmediateRunForm"
@@ -160,6 +160,18 @@ export function RowActions({
   return (
     <div className={overlay ? "flex items-center justify-end gap-0.5" : "flex items-center justify-end gap-0.5 opacity-100 transition-opacity focus-within:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:hover:opacity-100"}>
       {overlay ? <DedicatedOverlay worktreeKey={worktreeKey} hidden={hide} /> : null}
+      {actions.onRefresh && !hide.has("refresh") ? (
+        <ActionIcon
+          title={`Refresh status of ${worktreeKey}`}
+          disabled={actions.refreshingKeys?.has(worktreeKey)}
+          onClick={() => actions.onRefresh?.(worktreeKey)}
+        >
+          <Repeat
+            aria-hidden
+            className={actions.refreshingKeys?.has(worktreeKey) ? "animate-spin motion-reduce:animate-none" : undefined}
+          />
+        </ActionIcon>
+      ) : null}
       {actions.onSync && !hide.has("sync") ? (
         <ActionIcon title={`Sync ${worktreeKey}`} onClick={() => actions.onSync?.(worktreeKey)}>
           <RefreshCw aria-hidden />
