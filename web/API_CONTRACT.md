@@ -8,6 +8,30 @@ The Vite dev server proxies `/api` to `http://127.0.0.1:3344`
 (`changeOrigin: false` — keep the browser's Origin/Host so the
 same-origin check passes).
 
+## Authentication (Single User mode)
+
+Optional single-user web UI authentication is enabled when `config.json` contains
+`auth.username` and either `auth.password` or `auth.password_hash` (`pbkdf2_sha256$<salt>$<hash>`).
+When enabled, all `/api/*` endpoints except `/api/auth/{status,login,logout}` require
+a valid signed session token (60-day TTL) via the `workagent_session` HttpOnly cookie
+or `Authorization: Bearer <token>`, returning `401 {"error": {"code": "unauthorized", ...}}` otherwise.
+
+### `GET /api/auth/status`
+Always exempt from auth guard.
+```json
+{"enabled": true, "authenticated": false, "username": null, "expires_at": null}
+```
+
+### `POST /api/auth/login`
+Body: `{"username": "...", "password": "..."}`.
+- `200`: `{"authenticated": true, "username": "...", "expires_at": 1705184000}` + `Set-Cookie: workagent_session=...; HttpOnly; SameSite=Lax; Path=/; Max-Age=5184000`
+- `401`: `invalid_credentials`
+- `429`: `rate_limited` (after repeated failed attempts; includes `Retry-After` header)
+- `400`: `auth_disabled` (when auth is not configured)
+
+### `POST /api/auth/logout`
+Clears the `workagent_session` cookie and returns `200 {"ok": true}`.
+
 ## Read endpoints
 
 ### `GET /api/info`

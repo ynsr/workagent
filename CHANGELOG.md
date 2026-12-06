@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Add single-user Login page with config-stored username/password and 60-day session tokens for the web UI [256]
 - Mark failed or terminated flows as failed instead of leaving them stuck in running status [255]
 - Add per-worktree refresh, PR title in details, latest flow stepper, and WorktreeBoard selection/reload [253]
 - Refresh in-progress CI statuses after 30s instead of 10m in StatusTable and ReleaseCard, and log background CI/review refresh errors [251]

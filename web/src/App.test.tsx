@@ -9,24 +9,50 @@ import type * as QueriesModule from "@/lib/queries"
 
 /** Every data hook resolves to an empty, settled read: the routes and the
  * layout are under test here, not page contents. */
-const { emptyQuery } = vi.hoisted(() => ({
-  emptyQuery: {
-    data: undefined,
-    isPending: true,
+const { emptyQuery, authReadyQuery, mockUseAuthStatus } = vi.hoisted(() => {
+  const authReady = {
+    data: { enabled: false, authenticated: true, username: null, expires_at: null },
+    isPending: false,
     isFetching: false,
     isError: false,
     error: null,
     refetch: vi.fn(),
-  },
-}))
+  }
+  return {
+    emptyQuery: {
+      data: undefined,
+      isPending: true,
+      isFetching: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    },
+    authReadyQuery: authReady,
+    mockUseAuthStatus: vi.fn<() => {
+      data: { enabled: boolean; authenticated: boolean; username: string | null; expires_at: number | null } | undefined
+      isPending: boolean
+      isFetching: boolean
+      isError: boolean
+      error: null
+      refetch: ReturnType<typeof vi.fn>
+    }>(() => authReady),
+  }
+})
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  mockUseAuthStatus.mockReturnValue(authReadyQuery)
+})
 
 vi.mock("@/lib/queries", async () => {
   const actual = await vi.importActual<typeof QueriesModule>("@/lib/queries")
   const stubbed: Record<string, unknown> = {}
   for (const [name, value] of Object.entries(actual)) {
-    stubbed[name] = name.startsWith("use") ? () => emptyQuery : value
+    if (name === "useAuthStatus") {
+      stubbed[name] = mockUseAuthStatus
+    } else {
+      stubbed[name] = name.startsWith("use") ? () => emptyQuery : value
+    }
   }
   return stubbed
 })
@@ -188,5 +214,13 @@ describe("App consolidated navigation and backward-compatible routes", () => {
     const settingsLink = header!.querySelector('a[href="/settings"]')
     expect(settingsLink).not.toBeNull()
     expect(settingsLink).toHaveAttribute("aria-label", "Settings")
+  })
+
+  it("renders nothing in AuthGate while auth status is pending", () => {
+    mockUseAuthStatus.mockReturnValue(emptyQuery)
+    renderAt("/")
+    expect(document.querySelector("aside")).toBeNull()
+    expect(document.querySelector("header")).toBeNull()
+    expect(screen.getByTestId("pathname")).toHaveTextContent(/^\/$/)
   })
 })
