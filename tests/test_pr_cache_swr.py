@@ -323,3 +323,86 @@ def test_invalidate_pr_cache_for_worktree_forces_immediate_reviews_refetch(isola
     cells = {"pr_data": {"url": "https://github.com/o/r/pull/258"}, "_tip": "tip1"}
     stats = cli_status._reviews_cell(entry, cells, refresh_pr=False, key="gh:258")
     assert stats == fetched
+
+
+def test_web_runs_finalize_rehydrated_run_invalidates_pr_cache(isolated_config, tmp_path):
+    from workagent import run_store as rs, web_runs
+
+    sq.init_db(sq.db_path())
+    repo = str(tmp_path / "repo")
+    branch = "feat/rehydrate-exit"
+    store.save_links({"gh:258": {"repo": repo, "branch": branch, "worktree": repo}})
+    store.cache_pr_status(branch, {"state": "open", "number": 258, "url": "https://github.com/o/r/pull/258"},
+                          tool="gh", base_branch="main", branch_tip="tip1", base_tip="b1", repo=repo)
+    store.cache_review_stats(branch, {"reviews": 1, "unresolved": 2, "resolved": 0}, sha="tip1", repo=repo)
+    store.cache_ci_status(branch, "success", sha="tip1", repo=repo)
+
+    rid = sq.insert_run(
+        sq.db_path(), "review", ["gh:258", "--fix-comments"],
+        worktree_ref="gh:258", state="running",
+    )
+    d = rs.new_run_dir("rehydrate-test")
+    (d / "output.log").write_text("done\n")
+    rs.write_exit(d, 0)
+    meta = {
+        "command": "review",
+        "args": ["gh:258", "--fix-comments"],
+        "target": "review:gh:258",
+        "db_run_id": rid,
+        "db_worktree_ref": "",
+        "created": 1000.0,
+    }
+    web_runs._finalize_rehydrated_run(d, meta, 0)
+
+    hit = store.lookup_pr_cache(branch, repo)
+    assert hit is not None
+    assert hit["reviews_checked_at"] == ""
+    assert hit["ci_checked_at"] == ""
+    assert hit["checked_at"] == ""
+    assert hit["unresolved"] == 2
+
+
+def test_web_runs_tailer_invalidates_pr_cache_on_exit(isolated_config, tmp_path):
+    import time
+    from workagent import run_store as rs, web_runs
+
+    sq.init_db(sq.db_path())
+    repo = str(tmp_path / "repo")
+    branch = "feat/tailer-exit"
+    store.save_links({"gh:259": {"repo": repo, "branch": branch, "worktree": repo}})
+    store.cache_pr_status(branch, {"state": "open", "number": 259, "url": "https://github.com/o/r/pull/259"},
+                          tool="gh", base_branch="main", branch_tip="tip1", base_tip="b1", repo=repo)
+    store.cache_review_stats(branch, {"reviews": 1, "unresolved": 4, "resolved": 0}, sha="tip1", repo=repo)
+    store.cache_ci_status(branch, "running", sha="tip1", repo=repo)
+
+    d = rs.new_run_dir("tailer-test")
+    (d / "output.log").write_text("line1\n")
+    rs.write_exit(d, 0)
+
+    reg = web_runs.Registry()
+    run = web_runs.Run(
+        id="tailer-test",
+        command="review",
+        args=["gh:259"],
+        target="review:gh:259",
+        run_dir=str(d),
+        db_worktree_ref="",
+    )
+    reg.runs[run.id] = run
+    web_runs._start_tailer(run, reg)
+
+    deadline = time.time() + 5.0
+    while time.time() < deadline and run.state == "running":
+        time.sleep(0.05)
+    assert run.state == "succeeded"
+
+    # _invalidate_run_pr_cache runs right after run.state transitions to terminal.
+    hit = store.lookup_pr_cache(branch, repo)
+    while time.time() < deadline and hit is not None and hit["reviews_checked_at"] != "":
+        time.sleep(0.05)
+        hit = store.lookup_pr_cache(branch, repo)
+    assert hit is not None
+    assert hit["reviews_checked_at"] == ""
+    assert hit["ci_checked_at"] == ""
+    assert hit["checked_at"] == ""
+    assert hit["unresolved"] == 4
