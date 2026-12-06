@@ -36,29 +36,7 @@ import {
 export type { PrStatusFilter, IssueFilter }
 export { prStatusOf, issueStatusOf, issueStatusOptions, isIssueNotDone }
 export type { WorktreeFilterState }
-
-/** Return the most recently updated/created flow run for a worktree, regardless of status. */
-export function latestFlowForWorktree(
-  flows: FlowRow[] | undefined,
-  key: string,
-): FlowRow | undefined {
-  if (!flows?.length) return undefined
-  let best: FlowRow | undefined
-  for (const f of flows) {
-    if (f.worktree_ref !== key) continue
-    if (!best) {
-      best = f
-      continue
-    }
-    const cmp = (f.modified_at || f.created_at || "").localeCompare(
-      best.modified_at || best.created_at || "",
-    )
-    if (cmp > 0 || (cmp === 0 && f.id > best.id)) {
-      best = f
-    }
-  }
-  return best
-}
+import { latestFlowForWorktree } from "@/lib/flows"
 function RepoTab({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
   return (
     <button

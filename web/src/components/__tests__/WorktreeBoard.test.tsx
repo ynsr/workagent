@@ -135,8 +135,8 @@ describe("WorktreeBoard", () => {
     await user.click(screen.getByTestId("board-card-jira:IPG-2"))
 
     expect(screen.getByText("2 selected")).toBeInTheDocument()
-    expect(screen.getByTestId("board-card-jira:IPG-1")).toHaveAttribute("aria-selected", "true")
-    expect(screen.getByTestId("board-card-jira:IPG-2")).toHaveAttribute("aria-selected", "true")
+    expect(screen.getByTestId("board-card-jira:IPG-1")).toHaveAttribute("data-state", "selected")
+    expect(screen.getByTestId("board-card-jira:IPG-2")).toHaveAttribute("data-state", "selected")
 
     await user.click(screen.getByRole("button", { name: "Clear selection (2 worktrees)" }))
     expect(screen.queryByText("2 selected")).toBeNull()

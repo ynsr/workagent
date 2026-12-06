@@ -97,7 +97,6 @@ export function WorktreeBoardCard({
     <article
       data-testid={`board-card-${worktreeKey}`}
       data-kanban-column={lane}
-      aria-selected={onToggleSelect ? selected : undefined}
       data-state={selected ? "selected" : undefined}
       tabIndex={0}
       onClick={(e) => {

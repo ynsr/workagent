@@ -105,6 +105,14 @@ export function FlowStepper({
       <ol className="flex flex-wrap items-center gap-1">
         {steps.map((step, idx) => {
           const g = statusGlyph(step.status)
+          const stepContent = (
+            <>
+              <span>{step.label}</span>
+              <span aria-hidden className={g.cls}>
+                {g.char}
+              </span>
+            </>
+          )
           return (
             <Fragment key={`${step.label}-${idx}`}>
               <li
@@ -126,10 +134,7 @@ export function FlowStepper({
                         className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
                         title={`View run ${step.runId}`}
                       >
-                        <span>{step.label}</span>
-                        <span aria-hidden className={g.cls}>
-                          {g.char}
-                        </span>
+                        {stepContent}
                       </Link>
                     ) : (
                       <a
@@ -138,18 +143,12 @@ export function FlowStepper({
                         className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
                         title={`View run ${step.runId}`}
                       >
-                        <span>{step.label}</span>
-                        <span aria-hidden className={g.cls}>
-                          {g.char}
-                        </span>
+                        {stepContent}
                       </a>
                     )
                   ) : (
                     <span className="inline-flex items-center gap-1">
-                      <span>{step.label}</span>
-                      <span aria-hidden className={g.cls}>
-                        {g.char}
-                      </span>
+                      {stepContent}
                     </span>
                   )}
                 </span>

@@ -279,7 +279,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
       return next
     })
     try {
-      await api.statusDetail(key, { refresh: true })
+      await api.statusDetail(key, { refresh: true, includeInactive: true, includeDeleted: true })
       await qc.invalidateQueries({ queryKey: queryKeys.statusAll })
       toast.success(`Refreshed ${key}`)
     } catch (err) {
