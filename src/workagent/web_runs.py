@@ -215,8 +215,8 @@ def _reconcile_failed_flow_run(db: Path, parent_rid: int, exit_code: int | None)
             flow = _sf.get_flow(db, fid, include_deleted_worktrees=True)
             if flow is not None and flow.get("status") == "running":
                 _sf.update_flow(db, fid, status="failed")
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[workagent-web] flow reconciliation error: {exc}", file=sys.stderr)
 
 
 def _mirror_run(run: Run) -> None:

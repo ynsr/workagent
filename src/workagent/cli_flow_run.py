@@ -478,6 +478,7 @@ def flow_run(
     from .cli_harness import _ADOPT_RUN_ID
     from .run_events_writer import STEP_MARKER_PREFIX as _STEP_MARKER, tee_stdio_to_db as _tee_stdio
     _flow_terminal = False
+    _flow_started = False
     _flow_parent_rid: int | None = None
     _standalone_top_rid: int | None = None
     _standalone_db = None
@@ -494,7 +495,6 @@ def flow_run(
     except (ValueError, OSError):
         _prev_sigterm = None
 
-    store.update_flow(fid, status="running")
     current = int(flow.get("current_step") or 0)
     results = list(flow.get("step_results") or [])
     try:
@@ -541,6 +541,8 @@ def flow_run(
                         _futil.backfill_terminal_transcripts(fid, key, ref)
                     except Exception:
                         pass
+        store.update_flow(fid, status="running")
+        _flow_started = True
         _raw_run_id = (_os.environ.get("WORKAGENT_RUN_ID")
                        or _os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
         if _raw_run_id:
@@ -548,6 +550,14 @@ def flow_run(
                 _v = int(_raw_run_id)
                 if _v > 0:
                     _flow_parent_rid = _v
+                    try:
+                        from . import store_sqlite as _sq
+                        _db = _sq.db_path()
+                        if _db.exists():
+                            with _sq.connect(_db) as _conn:
+                                _conn.execute("UPDATE runs SET flow_id = ? WHERE id = ?", (fid, _v))
+                    except Exception:
+                        pass
             except ValueError:
                 pass
         else:
@@ -702,7 +712,13 @@ def flow_run(
                         _step_finished = True
                         raw_code = getattr(exc, "exit_code", getattr(exc, "code", 1))
                         code = int(raw_code) if isinstance(raw_code, int) else 1
-                        if code != 0:
+                        if code == 0:
+                            _finish_step_run(child_rid, 0, [])
+                            results.append(_step_result(kind, "done", "", child_rid))
+                            store.update_flow(fid, status="done", current_step=idx + 1,
+                                              step_results=results)
+                            _flow_terminal = True
+                        else:
                             if isinstance(exc, (typer.Exit, SystemExit)):
                                 detail = f"{kind} step failed (exit {code})"
                             elif str(exc):
@@ -819,7 +835,7 @@ def flow_run(
     except typer.Exit as _te:
         _top_exit_code = int(getattr(_te, "exit_code", 1) or 0)
         _top_state = "finished" if _top_exit_code in (0, 2) else "failed"
-        if not _flow_terminal and _top_exit_code != 0:
+        if _flow_started and not _flow_terminal and _top_exit_code != 0:
             try:
                 store.update_flow(fid, status="failed")
             except Exception:
@@ -828,7 +844,7 @@ def flow_run(
     except HarnessError as _he:
         _top_exit_code = int(getattr(_he, "exit_code", 1) or 1)
         _top_state = "finished" if _top_exit_code in (0, 2) else "failed"
-        if not _flow_terminal and _top_exit_code != 0:
+        if _flow_started and not _flow_terminal and _top_exit_code != 0:
             try:
                 store.update_flow(fid, status="failed")
             except Exception:
@@ -837,8 +853,8 @@ def flow_run(
     except BaseException as _be:
         _raw = getattr(_be, "code", 1)
         _top_exit_code = int(_raw) if isinstance(_raw, int) else 1
-        _top_state = "failed"
-        if not _flow_terminal:
+        _top_state = "finished" if _top_exit_code == 0 else "failed"
+        if _flow_started and not _flow_terminal:
             try:
                 store.update_flow(fid, status="failed")
             except Exception:

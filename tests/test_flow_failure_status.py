@@ -22,6 +22,8 @@ def _setup_flow_env(monkeypatch, steps):
     monkeypatch.setattr("workagent.store.get_action", lambda l: {"label": l})
     monkeypatch.setattr("workagent.store.load_links", lambda **k: {})
     monkeypatch.setattr("workagent.store.load_repos", lambda: {})
+    monkeypatch.delenv("WORKAGENT_RUN_ID", raising=False)
+    monkeypatch.delenv("WORKAGENT_PARENT_RUN_ID", raising=False)
     monkeypatch.setattr(cli_mod, "_resolve_ref", lambda ref: ("wt-255", {}, None))
     return cli_mod, db
 
@@ -86,7 +88,7 @@ def test_skip_steps_validation_error_does_not_leave_flow_running(monkeypatch, is
     assert res.exit_code != 0
     flows = store.list_flows(include_deleted_worktrees=True)
     assert len(flows) == 1
-    assert flows[0]["status"] == "failed"
+    assert flows[0]["status"] == "pending"
 
 
 def test_sigterm_during_step_marks_flow_and_step_failed(monkeypatch, isolated_config):
