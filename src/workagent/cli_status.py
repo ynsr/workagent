@@ -135,7 +135,7 @@ def _ci_freshness(
     if branch_tip is not None and (cached.get("ci_sha") or "") != branch_tip:
         return "expired"
     ci_state = str(cached.get("ci") or "").lower()
-    fresh_ttl = _ci_running_ttl() if ci_state == "running" else _ci_ttl()
+    fresh_ttl = _ci_running_ttl() if ci_state in ("running", "not_started") else _ci_ttl()
     return _age_freshness(str(cached.get("ci_checked_at", "") or ""), fresh_ttl, _ci_swr())
 
 

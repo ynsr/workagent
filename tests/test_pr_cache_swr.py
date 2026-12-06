@@ -170,11 +170,27 @@ def test_running_ci_becomes_stale_after_short_ttl_while_terminal_stays_fresh(iso
     sq.init_db(sq.db_path())
     old_60s = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()
     running_entry = {"ci": "running", "ci_sha": "tip1", "ci_checked_at": old_60s}
+    not_started_entry = {"ci": "not_started", "ci_sha": "tip1", "ci_checked_at": old_60s}
     success_entry = {"ci": "success", "ci_sha": "tip1", "ci_checked_at": old_60s}
     failure_entry = {"ci": "failure", "ci_sha": "tip1", "ci_checked_at": old_60s}
     assert cli_status._ci_freshness(running_entry, "tip1") == "stale"
+    assert cli_status._ci_freshness(not_started_entry, "tip1") == "stale"
     assert cli_status._ci_freshness(success_entry, "tip1") == "fresh"
     assert cli_status._ci_freshness(failure_entry, "tip1") == "fresh"
+
+
+def test_ci_running_ttl_env_override_and_fallback(monkeypatch):
+    from workagent import cli_repo_util
+
+    monkeypatch.delenv("WORKAGENT_CI_RUNNING_TTL_SECONDS", raising=False)
+    monkeypatch.delenv("WORKAGENT_CI_TTL_SECONDS", raising=False)
+    assert cli_repo_util._ci_running_ttl() == 30
+
+    monkeypatch.setenv("WORKAGENT_CI_TTL_SECONDS", "10")
+    assert cli_repo_util._ci_running_ttl() == 10
+
+    monkeypatch.setenv("WORKAGENT_CI_RUNNING_TTL_SECONDS", "15")
+    assert cli_repo_util._ci_running_ttl() == 15
 
 
 def test_running_ci_stale_kicks_swr_refresh_in_ci_cell(isolated_config, monkeypatch, tmp_path):

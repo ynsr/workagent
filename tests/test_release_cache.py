@@ -192,3 +192,37 @@ def test_release_status_running_ci_becomes_stale_after_short_ttl(isolated_config
         assert bg_calls == ["release-ci:demo"]
     finally:
         swr.set_background_enabled(False)
+
+
+def test_release_status_not_started_ci_becomes_stale_after_short_ttl(isolated_config, monkeypatch, tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    db = sq.db_path()
+    sq.init_db(db)
+    fresh_diff_ts = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()
+    sq.set_release_diff_cache(
+        db,
+        "demo",
+        2,
+        default_branch="main",
+        release_branch="release",
+        ci_json='{"ci":"not_started","ci_url":""}',
+        ci_fetched_at=fresh_diff_ts,
+    )
+    with sq.connect(db) as conn:
+        conn.execute("UPDATE release_diff_cache SET fetched_at = ? WHERE repo_key = ?", (fresh_diff_ts, "demo"))
+    bg_calls: list[str] = []
+    monkeypatch.setattr(swr, "_background", lambda key, refresh: bg_calls.append(key))
+    monkeypatch.setattr(
+        store,
+        "load_repos",
+        lambda: {"demo": {"path": str(tmp_path), "default_branch": "main", "release_branch": "release"}},
+    )
+    monkeypatch.setattr(repos_release, "_behind_count", lambda *a, **kw: 0)
+    swr.set_background_enabled(True)
+    try:
+        res = repos_release.release_status("demo", background=True)
+        assert res["ci"] == "not_started"
+        assert bg_calls == ["release-ci:demo"]
+    finally:
+        swr.set_background_enabled(False)

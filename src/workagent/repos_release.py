@@ -437,7 +437,7 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
         try:
             ci_age = (datetime.now(timezone.utc) - datetime.fromisoformat(cached_ci_ts)).total_seconds()
             ci_val = str(cached_ci_data.get("ci") or cached_ci_data.get("status") or "")
-            ci_fresh_ttl = _ci_running_ttl() if ci_val.lower() == "running" else _ci_ttl()
+            ci_fresh_ttl = _ci_running_ttl() if ci_val.lower() in ("running", "not_started") else _ci_ttl()
             if ci_age < ci_fresh_ttl:
                 base["ci"] = ci_val
                 base["ci_url"] = str(cached_ci_data.get("ci_url") or "")
