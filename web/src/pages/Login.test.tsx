@@ -42,8 +42,8 @@ describe("Login page", () => {
     )
     renderLogin({ enabled: true, authenticated: false, username: null, expires_at: null })
 
-    await user.type(screen.getByLabelText("Username"), "admin")
-    await user.type(screen.getByLabelText("Password"), "wrong")
+    await user.type(screen.getByLabelText("Username"), "test-user")
+    await user.type(screen.getByLabelText("Password"), "wrong-password")
     await user.click(screen.getByRole("button", { name: "Sign in" }))
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Invalid username or password")
@@ -53,19 +53,20 @@ describe("Login page", () => {
     const user = userEvent.setup()
     const loginSpy = vi.spyOn(api, "login").mockResolvedValue({
       authenticated: true,
-      username: "admin",
+      username: "test-user",
       expires_at: Math.floor(Date.now() / 1000) + 60 * 86400,
     })
     renderLogin({ enabled: true, authenticated: false, username: null, expires_at: null })
 
-    await user.type(screen.getByLabelText("Username"), "admin")
-    await user.type(screen.getByLabelText("Password"), "s3cr3t")
+    await user.type(screen.getByLabelText("Username"), "test-user")
+    await user.type(screen.getByLabelText("Password"), "test-password-placeholder")
     await user.click(screen.getByRole("button", { name: "Sign in" }))
 
     await waitFor(() => {
-      expect(loginSpy).toHaveBeenCalledWith("admin", "s3cr3t")
+      expect(loginSpy).toHaveBeenCalledWith("test-user", "test-password-placeholder")
       expect(screen.getByText("Dashboard Home")).toBeInTheDocument()
     })
+    expect(api.authStatus).toHaveBeenCalledTimes(1)
   })
 
   it("redirects immediately when auth is disabled", async () => {

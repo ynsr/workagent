@@ -26,6 +26,7 @@ Always exempt from auth guard.
 Body: `{"username": "...", "password": "..."}`.
 - `200`: `{"authenticated": true, "username": "...", "expires_at": 1705184000}` + `Set-Cookie: workagent_session=...; HttpOnly; SameSite=Lax; Path=/; Max-Age=5184000`
 - `401`: `invalid_credentials`
+- `429`: `rate_limited` (after repeated failed attempts; includes `Retry-After` header)
 - `400`: `auth_disabled` (when auth is not configured)
 
 ### `POST /api/auth/logout`

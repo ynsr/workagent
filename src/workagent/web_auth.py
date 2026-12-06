@@ -23,7 +23,9 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import secrets
+import threading
 import time
 from typing import Any
 
@@ -104,19 +106,80 @@ def verify_credentials(username: str, password: str, cfg: dict | None = None) ->
     return user_ok and pw_ok
 
 
+_SECRET_LOCK = threading.Lock()
+
+
+class LoginRateLimiter:
+    """Per-client-IP exponential backoff rate limiter for failed logins."""
+
+    def __init__(
+        self,
+        *,
+        max_attempts: int = 5,
+        base_backoff_seconds: float = 2.0,
+        max_backoff_seconds: float = 300.0,
+    ) -> None:
+        self._max_attempts = max_attempts
+        self._base_backoff = base_backoff_seconds
+        self._max_backoff = max_backoff_seconds
+        self._lock = threading.Lock()
+        self._state: dict[str, tuple[int, float]] = {}
+
+    def check(self, client_ip: str, now: float | None = None) -> int | None:
+        """Return Retry-After seconds if blocked, else None."""
+        ts = time.monotonic() if now is None else now
+        with self._lock:
+            entry = self._state.get(client_ip)
+            if entry is None:
+                return None
+            _, locked_until = entry
+            if ts < locked_until:
+                return max(1, int(math.ceil(locked_until - ts)))
+            return None
+
+    def record_failure(self, client_ip: str, now: float | None = None) -> None:
+        """Record a failed login attempt and apply exponential backoff past threshold."""
+        ts = time.monotonic() if now is None else now
+        with self._lock:
+            failures, _ = self._state.get(client_ip, (0, 0.0))
+            failures += 1
+            locked_until = 0.0
+            if failures >= self._max_attempts:
+                exponent = failures - self._max_attempts
+                delay = min(self._max_backoff, self._base_backoff * (2 ** exponent))
+                locked_until = ts + delay
+            self._state[client_ip] = (failures, locked_until)
+
+    def record_success(self, client_ip: str) -> None:
+        """Clear failure history for a client IP after successful login."""
+        with self._lock:
+            self._state.pop(client_ip, None)
+
+
 def _ensure_secret(cfg: dict | None = None) -> tuple[str, dict]:
-    loaded = cfg if cfg is not None else store.load_config()
-    auth = loaded.get("auth")
-    if not isinstance(auth, dict):
-        auth = {}
-        loaded["auth"] = auth
-    secret = str(auth.get("secret") or "").strip()
-    if not secret:
-        secret = secrets.token_hex(32)
-        auth["secret"] = secret
-        if cfg is None:
+    if cfg is not None:
+        auth = cfg.get("auth")
+        if not isinstance(auth, dict):
+            auth = {}
+            cfg["auth"] = auth
+        secret = str(auth.get("secret") or "").strip()
+        if not secret:
+            secret = secrets.token_hex(32)
+            auth["secret"] = secret
+        return secret, cfg
+
+    with _SECRET_LOCK:
+        loaded = store.load_config()
+        auth = loaded.get("auth")
+        if not isinstance(auth, dict):
+            auth = {}
+            loaded["auth"] = auth
+        secret = str(auth.get("secret") or "").strip()
+        if not secret:
+            secret = secrets.token_hex(32)
+            auth["secret"] = secret
             store.save_config(loaded)
-    return secret, loaded
+        return secret, loaded
 
 
 def _signing_key(cfg: dict | None = None) -> bytes:

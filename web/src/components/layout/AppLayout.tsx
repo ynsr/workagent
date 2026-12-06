@@ -177,6 +177,7 @@ function SidebarMeta() {
     try {
       await api.logout()
     } finally {
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" })
       qc.setQueryData(queryKeys.authStatus, {
         enabled: true,
         authenticated: false,

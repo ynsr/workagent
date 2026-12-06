@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 from fastapi.testclient import TestClient
 
 from workagent import store, web_auth
 from tests.webapp_helpers import _app
 
 
-def _configure_auth(username: str = "admin", password: str = "s3cr3t", *, hashed: bool = False) -> None:
+def _configure_auth(
+    username: str = "test-user",
+    password: str = "test-password-placeholder",
+    *,
+    hashed: bool = False,
+) -> None:
     cfg = store.load_config()
     if hashed:
         cfg["auth"] = {"username": username, "password_hash": web_auth.hash_password(password)}
@@ -19,7 +26,7 @@ def _configure_auth(username: str = "admin", password: str = "s3cr3t", *, hashed
 
 def test_auth_disabled_by_default(isolated_config):
     assert web_auth.is_auth_enabled() is False
-    assert web_auth.verify_credentials("admin", "pass") is False
+    assert web_auth.verify_credentials("test-user", "test-password-placeholder") is False
 
 
 def test_verify_credentials_plaintext_and_hash(isolated_config):
@@ -36,14 +43,14 @@ def test_verify_credentials_plaintext_and_hash(isolated_config):
 
 
 def test_token_60_day_expiry_and_rotation(isolated_config):
-    _configure_auth("admin", "pass1")
+    _configure_auth("test-user", "test-password-one")
     now = 1_700_000_000
-    token, exp = web_auth.create_token("admin", now=now)
+    token, exp = web_auth.create_token("test-user", now=now)
     assert exp == now + 60 * 24 * 60 * 60
 
     payload = web_auth.verify_token(token, now=now + 59 * 86400)
     assert payload is not None
-    assert payload["sub"] == "admin"
+    assert payload["sub"] == "test-user"
     assert payload["exp"] == exp
 
     # Expired at exactly exp
@@ -52,7 +59,7 @@ def test_token_60_day_expiry_and_rotation(isolated_config):
     assert web_auth.verify_token(token + "x", now=now + 10) is None
 
     # Changing password invalidates existing tokens
-    _configure_auth("admin", "pass2")
+    _configure_auth("test-user", "test-password-two")
     assert web_auth.verify_token(token, now=now + 10) is None
 
 
@@ -74,7 +81,7 @@ def test_webapp_auth_disabled_allows_api(tmp_path, isolated_config):
 
 
 def test_webapp_auth_login_cookie_and_logout_flow(tmp_path, isolated_config):
-    _configure_auth("admin", "s3cr3t")
+    _configure_auth("test-user", "test-password-placeholder")
     app, _ = _app(tmp_path)
     with TestClient(app, base_url="http://localhost:3344") as client:
         # Protected API blocked when unauthenticated
@@ -93,16 +100,22 @@ def test_webapp_auth_login_cookie_and_logout_flow(tmp_path, isolated_config):
         assert st.json()["authenticated"] is False
 
         # Wrong credentials rejected
-        bad = client.post("/api/auth/login", json={"username": "admin", "password": "wrong"})
+        bad = client.post(
+            "/api/auth/login",
+            json={"username": "test-user", "password": "wrong-password"},
+        )
         assert bad.status_code == 401
         assert bad.json()["error"]["code"] == "invalid_credentials"
 
         # Valid login sets 60-day HttpOnly cookie
-        ok = client.post("/api/auth/login", json={"username": "admin", "password": "s3cr3t"})
+        ok = client.post(
+            "/api/auth/login",
+            json={"username": "test-user", "password": "test-password-placeholder"},
+        )
         assert ok.status_code == 200
         body = ok.json()
         assert body["authenticated"] is True
-        assert body["username"] == "admin"
+        assert body["username"] == "test-user"
         assert isinstance(body["expires_at"], int)
         set_cookie = ok.headers.get("set-cookie", "")
         assert f"{web_auth.COOKIE_NAME}=" in set_cookie
@@ -113,7 +126,7 @@ def test_webapp_auth_login_cookie_and_logout_flow(tmp_path, isolated_config):
         assert client.get("/api/info").status_code == 200
         st2 = client.get("/api/auth/status").json()
         assert st2["authenticated"] is True
-        assert st2["username"] == "admin"
+        assert st2["username"] == "test-user"
 
         # Logout clears cookie and blocks API again
         out = client.post("/api/auth/logout", json={})
@@ -122,10 +135,38 @@ def test_webapp_auth_login_cookie_and_logout_flow(tmp_path, isolated_config):
 
 
 def test_webapp_auth_bearer_header(tmp_path, isolated_config):
-    _configure_auth("admin", "s3cr3t")
-    token, _ = web_auth.create_token("admin")
+    _configure_auth("test-user", "test-password-placeholder")
+    token, _ = web_auth.create_token("test-user")
     app, _ = _app(tmp_path)
     with TestClient(app, base_url="http://localhost:3344") as client:
         assert client.get("/api/info").status_code == 401
         ok = client.get("/api/info", headers={"Authorization": f"Bearer {token}"})
         assert ok.status_code == 200
+
+
+def test_ensure_secret_concurrent_init_single_secret(isolated_config):
+    _configure_auth("test-user", "test-password-placeholder")
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        secrets_out = list(pool.map(lambda _: web_auth._ensure_secret()[0], range(16)))
+    assert len(set(secrets_out)) == 1
+    assert store.load_config()["auth"]["secret"] == secrets_out[0]
+
+
+def test_webapp_auth_login_rate_limiting(tmp_path, isolated_config):
+    _configure_auth("test-user", "test-password-placeholder")
+    app, _ = _app(tmp_path)
+    with TestClient(app, base_url="http://localhost:3344") as client:
+        for _ in range(5):
+            res = client.post(
+                "/api/auth/login",
+                json={"username": "test-user", "password": "wrong-password"},
+            )
+            assert res.status_code == 401
+
+        blocked = client.post(
+            "/api/auth/login",
+            json={"username": "test-user", "password": "test-password-placeholder"},
+        )
+        assert blocked.status_code == 429
+        assert blocked.json()["error"]["code"] == "rate_limited"
+        assert int(blocked.headers["retry-after"]) >= 1

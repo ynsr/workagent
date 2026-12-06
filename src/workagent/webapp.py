@@ -601,6 +601,8 @@ def create_app(static_dir: Path, host: str, port: int,
             "expires_at": payload.get("exp"),
         }
 
+    login_limiter = web_auth.LoginRateLimiter()
+
     @app.post("/api/auth/login")
     def auth_login(body: LoginIn, request: Request) -> JSONResponse:
         if not web_auth.is_auth_enabled():
@@ -609,12 +611,25 @@ def create_app(static_dir: Path, host: str, port: int,
                            "message": "Authentication is not configured"}},
                 status_code=400,
             )
+        client_ip = (
+            request.client.host if request.client and request.client.host else "unknown"
+        )
+        retry_after = login_limiter.check(client_ip)
+        if retry_after is not None:
+            return JSONResponse(
+                {"error": {"code": "rate_limited",
+                           "message": f"Too many failed login attempts. Try again in {retry_after}s."}},
+                status_code=429,
+                headers={"Retry-After": str(retry_after)},
+            )
         if not web_auth.verify_credentials(body.username, body.password):
+            login_limiter.record_failure(client_ip)
             return JSONResponse(
                 {"error": {"code": "invalid_credentials",
                            "message": "Invalid username or password"}},
                 status_code=401,
             )
+        login_limiter.record_success(client_ip)
         username = body.username.strip()
         token, exp = web_auth.create_token(username)
         resp = JSONResponse({

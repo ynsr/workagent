@@ -23,6 +23,7 @@ function AuthGate() {
 
   useEffect(() => {
     return onUnauthorized(() => {
+      qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "auth" })
       qc.setQueryData(queryKeys.authStatus, {
         enabled: true,
         authenticated: false,
@@ -32,6 +33,9 @@ function AuthGate() {
     })
   }, [qc])
 
+  if (auth.isPending) {
+    return null
+  }
   if (auth.data?.enabled && !auth.data.authenticated) {
     return <Navigate to="/login" state={{ from: location }} replace />
   }

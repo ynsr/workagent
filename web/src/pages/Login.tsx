@@ -50,7 +50,7 @@ export function Login() {
         username: res.username,
         expires_at: res.expires_at,
       })
-      await qc.invalidateQueries()
+      await qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "auth" })
       navigate(redirectTo, { replace: true })
     } catch (err) {
       if (err instanceof ApiError) {
