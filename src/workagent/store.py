@@ -821,6 +821,53 @@ def cache_issue_status(branch: str, issue_status: str | None, repo: str = "") ->
     _update_pr_cache_entry(key, branch, _set_issue_status)
 
 
+_PR_CACHE_TIMESTAMP_FIELDS: dict[str, str] = {
+    "pr": "checked_at",
+    "ci": "ci_checked_at",
+    "reviews": "reviews_checked_at",
+    "issue_status": "issue_status_checked_at",
+}
+
+
+def invalidate_pr_cache_fields(
+    branch: str,
+    fields: set[str] | frozenset[str] | tuple[str, ...] | list[str],
+    repo: str = "",
+) -> bool:
+    """Expire selected pr_cache sub-fields for *(repo, branch)* without dropping
+    their last-known values.
+
+    Clears the corresponding ``*_checked_at`` timestamp(s) so the next status
+    read treats those cells as expired and re-fetches immediately. Returns True
+    if an existing cache entry was updated, False otherwise.
+    """
+    if not branch or not fields:
+        return False
+    ts_keys = [_PR_CACHE_TIMESTAMP_FIELDS[f] for f in fields if f in _PR_CACHE_TIMESTAMP_FIELDS]
+    if not ts_keys:
+        return False
+    existing = lookup_pr_cache(branch, repo)
+    if not existing:
+        return False
+    if not any(existing.get(k) for k in ts_keys):
+        return False
+    key = pr_cache_key(repo, branch)
+    changed = False
+
+    def _clear_ts(prev_key: dict | None, prev_branch: dict | None) -> dict:
+        nonlocal changed
+        base = prev_key if prev_key is not None else (prev_branch or {})
+        entry = dict(base)
+        for tk in ts_keys:
+            if entry.get(tk):
+                entry[tk] = ""
+                changed = True
+        return entry
+
+    _update_pr_cache_entry(key, branch, _clear_ts)
+    return changed
+
+
 def _pid_alive(pid: int) -> bool:
     # Zombie (state Z) counts as dead: SIGTERM'd children whose parent has
     # not reaped them still answer kill(0), which made stop_terminal_run

@@ -929,6 +929,33 @@ def _resolve_usage(line_texts: list[str], truncated: bool, sfile: str) -> dict:
     return usage
 
 
+def _invalidate_run_pr_cache(run: Run) -> None:
+    """Expire affected pr_cache sub-fields when a web run exits."""
+    try:
+        from .cli_status import invalidate_pr_cache_for_worktree
+
+        ref = _refresh_live_worktree_ref(run)
+        if ref:
+            invalidate_pr_cache_for_worktree(ref, run.command, run.args)
+            return
+        candidates: list[str] = []
+        target = str(run.target or "").strip()
+        if target:
+            candidates.append(target)
+            if ":" in target:
+                candidates.append(target.split(":", 1)[1])
+        for tok in run.args:
+            s = str(tok or "").strip()
+            if s and not s.startswith("-") and s not in candidates:
+                candidates.append(s)
+        for cand in candidates:
+            if invalidate_pr_cache_for_worktree(cand, run.command, run.args):
+                return
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).debug("pr_cache invalidation failed for run %s: %s", run.id, exc)
+
+
 def _start_tailer(run: Run, registry: Registry, backfill: bool = False,
                   initial_offset: int | None = None) -> None:
     """Follow output.log into run.lines; close out when exit_code lands.
@@ -1009,6 +1036,7 @@ def _start_tailer(run: Run, registry: Registry, backfill: bool = False,
                     pass
                 registry.release_target(run)
                 _mirror_run(run)
+                _invalidate_run_pr_cache(run)
                 return
             time.sleep(0.2)
 
@@ -1169,6 +1197,7 @@ def _finalize_rehydrated_run(d: Path, meta: dict, exit_code: int) -> None:
     except Exception:
         pass
     _mirror_run(run)
+    _invalidate_run_pr_cache(run)
 
 
 def rehydrate(registry: Registry) -> dict:
