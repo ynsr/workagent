@@ -23,6 +23,7 @@ FIXED_OVERLAY_BUTTONS: tuple[tuple[str, str], ...] = (
     ("open-runs", "Open runs"),
     ("open-flows", "Open flows"),
     ("resume-session", "Resume transcript"),
+    ("refresh", "Refresh status"),
     ("dedicated", "Dedicated action/flow buttons"),
 )
 """Fixed StatusTable overlay buttons: (id, label); `dedicated` is the master toggle for flagged flow/action buttons."""

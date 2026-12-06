@@ -1,8 +1,9 @@
+import { useState } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { WorktreeBoard } from "@/components/WorktreeBoard"
-import type { WorktreeMap } from "@/lib/api"
+import type { FlowRow, WorktreeMap } from "@/lib/api"
 
 afterEach(cleanup)
 
@@ -104,5 +105,87 @@ describe("WorktreeBoard", () => {
     )
     await user.click(screen.getByRole("button", { name: "Sync jira:IPG-1" }))
     expect(onSync).toHaveBeenCalledWith("jira:IPG-1")
+  })
+
+  it("supports clicking cards to select multiple worktrees for batch actions", async () => {
+    const user = userEvent.setup()
+    const onSelectionChange = vi.fn()
+    function Harness() {
+      const [selected, setSelected] = useState<Set<string>>(new Set())
+      return (
+        <WorktreeBoard
+          worktrees={{
+            "jira:IPG-1": sampleWorktrees["jira:IPG-1"]!,
+            "jira:IPG-2": sampleWorktrees["jira:IPG-2"]!,
+          }}
+          actions={noopActions}
+          selection={{
+            selected,
+            onSelectionChange: (next) => {
+              setSelected(next)
+              onSelectionChange(next)
+            },
+          }}
+        />
+      )
+    }
+    render(<Harness />)
+
+    await user.click(screen.getByTestId("board-card-jira:IPG-1"))
+    await user.click(screen.getByTestId("board-card-jira:IPG-2"))
+
+    expect(screen.getByText("2 selected")).toBeInTheDocument()
+    expect(screen.getByTestId("board-card-jira:IPG-1")).toHaveAttribute("data-state", "selected")
+    expect(screen.getByTestId("board-card-jira:IPG-2")).toHaveAttribute("data-state", "selected")
+
+    await user.click(screen.getByRole("button", { name: "Clear selection (2 worktrees)" }))
+    expect(screen.queryByText("2 selected")).toBeNull()
+  })
+
+  it("invokes onRefresh from the reload button without toggling selection", async () => {
+    const user = userEvent.setup()
+    const onRefresh = vi.fn()
+    const onSelectionChange = vi.fn()
+    render(
+      <WorktreeBoard
+        worktrees={{ "jira:IPG-1": sampleWorktrees["jira:IPG-1"]! }}
+        actions={{ ...noopActions, onRefresh }}
+        selection={{ selected: new Set(), onSelectionChange }}
+      />,
+    )
+
+    await user.click(screen.getByRole("button", { name: "Refresh jira:IPG-1" }))
+    expect(onRefresh).toHaveBeenCalledWith("jira:IPG-1")
+    expect(onSelectionChange).not.toHaveBeenCalled()
+  })
+
+  it("renders FlowStepper in place of display_status when a latest flow exists", () => {
+    const flows: FlowRow[] = [
+      {
+        id: 10,
+        template_label: "ship",
+        worktree_ref: "jira:IPG-1",
+        repo_snapshot: {},
+        status: "running",
+        current_step: 1,
+        step_results: [{ kind: "start", status: "ok", run_id: "r1" }],
+        effective_steps: [{ kind: "start" }, { kind: "review" }],
+        created_at: "2026-01-01T00:00:00Z",
+        modified_at: "2026-01-01T00:01:00Z",
+      },
+    ]
+    render(
+      <WorktreeBoard
+        worktrees={{ "jira:IPG-1": sampleWorktrees["jira:IPG-1"]! }}
+        actions={noopActions}
+        flows={flows}
+      />,
+    )
+
+    const card = screen.getByTestId("board-card-jira:IPG-1")
+    expect(within(card).getByLabelText("Flow ship progress")).toBeInTheDocument()
+    expect(within(card).getByText("Start")).toBeInTheDocument()
+    expect(within(card).getByText("Review")).toBeInTheDocument()
+    expect(within(card).queryByText("Working · agy")).toBeNull()
   })
 })

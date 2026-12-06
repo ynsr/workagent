@@ -113,4 +113,42 @@ describe("StatusActions DedicatedOverlay icons", () => {
     expect(tooltip).toHaveTextContent("Resume transcript: none yet")
     expect(btn).toHaveAttribute("aria-describedby", tooltip.id)
   })
+
+  it("renders refresh overlay button and invokes onRefresh unless hidden", () => {
+    const onRefresh = vi.fn()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { rerender } = render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <RowActions
+            worktreeKey="jira:DEMO-1"
+            entry={entry}
+            overlay
+            showRuns={false}
+            actions={{ onOpenWorktree: vi.fn(), onOpenRun: vi.fn(), onRefresh }}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+
+    const refreshBtn = screen.getByRole("button", { name: "Refresh status of jira:DEMO-1" })
+    fireEvent.click(refreshBtn)
+    expect(onRefresh).toHaveBeenCalledWith("jira:DEMO-1")
+
+    rerender(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <RowActions
+            worktreeKey="jira:DEMO-1"
+            entry={entry}
+            overlay
+            showRuns={false}
+            hidden={new Set(["refresh"])}
+            actions={{ onOpenWorktree: vi.fn(), onOpenRun: vi.fn(), onRefresh }}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    expect(screen.queryByRole("button", { name: "Refresh status of jira:DEMO-1" })).toBeNull()
+  })
 })

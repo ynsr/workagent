@@ -36,6 +36,7 @@ import {
 export type { PrStatusFilter, IssueFilter }
 export { prStatusOf, issueStatusOf, issueStatusOptions, isIssueNotDone }
 export type { WorktreeFilterState }
+import { latestFlowForWorktree } from "@/lib/flows"
 function RepoTab({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
   return (
     <button
@@ -543,12 +544,10 @@ export function StatusTable({
                           <DetailReveal open={detailOpen}>
                             <div className="mx-auto w-full max-w-2xl py-1">
                               {(() => {
-                                const activeFlow = (flows ?? []).find(
-                                  (f) => f.worktree_ref === key && (f.status === "running" || f.status === "paused"),
-                                )
-                                return activeFlow ? (
+                                const latestFlow = latestFlowForWorktree(flows, key)
+                                return latestFlow ? (
                                   <div className="mb-2 rounded-md border bg-muted/30 px-3 py-1.5">
-                                    <FlowStepper flow={activeFlow} compact />
+                                    <FlowStepper flow={latestFlow} compact />
                                   </div>
                                 ) : null
                               })()}
@@ -687,6 +686,14 @@ export function StatusTable({
                   <div className="mt-1">
                     <DetailReveal open={detailOpen}>
                       <div className="pt-2">
+                        {(() => {
+                          const latestFlow = latestFlowForWorktree(flows, key)
+                          return latestFlow ? (
+                            <div className="mb-2 rounded-md border bg-muted/30 px-3 py-1.5">
+                              <FlowStepper flow={latestFlow} compact />
+                            </div>
+                          ) : null
+                        })()}
                         <WorktreeDetail
                           entry={entry}
                           worktreeKey={key}

@@ -9,19 +9,25 @@ import {
   Loader2,
   MessageSquare,
   RefreshCw,
+  Repeat,
   Terminal,
   Trash2,
   Wrench,
 } from "@/components/ui/icon"
-import type { KanbanColumn, WorktreeEntry } from "@/lib/api"
+import type { FlowRow, KanbanColumn, WorktreeEntry } from "@/lib/api"
 import type { StatusTableActions } from "@/components/StatusTable"
+import { FlowStepper } from "@/components/FlowStepper"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 
 export interface WorktreeBoardCardProps {
   worktreeKey: string
   entry: WorktreeEntry
   actions: StatusTableActions
   column?: KanbanColumn
+  selected?: boolean
+  onToggleSelect?: (key: string) => void
+  latestFlow?: FlowRow
 }
 
 function harnessBadgeLabel(harness?: string): string | null {
@@ -66,6 +72,9 @@ export function WorktreeBoardCard({
   entry,
   actions,
   column,
+  selected = false,
+  onToggleSelect,
+  latestFlow,
 }: WorktreeBoardCardProps) {
   const inRouter = useInRouterContext()
   const workspaceUrl = `/worktrees/${encodeURIComponent(worktreeKey)}`
@@ -82,11 +91,20 @@ export function WorktreeBoardCard({
   const displayStatus = entry.display_status || (isWorking ? "Working" : "In review")
   const hasProdtest = Boolean(entry.prodtest && entry.prodtest !== "-")
 
+  const isRefreshing = actions.refreshingKeys?.has(worktreeKey) ?? false
+
   return (
     <article
       data-testid={`board-card-${worktreeKey}`}
       data-kanban-column={lane}
+      data-state={selected ? "selected" : undefined}
       tabIndex={0}
+      onClick={(e) => {
+        if (!onToggleSelect) return
+        const target = e.target as HTMLElement
+        if (target.closest("a,button,[role=checkbox],input")) return
+        onToggleSelect(worktreeKey)
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter" && e.target === e.currentTarget) {
           e.preventDefault()
@@ -96,13 +114,23 @@ export function WorktreeBoardCard({
       }}
       className={[
         "group relative flex flex-col gap-2.5 rounded-lg border bg-card p-3 text-card-foreground shadow-xs transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        isNeedsYou ? "border-[#f06445]/70 ring-1 ring-[#f06445]/25" : "border-border",
+        onToggleSelect ? "cursor-pointer" : "",
+        selected ? "ring-2 ring-primary/60 bg-primary/5" : isNeedsYou ? "border-[#f06445]/70 ring-1 ring-[#f06445]/25" : "border-border",
       ].join(" ")}
     >
       {/* Header: harness badge + key/title + quick hover actions */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
+            {onToggleSelect ? (
+              <Checkbox
+                checked={selected}
+                onClick={(e) => e.stopPropagation()}
+                onCheckedChange={() => onToggleSelect(worktreeKey)}
+                aria-label={`Select ${worktreeKey}`}
+                className="shrink-0"
+              />
+            ) : null}
             {harnessBadge ? (
               <span
                 className="inline-flex items-center rounded bg-blue-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-600 dark:text-blue-400"
@@ -147,6 +175,26 @@ export function WorktreeBoardCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+          {actions.onRefresh ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              title="Refresh status"
+              aria-label={`Refresh ${worktreeKey}`}
+              disabled={isRefreshing}
+              onClick={(e) => {
+                e.stopPropagation()
+                actions.onRefresh?.(worktreeKey)
+              }}
+            >
+              <Repeat
+                className={`size-3.5 ${isRefreshing ? "animate-spin motion-reduce:animate-none" : ""}`}
+                aria-hidden
+              />
+            </Button>
+          ) : null}
           {actions.onSync ? (
             <Button
               type="button"
@@ -155,7 +203,10 @@ export function WorktreeBoardCard({
               className="size-7"
               title="Sync"
               aria-label={`Sync ${worktreeKey}`}
-              onClick={() => actions.onSync?.(worktreeKey)}
+              onClick={(e) => {
+                e.stopPropagation()
+                actions.onSync?.(worktreeKey)
+              }}
             >
               <RefreshCw className="size-3.5" aria-hidden />
             </Button>
@@ -168,7 +219,10 @@ export function WorktreeBoardCard({
               className="size-7"
               title="Review"
               aria-label={`Review ${worktreeKey}`}
-              onClick={() => actions.onReview?.(worktreeKey)}
+              onClick={(e) => {
+                e.stopPropagation()
+                actions.onReview?.(worktreeKey)
+              }}
             >
               <GitPullRequest className="size-3.5" aria-hidden />
             </Button>
@@ -181,7 +235,10 @@ export function WorktreeBoardCard({
               className="size-7"
               title="Fix comments"
               aria-label={`Fix comments ${worktreeKey}`}
-              onClick={() => actions.onFixComments?.(worktreeKey)}
+              onClick={(e) => {
+                e.stopPropagation()
+                actions.onFixComments?.(worktreeKey)
+              }}
             >
               <Wrench className="size-3.5" aria-hidden />
             </Button>
@@ -193,7 +250,10 @@ export function WorktreeBoardCard({
             className="size-7"
             title="Open runs"
             aria-label={`Open runs ${worktreeKey}`}
-            onClick={() => actions.onOpenRun(worktreeKey)}
+            onClick={(e) => {
+              e.stopPropagation()
+              actions.onOpenRun(worktreeKey)
+            }}
           >
             <Terminal className="size-3.5" aria-hidden />
           </Button>
@@ -204,7 +264,10 @@ export function WorktreeBoardCard({
             className="size-7"
             title="Open worktree"
             aria-label={`Open worktree ${worktreeKey}`}
-            onClick={() => actions.onOpenWorktree(worktreeKey)}
+            onClick={(e) => {
+              e.stopPropagation()
+              actions.onOpenWorktree(worktreeKey)
+            }}
           >
             <FolderOpen className="size-3.5" aria-hidden />
           </Button>
@@ -216,7 +279,10 @@ export function WorktreeBoardCard({
               className="size-7 text-muted-foreground hover:text-destructive"
               title="Cleanup"
               aria-label={`Cleanup ${worktreeKey}`}
-              onClick={() => actions.onCleanup?.(worktreeKey)}
+              onClick={(e) => {
+                e.stopPropagation()
+                actions.onCleanup?.(worktreeKey)
+              }}
             >
               <Trash2 className="size-3.5" aria-hidden />
             </Button>
@@ -290,25 +356,29 @@ export function WorktreeBoardCard({
         ) : null}
       </div>
 
-      {/* Derived display_status footer */}
+      {/* Derived display_status footer or latest FlowStepper */}
       <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-xs">
-        <span
-          className={[
-            "inline-flex min-w-0 items-center gap-1.5 font-medium",
-            isNeedsYou
-              ? "text-[#f06445]"
-              : isWorking
-                ? "text-blue-600 dark:text-blue-400"
-                : lane === "ready_to_merge"
-                  ? "text-emerald-600 dark:text-emerald-400"
-                  : "text-muted-foreground",
-          ].join(" ")}
-        >
-          {isWorking ? (
-            <Loader2 className="size-3 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
-          ) : null}
-          <span className="truncate">{displayStatus}</span>
-        </span>
+        {latestFlow ? (
+          <FlowStepper flow={latestFlow} compact />
+        ) : (
+          <span
+            className={[
+              "inline-flex min-w-0 items-center gap-1.5 font-medium",
+              isNeedsYou
+                ? "text-[#f06445]"
+                : isWorking
+                  ? "text-blue-600 dark:text-blue-400"
+                  : lane === "ready_to_merge"
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-muted-foreground",
+            ].join(" ")}
+          >
+            {isWorking ? (
+              <Loader2 className="size-3 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
+            ) : null}
+            <span className="truncate">{displayStatus}</span>
+          </span>
+        )}
       </div>
     </article>
   )

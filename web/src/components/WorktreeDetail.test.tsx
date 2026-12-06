@@ -36,7 +36,7 @@ const ENTRY: WorktreeEntry = {
   repo: "proj",
 }
 
-function renderDetail() {
+function renderDetail(opts?: { networkExposed?: boolean }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <MemoryRouter>
@@ -47,6 +47,7 @@ function renderDetail() {
           mode="view"
           onSave={vi.fn()}
           onClose={vi.fn()}
+          networkExposed={opts?.networkExposed}
         />
       </QueryClientProvider>
     </MemoryRouter>,
@@ -70,6 +71,7 @@ describe("WorktreeDetail terminal harness", () => {
     const user = userEvent.setup()
     renderDetail()
 
+    await user.click(screen.getByRole("button", { name: "Terminal" }))
     await user.click(screen.getByRole("button", { name: /^Harness, model, and effort/ }))
     await user.click(screen.getByRole("radio", { name: "omp" }))
     await user.keyboard("{Escape}")
@@ -94,6 +96,7 @@ describe("WorktreeDetail terminal harness", () => {
     const user = userEvent.setup()
     renderDetail()
 
+    await user.click(screen.getByRole("button", { name: "Terminal" }))
     await user.click(screen.getByRole("button", { name: "Harness" }))
 
     expect(fetchSpy).toHaveBeenCalledWith(
@@ -103,5 +106,54 @@ describe("WorktreeDetail terminal harness", () => {
         body: JSON.stringify({ mode: "harness" }),
       }),
     )
+  })
+
+  it("disables Harness and ProdTest with explanation when networkExposed is true", async () => {
+    const user = userEvent.setup()
+    renderDetail({ networkExposed: true })
+
+    await user.click(screen.getByRole("button", { name: "Terminal" }))
+
+    expect(screen.getByRole("button", { name: "Harness" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "ProdTest" })).toBeDisabled()
+    expect(screen.getByText("Disabled while server is network-exposed.")).toBeInTheDocument()
+  })
+})
+
+describe("WorktreeDetail title", () => {
+  it("shows PR/MR title instead of branch name when pr_detail.title is present", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <WorktreeDetail
+            entry={{
+              ...ENTRY,
+              pr_detail: {
+                number: 42,
+                state: "open",
+                title: "Fix status refresh button",
+                author: "alice",
+                url: "https://example.com/pr/42",
+                tool: "gh",
+              },
+            }}
+            worktreeKey="jira:IPG-1"
+            mode="view"
+            onSave={vi.fn()}
+            onClose={vi.fn()}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText("Fix status refresh button")).toBeInTheDocument()
+    // Branch name remains visible in the detail list
+    expect(screen.getByText("feat/test")).toBeInTheDocument()
+  })
+
+  it("falls back to branch name when no PR/MR title exists", () => {
+    renderDetail()
+    expect(screen.getAllByText("feat/test").length).toBeGreaterThanOrEqual(2)
   })
 })

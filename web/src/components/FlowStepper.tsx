@@ -1,5 +1,5 @@
 import { Fragment } from "react"
-import { Link } from "react-router-dom"
+import { Link, useInRouterContext } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import type { FlowRow } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -89,6 +89,7 @@ export function FlowStepper({
   resuming = false,
   className,
 }: FlowStepperProps) {
+  const inRouter = useInRouterContext()
   const steps = deriveSteps(flow)
   const isPaused = flow.status === "paused"
 
@@ -104,6 +105,14 @@ export function FlowStepper({
       <ol className="flex flex-wrap items-center gap-1">
         {steps.map((step, idx) => {
           const g = statusGlyph(step.status)
+          const stepContent = (
+            <>
+              <span>{step.label}</span>
+              <span aria-hidden className={g.cls}>
+                {g.char}
+              </span>
+            </>
+          )
           return (
             <Fragment key={`${step.label}-${idx}`}>
               <li
@@ -118,23 +127,28 @@ export function FlowStepper({
               >
                 <span>
                   {step.runId ? (
-                    <Link
-                      to={`/runs/${encodeURIComponent(step.runId)}`}
-                      onClick={(e) => e.stopPropagation()}
-                      className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
-                      title={`View run ${step.runId}`}
-                    >
-                      <span>{step.label}</span>
-                      <span aria-hidden className={g.cls}>
-                        {g.char}
-                      </span>
-                    </Link>
+                    inRouter ? (
+                      <Link
+                        to={`/runs/${encodeURIComponent(step.runId)}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
+                        title={`View run ${step.runId}`}
+                      >
+                        {stepContent}
+                      </Link>
+                    ) : (
+                      <a
+                        href={`/runs/${encodeURIComponent(step.runId)}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
+                        title={`View run ${step.runId}`}
+                      >
+                        {stepContent}
+                      </a>
+                    )
                   ) : (
                     <span className="inline-flex items-center gap-1">
-                      <span>{step.label}</span>
-                      <span aria-hidden className={g.cls}>
-                        {g.char}
-                      </span>
+                      {stepContent}
                     </span>
                   )}
                 </span>

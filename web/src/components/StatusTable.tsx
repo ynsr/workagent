@@ -23,6 +23,10 @@ export interface StatusTableActions {
   onOpenFlows?: (key: string) => void
   /** Stop the terminal-origin agent running on this worktree (404 when none). */
   onStopTerminal?: (key: string) => void
+  /** Manually refresh CI/issue/PR status for a single worktree. */
+  onRefresh?: (key: string) => void
+  /** Worktree keys currently refreshing. */
+  refreshingKeys?: Set<string>
 }
 
 export { StatusTable } from "@/components/StatusTableMain"
