@@ -10,6 +10,13 @@ export interface Info {
   network_exposed: boolean
 }
 
+export interface AuthStatus {
+  enabled: boolean
+  authenticated: boolean
+  username: string | null
+  expires_at: number | null
+}
+
 export interface PrDetail {
   number: number
   state: string
@@ -584,6 +591,15 @@ interface ErrorBody {
   error?: { code?: string; message?: string }
 }
 
+const unauthorizedListeners = new Set<() => void>()
+
+export function onUnauthorized(listener: () => void): () => void {
+  unauthorizedListeners.add(listener)
+  return () => {
+    unauthorizedListeners.delete(listener)
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response
   try {
@@ -606,9 +622,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const err = (body as ErrorBody | null)?.error
+    const code = err?.code ?? "http_error"
+    if (res.status === 401 && code === "unauthorized" && !path.startsWith("/api/auth/")) {
+      for (const listener of unauthorizedListeners) {
+        listener()
+      }
+    }
     throw new ApiError(
       res.status,
-      err?.code ?? "http_error",
+      code,
       err?.message ?? `Request failed with HTTP ${res.status}`,
     )
   }
@@ -625,6 +647,22 @@ function qs(params: Record<string, string | undefined>): string {
 }
 
 export const api = {
+  authStatus: () => request<AuthStatus>("/api/auth/status"),
+  login: (username: string, password: string) =>
+    request<{ authenticated: boolean; username: string; expires_at: number }>(
+      "/api/auth/login",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      },
+    ),
+  logout: () =>
+    request<{ ok: boolean }>("/api/auth/logout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }),
   info: () => request<Info>("/api/info"),
   config: () => request<ConfigInfo>("/api/config"),
 

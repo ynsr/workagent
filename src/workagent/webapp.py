@@ -39,7 +39,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import __version__, backend, store, worktrees
+from . import __version__, backend, store, web_auth, worktrees
 
 logger = logging.getLogger(__name__)
 
@@ -228,6 +228,12 @@ def _schedule_dispatcher(registry: Registry):  # type: ignore[valid-type]
     return _dispatch
 
 
+class LoginIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+
+
 def create_app(static_dir: Path, host: str, port: int,
                allowed_hosts: list[str],
                enable_watcher: bool | None = None,
@@ -325,6 +331,18 @@ def create_app(static_dir: Path, host: str, port: int,
                         {"error": {"code": "bad_origin",
                                    "message": "Origin does not match Host"}},
                         status_code=403)
+        path = request.url.path
+        if (
+            path.startswith("/api/")
+            and path not in web_auth.AUTH_EXEMPT_PATHS
+            and web_auth.is_auth_enabled()
+        ):
+            token = web_auth.extract_token(request)
+            if not token or web_auth.verify_token(token) is None:
+                return JSONResponse(
+                    {"error": {"code": "unauthorized",
+                               "message": "Authentication required"}},
+                    status_code=401)
         return await call_next(request)
 
     # ── read endpoints (reuse in-process core functions) ──────────────
@@ -556,6 +574,76 @@ def create_app(static_dir: Path, host: str, port: int,
                 "unresolved_threads": unresolved_threads,
             },
         }
+
+    @app.get("/api/auth/status")
+    def auth_status(request: Request) -> dict:
+        enabled = web_auth.is_auth_enabled()
+        if not enabled:
+            return {
+                "enabled": False,
+                "authenticated": True,
+                "username": None,
+                "expires_at": None,
+            }
+        token = web_auth.extract_token(request)
+        payload = web_auth.verify_token(token) if token else None
+        if payload is None:
+            return {
+                "enabled": True,
+                "authenticated": False,
+                "username": None,
+                "expires_at": None,
+            }
+        return {
+            "enabled": True,
+            "authenticated": True,
+            "username": payload.get("sub"),
+            "expires_at": payload.get("exp"),
+        }
+
+    @app.post("/api/auth/login")
+    def auth_login(body: LoginIn, request: Request) -> JSONResponse:
+        if not web_auth.is_auth_enabled():
+            return JSONResponse(
+                {"error": {"code": "auth_disabled",
+                           "message": "Authentication is not configured"}},
+                status_code=400,
+            )
+        if not web_auth.verify_credentials(body.username, body.password):
+            return JSONResponse(
+                {"error": {"code": "invalid_credentials",
+                           "message": "Invalid username or password"}},
+                status_code=401,
+            )
+        username = body.username.strip()
+        token, exp = web_auth.create_token(username)
+        resp = JSONResponse({
+            "authenticated": True,
+            "username": username,
+            "expires_at": exp,
+        })
+        resp.set_cookie(
+            key=web_auth.COOKIE_NAME,
+            value=token,
+            max_age=web_auth.TOKEN_TTL_SECONDS,
+            httponly=True,
+            samesite="lax",
+            secure=(request.url.scheme == "https"),
+            path="/",
+        )
+        return resp
+
+    @app.post("/api/auth/logout")
+    def auth_logout(request: Request) -> JSONResponse:
+        resp = JSONResponse({"ok": True})
+        resp.delete_cookie(
+            key=web_auth.COOKIE_NAME,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=(request.url.scheme == "https"),
+        )
+        return resp
 
     @app.get("/api/info")
     def info() -> dict:

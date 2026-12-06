@@ -5,6 +5,7 @@ import { getVerbose } from "./settings"
 import { useServerEventsConnected } from "@/hooks/useServerEvents"
 
 export const queryKeys = {
+  authStatus: ["auth", "status"] as const,
   info: ["info"] as const,
   config: ["config"] as const,
   statusAll: ["status", "all"] as const,
@@ -96,6 +97,15 @@ export function useStatusInactive() {
 export function useStatusDeleted() {
   return useQuery({
     ...useSharedStatusBase(false),
+  })
+}
+
+export function useAuthStatus() {
+  return useQuery({
+    queryKey: queryKeys.authStatus,
+    queryFn: api.authStatus,
+    staleTime: 60_000,
+    retry: false,
   })
 }
 

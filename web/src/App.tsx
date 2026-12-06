@@ -1,7 +1,10 @@
-import { Navigate, Route, Routes, useLocation } from "react-router-dom"
+import { useEffect } from "react"
+import { Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom"
+import { useQueryClient } from "@tanstack/react-query"
 import { AppLayout } from "@/components/layout/AppLayout"
 import { AutomationLibrary } from "@/pages/AutomationLibrary"
 import { Dashboard } from "@/pages/Dashboard"
+import { Login } from "@/pages/Login"
 import { Messages } from "@/pages/Messages"
 import { NotFound } from "@/pages/NotFound"
 import { Prodtests } from "@/pages/Prodtests"
@@ -10,6 +13,30 @@ import { RunDetail } from "@/pages/RunDetail"
 import { RunsAndFlows } from "@/pages/RunsAndFlows"
 import { SettingsHub } from "@/pages/SettingsHub"
 import { WorktreeWorkspace } from "@/pages/WorktreeWorkspace"
+import { onUnauthorized } from "@/lib/api"
+import { queryKeys, useAuthStatus } from "@/lib/queries"
+
+function AuthGate() {
+  const auth = useAuthStatus()
+  const location = useLocation()
+  const qc = useQueryClient()
+
+  useEffect(() => {
+    return onUnauthorized(() => {
+      qc.setQueryData(queryKeys.authStatus, {
+        enabled: true,
+        authenticated: false,
+        username: null,
+        expires_at: null,
+      })
+    })
+  }, [qc])
+
+  if (auth.data?.enabled && !auth.data.authenticated) {
+    return <Navigate to="/login" state={{ from: location }} replace />
+  }
+  return <Outlet />
+}
 
 function LegacyTabRedirect({ to, tab }: { to: string; tab: string }) {
   const { search } = useLocation()
@@ -21,7 +48,9 @@ function LegacyTabRedirect({ to, tab }: { to: string; tab: string }) {
 export default function App() {
   return (
     <Routes>
-      <Route element={<AppLayout />}>
+      <Route path="login" element={<Login />} />
+      <Route element={<AuthGate />}>
+        <Route element={<AppLayout />}>
         <Route index element={<Dashboard />} />
         <Route path="launch" element={<Dashboard initialLaunchOpen />} />
         <Route path="messages" element={<Messages />} />
@@ -46,6 +75,7 @@ export default function App() {
         <Route path="sessions" element={<Navigate to="/runs?tab=runs" replace />} />
         <Route path="sessions/:sessionId" element={<Navigate to="/runs?tab=runs" replace />} />
         <Route path="*" element={<NotFound />} />
+        </Route>
       </Route>
     </Routes>
   )

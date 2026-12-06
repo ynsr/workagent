@@ -1,5 +1,6 @@
 import { useState } from "react"
-import { NavLink, Outlet } from "react-router-dom"
+import { NavLink, Outlet, useNavigate } from "react-router-dom"
+import { useQueryClient } from "@tanstack/react-query"
 import {
   ChevronsLeft,
   ChevronsRight,
@@ -17,7 +18,8 @@ import {
 import { CommandPalette } from "@/components/CommandPalette"
 import { RunWatcher } from "@/components/RunWatcher"
 import { useServerEvents } from "@/hooks/useServerEvents"
-import { useInfo } from "@/lib/queries"
+import { api } from "@/lib/api"
+import { queryKeys, useAuthStatus, useInfo } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 
 const NAV_TOP_GROUPS = [
@@ -167,6 +169,24 @@ function Sidebar({
 
 function SidebarMeta() {
   const { data: info } = useInfo()
+  const { data: auth } = useAuthStatus()
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+
+  async function handleLogout() {
+    try {
+      await api.logout()
+    } finally {
+      qc.setQueryData(queryKeys.authStatus, {
+        enabled: true,
+        authenticated: false,
+        username: null,
+        expires_at: null,
+      })
+      navigate("/login", { replace: true })
+    }
+  }
+
   return (
     <div className="border-t px-5 py-4 text-xs text-muted-foreground">
       {info ? (
@@ -178,6 +198,20 @@ function SidebarMeta() {
         <p className="mt-1 flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
           <ShieldAlert aria-hidden className="size-3.5" /> network-exposed
         </p>
+      ) : null}
+      {auth?.enabled && auth?.authenticated ? (
+        <div className="mt-2 flex items-center justify-between gap-2 border-t border-sidebar-border/60 pt-2">
+          <span className="truncate text-xs text-muted-foreground" title={auth.username ?? undefined}>
+            {auth.username}
+          </span>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="shrink-0 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            Sign out
+          </button>
+        </div>
       ) : null}
     </div>
   )
