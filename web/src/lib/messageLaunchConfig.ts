@@ -50,7 +50,7 @@ export const MESSAGE_LAUNCH_LABELS: Record<MessageLaunchMode, string> = {
 
 /** Default prompt seeded into the validate tab's extra-instructions box. */
 export const VALIDATE_CLAIMED_ISSUES_PROMPT =
-  "Validate the claimed issues in the message content and generate Jira issues if issue(s) confirmed."
+  "Validate the claimed issues in the message and generate Jira issues if issue(s) confirmed. Investigate each claimed issue: read the message and mentioned repos, and attempt reproduction (if non-destructive). If the issue approved, use the jira-issue skill to file the jira issue(s)."
 
 export interface MessageLaunchForm {
   ref: string

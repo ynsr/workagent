@@ -413,7 +413,7 @@ def message_validate(
 ) -> None:
     """Validate the claimed issues in the message content and generate Jira issues if issue(s) confirmed."""
     row = _resolve_or_fetch(msg, repo, ref)
-    default = ("Validate the claimed issues in the message content and generate Jira issues if issue(s) confirmed. Investigate each claimed issue: read the message content and linked repos, attempt reproduction, and report CONFIRMED or REFUTED with supporting file:line evidence. For each CONFIRMED claim, generate a Jira issue describing the defect, with reproduction steps and the supporting file:line evidence.")
+    default = ("Validate the claimed issues in the message and generate Jira issues if issue(s) confirmed. Investigate each claimed issue: read the message and mentioned repos, and attempt reproduction (if non-destructive). If the issue approved, use the jira-issue skill to file the jira issue(s).")
     _run_prompt(row, (prompt or "").strip() or default, ref, repo, launch, terminal, harness, None, None, None, dry_run, yes, json_output, acp=acp, run_mode=run_mode, model=model, effort=effort)
 action_app = typer.Typer(help="Run message-scoped custom actions.", no_args_is_help=True)
 message_app.add_typer(action_app, name="action")

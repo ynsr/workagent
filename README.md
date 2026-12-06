@@ -1,3 +1,10 @@
+Validate the claimed issues in the message content and generate Jira issues if issue(s) confirmed.
+Check from message https://chat.jibit.cloud/jibit/pl/15dpusatkpdcpkx47axop8ct6w to message https://chat.jibit.cloud/jibit/pl/9ogywqgr73r1tpc8s8q5896dwo.
+To file a Jira issue (if bug approved) you can use jira-issue skill.
+if the issue approved, use the jira-issue skill to file a jira issue.
+
+Check this client creation/update and terminal registration logs via lokiq
+
 # workagent
 
 Launch AI agent harnesses in git-wt worktrees from issue/PR links.
