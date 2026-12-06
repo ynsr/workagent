@@ -30,6 +30,7 @@ from .cli_repo_util import (
     _CI_STYLES,
     _CI_SYMBOLS,
     _PR_STYLES,
+    _active_action_ttl,
     _ci_running_ttl,
     _ci_swr,
     _ci_ttl,
@@ -76,10 +77,91 @@ def _age_freshness(ts: str, fresh_ttl: int, swr_win: int) -> Literal["fresh", "s
     return "expired"
 
 
+_ACTION_CACHE_FIELDS: dict[str, frozenset[str]] = {
+    "review": frozenset({"reviews", "pr", "ci", "issue_status"}),
+    "fix-comments": frozenset({"reviews", "pr", "ci", "issue_status"}),
+    "fix_comments": frozenset({"reviews", "pr", "ci", "issue_status"}),
+    "review-fix-comments": frozenset({"reviews", "pr", "ci", "issue_status"}),
+    "start": frozenset({"pr", "ci", "issue_status"}),
+    "sync": frozenset({"pr", "ci"}),
+    "action": frozenset({"reviews", "pr", "ci", "issue_status"}),
+    "flow": frozenset({"reviews", "pr", "ci", "issue_status"}),
+    "cleanup": frozenset({"pr", "issue_status"}),
+}
+
+
+def cache_fields_for_action(
+    command: str,
+    args: list[str] | tuple[str, ...] | None = None,
+) -> frozenset[str]:
+    """Return the pr_cache sub-fields that *command* (and optional *args*) can mutate."""
+    cmd = str(command or "").strip().lower()
+    if not cmd:
+        return frozenset()
+    fields = _ACTION_CACHE_FIELDS.get(cmd)
+    if fields is not None:
+        return fields
+    # Compound command names such as "review --fix-comments" or "flow run"
+    head = cmd.split()[0]
+    fields = _ACTION_CACHE_FIELDS.get(head)
+    if fields is not None:
+        return fields
+    if args:
+        arg_tokens = {str(a).strip().lower() for a in args}
+        if "--fix-comments" in arg_tokens or "fix-comments" in arg_tokens:
+            return _ACTION_CACHE_FIELDS["review"]
+    return frozenset()
+
+
+def active_cache_fields(active_runs: list[dict] | None) -> frozenset[str]:
+    """Union of pr_cache sub-fields to accelerate for currently running runs."""
+    if not active_runs:
+        return frozenset()
+    fields: set[str] = set()
+    for run in active_runs:
+        state = str(run.get("state") or "").strip().lower()
+        if state not in ("running", "needs_input"):
+            continue
+        cmd = str(run.get("command") or run.get("action") or "").strip()
+        raw_args = run.get("args")
+        args = raw_args if isinstance(raw_args, (list, tuple)) else None
+        fields.update(cache_fields_for_action(cmd, args))
+    return frozenset(fields)
+
+
+def invalidate_pr_cache_for_worktree(
+    worktree_ref: str,
+    command: str,
+    args: list[str] | tuple[str, ...] | None = None,
+) -> bool:
+    """Immediately expire affected pr_cache sub-fields for *worktree_ref* on run exit."""
+    ref = str(worktree_ref or "").strip()
+    if not ref:
+        return False
+    fields = cache_fields_for_action(command, args)
+    if not fields:
+        return False
+    try:
+        links = store.load_links(include_inactive=True, include_deleted=True)
+        entry = links.get(ref)
+        if not entry:
+            return False
+        branch = str(entry.get("branch") or "").strip()
+        repo = str(entry.get("repo") or "").strip()
+        if not branch:
+            return False
+        return store.invalidate_pr_cache_fields(branch, fields, repo=repo)
+    except Exception as exc:
+        logger.debug("Failed to invalidate pr_cache for %s (%s): %s", ref, command, exc)
+        return False
+
+
 def _pr_freshness(
     cached: dict | None,
     branch_tip: str | None = None,
     base_tip: str | None = None,
+    *,
+    accelerate: bool = False,
 ) -> Literal["fresh", "stale", "expired"]:
     """Tri-state freshness for a pr_cache entry: fresh | stale | expired."""
     if not cached:
@@ -96,6 +178,8 @@ def _pr_freshness(
     else:
         fresh_ttl = _negative_ttl()
         swr_win = _negative_swr()
+    if accelerate:
+        fresh_ttl = _active_action_ttl(fresh_ttl)
     return _age_freshness(str(cached.get("checked_at", "") or ""), fresh_ttl, swr_win)
 
 
@@ -128,6 +212,8 @@ def _fetch_origins(links: dict, refresh: bool) -> None:
 def _ci_freshness(
     cached: dict | None,
     branch_tip: str | None = None,
+    *,
+    accelerate: bool = False,
 ) -> Literal["fresh", "stale", "expired"]:
     """Tri-state freshness for cached CI status."""
     if not cached:
@@ -136,6 +222,8 @@ def _ci_freshness(
         return "expired"
     ci_state = str(cached.get("ci") or "").lower()
     fresh_ttl = _ci_running_ttl() if ci_state in ("running", "not_started") else _ci_ttl()
+    if accelerate:
+        fresh_ttl = min(fresh_ttl, _active_action_ttl(fresh_ttl))
     return _age_freshness(str(cached.get("ci_checked_at", "") or ""), fresh_ttl, _ci_swr())
 
 
@@ -169,7 +257,7 @@ def _query_pr(repo: str, branch: str) -> tuple[dict | None, str | None]:
             raise
 
 
-def _pr_cells(entry: dict, refresh_pr: bool = False) -> dict:
+def _pr_cells(entry: dict, refresh_pr: bool = False, *, accelerate: bool = False) -> dict:
     """Commits + PR cells for one session, backed by pr_cache.
 
     Uses tri-state freshness (fresh | stale | expired):
@@ -194,7 +282,7 @@ def _pr_cells(entry: dict, refresh_pr: bool = False) -> dict:
         not cached_target or cached_target == (cached.get("base_branch") or "")
     )
     if not wt_ok and branch and not refresh_pr:
-        freshness = _pr_freshness(cached) if target_ok else "expired"
+        freshness = _pr_freshness(cached, accelerate=accelerate) if target_ok else "expired"
         if freshness in ("fresh", "stale") or entry.get("deleted_at"):
             if cached:
                 base_branch = cached.get("base_branch") or ""
@@ -217,7 +305,7 @@ def _pr_cells(entry: dict, refresh_pr: bool = False) -> dict:
         branch_tip = _patched("_git_tip")(wt, branch) or _patched("_git_tip")(wt, "HEAD")
         base_tip = _patched("_git_tip")(wt, f"origin/{base_branch}") if base_branch else None
         tips_match = (cached.get("branch_tip") == branch_tip and cached.get("base_tip") == base_tip)
-        freshness = _pr_freshness(cached, branch_tip, base_tip) if tips_match else "expired"
+        freshness = _pr_freshness(cached, branch_tip, base_tip, accelerate=accelerate) if tips_match else "expired"
         if tips_match and (freshness in ("fresh", "stale") or refresh_pr):
             ab = {"behind": int(cached.get("behind") or 0),
                   "ahead": int(cached.get("ahead") or 0)}
@@ -308,7 +396,13 @@ def _pr_cells(entry: dict, refresh_pr: bool = False) -> dict:
     return _seed_recorded_pr(cells, entry)
 
 
-def _status_cells(key: str, entry: dict, refresh_pr: bool = False) -> dict:
+def _status_cells(
+    key: str,
+    entry: dict,
+    refresh_pr: bool = False,
+    *,
+    active_runs: list[dict] | None = None,
+) -> dict:
     """_pr_cells plus the CI pipeline and review-comment cells.
 
     CI resolves after the PR: no PR -> no CI cell. A cached ``ci`` is
@@ -322,11 +416,18 @@ def _status_cells(key: str, entry: dict, refresh_pr: bool = False) -> dict:
     (None for branch-only rows), cached 10 min and re-queried on
     --refresh-pr.
     """
-    cells = _pr_cells(entry, refresh_pr)
-    cells["ci"], cells["ci_url"] = _ci_cell(entry, cells, refresh_pr, key=key)
-    cells["reviews_detail"] = _reviews_cell(entry, cells, refresh_pr, key=key)
+    accel = active_cache_fields(active_runs)
+    cells = _pr_cells(entry, refresh_pr, accelerate="pr" in accel)
+    cells["ci"], cells["ci_url"] = _ci_cell(
+        entry, cells, refresh_pr, key=key, accelerate="ci" in accel
+    )
+    cells["reviews_detail"] = _reviews_cell(
+        entry, cells, refresh_pr, key=key, accelerate="reviews" in accel
+    )
     cells["reviews"] = _fmt_reviews(cells["reviews_detail"])
-    cells["issue_status"] = _issue_cell(key, entry, refresh_pr)
+    cells["issue_status"] = _issue_cell(
+        key, entry, refresh_pr, accelerate="issue_status" in accel
+    )
     cells["prodtest_detail"] = _prodtest_cell(entry)
     cells["prodtest"] = _fmt_prodtest(cells["prodtest_detail"])
     cells["failing_checks"] = _failing_checks_cell(key)
@@ -386,7 +487,14 @@ def _fmt_prodtest(item: dict | None) -> str:
     return str(item.get("status", "") or "-")
 
 
-def _ci_cell(entry: dict, cells: dict, refresh_pr: bool, key: str = "") -> tuple[str | None, str]:
+def _ci_cell(
+    entry: dict,
+    cells: dict,
+    refresh_pr: bool,
+    key: str = "",
+    *,
+    accelerate: bool = False,
+) -> tuple[str | None, str]:
     """(status, job_url) for the resolved PR's latest CI pipeline."""
     pr = cells.get("pr_data")
     if not pr or not pr.get("url"):
@@ -448,7 +556,7 @@ def _ci_cell(entry: dict, cells: dict, refresh_pr: bool, key: str = "") -> tuple
     if not refresh_pr and cached:
         if entry.get("deleted_at") and "ci" in cached:
             return cached.get("ci"), cached.get("ci_url") or ""
-        freshness = _ci_freshness(cached, tip_for_cache)
+        freshness = _ci_freshness(cached, tip_for_cache, accelerate=accelerate)
         if freshness == "fresh":
             return cached.get("ci"), cached.get("ci_url") or ""
         if freshness == "stale":
@@ -462,13 +570,16 @@ def _ci_cell(entry: dict, cells: dict, refresh_pr: bool, key: str = "") -> tuple
 def _reviews_freshness(
     cached: dict | None,
     branch_tip: str | None = None,
+    *,
+    accelerate: bool = False,
 ) -> Literal["fresh", "stale", "expired"]:
     """Tri-state freshness for cached review-comment stats."""
     if not cached or not all(k in cached for k in ("reviews", "unresolved", "resolved")):
         return "expired"
     if branch_tip is not None and (cached.get("reviews_sha") or "") != branch_tip:
         return "expired"
-    return _age_freshness(str(cached.get("reviews_checked_at", "") or ""), _ci_ttl(), _ci_swr())
+    fresh_ttl = _active_action_ttl(_ci_ttl()) if accelerate else _ci_ttl()
+    return _age_freshness(str(cached.get("reviews_checked_at", "") or ""), fresh_ttl, _ci_swr())
 
 
 def _reviews_usable(cached: dict) -> bool:
@@ -476,7 +587,14 @@ def _reviews_usable(cached: dict) -> bool:
     return _age_freshness(str(cached.get("reviews_checked_at", "") or ""), _ci_ttl(), _ci_swr()) != "expired"
 
 
-def _reviews_cell(entry: dict, cells: dict, refresh_pr: bool, key: str = "") -> dict | None:
+def _reviews_cell(
+    entry: dict,
+    cells: dict,
+    refresh_pr: bool,
+    key: str = "",
+    *,
+    accelerate: bool = False,
+) -> dict | None:
     """{reviews, unresolved, resolved} for the resolved PR (issue #28)."""
     pr = cells.get("pr_data")
     if not pr or not pr.get("url"):
@@ -535,7 +653,7 @@ def _reviews_cell(entry: dict, cells: dict, refresh_pr: bool, key: str = "") -> 
         }
         if entry.get("deleted_at"):
             return cached_stats
-        freshness = _reviews_freshness(cached, tip_for_cache)
+        freshness = _reviews_freshness(cached, tip_for_cache, accelerate=accelerate)
         if freshness == "fresh":
             return cached_stats
         if freshness == "stale":
@@ -546,11 +664,16 @@ def _reviews_cell(entry: dict, cells: dict, refresh_pr: bool, key: str = "") -> 
     return _fetch_and_store_reviews()
 
 
-def _issue_freshness(cached: dict | None) -> Literal["fresh", "stale", "expired"]:
+def _issue_freshness(
+    cached: dict | None,
+    *,
+    accelerate: bool = False,
+) -> Literal["fresh", "stale", "expired"]:
     """Tri-state freshness for cached linked-issue status."""
     if not cached or "issue_status" not in cached:
         return "expired"
-    return _age_freshness(str(cached.get("issue_status_checked_at", "") or ""), _ci_ttl(), _ci_swr())
+    fresh_ttl = _active_action_ttl(_ci_ttl()) if accelerate else _ci_ttl()
+    return _age_freshness(str(cached.get("issue_status_checked_at", "") or ""), fresh_ttl, _ci_swr())
 
 
 def _issue_usable(cached: dict) -> bool:
@@ -558,7 +681,13 @@ def _issue_usable(cached: dict) -> bool:
     return _age_freshness(str(cached.get("issue_status_checked_at", "") or ""), _ci_ttl(), _ci_swr()) != "expired"
 
 
-def _issue_cell(key: str, entry: dict, refresh_pr: bool = False) -> str | None:
+def _issue_cell(
+    key: str,
+    entry: dict,
+    refresh_pr: bool = False,
+    *,
+    accelerate: bool = False,
+) -> str | None:
     """Lowercased tracker status for the linked issue, else None."""
     stored = str(entry.get("issue", "") or "").strip()
     stored_url = str(entry.get("issue_url", "") or "").strip()
@@ -594,7 +723,7 @@ def _issue_cell(key: str, entry: dict, refresh_pr: bool = False) -> str | None:
     if not refresh_pr and cached and "issue_status" in cached:
         if entry.get("deleted_at"):
             return cached.get("issue_status") or None
-        freshness = _issue_freshness(cached)
+        freshness = _issue_freshness(cached, accelerate=accelerate)
         if freshness == "fresh":
             return cached.get("issue_status") or None
         if freshness == "stale":
@@ -657,7 +786,7 @@ def _enrich_entry(
     active_runs: list[dict] | None = None,
     active_flows: list[dict] | None = None,
 ) -> dict:
-    cells = _status_cells(key, entry, refresh)
+    cells = _status_cells(key, entry, refresh, active_runs=active_runs)
     out = {**entry, "harness": _harness_cell(key, entry.get("worktree", "")),
            "commits": cells["commits"], "pr": cells["pr"],
            "ci": cells["ci"], "ci_url": cells["ci_url"],
@@ -681,7 +810,7 @@ def _session_detail(
     active_runs: list[dict] | None = None,
     active_flows: list[dict] | None = None,
 ) -> dict:
-    cells = _status_cells(key, entry, refresh)
+    cells = _status_cells(key, entry, refresh, active_runs=active_runs)
     detail = {"key": key, **entry,
               "harness": _harness_cell(key, entry.get("worktree", "")),
               "commits": cells["commits"],

@@ -39,6 +39,7 @@ All TTL/SWR overrides are parsed by `swr.cache_ttl` / `swr.cache_swr` (`src/work
 | `WORKAGENT_NEGATIVE_TTL_SECONDS` | `1800` (30m) | `pr_cache` (no PR) | **Bug:** currently unused as fresh TTL |
 | `WORKAGENT_NEGATIVE_SWR_SECONDS` | `86400` (1d) | `pr_cache` (no PR) | Currently acts as hard TTL |
 | `WORKAGENT_CI_TTL_SECONDS` | `600` (10m) | `pr_cache` (CI / reviews / issue status) | **Bug:** currently unused as fresh TTL |
+| `WORKAGENT_ACTIVE_ACTION_TTL_SECONDS` | `30` (30s) | `pr_cache` (reviews / CI / PR / issue status while active action runs) | Accelerated fresh TTL during active `review`/`fix-comments`/`start`/`sync`/`action`/`flow` runs; affected timestamps are also expired immediately on run exit |
 | `WORKAGENT_CI_SWR_SECONDS` | `86400` (1d) | `pr_cache` (CI / reviews / issue status) | Currently acts as hard TTL |
 | `WORKAGENT_ISSUES_TTL_SECONDS` | `3600` (1h) | `issue_cache` | Fresh TTL |
 | `WORKAGENT_ISSUES_SWR_SECONDS` | `86400` (1d) | `issue_cache` | SWR window |

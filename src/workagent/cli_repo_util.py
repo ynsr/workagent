@@ -60,6 +60,20 @@ def _ci_running_ttl() -> int:
     return min(30, _ci_ttl())
 
 
+def _active_action_ttl(base_ttl: int | None = None) -> int:
+    """Fresh TTL for pr_cache cells while a relevant AI action is running (default 30s).
+
+    Overridable via WORKAGENT_ACTIVE_ACTION_TTL_SECONDS. When unset, caps at
+    min(30, base_ttl) so active Review / Fix-Comment / Start / Sync / Action /
+    Flow runs refresh PR, CI, review comments, and issue status promptly.
+    """
+    import os
+    if str(os.environ.get("WORKAGENT_ACTIVE_ACTION_TTL_SECONDS", "")).strip():
+        return _cache_ttl("WORKAGENT_ACTIVE_ACTION_TTL_SECONDS", 30)
+    cap = _ci_ttl() if base_ttl is None else base_ttl
+    return min(30, cap)
+
+
 def _status_swr() -> int:
     """SWR window for positive PR cells (env or max(ttl*10, 1d))."""
     return _cache_swr(_status_ttl(), "WORKAGENT_STATUS_SWR_SECONDS")

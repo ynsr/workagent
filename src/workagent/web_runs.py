@@ -1009,6 +1009,11 @@ def _start_tailer(run: Run, registry: Registry, backfill: bool = False,
                     pass
                 registry.release_target(run)
                 _mirror_run(run)
+                try:
+                    from .cli_status import invalidate_pr_cache_for_worktree
+                    invalidate_pr_cache_for_worktree(run.worktree_ref, run.command, run.args)
+                except Exception:
+                    pass
                 return
             time.sleep(0.2)
 
@@ -1169,6 +1174,11 @@ def _finalize_rehydrated_run(d: Path, meta: dict, exit_code: int) -> None:
     except Exception:
         pass
     _mirror_run(run)
+    try:
+        from .cli_status import invalidate_pr_cache_for_worktree
+        invalidate_pr_cache_for_worktree(run.worktree_ref, run.command, run.args)
+    except Exception:
+        pass
 
 
 def rehydrate(registry: Registry) -> dict:

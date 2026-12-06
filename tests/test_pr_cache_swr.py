@@ -216,3 +216,110 @@ def test_running_ci_stale_kicks_swr_refresh_in_ci_cell(isolated_config, monkeypa
     assert ci == "running"
     assert ci_url == "https://ci/1"
     assert kicked == [f"pr:ci:{store.pr_cache_key(repo, 'feat/ci-run')}"]
+
+
+
+def test_cache_fields_for_action_and_active_runs():
+    assert cli_status.cache_fields_for_action("review") == frozenset({"reviews", "pr", "ci", "issue_status"})
+    assert cli_status.cache_fields_for_action("review", ["--fix-comments"]) == frozenset({"reviews", "pr", "ci", "issue_status"})
+    assert cli_status.cache_fields_for_action("fix-comments") == frozenset({"reviews", "pr", "ci", "issue_status"})
+    assert cli_status.cache_fields_for_action("start") == frozenset({"pr", "ci", "issue_status"})
+    assert cli_status.cache_fields_for_action("sync") == frozenset({"pr", "ci"})
+    assert cli_status.cache_fields_for_action("cleanup") == frozenset({"pr", "issue_status"})
+    assert cli_status.cache_fields_for_action("open") == frozenset()
+    assert cli_status.active_cache_fields([
+        {"state": "running", "command": "review", "args": ["gh:1", "--fix-comments"]},
+    ]) == frozenset({"reviews", "pr", "ci", "issue_status"})
+    assert cli_status.active_cache_fields([
+        {"state": "succeeded", "command": "review"},
+        {"state": "failed", "command": "start"},
+    ]) == frozenset()
+
+
+def test_active_action_accelerates_reviews_ci_pr_and_issue_freshness(isolated_config, monkeypatch):
+    sq.init_db(sq.db_path())
+    old_45s = (datetime.now(timezone.utc) - timedelta(seconds=45)).isoformat()
+    rev_entry = {"reviews": 2, "unresolved": 1, "resolved": 1, "reviews_sha": "t1", "reviews_checked_at": old_45s}
+    ci_entry = {"ci": "failure", "ci_sha": "t1", "ci_checked_at": old_45s}
+    pr_entry = {"pr": {"state": "open", "number": 1}, "branch_tip": "t1", "base_tip": "b1", "checked_at": old_45s}
+    issue_entry = {"issue_status": "in progress", "issue_status_checked_at": old_45s}
+
+    assert cli_status._reviews_freshness(rev_entry, "t1", accelerate=False) == "fresh"
+    assert cli_status._reviews_freshness(rev_entry, "t1", accelerate=True) == "stale"
+
+    assert cli_status._ci_freshness(ci_entry, "t1", accelerate=False) == "fresh"
+    assert cli_status._ci_freshness(ci_entry, "t1", accelerate=True) == "stale"
+
+    assert cli_status._pr_freshness(pr_entry, "t1", "b1", accelerate=False) == "fresh"
+    assert cli_status._pr_freshness(pr_entry, "t1", "b1", accelerate=True) == "stale"
+
+    assert cli_status._issue_freshness(issue_entry, accelerate=False) == "fresh"
+    assert cli_status._issue_freshness(issue_entry, accelerate=True) == "stale"
+
+    monkeypatch.setenv("WORKAGENT_ACTIVE_ACTION_TTL_SECONDS", "60")
+    assert cli_status._reviews_freshness(rev_entry, "t1", accelerate=True) == "fresh"
+
+
+def test_active_review_run_kicks_swr_refresh_in_reviews_cell(isolated_config, monkeypatch, tmp_path):
+    import json
+
+    sq.init_db(sq.db_path())
+    repo = str(tmp_path)
+    branch = "feat/rev-accel"
+    store.cache_review_stats(branch, {"reviews": 1, "unresolved": 2, "resolved": 0}, sha="tip1", repo=repo)
+    old_45s = (datetime.now(timezone.utc) - timedelta(seconds=45)).isoformat()
+    cache_key = store.pr_cache_key(repo, branch)
+    with sq.connect(sq.db_path()) as conn:
+        row = conn.execute("SELECT payload FROM pr_cache WHERE branch = ?", (cache_key,)).fetchone()
+        payload = json.loads(row[0])
+        payload["reviews_checked_at"] = old_45s
+        conn.execute("UPDATE pr_cache SET payload = ? WHERE branch = ?", (json.dumps(payload), cache_key))
+
+    kicked: list[str] = []
+    monkeypatch.setattr(
+        swr,
+        "serve_stale_or_refresh",
+        lambda stale, is_fresh, refresh, key, **kw: (kicked.append(key), (stale, True))[1],
+    )
+    entry = {"repo": repo, "branch": branch, "worktree": repo}
+    cells = {"pr_data": {"url": "https://github.com/o/r/pull/1"}, "_tip": "tip1"}
+
+    # Without active review run: 45s old reviews cache is still fresh (10m TTL).
+    stats = cli_status._reviews_cell(entry, cells, refresh_pr=False, key="gh:1", accelerate=False)
+    assert stats == {"reviews": 1, "unresolved": 2, "resolved": 0}
+    assert kicked == []
+
+    # With active review/fix-comments run: 45s old reviews cache is stale -> kicks SWR refresh.
+    stats = cli_status._reviews_cell(entry, cells, refresh_pr=False, key="gh:1", accelerate=True)
+    assert stats == {"reviews": 1, "unresolved": 2, "resolved": 0}
+    assert kicked == [f"pr:reviews:{cache_key}"]
+
+
+def test_invalidate_pr_cache_for_worktree_forces_immediate_reviews_refetch(isolated_config, monkeypatch, tmp_path):
+    sq.init_db(sq.db_path())
+    repo = str(tmp_path)
+    branch = "feat/rev-exit"
+    store.save_links({"gh:258": {"repo": repo, "branch": branch, "worktree": repo}})
+    store.cache_pr_status(branch, {"state": "open", "number": 258, "url": "https://github.com/o/r/pull/258"},
+                          tool="gh", base_branch="main", branch_tip="tip1", base_tip="b1", repo=repo)
+    store.cache_review_stats(branch, {"reviews": 1, "unresolved": 3, "resolved": 0}, sha="tip1", repo=repo)
+    store.cache_ci_status(branch, "success", sha="tip1", repo=repo)
+
+    # Simulate review / fix-comments run exiting -> immediately expires pr_cache timestamps.
+    assert cli_status.invalidate_pr_cache_for_worktree("gh:258", "review", ["gh:258", "--fix-comments"]) is True
+    hit = store.lookup_pr_cache(branch, repo)
+    assert hit is not None
+    assert hit["reviews_checked_at"] == ""
+    assert hit["ci_checked_at"] == ""
+    assert hit["checked_at"] == ""
+    # Last-known values remain intact until re-fetched.
+    assert hit["unresolved"] == 3
+    assert cli_status._reviews_freshness(hit, "tip1") == "expired"
+
+    # Next _reviews_cell call immediately fetches fresh review stats instead of serving stale cache.
+    fetched = {"reviews": 2, "unresolved": 0, "resolved": 3}
+    monkeypatch.setattr(cli_status.refs, "fetch_pr_comment_stats", lambda *a, **kw: fetched)
+    entry = {"repo": repo, "branch": branch, "worktree": repo}
+    cells = {"pr_data": {"url": "https://github.com/o/r/pull/258"}, "_tip": "tip1"}
+    stats = cli_status._reviews_cell(entry, cells, refresh_pr=False, key="gh:258")
+    assert stats == fetched

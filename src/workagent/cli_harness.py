@@ -799,6 +799,13 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                 pass
         raise
     finally:
+        _inv_cmd = str((result or {}).get("command") or "").strip() if isinstance(result, dict) else ""
+        if run_key and _inv_cmd:
+            try:
+                from .cli_status import invalidate_pr_cache_for_worktree
+                invalidate_pr_cache_for_worktree(run_key, _inv_cmd)
+            except Exception:
+                pass
         if _set_parent_env:
             if _prev_parent_env is None:
                 os.environ.pop("WORKAGENT_PARENT_RUN_ID", None)
