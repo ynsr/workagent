@@ -352,7 +352,7 @@ def message_draft_reply(
 ) -> None:
     """Draft a Persian coworker-voice reply to one message via the harness agent.
 
-    Applies the `mm-reply-drafter` + `persian-chat-generator` skill prompts:
+    Applies the `drafting-mattermost-replies` + `writing-persian-chats` skill prompts:
     facts-only, ZWNJ-free colloquial Persian, ≤160 chars, output-only draft.
     NEVER sends — the harness drafts; the operator reviews/sends via `mm`.
     """

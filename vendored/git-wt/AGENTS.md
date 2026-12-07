@@ -2,7 +2,7 @@
 
 Primary audience: Humans — pretty output by default; heavily agent-driven: `--csv`/`--json` and non-interactive flags are opt-in.
 
-Built and maintained with the `cli-app-generator` skill conventions (Typer + Rich, one completion system via `completions show|install`, stdout data-only, exit codes 0/1/2/130).
+Built and maintained with the `building-cli-tools` skill conventions (Typer + Rich, one completion system via `completions show|install`, stdout data-only, exit codes 0/1/2/130).
 
 ## Build / Test
 

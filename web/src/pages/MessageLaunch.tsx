@@ -43,7 +43,7 @@ const CONFIRM_COPY: Record<MessageLaunchMode, { title: string; description: stri
   },
   "draft-reply": {
     title: "Draft reply (no send)",
-    description: "The agent drafts a Persian coworker-voice reply (mm-reply-drafter + persian-chat-generator: facts-only, ZWNJ-free, ≤160 chars). NEVER sends — review and send via mm. The server appends --yes.",
+    description: "The agent drafts a Persian coworker-voice reply (drafting-mattermost-replies + writing-persian-chats: facts-only, ZWNJ-free, ≤160 chars). NEVER sends — review and send via mm. The server appends --yes.",
   },
   action: {
     title: "Run message action",
@@ -296,8 +296,8 @@ export function MessageLaunch({ embedded = false }: { embedded?: boolean } = {})
               <div className="grid gap-2 rounded-md border border-dashed px-3 py-2.5 text-sm text-muted-foreground">
                 <p>
                   Drafts a Persian coworker-voice reply grounded in this message
-                  (skills: <span className="font-mono">mm-reply-drafter</span> +{" "}
-                  <span className="font-mono">persian-chat-generator</span>).
+                  (skills: <span className="font-mono">drafting-mattermost-replies</span> +{" "}
+                  <span className="font-mono">writing-persian-chats</span>).
                 </p>
                 <ul className="list-disc space-y-1 pl-5 text-xs">
                   <li>Facts only — no invented tests, fixes, ETAs, or causes.</li>

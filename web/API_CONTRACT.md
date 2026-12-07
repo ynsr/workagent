@@ -263,8 +263,8 @@ naming `--repo` candidates). Runs keep a single `--repo` pin; the web repo
 pin is singular (no fan-out). The detail endpoint 404s on unknown ref
 (ambiguous substring → 404). `message custom-prompt/verify-jira/draft-reply` and
 `message action run` / `message flow run` (`--harness NAME` supported) run via `POST /api/runs` with target
-key `message:<ref>` (draft-reply: `message:<ref>`; skills mm-reply-drafter +
-persian-chat-generator: facts-only, never sends, ZWNJ-free ≤160-char draft)
+key `message:<ref>` (draft-reply: `message:<ref>`; skills drafting-mattermost-replies +
+writing-persian-chats: facts-only, never sends, ZWNJ-free ≤160-char draft)
 live run per (subcommand, message).)
 
 ### `GET /api/default-repo?ref=…`
