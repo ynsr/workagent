@@ -27,7 +27,9 @@ from .web_args import (
     _validate_args,
 )
 from .web_runs import (
+    _WORKTREE_PREFIXES,
     _cancel,
+    _db_row_target,
     _harness_arg,
     _pending_question_from_texts,
     _persisted_lines,
@@ -314,17 +316,23 @@ def _ref_key_for_worktree(worktree: str) -> str:
 def _target_ref_key(run) -> str:
     """Link ref_key behind a live run's target ("" when not link-shaped)."""
     try:
+        db_ref = str(getattr(run, "db_worktree_ref", "") or "")
+        if db_ref:
+            return db_ref
         target = str(getattr(run, "target", "") or "")
         command = str(getattr(run, "command", "") or "")
         args = list(getattr(run, "args", []) or [])
-        for prefix in ("start:", "review:", "sync:", "cleanup:", "open:"):
+        resolved = _db_row_target(command, args)
+        if resolved:
+            return resolved
+        for prefix in _WORKTREE_PREFIXES:
             if target.startswith(prefix):
                 ref = target[len(prefix):]
                 if ref and ref != "all":
                     return ref
-        if command in ("start", "review"):
-            ref = _first_positional(args, VAL_FLAGS[command])
-            if ref:
+        if command in ("start", "review", "sync", "cleanup", "open", "adhoc"):
+            ref = _first_positional(args, VAL_FLAGS.get(command, ()))
+            if ref and ref != "all":
                 return ref
     except Exception:
         pass
@@ -1209,6 +1217,15 @@ def register_runs_routes(app, registry) -> None:
                 wt = _persisted_summary(row).get("worktree") or ""
                 if wt:
                     worktree_ref = _ref_key_for_worktree(wt)
+            if not worktree_ref:
+                raw_args = row.get("args", [])
+                if isinstance(raw_args, str):
+                    try:
+                        raw_args = json.loads(raw_args)
+                    except Exception:
+                        raw_args = []
+                if isinstance(raw_args, list):
+                    worktree_ref = _db_row_target(str(row.get("command") or ""), raw_args)
             default_harness = str(row.get("harness_name") or "")
         if not worktree_ref:
             raise ApiError("no_worktree", f"no worktree associated with run {run_id!r}", 404)

@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Fix follow-up runs failing with no_worktree error for adhoc, flow step, and other worktree-scoped runs [261]
 - Accelerate PR, CI, review, and issue cache expiry during active AI runs and invalidate immediately on exit [258]
 - Add single-user Login page with config-stored username/password and 60-day session tokens for the web UI [256]
 - Mark failed or terminated flows as failed instead of leaving them stuck in running status [255]
