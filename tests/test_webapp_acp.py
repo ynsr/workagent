@@ -488,6 +488,135 @@ def test_run_follow_up_spawns_linked_continuation_run(client, monkeypatch, tmp_p
     assert r_missing.status_code == 404
 
 
+def test_run_follow_up_resolves_worktree_when_db_worktree_ref_is_null(
+    client, monkeypatch, tmp_path, isolated_config
+):
+    """Issue #261: follow-up on a persisted adhoc/sync/flow-step run with NULL
+    worktree_ref still resolves the worktree from args/target instead of 404 no_worktree."""
+    from workagent import store, store_sqlite as sq, webapp, web_runs
+
+    wt = tmp_path / "wt-iban"
+    wt.mkdir()
+    (wt / ".git").mkdir()
+    key = "feat/IPG-1141-admin-slot-iban-requests@projectx"
+    db = sq.db_path()
+    sq.init_db(db)
+    store.record_link(key, {
+        "worktree": str(wt),
+        "branch": "feat/IPG-1141-admin-slot-iban-requests",
+        "repo": str(wt),
+    })
+
+    # _db_row_target should return the link ref_key (not a filesystem path)
+    assert web_runs._db_row_target("adhoc", [key, "--prompt", "hi"]) == key
+    assert web_runs._worktree_for_target(f"adhoc:{key}") == str(wt)
+
+    # Persisted adhoc run with worktree_ref=None (pre-fix DB row)
+    rid_adhoc = sq.insert_run(
+        db, "adhoc", [key, "--prompt", "initial", "--yes"], 0,
+        worktree_ref=None, harness_name="agy",
+        initiator_command="adhoc", prompt="initial",
+        state="finished",
+    )
+    # Persisted flow step runs with worktree_ref=None
+    rid_flow = sq.insert_run(
+        db, "flow step review", ["review", key], 0,
+        worktree_ref=None, harness_name="agy",
+        initiator_command="flow", prompt="review",
+        state="finished",
+    )
+    rid_fix = sq.insert_run(
+        db, "flow step fix_comments", ["fix_comments", key], 0,
+        worktree_ref=None, harness_name="agy",
+        initiator_command="flow", prompt="fix",
+        state="finished",
+    )
+    rid_pt_plan = sq.insert_run(
+        db, "flow step prodtest_plan", ["prodtest_plan", key], 0,
+        worktree_ref=None, harness_name="agy",
+        initiator_command="flow", prompt="plan",
+        state="finished",
+    )
+    # Persisted action run (by branch name)
+    rid_action = sq.insert_run(
+        db, "action", ["run", "--harness", "agy", "lint", "feat/IPG-1141-admin-slot-iban-requests"], 0,
+        worktree_ref=None, harness_name="agy",
+        initiator_command="action", prompt="",
+        state="finished",
+    )
+    # Non-worktree runs (including flag value matching link key) -> still 404 no_worktree
+    rid_none = sq.insert_run(
+        db, "status", [], 0,
+        worktree_ref=None, harness_name="",
+        initiator_command="status", prompt="",
+        state="finished",
+    )
+    rid_action_add = sq.insert_run(
+        db, "action", ["add", "--name", "x", "--prompt", key], 0,
+        worktree_ref=None, harness_name="",
+        initiator_command="action", prompt="",
+        state="finished",
+    )
+    rid_pt_cleanup = sq.insert_run(
+        db, "prodtest", ["cleanup"], 0,
+        worktree_ref=None, harness_name="",
+        initiator_command="prodtest", prompt="",
+        state="finished",
+    )
+
+    spawned: list = []
+    monkeypatch.setattr(webapp, "_spawn", lambda run, reg: spawned.append(run))
+
+    for rid in (rid_adhoc, rid_flow, rid_fix, rid_pt_plan, rid_action):
+        client.app.state.registry.targets.clear()
+        r = client.post(
+            f"/api/runs/db-{rid}/follow-up",
+            json={"prompt": "create a settlement-iban branch", "run_mode": "terminal"},
+        )
+        assert r.status_code == 202, r.text
+        assert r.json()["worktree_ref"] == key
+        assert r.json()["continued_from_run_id"] == rid
+
+    for rid in (rid_none, rid_action_add, rid_pt_cleanup):
+        r_none = client.post(
+            f"/api/runs/db-{rid}/follow-up",
+            json={"prompt": "hi"},
+        )
+        assert r_none.status_code == 404
+        assert r_none.json()["error"]["code"] == "no_worktree"
+
+
+def test_run_follow_up_on_live_adhoc_run(client, monkeypatch, tmp_path, isolated_config):
+    """Issue #261: follow-up on a live adhoc run resolves worktree_ref from target/args."""
+    from workagent import store, webapp
+
+    wt = tmp_path / "wt-live"
+    wt.mkdir()
+    (wt / ".git").mkdir()
+    key = "feat/IPG-1141-admin-slot-iban-requests@projectx"
+    store.record_link(key, {
+        "worktree": str(wt),
+        "branch": "feat/IPG-1141-admin-slot-iban-requests",
+        "repo": str(wt),
+    })
+
+    reg = client.app.state.registry
+    live = reg.create("adhoc", [key, "--prompt", "first"], f"adhoc:{key}")
+    live.worktree = ""
+    live.state = "succeeded"
+    reg.targets.clear()
+
+    spawned: list = []
+    monkeypatch.setattr(webapp, "_spawn", lambda run, reg: spawned.append(run))
+
+    r = client.post(
+        f"/api/runs/{live.id}/follow-up",
+        json={"prompt": "second turn", "run_mode": "terminal"},
+    )
+    assert r.status_code == 202, r.text
+    assert r.json()["worktree_ref"] == key
+
+
 def test_worktree_terminal_resolves_no_model_no_effort(client, monkeypatch, tmp_path, isolated_config):
     from workagent import store
 

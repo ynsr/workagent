@@ -51,18 +51,79 @@ def _transcript_ready(session_file: str) -> bool:
         return False
 
 
+_WORKTREE_COMMANDS = (
+    "start", "review", "sync", "cleanup", "open", "adhoc", "action", "prodtest",
+)
+_WORKTREE_PREFIXES = ("start:", "review:", "sync:", "cleanup:", "open:", "adhoc:")
+
+
+def _positionals(args: list[str], val_flags: tuple[str, ...] = ()) -> list[str]:
+    """All positional tokens in `args`, skipping flags and their values."""
+    out: list[str] = []
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if a in val_flags:
+            skip = True
+            continue
+        if a.startswith("-"):
+            continue
+        out.append(a)
+    return out
+
+
 def _db_row_target(command: str, args: list[str]) -> str:
     """Link ref owning a web run's DB row ("" when no worktree known yet).
 
     Worktree-attached commands link the row; everything else persists with
     a NULL ref so the run is still queryable (runs page shows the command).
     """
-    if command in ("start", "review", "sync", "action", "cleanup",
-                   "prodtest", "adhoc"):
-        try:
-            return _worktree_for_target(f"{command}:{_first_positional(args, VAL_FLAGS.get(command, ()))}") or ""
-        except Exception:
-            return ""
+    cmd = str(command or "")
+    argv = list(args or [])
+    if cmd.startswith("flow step "):
+        kind = cmd[len("flow step "):]
+        if len(argv) >= 2 and argv[0] == kind:
+            argv = argv[1:]
+        if kind == "fix_comments":
+            cmd = "review"
+        elif kind == "prodtest_plan":
+            cmd = "prodtest"
+            argv = ["plan", *argv]
+        elif kind == "prodtest":
+            cmd = "prodtest"
+            if not argv or argv[0] not in ("plan", "run"):
+                argv = ["run", *argv]
+        else:
+            cmd = kind
+    cand = ""
+    if cmd == "action":
+        pos = _positionals(argv, VAL_FLAGS.get("action run", ()))
+        if len(pos) >= 3 and pos[0] == "run":
+            cand = pos[2]
+    elif cmd == "prodtest":
+        if argv and argv[0] in ("plan", "run"):
+            sub = argv[0]
+            pos = _positionals(argv[1:], VAL_FLAGS.get(f"prodtest {sub}", ()))
+            if pos:
+                cand = pos[0]
+    elif cmd in ("start", "review", "sync", "cleanup", "open", "adhoc"):
+        cand = _first_positional(argv, VAL_FLAGS.get(cmd, ()))
+    if not cand or cand == "all":
+        return ""
+    try:
+        from . import store as _store
+        links = _store.load_links(include_inactive=True, include_deleted=True)
+        if cand in links:
+            return cand
+        for key, entry in links.items():
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("branch") == cand or entry.get("worktree") == cand:
+                return key
+    except Exception:
+        return ""
     return ""
 
 def _precreate_run_row(run: Run, registry: Registry | None = None) -> None:
@@ -312,7 +373,7 @@ def _worktree_for_target(target: str) -> str:
         wt = links[target].get("worktree", "")
         if wt:
             return wt
-    for prefix in ("start:", "review:", "sync:", "cleanup:", "open:"):
+    for prefix in _WORKTREE_PREFIXES:
         if target.startswith(prefix):
             ref = target[len(prefix):]
             if ref in links and isinstance(links[ref], dict):
@@ -642,9 +703,13 @@ def _persisted_summary(row: dict, *, max_event_ids: dict[int, int] | None = None
             worktree = str(links[ref].get("worktree") or "")
         if not worktree:
             cmd = str(row.get("command") or "")
-            if cmd in ("start", "review") and isinstance(args, list):
-                worktree = _worktree_for_target(
-                    f"{cmd}:{_first_positional(list(args), VAL_FLAGS[cmd])}") or ""
+            if isinstance(args, list):
+                resolved_ref = _db_row_target(cmd, list(args))
+                if resolved_ref and resolved_ref in links and isinstance(links[resolved_ref], dict):
+                    worktree = str(links[resolved_ref].get("worktree") or "")
+                elif cmd in _WORKTREE_COMMANDS:
+                    worktree = _worktree_for_target(
+                        f"{cmd}:{_first_positional(list(args), VAL_FLAGS.get(cmd, ()))}") or ""
     except Exception:
         worktree = ""
     cmd = str(row.get("command") or "")
