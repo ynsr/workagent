@@ -27,7 +27,6 @@ from .web_args import (
     _validate_args,
 )
 from .web_runs import (
-    _WORKTREE_COMMANDS,
     _WORKTREE_PREFIXES,
     _cancel,
     _db_row_target,

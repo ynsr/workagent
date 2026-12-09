@@ -51,9 +51,6 @@ def _transcript_ready(session_file: str) -> bool:
         return False
 
 
-_WORKTREE_COMMANDS = (
-    "start", "review", "sync", "cleanup", "open", "adhoc", "action", "prodtest",
-)
 _WORKTREE_PREFIXES = ("start:", "review:", "sync:", "cleanup:", "open:", "adhoc:")
 
 
@@ -707,9 +704,6 @@ def _persisted_summary(row: dict, *, max_event_ids: dict[int, int] | None = None
                 resolved_ref = _db_row_target(cmd, list(args))
                 if resolved_ref and resolved_ref in links and isinstance(links[resolved_ref], dict):
                     worktree = str(links[resolved_ref].get("worktree") or "")
-                elif cmd in _WORKTREE_COMMANDS:
-                    worktree = _worktree_for_target(
-                        f"{cmd}:{_first_positional(list(args), VAL_FLAGS.get(cmd, ()))}") or ""
     except Exception:
         worktree = ""
     cmd = str(row.get("command") or "")
