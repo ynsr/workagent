@@ -20,8 +20,8 @@ BOX_RE = re.compile(r"[╭╰│├└]")
 
 
 def test_preprocess_help_args_variants():
-    assert preprocess_help_args(["--help-full"]) == (["--help"], "full")
     assert preprocess_help_args(["--help-compact"]) == (["--help"], "compact")
+    assert preprocess_help_args(["-hc"]) == (["--help"], "compact")
     assert preprocess_help_args(["--help-json"]) == (["--help"], "json")
     assert preprocess_help_args(["--help", "--compact"]) == (["--help"], "compact")
     assert preprocess_help_args(["-h", "--concise"]) == (["-h"], "compact")
@@ -42,9 +42,9 @@ def test_resolve_help_mode_precedence():
     assert resolve_help_mode(ctx, env={"WORKAGENT_HELP": "compact"}, is_tty=False) == "compact"
     assert resolve_help_mode(ctx, env={"WORKAGENT_HELP": "bogus", "CLI_HELP_MODE": "compact"}, is_tty=False) == "compact"
     assert resolve_help_mode(ctx, env={"WORKAGENT_HELP": "bogus"}, is_tty=False) == "full"
-    assert resolve_help_mode(ctx, env={}, is_tty=True) == "compact"
-    ctx.meta["help_mode"] = "full"
-    assert resolve_help_mode(ctx, env={"WORKAGENT_HELP": "compact"}, is_tty=True) == "full"
+    assert resolve_help_mode(ctx, env={}, is_tty=True) == "full"
+    ctx.meta["help_mode"] = "compact"
+    assert resolve_help_mode(ctx, env={"WORKAGENT_HELP": "full"}, is_tty=False) == "compact"
 
 
 def test_allowed_safety_tags_closed_vocabulary():
@@ -119,10 +119,10 @@ def test_every_visible_command_supports_all_help_variants():
     paths = _walk_visible_paths()
     assert len(paths) > 40, f"Expected full recursive tree, got {len(paths)}"
     for path, _ in paths:
-        for suffix in (["-h"], ["--help"], ["--help-full"], ["--help-compact"], ["--help", "--compact"], ["-h", "--full"]):
+        for suffix in (["-h"], ["--help"], ["--help-compact"], ["-hc"], ["--help", "--compact"], ["-h", "--full"]):
             res = runner.invoke(app, [*path, *suffix])
             assert res.exit_code == 0, f"{path} {suffix} exited {res.exit_code}: {res.output}"
-            if suffix in (["--help-full"], ["-h", "--full"]):
+            if suffix in (["-h"], ["--help"], ["-h", "--full"]):
                 assert not ANSI_RE.search(res.output), f"ANSI in full help for {path}"
                 assert not BOX_RE.search(res.output), f"Box chars in full help for {path}"
 
@@ -132,7 +132,7 @@ def test_strict_format_root_group_and_leaf():
 
     runner = CliRunner()
 
-    root_res = runner.invoke(app, ["--help-full"])
+    root_res = runner.invoke(app, ["--help"])
     assert root_res.exit_code == 0
     assert len(root_res.output.splitlines()) <= 120
     root_markers = ["NAME:", "USAGE:", "WORKFLOWS", "COMMANDS", "CONTRACT & GOTCHAS", "Exit codes:"]
@@ -143,21 +143,21 @@ def test_strict_format_root_group_and_leaf():
     assert "watch-and-exec" not in root_res.output
     assert "_run-supervised" not in root_res.output
 
-    flow_res = runner.invoke(app, ["flow", "--help-full"])
+    flow_res = runner.invoke(app, ["flow", "--help"])
     assert flow_res.exit_code == 0
     assert "flow template (group) —" in flow_res.output
     assert "subs:" in flow_res.output
     assert "  flow template add [" not in flow_res.output
     assert "EXIT CODES:" not in flow_res.output
 
-    group_res = runner.invoke(app, ["flow", "template", "-h", "--full"])
+    group_res = runner.invoke(app, ["flow", "template", "-h"])
     assert group_res.exit_code == 0
     group_markers = ["NAME:", "USAGE:", "SUBCOMMANDS"]
     gpos = [group_res.output.index(m) for m in group_markers]
     assert gpos == sorted(gpos), "Group sections out of order"
     assert "EXIT CODES:" not in group_res.output
 
-    leaf_res = runner.invoke(app, ["start", "--help-full"])
+    leaf_res = runner.invoke(app, ["start", "--help"])
     assert leaf_res.exit_code == 0
     leaf_markers = ["NAME:", "\nUSAGE:", "\nSAFETY:", "CONSTRAINTS:", "\nARGUMENTS\n", "\nOPTIONS\n", "\nEXAMPLES:"]
     lpos = [leaf_res.output.index(m) for m in leaf_markers]
@@ -231,10 +231,10 @@ def test_recursive_tree_help_strict_and_deduped():
         assert expected in seen_keys, f"Missing expected node {expected}"
 
     forbidden_opt_re = re.compile(
-        r"^\s+(?:-h\b|--help\b|--help-full\b|--help-compact\b|--help-json\b|--version\b|-v\b|--verbose\b|-q\b|--quiet\b)",
+        r"^\s+(?:-h\b|--help\b|-hc\b|--help-compact\b|--help-json\b|--version\b|-v\b|--verbose\b|-q\b|--quiet\b)",
         re.MULTILINE,
     )
-    root_res = runner.invoke(app, ["--help-full"])
+    root_res = runner.invoke(app, ["--help"])
     assert root_res.exit_code == 0
     assert len(root_res.output.splitlines()) <= 120
     assert len(root_res.output) <= 12000
@@ -269,7 +269,7 @@ def test_recursive_tree_help_strict_and_deduped():
         if not path:
             continue
         key = " ".join(path)
-        res = runner.invoke(app, [*path, "--help-full"])
+        res = runner.invoke(app, [*path, "--help"])
         assert res.exit_code == 0, f"{key} failed: {res.output}"
         assert not ANSI_RE.search(res.output), f"ANSI in {key}"
         assert not BOX_RE.search(res.output), f"Box chars in {key}"
@@ -330,9 +330,10 @@ def test_compact_help_includes_tip_and_no_args_respects_mode():
     from workagent.cli import app
 
     runner = CliRunner()
-    compact = runner.invoke(app, ["--help-compact"])
-    assert compact.exit_code == 0
-    assert "Tip: pass --help-full" in compact.output
+    for flag in ("--help-compact", "-hc"):
+        compact = runner.invoke(app, [flag])
+        assert compact.exit_code == 0
+        assert "Tip: pass --help" in compact.output
 
     no_args_full = runner.invoke(app, [], env={"WORKAGENT_HELP": "full"})
     assert no_args_full.exit_code in (0, 2)
@@ -340,7 +341,7 @@ def test_compact_help_includes_tip_and_no_args_respects_mode():
 
     no_args_compact = runner.invoke(app, [], env={"WORKAGENT_HELP": "compact"})
     assert no_args_compact.exit_code in (0, 2)
-    assert "Tip: pass --help-full" in no_args_compact.output
+    assert "Tip: pass --help" in no_args_compact.output
 
 
 def test_all_visible_commands_have_help_meta():
@@ -390,7 +391,7 @@ def test_one_block_per_command_no_merged_or_omitted():
             for name in cmd.list_commands(ctx)  # type: ignore[attr-defined]
             if (sub := cmd.get_command(ctx, name)) is not None and not getattr(sub, "hidden", False)  # type: ignore[attr-defined]
         ]
-        res = runner.invoke(app, [*path, "--help-full"])
+        res = runner.invoke(app, [*path, "--help"])
         assert res.exit_code == 0, f"{path} failed: {res.output}"
         if not path:
             section = res.output.split("\nCOMMANDS\n", 1)[1].split("\nCONTRACT & GOTCHAS\n", 1)[0]
@@ -424,7 +425,7 @@ def test_flow_schema_and_input_help_and_valid_examples():
 
     runner = CliRunner()
     for cmd_path in (["flow", "run"], ["flow", "template", "add"], ["flow", "template", "update"]):
-        res = runner.invoke(app, [*cmd_path, "--help-full"])
+        res = runner.invoke(app, [*cmd_path, "--help"])
         assert res.exit_code == 0, res.output
         assert "\nINPUT: " in res.output, f"Missing INPUT: in {' '.join(cmd_path)}"
         assert len(res.output.splitlines()) <= 55

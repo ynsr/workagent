@@ -50,7 +50,7 @@ CONTRACT_GOTCHAS: tuple[tuple[str, str], ...] = (
     ("Precedence:", "CLI flag > WORKAGENT_* env var > ~/.config/workagent/config.json > default."),
     ("Harness:", "Pass raw harness args after bare `--` (e.g. workagent start PROJ-123 -- --model ...)."),
     ("Safety:", "Preview destructive actions (cleanup, release, link destroy-deleted) with --dry-run before --yes/--force."),
-    ("Help mode:", "Non-TTY defaults to full; TTY defaults to compact. Override via --help-full, --help-compact, --help-json, or WORKAGENT_HELP."),
+    ("Help mode:", "-h/--help prints agent-friendly full help; -hc/--help-compact prints user-friendly compact help (--help-json / WORKAGENT_HELP)."),
     ("Exit codes:", "0=ok | 1=error (check stderr) | 2=usage / WAITING_USER_RESPONSE (answer prompt or pass --yes) | 130=interrupted."),
 )
 

@@ -1,16 +1,15 @@
-"""Agent-grade rich --help / -h engine (plain-text man-page vs compact TTY)."""
+"""Agent-grade rich --help / -h engine (agent-friendly full vs user-friendly compact)."""
 from __future__ import annotations
 
 import json
 import os
-import sys
 from dataclasses import dataclass
 from typing import Mapping
 
 import click
 import typer.core
 
-COMPACT_TIP = "Tip: pass --help-full (or pipe) for full agent/man-page reference."
+COMPACT_TIP = "Tip: pass --help (or -h) for full agent-friendly reference."
 
 ALLOWED_SAFETY_TAGS = frozenset({
     "read-only",
@@ -22,8 +21,8 @@ ALLOWED_SAFETY_TAGS = frozenset({
 })
 
 _DIRECT_HELP_FLAGS = {
-    "--help-full": "full",
     "--help-compact": "compact",
+    "-hc": "compact",
     "--help-json": "json",
 }
 
@@ -90,7 +89,7 @@ def _ensure_catalog() -> None:
 
 
 def preprocess_help_args(args: list[str]) -> tuple[list[str], str | None]:
-    """Extract help-mode flags before bare `--`, rewriting --help-full/--help-compact."""
+    """Extract help-mode flags before bare `--`, rewriting -hc/--help-compact/--help-json."""
     head = args[: args.index("--")] if "--" in args else args
     has_help_intent = any(t in ("-h", "--help") or t in _DIRECT_HELP_FLAGS for t in head)
 
@@ -117,7 +116,7 @@ def resolve_help_mode(
     env: Mapping[str, str] | None = None,
     is_tty: bool | None = None,
 ) -> str:
-    """Precedence: explicit flag > WORKAGENT_HELP > CLI_HELP_MODE > TTY auto-detect."""
+    """Precedence: explicit flag > WORKAGENT_HELP > CLI_HELP_MODE > default 'full'."""
     root = ctx.find_root()
     explicit = root.meta.get("help_mode")
     if explicit in {"full", "compact", "json"}:
@@ -127,8 +126,7 @@ def resolve_help_mode(
         val = (environ.get(var) or "").strip().lower()
         if val in {"full", "compact", "json"}:
             return val
-    tty = sys.stdout.isatty() if is_tty is None else is_tty
-    return "compact" if tty else "full"
+    return "full"
 
 
 def _store_mode(ctx: click.Context, mode: str | None) -> None:
@@ -139,7 +137,7 @@ def _store_mode(ctx: click.Context, mode: str | None) -> None:
 _GLOBAL_OPTION_NAMES = frozenset({
     "-h",
     "--help",
-    "--help-full",
+    "-hc",
     "--help-compact",
     "--help-json",
     "--version",
@@ -216,7 +214,7 @@ def _render_group_stub(
         for n, _ in _collect_group_leaves(sub, sctx, full_path)  # type: ignore[arg-type]
     ]
     summary = gmeta.summary if gmeta else ((sub.help or "").splitlines() or [""])[0]
-    lines = [f"  {full_path} (group) — {summary}  (details: {prog} {full_path} --help-full)"]
+    lines = [f"  {full_path} (group) — {summary}  (details: {prog} {full_path} --help)"]
     sub_line = f"    subs: {', '.join(leaves)}"
     if gmeta and gmeta.workflow:
         sub_line += f" | flow: {gmeta.workflow}"
@@ -235,7 +233,7 @@ def format_root_full(group: click.Group, ctx: click.Context) -> str:
     prog = ctx.info_name or "workagent"
     out: list[str] = [
         f"NAME: {prog} — {((group.help or '').splitlines() or [''])[0]}",
-        f"USAGE: {prog} [GLOBAL OPTIONS] COMMAND [ARGS]...  (global: --version, -v, -q, -h/--help, --help-full, --help-compact, --help-json)",
+        f"USAGE: {prog} [GLOBAL OPTIONS] COMMAND [ARGS]...  (global: --version, -v, -q, -h/--help, -hc/--help-compact, --help-json)",
     ]
     if workflows:
         out.extend(["", "WORKFLOWS"])
