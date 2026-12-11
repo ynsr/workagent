@@ -84,6 +84,22 @@ PRODTEST_PLAN_FLAGS = (("update", "--update", "bool"),
                        ("env_file", "--env-file", "str"),
                        ("extra_prompt", "--extra-prompt", "str"))
 
+#: fix-ci step config keys for the terminal/manual handoff.
+FIX_CI_FLAGS = (("ci_timeout", "--ci-timeout", "str"),
+                ("harness", "--harness", "str"),
+                ("acp", "--acp", "bool"),
+                ("model", "--model", "str"),
+                ("effort", "--effort", "str"),
+                ("session_file", "--session-file", "str"),
+                ("env_file", "--env-file", "str"),
+                ("extra_prompt", "--extra-prompt", "str"))
+
+#: cleanup step config keys forwarded to the terminal/manual handoff.
+CLEANUP_FLAGS = (("merge_only", "--merge-only", "bool"),
+                 ("run_tests", "--run-tests", "bool"),
+                 ("test_timeout", "--test-timeout", "str"),
+                 ("force", "--force", "bool"))
+
 #: release-step config keys for the terminal/manual handoff.
 RELEASE_FLAGS = (("checks", "--checks", "str"),
                  ("diff", "--diff", "str"),
@@ -207,7 +223,7 @@ def has_banned(config: object, banned: tuple[str, ...]) -> str | None:
 #: harness in the OS terminal instead of printing its command). sync,
 #: cleanup and release have no such flag — their terminal steps degrade
 #: to a manual pause with the runnable command printed.
-TERMINAL_CAPABLE = ("start", "review", "action", "prodtest")
+TERMINAL_CAPABLE = ("start", "review", "action", "prodtest", "fix-ci")
 
 
 def spawn_terminal_step(kind: str, args: list[str], cwd: str = "",
@@ -326,7 +342,7 @@ def backfill_terminal_transcripts(flow_id: int, key: str, ref: str) -> None:
 #: pause carries no session scope.
 _SESSION_TYPE = {"start": "start", "review": "review",
                  "fix_comments": "fix_comments", "action": "action",
-                 "prodtest": "prodtest"}
+                 "prodtest": "prodtest", "fix-ci": "fix_ci", "fix_ci": "fix_ci"}
 
 
 def mint_terminal_scope(kind: str, branch: str = "",

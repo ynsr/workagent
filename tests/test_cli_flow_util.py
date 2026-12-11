@@ -71,7 +71,7 @@ def test_has_banned_scans_keys_and_values_without_blob_false_positives():
 def test_terminal_capable_includes_prodtest():
     from workagent import cli_flow_util as u
     assert "prodtest" in u.TERMINAL_CAPABLE
-    assert u.TERMINAL_CAPABLE == ("start", "review", "action", "prodtest")
+    assert u.TERMINAL_CAPABLE == ("start", "review", "action", "prodtest", "fix-ci")
 
 
 def test_persist_terminal_pause_records_harness_name(monkeypatch):

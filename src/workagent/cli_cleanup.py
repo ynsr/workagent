@@ -111,6 +111,8 @@ def cleanup(
     merge_only: bool = typer.Option(False, "--merge-only", help="Merge the open PR/MR (squash) without deleting anything: worktree, branch, and link all survive."),
     hard_delete: bool = typer.Option(False, "--hard-delete", help="Delete the row, worktree, and branch immediately (skip the 7-day soft-delete recovery window)."),
     create_prodtest: bool = typer.Option(False, "--create-prodtest", help="Ensure a prodtest_items row exists for the issue key (preserving plan/release fields) before teardown; teardown proceeds normally."),
+    run_tests: bool = typer.Option(False, "--run-tests", help="Run the repo's pre-release command in the worktree first; abort cleanup/merge on failure (exit 2 if none configured)."),
+    test_timeout: str = typer.Option("10m", "--test-timeout", help="Timeout for --run-tests (e.g. 90s, 10m, 1h)."),
 ) -> None:
     """Close issue + remove worktree/branch/PR.
 
@@ -126,6 +128,8 @@ def cleanup(
         _fail("--merged and --released cannot be combined.", EXIT_USAGE)
     if merge_only and (merged or released):
         _fail("--merge-only cannot be combined with --merged/--released.", EXIT_USAGE)
+    if run_tests and (merged or released):
+        _fail("--run-tests cannot be combined with --merged/--released.", EXIT_USAGE)
     if merge_only and not ref:
         _fail("--merge-only takes a ref (per-worktree merge, no teardown).", EXIT_USAGE)
     if not ref and not merged and not released and not merge_only:
@@ -340,6 +344,9 @@ def cleanup(
         if answer not in ("y", "yes"):
             _fail("aborted", EXIT_USAGE)
 
+    if run_tests:
+        from . import cleanup_tests as _ct
+        _ct.validate_run_tests(dict(entry), test_timeout)
     if dry_run:
         mode = ("merge-only" if merge_only
                 else ("hard-delete" if hard_delete else "soft-delete"))
@@ -364,6 +371,8 @@ def cleanup(
         return
 
     if merge_only:
+        if run_tests:
+            _run_cleanup_tests(key, dict(entry), test_timeout)
         result = _merge_only_one(key, dict(entry), force, json_output,
                                  squash=not no_squash)
         _print_cleanup_report(result, json_output)
@@ -376,11 +385,18 @@ def cleanup(
         if answer not in ("y", "yes"):
             _fail("aborted", EXIT_USAGE)
 
+    if run_tests:
+        _run_cleanup_tests(key, dict(entry), test_timeout)
     if create_prodtest:
         _ensure_prodtest_row(key, dict(entry))
     result = _cleanup_one(key, dict(entry), force, True, False, json_output,
                           squash=not no_squash, hard_delete=hard_delete)
     _print_cleanup_report(result, json_output)
+
+
+def _run_cleanup_tests(key: str, entry: dict, test_timeout: str = "10m") -> None:
+    from . import cleanup_tests as _ct
+    _ct.run_cleanup_tests(key, entry, test_timeout)
 
 
 def _merge_only_one(key: str, entry: dict, force: bool, json_output: bool,

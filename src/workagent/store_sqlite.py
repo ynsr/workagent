@@ -1356,6 +1356,8 @@ def derive_session_type(command: str, fix_comments: bool = False) -> str | None:
         return c
     if c in ("action", "adhoc"):
         return "custom_action"
+    if c in ("fix-ci", "fix_ci"):
+        return "fix_ci"
     first_two = " ".join(c.split()[:2])
     if first_two == "prodtest plan":
         return "prodtest_plan"

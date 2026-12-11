@@ -330,7 +330,7 @@ def _target_ref_key(run) -> str:
                 ref = target[len(prefix):]
                 if ref and ref != "all":
                     return ref
-        if command in ("start", "review", "sync", "cleanup", "open", "adhoc"):
+        if command in ("start", "review", "sync", "cleanup", "open", "adhoc", "fix-ci"):
             ref = _first_positional(args, VAL_FLAGS.get(command, ()))
             if ref and ref != "all":
                 return ref

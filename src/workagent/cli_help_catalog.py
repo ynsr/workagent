@@ -117,7 +117,7 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
         panel="Core Lifecycle",
         safety=("destructive", "mutates-local", "mutates-remote"),
         required="none (optional <ref>; interactive pick on TTY)",
-        key_flags="--force, --yes, --dry-run, --json, --merged, --released, --hard-delete",
+        key_flags="--force, --yes, --dry-run, --json, --merged, --released, --hard-delete, --run-tests",
         constraints="Irreversible once confirmed; always preview with --dry-run and pass --force --yes non-interactively.",
         examples=(
             "workagent cleanup PROJ-123 --dry-run --json",
@@ -198,6 +198,15 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
         key_flags="--key, --issue, --repo, --yes, --json",
         constraints="Path must be a linked git worktree, not the main checkout.",
         examples=("workagent register ~/worktrees/my-service/feat/PROJ-123--fix --issue PROJ-123 --yes --json",),
+    ),
+    "fix-ci": HelpMeta(
+        summary="Wait for CI on the worktree's PR/MR and run the Fix CI prompt if it failed.",
+        panel="Core Lifecycle",
+        safety=("mutates-local", "invokes-harness"),
+        required="<ref>",
+        key_flags="--ci-timeout, --launch, --terminal, --acp, --harness, --dry-run",
+        constraints="Skips (exit 0) when CI is green, absent, or no PR; exit 1 on CI timeout.",
+        examples=("workagent fix-ci PROJ-123 --launch --ci-timeout 15m",),
     ),
     "adhoc": HelpMeta(
         summary="Run an adhoc prompt on one or more linked worktrees sequentially.",

@@ -51,7 +51,7 @@ def _transcript_ready(session_file: str) -> bool:
         return False
 
 
-_WORKTREE_PREFIXES = ("start:", "review:", "sync:", "cleanup:", "open:", "adhoc:")
+_WORKTREE_PREFIXES = ("start:", "review:", "sync:", "cleanup:", "open:", "adhoc:", "fix-ci:")
 
 
 def _positionals(args: list[str], val_flags: tuple[str, ...] = ()) -> list[str]:
@@ -105,7 +105,7 @@ def _db_row_target(command: str, args: list[str]) -> str:
             pos = _positionals(argv[1:], VAL_FLAGS.get(f"prodtest {sub}", ()))
             if pos:
                 cand = pos[0]
-    elif cmd in ("start", "review", "sync", "cleanup", "open", "adhoc"):
+    elif cmd in ("start", "review", "sync", "cleanup", "open", "adhoc", "fix-ci"):
         cand = _first_positional(argv, VAL_FLAGS.get(cmd, ()))
     if not cand or cand == "all":
         return ""

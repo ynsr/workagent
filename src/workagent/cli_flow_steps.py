@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from .cli_flow_util import (
     ACTION_FLAGS,
+    CLEANUP_FLAGS,
+    FIX_CI_FLAGS,
     PRODTEST_PLAN_FLAGS,
     RELEASE_FLAGS,
     REVIEW_FLAGS,
@@ -266,6 +268,31 @@ def run_prodtest_plan_step(key: str, config: dict, json_output: bool,
     return {"key": key, "status": "prodtest-planned"}
 
 
+def run_fix_ci_step(key: str, config: dict, json_output: bool,
+                    spawn, manual) -> dict:
+    """Fix-CI step: wait for CI, run the Fix CI prompt only when it failed."""
+    from . import cli_fix_ci as _mod
+    from . import store as _store
+    extra = flag_argv(config, *FIX_CI_FLAGS)
+    if bool(config.get("terminal", False)):
+        links = _store.load_links()
+        wt = str((links.get(key, {}) or {}).get("worktree", "") or "")
+        harness = str(config.get("harness", "") or _store.default_harness())
+        dlinks = _store.load_links(include_deleted=True)
+        branch = str((dlinks.get(key, {}) or {}).get("branch", "") or "")
+        return spawn("fix-ci", [key, *extra], wt, branch=branch, harness=harness)
+    if not (bool(config.get("launch", True))
+            and not any(config.get(k) for k in ("preview", "dry_run", "terminal"))):
+        return manual("fix-ci", [key, *extra])
+    out = _call(_mod.fix_ci.__wrapped__, key, yes=True, launch=not bool(config.get("acp")),
+                json_output=json_output,
+                **pick(config, "ci_timeout", "harness", "acp", "model", "effort",
+                       "env_file", "session_file", "extra_prompt"))
+    if isinstance(out, dict) and out.get("status") == "skipped":
+        return {"key": key, "status": "skipped", "detail": str(out.get("detail") or "ci-green")}
+    return {"key": key, "status": "fixed_ci"}
+
+
 def run_cleanup_step(key: str, config: dict, json_output: bool,
                      spawn, manual) -> dict:
     """Cleanup step (fixed squash + soft-delete; overrides rejected)."""
@@ -275,6 +302,9 @@ def run_cleanup_step(key: str, config: dict, json_output: bool,
     from .errors import HarnessError as _HE
     cfg = dict(config or {})
     merge_only = bool(cfg.pop("merge_only", False))
+    run_tests = bool(cfg.get("run_tests", False))
+    test_timeout = str(cfg.get("test_timeout") or "10m")
+    cleanup_extra = flag_argv(config, *CLEANUP_FLAGS)
     if has_banned(cfg, _sfx._BANNED_CLEANUP_FLAGS):
         raise _HE("cleanup is fixed to squash + soft-delete — "
                   "hard-delete/no-squash overrides rejected", exit_code=2)
@@ -283,25 +313,29 @@ def run_cleanup_step(key: str, config: dict, json_output: bool,
         # branch / link. Mirrors `cleanup --merge-only`.
         if bool(config.get("terminal", False)):
             wt = str((_store.load_links().get(key, {}) or {}).get("worktree", "") or "")
-            return spawn("cleanup", [key, "--merge-only"], wt)
+            return spawn("cleanup", [key, *cleanup_extra], wt)
         if not (bool(config.get("launch", True))
                 and not any(config.get(k) for k in ("preview", "dry_run", "terminal"))):
-            return manual("cleanup", [key, "--merge-only"])
+            return manual("cleanup", [key, *cleanup_extra])
         entry = _store.load_links().get(key) or {}
         if not key or not entry:
             raise _HE(f"no linked state for {key}", exit_code=2)
+        if run_tests:
+            _mod._run_cleanup_tests(key, dict(entry), test_timeout)
         _mod._merge_only_one(key, dict(entry), bool(config.get("force", False)),
                              json_output, squash=True)
         return {"key": key, "status": "merged", "merge_only": True}
     if bool(config.get("terminal", False)):
         wt = str((_store.load_links().get(key, {}) or {}).get("worktree", "") or "")
-        return spawn("cleanup", [key], wt)
+        return spawn("cleanup", [key, *flag_argv(config, *CLEANUP_FLAGS[1:])], wt)
     if not (bool(config.get("launch", True))
             and not any(config.get(k) for k in ("preview", "dry_run", "terminal"))):
-        return manual("cleanup", [key])
+        return manual("cleanup", [key, *flag_argv(config, *CLEANUP_FLAGS[1:])])
     entry = _store.load_links().get(key) or {}
     if not key or not entry:
         raise _HE(f"no linked state for {key}", exit_code=2)
+    if run_tests:
+        _mod._run_cleanup_tests(key, dict(entry), test_timeout)
     res = _mod._cleanup_one(key, dict(entry), bool(config.get("force", False)),
                             True, False, json_output,
                             squash=True, merge=None, hard_delete=False)

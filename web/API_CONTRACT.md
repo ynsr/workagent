@@ -221,9 +221,9 @@ by the Dashboard Actions dropdown; unlinked PR/MR refs auto-register a worktree 
   "created_at": "…", "modified_at": "…"}]}
 ```
  (Flow page source: `flow template add/list/show/update/clone/compose/delete` run as runs; detail 404s
- on unknown label. Step kinds: `start | review | fix_comments | sync | action | prodtest_plan | cleanup | release` —
+ on unknown label. Step kinds: `start | review | fix_comments | sync | action | prodtest_plan | fix_ci | cleanup | release` —
  `action` steps carry `action_label` (a custom action; the Judgement preset ships with the Actions page),
- `prodtest_plan` generates the worktree's prod-test plan (config `update`), and `cleanup` accepts `merge_only`
+ `prodtest_plan` generates the worktree's prod-test plan (config `update`), `fix_ci` waits for CI (config `ci_timeout`, default 15m) and runs the Fix CI prompt only on failure (skips when green/no PR/no CI), and `cleanup` accepts `run_tests` (+ `test_timeout`) and `merge_only`
  to merge the PR/MR squash-style without tearing down the worktree/branch/link.
  Each step carries `execution_mode` (`parallel` default for `start`, `sequential` default for all other steps | `parallel`): multi-worktree runs (Dashboard selection,
  wizard) run one worktree at a time when any step is sequential — waiting for each run to settle before starting
