@@ -129,6 +129,20 @@ def issue_key(parsed: dict, repo: str = "") -> str:
     return f"{host}:{r}#{parsed['number']}"
 
 
+def related_issue_key(parsed: dict, repo: str = "") -> str:
+    """Child worktree key for a related repo: always appends ``@<slug>``.
+
+    Jira keys delegate to :func:`issue_key` (which already appends ``@<slug>``).
+    GitHub/GitLab keys append ``@<slug>`` to ``issue_key(parsed)`` so related
+    repos do not collide with the parent issue's key.
+    """
+    if parsed["tool"] == "jira":
+        return issue_key(parsed, repo)
+    base = issue_key(parsed)
+    suffix = slugify_repo(Path(repo).name if ("/" in repo or "\\" in repo) else repo) if repo else ""
+    return f"{base}{_KEY_REPO_SEP}{suffix}" if suffix else base
+
+
 def branch_key(branch: str, repo: "str | Path" = "") -> str:
     """Worktree ref key for a PR/MR-initiated branch: ``<branch>@<repo-slug>``."""
     r = str(repo or "")
@@ -140,7 +154,7 @@ def branch_key(branch: str, repo: "str | Path" = "") -> str:
 def split_issue_key(key: str) -> tuple[str, str | None]:
     """Split a link key into ``(base_key, repo_suffix | None)``."""
     host, _, ident = key.partition(":")
-    if host != "jira" or not ident or _KEY_REPO_SEP not in ident:
+    if host not in ("jira", "github", "gitlab") or not ident or _KEY_REPO_SEP not in ident:
         return key, None
     issue, _, suffix = ident.rpartition(_KEY_REPO_SEP)
     if not issue or not suffix:
@@ -220,6 +234,7 @@ def issue_url(key: str, stored: str | None = None) -> str | None:
         site = jira_site()
         return f"{site}/browse/{ident}" if site else None
     if host == "github" and "#" in ident:
+        ident = split_issue_key(key)[0].partition(":")[2] or ident
         repo, num = ident.rsplit("#", 1)
         if repo and repo != "local":
             return f"https://github.com/{repo}/issues/{num}"

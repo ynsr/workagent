@@ -65,6 +65,17 @@ def test_issue_key_jira_repo_suffix():
     assert refs.issue_key(g, "other") == "github:o/r#22"
 
 
+def test_related_issue_key():
+    p_jira = refs.parse_ref("IPG-1011")
+    p_gh = refs.parse_ref("https://github.com/o/r/issues/22")
+    p_gl = refs.parse_ref("https://gitlab.com/g/r/-/issues/22")
+    assert refs.related_issue_key(p_jira, "other") == "jira:IPG-1011@other"
+    assert refs.related_issue_key(p_gh, "other") == "github:o/r#22@other"
+    assert refs.related_issue_key(p_gl, "other") == "gitlab:g/r#22@other"
+    assert refs.related_issue_key(p_gh, "/home/x/My Repo!") == "github:o/r#22@my-repo"
+    assert refs.related_issue_key(p_gh, "") == "github:o/r#22"
+
+
 def test_branch_key_repo_suffix():
     from pathlib import Path
     assert refs.branch_key("feat/33", "proj") == "feat/33@proj"
@@ -77,6 +88,9 @@ def test_split_issue_key_round_trip():
     assert refs.split_issue_key("jira:IPG-1011@saman-ipg") == ("jira:IPG-1011", "saman-ipg")
     assert refs.split_issue_key("jira:IPG-1011") == ("jira:IPG-1011", None)
     assert refs.split_issue_key("github:o/r#22") == ("github:o/r#22", None)
+    assert refs.split_issue_key("github:o/r#22@other") == ("github:o/r#22", "other")
+    assert refs.split_issue_key("gitlab:g/r#22@other") == ("gitlab:g/r#22", "other")
+    assert refs.split_issue_key("gitlab:g/r#22") == ("gitlab:g/r#22", None)
 
 
 def test_matching_issue_keys_dual_resolve():
@@ -92,6 +106,7 @@ def test_issue_url_strips_repo_suffix(tmp_path, monkeypatch):
     cfg.write_text("server: https://jira.example.com\n")
     monkeypatch.setattr(refs, "_JIRA_CONFIGS", (cfg,))
     assert refs.issue_url("jira:IPG-1011@saman-ipg") == "https://jira.example.com/browse/IPG-1011"
+    assert refs.issue_url("github:o/r#22@other") == "https://github.com/o/r/issues/22"
 
 
 def test_fetch_pr_list_gh(monkeypatch):

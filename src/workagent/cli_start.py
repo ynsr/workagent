@@ -400,17 +400,18 @@ def _fan_out_related(parsed: dict, parent_key: str, branch: str,
                      related: list[tuple[str, Path]]) -> list[tuple[str, str]]:
     """Create/adopt one child worktree per related repo on *branch*.
 
-    Child rows key as refs.issue_key(parsed, <repo-name>) with
+    Child rows key as refs.related_issue_key(parsed, <repo-name>) with
     parent_key_ref → parent. Re-runs adopt live-path children (idempotent).
     Returns [(name, worktree-path)] for the harness prompt.
     """
     paths: list[tuple[str, str]] = []
     for name, repo_path in related:
-        child_key = refs.issue_key(parsed, Path(str(repo_path)).name)
+        child_key = refs.related_issue_key(parsed, Path(str(repo_path)).name)
         existing = store.load_links(include_inactive=True).get(child_key, {})
         if (existing.get("worktree")
                 and Path(str(existing["worktree"])).is_dir()
-                and str(existing.get("branch", "")) == branch):
+                and str(existing.get("branch", "")) == branch
+                and _same_repo_path(str(existing.get("repo", "")), str(repo_path))):
             eprint(f"note: reusing linked worktree {existing['worktree']} for {child_key}")
             paths.append((name, str(existing["worktree"])))
             rec = dict(existing)

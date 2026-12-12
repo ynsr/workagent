@@ -161,3 +161,92 @@ def test_start_headless_suffix_conditional_on_changes(isolated_config, tmp_path,
     assert "open a PR/MR to the default branch" in prompts[0]
     assert "do not commit" in prompts[0]
     assert "create an MR/PR to the default branch" not in prompts[0]
+
+
+def _start_hosted(isolated_config, tmp_path, monkeypatch, issue_ref, related_name, branch_name):
+    repo_dir = tmp_path / "workagent"
+    repo_dir.mkdir(exist_ok=True)
+    related_dir = tmp_path / related_name
+    related_dir.mkdir(exist_ok=True)
+    _start_mocks(monkeypatch, repo_dir)
+    monkeypatch.setattr(cli.repos, "resolve_repo",
+                        lambda explicit, cwd, depth=7: related_dir
+                        if str(explicit) == related_name else repo_dir)
+    monkeypatch.setattr(cli.repos, "repo_name",
+                        lambda p: __import__("pathlib").Path(str(p)).name)
+    monkeypatch.setattr(cli.repos, "register_repo", lambda *a, **k: None)
+    created = []
+
+    def fake_start(repo, **kw):
+        wt = tmp_path / f"wt-{__import__('pathlib').Path(str(repo)).name}"
+        wt.mkdir(exist_ok=True)
+        created.append((str(repo), str(wt)))
+        return {"worktree_path": str(wt), "branch": branch_name}
+
+    monkeypatch.setattr(cli.gitwt, "start_worktree", fake_start)
+    prompts = []
+    monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
+    orig = cli.backend.prompt_for_issue
+
+    def spy(title, body, ref, **kw):
+        prompts.append(kw)
+        return orig(title, body, ref, **kw)
+
+    monkeypatch.setattr(cli.backend, "prompt_for_issue", spy)
+    r = runner.invoke(cli.app, ["start", issue_ref, "--launch", "--json",
+                                "--repo", str(repo_dir),
+                                "--related-repo", related_name])
+    assert r.exit_code == 0, r.output
+    return created, prompts
+
+
+def test_start_github_issue_creates_distinct_child_worktree(isolated_config, tmp_path, monkeypatch):
+    created, prompts = _start_hosted(
+        isolated_config, tmp_path, monkeypatch,
+        "https://github.com/ynsr/workagent/issues/267", "gemdelegate", "267--feat-x",
+    )
+    assert len(created) == 2
+    links = store.load_links()
+    parent = links["github:ynsr/workagent#267"]
+    child = links["github:ynsr/workagent#267@gemdelegate"]
+    assert parent.get("parent_key_ref", "") == ""
+    assert child["parent_key_ref"] == "github:ynsr/workagent#267"
+    assert child["worktree"] == str(tmp_path / "wt-gemdelegate")
+    assert parent["worktree"] == str(tmp_path / "wt-workagent")
+    assert prompts and prompts[0].get("related_paths") == [
+        ("gemdelegate", str(tmp_path / "wt-gemdelegate")),
+    ]
+
+
+def test_start_github_issue_rerun_adopts_child_idempotently(isolated_config, tmp_path, monkeypatch):
+    _start_hosted(
+        isolated_config, tmp_path, monkeypatch,
+        "https://github.com/ynsr/workagent/issues/267", "gemdelegate", "267--feat-x",
+    )
+    before = store.load_links(include_inactive=True, include_deleted=True)
+    created, _ = _start_hosted(
+        isolated_config, tmp_path, monkeypatch,
+        "https://github.com/ynsr/workagent/issues/267", "gemdelegate", "267--feat-x",
+    )
+    after = store.load_links(include_inactive=True, include_deleted=True)
+    assert set(after) == set(before)
+    assert created == []
+    assert after["github:ynsr/workagent#267@gemdelegate"]["worktree"] == str(tmp_path / "wt-gemdelegate")
+    assert after["github:ynsr/workagent#267@gemdelegate"]["parent_key_ref"] == "github:ynsr/workagent#267"
+
+
+def test_start_gitlab_issue_creates_distinct_child_worktree(isolated_config, tmp_path, monkeypatch):
+    created, prompts = _start_hosted(
+        isolated_config, tmp_path, monkeypatch,
+        "https://gitlab.com/g/r/-/issues/42", "gemdelegate", "42--feat-y",
+    )
+    assert len(created) == 2
+    links = store.load_links()
+    parent = links["gitlab:g/r#42"]
+    child = links["gitlab:g/r#42@gemdelegate"]
+    assert parent.get("parent_key_ref", "") == ""
+    assert child["parent_key_ref"] == "gitlab:g/r#42"
+    assert child["worktree"] == str(tmp_path / "wt-gemdelegate")
+    assert prompts and prompts[0].get("related_paths") == [
+        ("gemdelegate", str(tmp_path / "wt-gemdelegate")),
+    ]
