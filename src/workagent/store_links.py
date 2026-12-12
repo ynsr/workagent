@@ -294,6 +294,7 @@ def save_links_rows(path: Path, links: dict) -> None:
             wt_path_str = str(e.get("worktree", ""))
             _evict_collisions_conn(conn, key, wt_path_str, repo_key,
                                    str(e.get("branch", "")))
+            parent_ref = str(e.get("parent_key_ref", "") or "")
             conn.execute(
                 "INSERT INTO worktrees (ref_key, path, branch, repo_key,"
                 " issue_url, pr_url, added_at, payload, active, deleted_at,"
@@ -314,7 +315,7 @@ def save_links_rows(path: Path, links: dict) -> None:
                  json.dumps(extra), 1 if e.get("active", 1) else 0,
                  str(e.get("deleted_at", "") or ""),
                  json.dumps(e.get("related_repos", [])),
-                 "" if str(e.get("parent_key_ref", "") or "") == key else str(e.get("parent_key_ref", "") or "")))
+                 "" if parent_ref == key else parent_ref))
 
 
 def set_worktree_active(path: Path, key: str, active: bool) -> None:

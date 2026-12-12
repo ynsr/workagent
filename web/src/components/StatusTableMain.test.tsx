@@ -112,9 +112,32 @@ describe("StatusTable parent_key_ref visibility", () => {
         parent_key_ref: "github:ynsr/workagent#1",
         wt_valid: true,
       },
+      "github:ynsr/workagent#3": {
+        worktree: "/tmp/wt3",
+        branch: "b3",
+        repo: "/tmp/repo",
+        parent_key_ref: "github:ynsr/workagent#4",
+        wt_valid: true,
+      },
+      "github:ynsr/workagent#4": {
+        worktree: "/tmp/wt4",
+        branch: "b4",
+        repo: "/tmp/repo",
+        parent_key_ref: "github:ynsr/workagent#5",
+        wt_valid: true,
+      },
+      "github:ynsr/workagent#5": {
+        worktree: "/tmp/wt5",
+        branch: "b5",
+        repo: "/tmp/repo",
+        wt_valid: true,
+      },
     })
 
     expect(screen.getAllByText("github:ynsr/workagent#1").length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText("github:ynsr/workagent#2").length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText("github:ynsr/workagent#3").length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText("github:ynsr/workagent#4").length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText("github:ynsr/workagent#5").length).toBeGreaterThanOrEqual(1)
   })
 })
