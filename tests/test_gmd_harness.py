@@ -431,3 +431,91 @@ def test_cli_harness_rejects_gmd_acp_and_propagates_chat_url(tmp_path, monkeypat
     }
     ch._run_harness("gmd", "follow up", str(wt), str(wt), False, False, res, False)
     assert "--chat-url https://gemini.google.com/app/follow1" in res["harness_command"]
+
+
+def test_web_api_config_options_and_guards(tmp_path, monkeypatch, isolated_config):
+    from fastapi.testclient import TestClient
+    from workagent import store_sqlite as sq, web_runs_routes as wrr, webapp
+
+    monkeypatch.setattr(shutil, "which", lambda n: "/usr/bin/gemdelegate" if n == "gemdelegate" else None)
+    wrr._OPTIONS_CACHE.clear()
+    app = webapp.create_app(
+        host="127.0.0.1",
+        port=3344,
+        static_dir=tmp_path / "static",
+        allowed_hosts={"testserver", "127.0.0.1:3344"},
+    )
+    client = TestClient(app)
+
+    # 1. GET /api/config
+    r_cfg = client.get("/api/config")
+    assert r_cfg.status_code == 200
+    cfg = r_cfg.json()
+    assert "gmd" in cfg["supported_harnesses"]
+    by_name = {h["name"]: h for h in cfg["harnesses"]}
+    assert by_name["gmd"]["label"] == "Gemini Web"
+    assert by_name["gmd"]["available"] is True
+    assert by_name["gmd"]["supports_acp"] is False
+    assert by_name["gmd"]["supports_bare_terminal"] is False
+    assert by_name["agy"]["supports_acp"] is True
+    assert by_name["agy"]["supports_bare_terminal"] is True
+
+    # 2. GET /api/harnesses/gmd/options (fallback when gmd profile list fails)
+    monkeypatch.setattr(
+        subprocess, "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a[0], 1, stdout="", stderr="err"),
+    )
+    r_opt = client.get("/api/harnesses/gmd/options")
+    assert r_opt.status_code == 200
+    opt = r_opt.json()
+    assert opt["supported"] is True
+    assert opt["fallback"] is True
+    assert [m["id"] for m in opt["models"]] == ["Hydrogen", "Neon"]
+    assert opt["efforts"] == []
+
+    # 3. POST /api/runs rejects --acp / --run-mode acp for gmd synchronously with 400
+    r_run = client.post(
+        "/api/runs",
+        json={"command": "start", "args": ["o/r#1", "--harness", "gmd", "--acp"]},
+    )
+    assert r_run.status_code == 400
+    assert "does not support ACP" in r_run.json()["error"]["message"]
+
+    # 4. POST /api/worktrees/{ref}/terminal rejects gmd with 400 before lock/DB
+    db = sq.db_path()
+    sq.init_db(db)
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    store.record_link("branch:feat-1", {"worktree": str(wt), "branch": "feat-1", "repo": "o/r"})
+    r_term = client.post(
+        "/api/worktrees/branch:feat-1/terminal",
+        json={"harness": "gmd"},
+    )
+    assert r_term.status_code == 400
+    assert "bare terminal" in r_term.json()["error"]["message"]
+
+    # 5. POST /api/runs/{id}/follow-up defaults to headless for gmd and rejects explicit acp
+    run_id = sq.insert_run(
+        db,
+        command="start",
+        args=["o/r#1"],
+        worktree_ref="branch:feat-1",
+        harness_name="gmd",
+        state="finished",
+    )
+    r_fu_acp = client.post(
+        f"/api/runs/db-{run_id}/follow-up",
+        json={"prompt": "continue", "run_mode": "acp"},
+    )
+    assert r_fu_acp.status_code == 400
+    assert "does not support ACP" in r_fu_acp.json()["error"]["message"]
+
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(wrr, "_spawn", lambda run, reg: spawned.append(run.args))
+    r_fu_ok = client.post(
+        f"/api/runs/db-{run_id}/follow-up",
+        json={"prompt": "continue"},
+    )
+    assert r_fu_ok.status_code == 202
+    assert spawned and "--run-mode" in spawned[0]
+    assert spawned[0][spawned[0].index("--run-mode") + 1] == "headless"

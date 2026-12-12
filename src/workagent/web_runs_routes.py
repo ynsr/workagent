@@ -511,7 +511,7 @@ def _cached_harness_options(name: str, refresh: bool = False) -> tuple[dict, boo
     harness = _backend.HARNESSES.get(name)
     if harness is None:
         raise ApiError("not_found", f"unknown harness: {name!r}", 404)
-    if not getattr(harness, "supports_acp", False):
+    if not (getattr(harness, "supports_model_options", False) or getattr(harness, "supports_acp", False)):
         return ({"harness": name, "supported": False,
                 "models": [], "efforts": [], "model_efforts": {},
                 "current_model": "", "current_effort": ""}, False, None)
@@ -1022,15 +1022,21 @@ def register_runs_routes(app, registry) -> None:
         if not worktree:
             raise ApiError("no_worktree", f"no worktree for {key!r}", 404)
         raw_harness = (body or {}).get("harness")
+        from . import backend as _backend
         if raw_harness is not None and str(raw_harness):
             harness_name = str(raw_harness)
             try:
-                from . import backend as _backend
-                _backend.get_harness(harness_name)
+                resolved_h = _backend.get_harness(harness_name)
             except Exception as exc:
                 raise ApiError("bad_arg", str(exc), 400)
         else:
             harness_name = _store.default_harness()
+            try:
+                resolved_h = _backend.get_harness(harness_name)
+            except Exception:
+                resolved_h = None
+        if resolved_h is not None and not getattr(resolved_h, "supports_bare_terminal", True):
+            raise ApiError("bad_arg", f"harness {harness_name!r} does not support bare terminal launch", 400)
         branch = str(entry.get("branch") or "")
         db = _sq.db_path()
         transcript_id = _sq.gen_session_id()
@@ -1230,10 +1236,20 @@ def register_runs_routes(app, registry) -> None:
         if not worktree_ref:
             raise ApiError("no_worktree", f"no worktree associated with run {run_id!r}", 404)
 
-        run_mode = str(raw_body.get("run_mode") or "acp").strip().lower()
+        harness = str(raw_body.get("harness") or default_harness or "").strip()
+        eff_harness_name = harness or _store.default_harness()
+        try:
+            from . import backend as _backend
+            eff_harness = _backend.get_harness(eff_harness_name)
+            acp_ok = bool(getattr(eff_harness, "supports_acp", False))
+        except Exception:
+            acp_ok = True
+        raw_mode = str(raw_body.get("run_mode") or "").strip().lower()
+        run_mode = raw_mode or ("acp" if acp_ok else "headless")
         if run_mode not in ("preview", "headless", "acp", "terminal"):
             raise ApiError("bad_arg", f"bad run_mode {run_mode!r}: use preview, headless, acp, or terminal", 400)
-        harness = str(raw_body.get("harness") or default_harness or "").strip()
+        if run_mode == "acp" and not acp_ok:
+            raise ApiError("bad_arg", f"harness {eff_harness_name!r} does not support ACP", 400)
         model = str(raw_body.get("model") or "").strip()
         effort = str(raw_body.get("effort") or "").strip()
 

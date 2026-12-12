@@ -673,7 +673,13 @@ def create_app(static_dir: Path, host: str, port: int,
                 "name": name,
                 "label": h.label or name,
                 "binary": h.binary,
-                "available": shutil.which(h.binary) is not None,
+                "available": (
+                    bool(h.is_available())
+                    if hasattr(h, "is_available")
+                    else shutil.which(h.binary) is not None
+                ),
+                "supports_acp": bool(getattr(h, "supports_acp", False)),
+                "supports_bare_terminal": bool(getattr(h, "supports_bare_terminal", True)),
             }
             for name, h in sorted(backend.HARNESSES.items())
         ]

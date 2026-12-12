@@ -452,6 +452,23 @@ def _validate_args(command: str, args: list[str], body_force: bool = False) -> N
     if "--acp" in rest and _run_mode and _run_mode != "acp":
         raise ApiError("bad_arg",
                        f"--acp conflicts with --run-mode {_run_mode!r}", 400)
+    if "--acp" in rest or _run_mode == "acp":
+        _harness_arg = ""
+        for _i, _a in enumerate(rest):
+            if _a in ("--harness", "-H") and _i + 1 < len(rest):
+                _harness_arg = rest[_i + 1]
+            elif _a.startswith("--harness="):
+                _harness_arg = _a.split("=", 1)[1]
+        from . import backend as _backend, store as _store
+        _eff_h_name = _harness_arg or _store.default_harness()
+        try:
+            _eff_h = _backend.get_harness(_eff_h_name)
+            if not getattr(_eff_h, "supports_acp", False):
+                raise ApiError("bad_arg", f"harness {_eff_h_name!r} does not support ACP", 400)
+        except ApiError:
+            raise
+        except Exception:
+            pass
     if sub == "tracker add":
         try:
             uidx = rest.index("add")
