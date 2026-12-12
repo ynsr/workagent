@@ -183,6 +183,7 @@ def load_links_rows(path: Path, include_inactive: bool = False,
         for row in conn.execute(q):
             r = dict(row)
             entry = json.loads(r.pop("payload", "{}") or "{}")
+            raw_parent = r.get("parent_key_ref", "") or ""
             entry.update({
                 "worktree": r["path"], "branch": r["branch"],
                 "repo": r.get("repo_path") or r["repo_key"], "issue_url": r["issue_url"],
@@ -190,7 +191,7 @@ def load_links_rows(path: Path, include_inactive: bool = False,
                 "ref_key": r["ref_key"], "active": r.get("active", 1),
                 "deleted_at": r.get("deleted_at", "") or "",
                 "related_repos": json.loads(r.get("related_repos") or "[]"),
-                "parent_key_ref": r.get("parent_key_ref", "") or "",
+                "parent_key_ref": "" if raw_parent == r["ref_key"] else raw_parent,
             })
             if "issue" not in entry and r["ref_key"].startswith("jira:"):
                 # ref_key may carry a repo suffix (jira:IPG-934@projectx);
@@ -313,7 +314,7 @@ def save_links_rows(path: Path, links: dict) -> None:
                  json.dumps(extra), 1 if e.get("active", 1) else 0,
                  str(e.get("deleted_at", "") or ""),
                  json.dumps(e.get("related_repos", [])),
-                 str(e.get("parent_key_ref", "") or "")))
+                 "" if str(e.get("parent_key_ref", "") or "") == key else str(e.get("parent_key_ref", "") or "")))
 
 
 def set_worktree_active(path: Path, key: str, active: bool) -> None:
