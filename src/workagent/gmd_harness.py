@@ -5,29 +5,32 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Callable
 
 from .backend import HARNESSES, NO_EFFORT, NO_MODEL, Harness, check_binary, exec_tty, start_stderr_tee
 from .errors import HarnessError, HarnessTimeout
-
-DEFAULT_GMD_TIMEOUT_S = 900
-DEFAULT_GMD_RETRIES = 1
-LARGE_PROMPT_BYTES = 32_768
-CURATED_GMD_MODELS = ("Hydrogen", "Neon")
-
-_NON_RETRYABLE_EXITS = {
-    2: "gmd usage/config error",
-    3: "gmd network/proxy/MCP/profile error",
-    6: "gmd rate-limited (profile halted)",
-    8: "gmd acceptance check failed",
-    13: "gmd gate mismatch",
-}
+from .gmd_helpers import (
+    CURATED_GMD_MODELS,
+    DEFAULT_GMD_RETRIES,
+    DEFAULT_GMD_TIMEOUT_S,
+    LARGE_PROMPT_BYTES,
+    cancel_task_best_effort as _cancel_task_best_effort,
+    format_done_text as _format_done_text,
+    gmd_profile as _gmd_profile,
+    gmd_retries as _gmd_retries,
+    gmd_timeout_s as _gmd_timeout_s,
+    has_flag as _has_flag,
+    kill_process_group as _kill_process_group,
+    parse_stderr_error as _parse_stderr_error,
+    read_last_gmd_events as _read_last_gmd_events,
+    resolve_chat_url,
+)
 
 
 def resolve_gmd_binary() -> str:
@@ -38,185 +41,13 @@ def resolve_gmd_binary() -> str:
         return "gemdelegate"
     return "gmd"
 
-
-def _gmd_timeout_s() -> int:
-    raw = os.environ.get("WORKAGENT_GMD_TIMEOUT_S", "").strip()
-    if raw:
-        try:
-            val = int(raw)
-            if val > 0:
-                return val
-        except ValueError:
-            pass
-    return DEFAULT_GMD_TIMEOUT_S
-
-
-def _gmd_profile() -> str:
-    return os.environ.get("WORKAGENT_GMD_PROFILE", "").strip()
-
-
-def _gmd_retries() -> int:
-    raw = os.environ.get("WORKAGENT_GMD_RETRIES", "").strip()
-    if raw:
-        try:
-            return max(0, int(raw))
-        except ValueError:
-            pass
-    return DEFAULT_GMD_RETRIES
-
-
-def _has_flag(args: list[str], flag: str) -> bool:
-    prefix = flag + "="
-    return any(a == flag or a.startswith(prefix) for a in args)
-
-
-def _is_http_url(val: object) -> bool:
-    return isinstance(val, str) and val.startswith(("http://", "https://"))
-
-
-def _read_last_gmd_events(path: str | None) -> tuple[dict | None, dict | None]:
-    """Return `(last_done, last_error)` dicts from a gmd `.jsonl` transcript."""
-    if not path:
-        return None, None
-    try:
-        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return None, None
-    last_done: dict | None = None
-    last_err: dict | None = None
-    for raw in lines:
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            data = json.loads(raw)
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(data, dict):
-            continue
-        t = data.get("type")
-        if t == "done":
-            last_done = data
-        elif t == "gmd_error":
-            last_err = data
-    return last_done, last_err
-
-
-def _parse_stderr_error(stderr_text: str) -> dict | None:
-    """Extract the last JSON `{"error": {...}}` envelope from stderr text."""
-    if not stderr_text:
-        return None
-    for line in reversed(stderr_text.splitlines()):
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            data = json.loads(line)
-        except (ValueError, TypeError):
-            continue
-        if isinstance(data, dict) and isinstance(data.get("error"), dict):
-            return data["error"]
-    return None
-
-
-def _format_done_text(done: dict) -> str:
-    summary = str(done.get("summary") or "").strip()
-    body = str(done.get("response") or done.get("reply_excerpt") or "").strip()
-    parts: list[str] = []
-    if summary:
-        parts.append(summary)
-    if body and body != summary:
-        parts.append(body)
-    text = "\n\n".join(parts).strip()
-    status = str(done.get("status") or "").strip().lower()
-    outcome = str(done.get("outcome") or "").strip().lower()
-    chat_url = str(done.get("chat_url") or "").strip()
-    if chat_url and (status == "completed_unreported" or outcome == "blocked"):
-        text = f"{text}\n\nChat: {chat_url}".strip() if text else f"Chat: {chat_url}"
-    return text
-
-
-def resolve_chat_url(path: str | None = None, metadata: dict | None = None) -> str:
-    """Resolve Gemini Web `chat_url` from metadata, transcript, or DB."""
-    if isinstance(metadata, dict):
-        for key in ("chat_url", "conversation_id"):
-            val = metadata.get(key)
-            if _is_http_url(val):
-                return str(val).strip()
-    if path:
-        try:
-            lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
-            for raw in reversed(lines):
-                raw = raw.strip()
-                if not raw:
-                    continue
-                try:
-                    data = json.loads(raw)
-                except (ValueError, TypeError):
-                    continue
-                if isinstance(data, dict) and data.get("type") == "done":
-                    url = data.get("chat_url")
-                    if _is_http_url(url):
-                        return str(url).strip()
-        except OSError:
-            pass
-        try:
-            from . import store_sqlite as _sq
-            db = _sq.db_path()
-            if db.exists():
-                row = _sq.run_by_file_path(db, path)
-                if isinstance(row, dict):
-                    meta = row.get("metadata")
-                    if isinstance(meta, dict):
-                        for key in ("chat_url", "conversation_id"):
-                            val = meta.get(key)
-                            if _is_http_url(val):
-                                return str(val).strip()
-        except Exception:
-            pass
-    return ""
-
-
-def _cancel_task_best_effort(binary: str, task_id: str, env: dict[str, str]) -> None:
-    if not task_id:
-        return
-    try:
-        subprocess.run(
-            [binary, "task", "cancel", task_id, "--reason", "workagent run cancelled", "--json"],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=5,
-            check=False,
-        )
-    except Exception:
-        pass
-
-
-def _kill_process_group(proc: subprocess.Popen) -> None:
-    try:
-        os.killpg(proc.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    except OSError:
-        try:
-            proc.terminate()
-        except OSError:
-            return
-    try:
-        proc.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            try:
-                proc.kill()
-            except OSError:
-                pass
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            pass
+_NON_RETRYABLE_EXITS = {
+    2: "gmd usage/config error",
+    3: "gmd network/proxy/MCP/profile error",
+    6: "gmd rate-limited (profile halted)",
+    8: "gmd acceptance check failed",
+    13: "gmd gate mismatch",
+}
 
 
 class GmdHarness(Harness):
@@ -333,75 +164,92 @@ class GmdHarness(Harness):
 
             task_id = ""
             deadline = time.monotonic() + eff_timeout if eff_timeout is not None else None
+            timed_out = threading.Event()
+            timer: threading.Timer | None = None
             try:
-                stdout = getattr(proc, "stdout", None)
-                if stdout is not None:
-                    for raw_line in stdout:
-                        if sf_handle is not None:
-                            sf_handle.write(raw_line)
-                            sf_handle.flush()
-                        line = raw_line.strip()
-                        if line:
-                            try:
-                                ev = json.loads(line)
-                            except (ValueError, TypeError):
-                                ev = None
-                            if isinstance(ev, dict):
-                                ev_type = ev.get("type")
-                                if ev_type == "start":
-                                    tid = ev.get("task_id")
-                                    if isinstance(tid, str) and tid.strip():
-                                        task_id = tid.strip()
-                                    prof = ev.get("profile") or ""
-                                    mod = ev.get("model") or ""
-                                    print(f"[gmd] profile={prof} model={mod}", file=sys.stderr, flush=True)
-                                elif ev_type == "delta":
-                                    chunk = ev.get("text")
-                                    if isinstance(chunk, str) and chunk:
-                                        sys.stderr.write(chunk)
-                                        sys.stderr.flush()
-                                elif ev_type == "done":
-                                    chat_url = str(ev.get("chat_url") or "").strip()
-                                    if chat_url and on_conversation_id is not None:
-                                        try:
-                                            on_conversation_id(chat_url)
-                                        except Exception:
-                                            pass
-                                    st = ev.get("status") or ""
-                                    out = ev.get("outcome") or ""
-                                    print(
-                                        f"\n[gmd] status={st} outcome={out} chat_url={chat_url}",
-                                        file=sys.stderr,
-                                        flush=True,
-                                    )
-                        if deadline is not None and time.monotonic() > deadline:
-                            raise subprocess.TimeoutExpired(argv, eff_timeout)
+                if eff_timeout is not None and eff_timeout > 0:
+                    def _on_timeout() -> None:
+                        timed_out.set()
+                        _kill_process_group(proc)
 
-                remaining = max(0.1, deadline - time.monotonic()) if deadline is not None else None
-                rc = proc.wait(timeout=remaining)
-            except subprocess.TimeoutExpired:
-                _kill_process_group(proc)
-                _cancel_task_best_effort(binary, task_id, merged)
-                raise HarnessTimeout(f"command timed out: {' '.join(argv)}")
-            except KeyboardInterrupt:
-                _kill_process_group(proc)
-                _cancel_task_best_effort(binary, task_id, merged)
-                raise
+                    timer = threading.Timer(eff_timeout, _on_timeout)
+                    timer.daemon = True
+                    timer.start()
+
+                try:
+                    stdout = getattr(proc, "stdout", None)
+                    if stdout is not None:
+                        for raw_line in stdout:
+                            if sf_handle is not None:
+                                sf_handle.write(raw_line)
+                                sf_handle.flush()
+                            line = raw_line.strip()
+                            if line:
+                                try:
+                                    ev = json.loads(line)
+                                except (ValueError, TypeError):
+                                    ev = None
+                                if isinstance(ev, dict):
+                                    ev_type = ev.get("type")
+                                    if ev_type == "start":
+                                        tid = ev.get("task_id")
+                                        if isinstance(tid, str) and tid.strip():
+                                            task_id = tid.strip()
+                                        prof = ev.get("profile") or ""
+                                        mod = ev.get("model") or ""
+                                        print(f"[gmd] profile={prof} model={mod}", file=sys.stderr, flush=True)
+                                    elif ev_type == "delta":
+                                        chunk = ev.get("text")
+                                        if isinstance(chunk, str) and chunk:
+                                            sys.stderr.write(chunk)
+                                            sys.stderr.flush()
+                                    elif ev_type == "done":
+                                        chat_url = str(ev.get("chat_url") or "").strip()
+                                        if chat_url and on_conversation_id is not None:
+                                            try:
+                                                on_conversation_id(chat_url)
+                                            except Exception:
+                                                pass
+                                        st = ev.get("status") or ""
+                                        out = ev.get("outcome") or ""
+                                        print(
+                                            f"\n[gmd] status={st} outcome={out} chat_url={chat_url}",
+                                            file=sys.stderr,
+                                            flush=True,
+                                        )
+                            if timed_out.is_set() or (deadline is not None and time.monotonic() > deadline):
+                                raise subprocess.TimeoutExpired(argv, eff_timeout)
+
+                    if timed_out.is_set():
+                        raise subprocess.TimeoutExpired(argv, eff_timeout)
+                    remaining = max(0.1, deadline - time.monotonic()) if deadline is not None else None
+                    rc = proc.wait(timeout=remaining)
+                except subprocess.TimeoutExpired:
+                    _kill_process_group(proc)
+                    _cancel_task_best_effort(binary, task_id, merged)
+                    raise HarnessTimeout(f"command timed out: {' '.join(argv)}")
+                except KeyboardInterrupt:
+                    _kill_process_group(proc)
+                    _cancel_task_best_effort(binary, task_id, merged)
+                    raise
+                finally:
+                    if timer is not None:
+                        timer.cancel()
+                    if stderr_thread is not None:
+                        stderr_thread.join(timeout=2.0)
+
+                stderr_tail = "\n".join(stderr_lines)
+                if rc != 0 and sf_handle is not None:
+                    sf_handle.write(json.dumps({
+                        "type": "gmd_error",
+                        "exit_code": rc,
+                        "stderr": stderr_tail,
+                    }) + "\n")
+                    sf_handle.flush()
+                return rc
             finally:
-                if stderr_thread is not None:
-                    stderr_thread.join(timeout=2.0)
-
-            stderr_tail = "\n".join(stderr_lines)
-            if rc != 0 and sf_handle is not None:
-                sf_handle.write(json.dumps({
-                    "type": "gmd_error",
-                    "exit_code": rc,
-                    "stderr": stderr_tail,
-                }) + "\n")
-                sf_handle.flush()
-            if sf_handle is not None:
-                sf_handle.close()
-            return rc
+                if sf_handle is not None:
+                    sf_handle.close()
         finally:
             if tmp_prompt_path:
                 try:
@@ -570,18 +418,25 @@ class GmdHarness(Harness):
 
     def discover_options(self, env_file: str | None = None):
         from . import env as _env
+        from . import store as _store
         from .acp_harness import HarnessOptions as _Options
 
         binary = resolve_gmd_binary()
         check_binary(binary)
-        proc = subprocess.run(
-            [binary, "profile", "list", "--json"],
-            env=_env.merged_env(env_file),
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
+        probe_timeout = float(_store.harness_options_probe_timeout_s())
+        try:
+            proc = subprocess.run(
+                [binary, "profile", "list", "--json"],
+                env=_env.merged_env(env_file),
+                capture_output=True,
+                text=True,
+                timeout=probe_timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise HarnessError(
+                f"`{binary} profile list --json` timed out after {probe_timeout:g}s"
+            ) from exc
         if proc.returncode != 0:
             raise HarnessError(f"`{binary} profile list --json` failed (exit {proc.returncode})")
         try:

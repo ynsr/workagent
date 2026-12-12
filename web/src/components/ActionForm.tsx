@@ -61,7 +61,7 @@ export function ActionFormCard({ editing, onDone, onCancel, usedIcons }: {
   )
   const { data: cfg } = useConfig()
   const acpSupported = isAcpSupported(cfg, harness)
-  const harnessLabel = getHarnessInfo(cfg, harness)?.label || resolveEffectiveHarness(cfg, harness)
+  const harnessLabel = getHarnessInfo(cfg, harness)?.label ?? resolveEffectiveHarness(cfg, harness)
   useEffect(() => {
     if (!acpSupported && mode === "acp") {
       setMode("headless")

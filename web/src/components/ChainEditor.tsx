@@ -147,11 +147,12 @@ export function validateChain(
       errors.push(`Step ${i + 1}: cleanup is fixed to squash + soft-delete — hard-delete/no-squash overrides are rejected.`)
     }
     if (opts?.cfg) {
-      const stepCfg = (step.config ?? {}) as Record<string, unknown>
-      const rm = String(stepCfg.run_mode ?? "").trim().toLowerCase()
+      const stepCfg = step.config ?? {}
+      const rm = typeof stepCfg.run_mode === "string" ? stepCfg.run_mode.trim().toLowerCase() : ""
       if (rm === "acp") {
         const useFlowDef = isStepFlowDefault(stepCfg)
-        const effH = useFlowDef ? (opts.flowDefaults?.harness || "") : String(stepCfg.harness ?? "")
+        const rawHarness = typeof stepCfg.harness === "string" ? stepCfg.harness : ""
+        const effH = useFlowDef ? (opts.flowDefaults?.harness ?? "") : rawHarness
         if (!isAcpSupported(opts.cfg, effH)) {
           errors.push(`Step ${i + 1}: harness '${resolveEffectiveHarness(opts.cfg, effH)}' does not support ACP run mode.`)
         }
@@ -492,7 +493,11 @@ function StepConfigForm({
                 delete next.harness
                 delete next.model
                 delete next.effort
-                if (String(next.run_mode ?? "").trim().toLowerCase() === "acp" && !isAcpSupported(cfg, flowDefaults?.harness || "")) {
+                if (
+                  typeof next.run_mode === "string"
+                  && next.run_mode.trim().toLowerCase() === "acp"
+                  && !isAcpSupported(cfg, flowDefaults?.harness ?? "")
+                ) {
                   next.run_mode = "headless"
                 }
                 onChange(next)
@@ -511,7 +516,11 @@ function StepConfigForm({
                 }
                 delete next.model
                 delete next.effort
-                if (String(next.run_mode ?? "").trim().toLowerCase() === "acp" && !isAcpSupported(cfg, v)) {
+                if (
+                  typeof next.run_mode === "string"
+                  && next.run_mode.trim().toLowerCase() === "acp"
+                  && !isAcpSupported(cfg, v)
+                ) {
                   next.run_mode = "headless"
                 }
                 onChange(next)
@@ -575,7 +584,7 @@ function StepConfigForm({
               <Label htmlFor={`${idPrefix}-run-mode`}>Run mode{hints ? ` (template: ${hintRunMode})` : ""}</Label>
               {(() => {
                 const useFlowDefault = isStepFlowDefault(config)
-                const effHarness = useFlowDefault ? (flowDefaults?.harness || "") : (harness || hintHarness)
+                const effHarness = useFlowDefault ? (flowDefaults?.harness ?? "") : (harness || hintHarness)
                 const acpSupported = isAcpSupported(cfg, effHarness)
                 return (
                   <select

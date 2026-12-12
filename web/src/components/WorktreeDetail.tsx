@@ -84,7 +84,7 @@ export function WorktreeDetail({
   const [terminalHarness, setTerminalHarness] = useState("")
   const { data: cfg } = useConfig()
   const bareTerminalSupported = isBareTerminalSupported(cfg, terminalHarness)
-  const terminalHarnessLabel = getHarnessInfo(cfg, terminalHarness)?.label || resolveEffectiveHarness(cfg, terminalHarness)
+  const terminalHarnessLabel = getHarnessInfo(cfg, terminalHarness)?.label ?? resolveEffectiveHarness(cfg, terminalHarness)
   const [terminalModel, setTerminalModel] = useState("")
   const [terminalEffort, setTerminalEffort] = useState("")
   const [pendingMode, setPendingMode] = useState<"harness" | "prodtest" | null>(null)

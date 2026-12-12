@@ -205,6 +205,52 @@ def test_launch_timeout_kills_and_cancels_task_if_task_id(monkeypatch, tmp_path)
     assert any("cancel" in cmd and "t-42" in cmd for cmd in cancelled)
 
 
+def test_launch_silent_hang_watchdog_kills_and_closes_session_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(shutil, "which", lambda n: "/usr/bin/gmd" if n == "gmd" else None)
+    h = GmdHarness()
+    killed: list[int] = []
+    r_fd, w_fd = os.pipe()
+    r_file = os.fdopen(r_fd, "r", encoding="utf-8")
+
+    class HangingProc:
+        pid = 88888
+
+        def __init__(self, argv, **kw):
+            self.stdout = r_file
+            self.stderr = io.StringIO("")
+
+        def wait(self, timeout=None):
+            return -9
+
+    def _fake_killpg(pid, sig):
+        killed.append(pid)
+        try:
+            os.close(w_fd)
+        except OSError:
+            pass
+
+    opened_handles: list[io.TextIOWrapper] = []
+    orig_open = Path.open
+
+    def _spy_open(self, *args, **kwargs):
+        handle = orig_open(self, *args, **kwargs)
+        if self.name == "sess.jsonl":
+            opened_handles.append(handle)
+        return handle
+
+    monkeypatch.setattr(subprocess, "Popen", HangingProc)
+    monkeypatch.setattr(os, "killpg", _fake_killpg)
+    monkeypatch.setattr(Path, "open", _spy_open)
+
+    sf = tmp_path / "sess.jsonl"
+    with pytest.raises(HarnessTimeout):
+        h.launch("hi", str(tmp_path), no_tty=True, timeout_s=0.05, session_file=str(sf))
+
+    assert 88888 in killed
+    assert len(opened_handles) == 1
+    assert opened_handles[0].closed is True
+
+
 def test_chat_url_session_flag_and_resume_argv(monkeypatch, tmp_path):
     monkeypatch.setattr(shutil, "which", lambda n: "/usr/bin/gmd" if n == "gmd" else None)
     h = GmdHarness()
@@ -319,6 +365,25 @@ def test_discover_options_and_fallback(monkeypatch):
     assert opts.current_model == "CustomModel"
     assert opts.efforts == []
     assert opts.model_efforts == {"CustomModel": [], "Neon": [], "Hydrogen": []}
+
+
+def test_discover_options_respects_probe_timeout_and_wraps_timeout_expired(monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda n: "/usr/bin/gmd" if n == "gmd" else None)
+    monkeypatch.setenv("WORKAGENT_OPTIONS_PROBE_TIMEOUT_SECONDS", "7")
+    h = GmdHarness()
+
+    seen_timeouts: list[float] = []
+
+    def _timeout_run(argv, **kw):
+        if "profile" in argv:
+            seen_timeouts.append(kw["timeout"])
+            raise subprocess.TimeoutExpired(argv, kw["timeout"])
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _timeout_run)
+    with pytest.raises(HarnessError, match="timed out after 7s"):
+        h.discover_options()
+    assert seen_timeouts == [7.0]
 
 
 def test_validate_headless_gmd_outcomes_and_non_retryable_exits(tmp_path, monkeypatch):
