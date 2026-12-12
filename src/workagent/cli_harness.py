@@ -313,7 +313,16 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             result["session_file"] = session_file
         except Exception:
             pass
-    preview_extra = harness.session_file_flag(session_file) if session_file else []
+    def _sflag(p: str) -> list[str]:
+        meta = result.get("session_metadata")
+        if not p and not meta:
+            return []
+        try:
+            return harness.session_file_flag(p, metadata=meta)
+        except TypeError:
+            return harness.session_file_flag(p) if p else []
+
+    preview_extra = _sflag(session_file or "")
     preview_args = _HARNESS_ARGS + preview_extra if preview_extra else _HARNESS_ARGS
     preview_no_tty = no_tty and launch
     preview_cmd = " ".join(shlex.quote(a) for a in
@@ -568,7 +577,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             _set_parent_env = True
     started_mono = time.monotonic()
     try:
-        extra = harness.session_file_flag(session_path) if session_path else None
+        extra = _sflag(session_path or "") or None
         _launch_kw: dict = {}
         if timeout_s is not None:
             _launch_kw["timeout_s"] = timeout_s
@@ -613,12 +622,16 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                             if current_path else "")
                     return {"exit_code": code, "transcript": text,
                             "transcript_path": current_path}
-                flags = harness.session_file_flag(current_path) if current_path else []
+                flags = _sflag(current_path or "")
 
                 def on_cid(cid: str) -> None:
+                    meta_update = {"conversation_id": cid}
+                    if isinstance(cid, str) and cid.startswith(("http://", "https://")):
+                        meta_update["chat_url"] = cid
+                    result.setdefault("session_metadata", {}).update(meta_update)
                     if run_id:
                         try:
-                            _sq.set_run_metadata(db, run_id, {"conversation_id": cid})
+                            _sq.set_run_metadata(db, run_id, meta_update)
                         except Exception:
                             pass
                     result["session_file"] = current_path
@@ -670,6 +683,10 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                         raise RuntimeError(f"judge failed (exit {code}) or produced no transcript")
                     return harness.extract_last_assistant_text(str(target), max_chars=None)
 
+            h_max_retries = getattr(harness, "max_headless_retries", lambda: None)()
+            _val_kw: dict = {}
+            if h_max_retries is not None:
+                _val_kw["max_retries"] = h_max_retries
             validation = _cv.validate_headless(
                 worktree=worktree or fallback_dir, branch=branch, prompt=prompt,
                 session_type=stype, run_once=run_once,
@@ -680,7 +697,8 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                 # WAITING resume continues where validation stopped. A new
                 # transcript has no chain yet — its fresh row is the head.
                 run_id=chain_root or run_id,
-                harness_name=harness_name)
+                harness_name=harness_name,
+                **_val_kw)
             verdict = validation["verdict"]
             exit_code = 2 if verdict == "WAITING_USER_RESPONSE" else (
                 0 if verdict in ("JOB_DONE", "INTENTIONALLY_UNCOMMITTED_CHANGES") else 1)

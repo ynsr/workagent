@@ -319,3 +319,115 @@ def test_discover_options_and_fallback(monkeypatch):
     assert opts.current_model == "CustomModel"
     assert opts.efforts == []
     assert opts.model_efforts == {"CustomModel": [], "Neon": [], "Hydrogen": []}
+
+
+def test_validate_headless_gmd_outcomes_and_non_retryable_exits(tmp_path, monkeypatch):
+    from workagent import cli_validate as cv
+
+    monkeypatch.setattr(cv, "dirty_gate", lambda wt, br: {"dirty": False, "porcelain": ""})
+    monkeypatch.setattr(cv, "run_deterministic_gates", lambda *a, **kw: {"passed": True, "checks": {}, "reasons": []})
+
+    # Exit 5 (NEEDS_HUMAN): WAITING_USER_RESPONSE, 0 retries
+    calls = 0
+    def run_5(_prompt):
+        nonlocal calls
+        calls += 1
+        p = tmp_path / "e5.jsonl"
+        p.write_text(json.dumps({"type": "gmd_error", "exit_code": 5, "stderr": '{"error":{"code":"NEEDS_HUMAN","message":"captcha","hint":"open browser"}}'}) + "\n")
+        return {"exit_code": 5, "transcript": "", "transcript_path": str(p)}
+
+    res5 = cv.validate_headless(
+        worktree=str(tmp_path), branch="b", prompt="p", session_type="start",
+        run_once=run_5, run_judge=None, harness_name="gmd", max_retries=2,
+    )
+    assert res5["verdict"] == "WAITING_USER_RESPONSE"
+    assert res5["waiting"] is True
+    assert res5["attempts"] == 0
+    assert calls == 1
+
+    # Exit 6 (RATE_LIMITED): INCOMPLETE_OR_FAILED_JOB, 0 retries
+    calls = 0
+    def run_6(_prompt):
+        nonlocal calls
+        calls += 1
+        return {"exit_code": 6, "transcript": "", "transcript_path": None}
+
+    res6 = cv.validate_headless(
+        worktree=str(tmp_path), branch="b", prompt="p", session_type="start",
+        run_once=run_6, run_judge=None, harness_name="gmd", max_retries=2,
+    )
+    assert res6["verdict"] == "INCOMPLETE_OR_FAILED_JOB"
+    assert calls == 1
+
+    # Exit 0 + outcome=blocked: WAITING_USER_RESPONSE, 0 retries
+    calls = 0
+    def run_blocked(_prompt):
+        nonlocal calls
+        calls += 1
+        p = tmp_path / "blk.jsonl"
+        p.write_text(json.dumps({"type": "done", "outcome": "blocked", "summary": "need input"}) + "\n")
+        return {"exit_code": 0, "transcript": "need input", "transcript_path": str(p)}
+
+    res_blk = cv.validate_headless(
+        worktree=str(tmp_path), branch="b", prompt="p", session_type="start",
+        run_once=run_blocked, run_judge=None, harness_name="gmd", max_retries=2,
+    )
+    assert res_blk["verdict"] == "WAITING_USER_RESPONSE"
+    assert res_blk["waiting"] is True
+    assert calls == 1
+
+    # Exit 0 + outcome=completed: JOB_DONE even if prose ends with WAITING_USER_RESPONSE
+    judge_called = False
+    def run_judge(_p):
+        nonlocal judge_called
+        judge_called = True
+        return "JOB_DONE"
+
+    def run_ok(_prompt):
+        p = tmp_path / "ok.jsonl"
+        p.write_text(json.dumps({"type": "done", "outcome": "completed", "summary": "All good\nWAITING_USER_RESPONSE"}) + "\n")
+        return {"exit_code": 0, "transcript": "All good\nWAITING_USER_RESPONSE", "transcript_path": str(p)}
+
+    res_ok = cv.validate_headless(
+        worktree=str(tmp_path), branch="b", prompt="p", session_type="start",
+        run_once=run_ok, run_judge=run_judge, harness_name="gmd", max_retries=1,
+    )
+    assert res_ok["verdict"] == "JOB_DONE"
+    assert judge_called is False
+
+    # Exit 1 (transient): retries up to max_retries=1 -> 2 total calls -> MAX_RETRIES_EXCEEDED
+    calls = 0
+    def run_1(_prompt):
+        nonlocal calls
+        calls += 1
+        return {"exit_code": 1, "transcript": "err", "transcript_path": None}
+
+    res1 = cv.validate_headless(
+        worktree=str(tmp_path), branch="b", prompt="p", session_type="start",
+        run_once=run_1, run_judge=None, harness_name="gmd", max_retries=1,
+    )
+    assert res1["verdict"] == "MAX_RETRIES_EXCEEDED"
+    assert calls == 2
+
+
+def test_cli_harness_rejects_gmd_acp_and_propagates_chat_url(tmp_path, monkeypatch, isolated_config):
+    import typer
+    from workagent import cli_harness as ch
+
+    monkeypatch.setattr(shutil, "which", lambda n: "/usr/bin/gmd" if n == "gmd" else None)
+    wt = tmp_path / "wt"
+    wt.mkdir()
+
+    # --acp with gmd fails with EXIT_USAGE (2)
+    with pytest.raises(typer.Exit) as exc:
+        ch._run_harness("gmd", "hi", str(wt), str(wt), True, False, {"branch": "b", "command": "start"}, False, acp=True)
+    assert exc.value.exit_code == 2
+
+    # Preview mode with session_metadata.chat_url includes --chat-url
+    res = {
+        "branch": "b",
+        "command": "adhoc",
+        "session_metadata": {"chat_url": "https://gemini.google.com/app/follow1"},
+    }
+    ch._run_harness("gmd", "follow up", str(wt), str(wt), False, False, res, False)
+    assert "--chat-url https://gemini.google.com/app/follow1" in res["harness_command"]

@@ -550,6 +550,20 @@ def validate_headless(*, worktree: str, branch: str, prompt: str,
         return (f"Continue the unfinished job. The previous run "
                 f"exited with code {code}. Stderr/output tail:\n"
                 f"{transcript[-2000:]}{_verdict_tail()}")
+    def _classify_harness_result(
+        h_name: str,
+        rc: int,
+        t_path: str | None,
+    ) -> dict | None:
+        if not h_name:
+            return None
+        try:
+            from . import backend as _backend
+            h = _backend.get_harness(h_name)
+            return h.classify_headless_result(rc, t_path)
+        except Exception:
+            return None
+
     def _unfinish_waiting(verdict: str) -> dict:
         """WAITING exits without consuming retry budget: the count was
         already incremented for this run, so step it back before
@@ -565,17 +579,39 @@ def validate_headless(*, worktree: str, branch: str, prompt: str,
     while True:
         attempts += 1
         code, transcript = _run(current_prompt)
-        token, mode = parse_verdict(transcript)
-        if token == "WAITING_USER_RESPONSE":
-            _decide("main", token, mode, transcript)
-            return _unfinish_waiting(token)
-        if code != 0:
-            done = _retry("gates", mode, transcript,
-                          [f"harness exit code {code}: {transcript[-500:]}"])
-            if done is not None:
-                return done
-            current_prompt = _exit_prompt(code, transcript)
-            continue
+        classified = _classify_harness_result(
+            harness_name, code, runs[-1].get("transcript_path")
+        )
+        if classified is not None:
+            c_verdict = str(classified.get("verdict") or "")
+            c_reason = str(classified.get("reason") or "")
+            c_summary = str(classified.get("summary") or "") or transcript
+            if c_verdict == "WAITING_USER_RESPONSE":
+                _decide("main", c_verdict, "harness", c_summary, [c_reason] if c_reason else None)
+                return _unfinish_waiting(c_verdict)
+            if c_verdict == "INCOMPLETE_OR_FAILED_JOB":
+                if not classified.get("retryable", True):
+                    _decide("gates", c_verdict, "harness", c_summary, [c_reason] if c_reason else None)
+                    return _finish(c_verdict)
+                done = _retry("gates", "harness", c_summary,
+                              [c_reason] if c_reason else [f"harness exit code {code}"])
+                if done is not None:
+                    return done
+                current_prompt = _exit_prompt(code, c_summary)
+                continue
+            token, mode = "JOB_DONE", "harness"
+        else:
+            token, mode = parse_verdict(transcript)
+            if token == "WAITING_USER_RESPONSE":
+                _decide("main", token, mode, transcript)
+                return _unfinish_waiting(token)
+            if code != 0:
+                done = _retry("gates", mode, transcript,
+                              [f"harness exit code {code}: {transcript[-500:]}"])
+                if done is not None:
+                    return done
+                current_prompt = _exit_prompt(code, transcript)
+                continue
         if expect_changes and token == "INTENTIONALLY_UNCOMMITTED_CHANGES":
             _decide("dirty-gate", token, mode, transcript)
             return _finish(token)
@@ -597,17 +633,39 @@ def validate_headless(*, worktree: str, branch: str, prompt: str,
                 _decide("dirty-gate", "INCOMPLETE_OR_FAILED_JOB", mode, transcript,
                         [f"uncommitted changes; continuation issued: {porcelain[-500:]}"])
                 code, transcript = _run(continue_prompt(porcelain, branch, need_judgment=needs_judgment))
-                token, mode = parse_verdict(transcript)
-                if token == "WAITING_USER_RESPONSE":
-                    _decide("dirty-gate", token, mode, transcript)
-                    return _unfinish_waiting(token)
-                if code != 0:
-                    done = _retry("gates", mode, transcript,
-                                  [f"harness exit code {code}: {transcript[-500:]}"])
-                    if done is not None:
-                        return done
-                    current_prompt = _exit_prompt(code, transcript)
-                    continue
+                classified = _classify_harness_result(
+                    harness_name, code, runs[-1].get("transcript_path")
+                )
+                if classified is not None:
+                    c_verdict = str(classified.get("verdict") or "")
+                    c_reason = str(classified.get("reason") or "")
+                    c_summary = str(classified.get("summary") or "") or transcript
+                    if c_verdict == "WAITING_USER_RESPONSE":
+                        _decide("dirty-gate", c_verdict, "harness", c_summary, [c_reason] if c_reason else None)
+                        return _unfinish_waiting(c_verdict)
+                    if c_verdict == "INCOMPLETE_OR_FAILED_JOB":
+                        if not classified.get("retryable", True):
+                            _decide("gates", c_verdict, "harness", c_summary, [c_reason] if c_reason else None)
+                            return _finish(c_verdict)
+                        done = _retry("gates", "harness", c_summary,
+                                      [c_reason] if c_reason else [f"harness exit code {code}"])
+                        if done is not None:
+                            return done
+                        current_prompt = _exit_prompt(code, c_summary)
+                        continue
+                    token, mode = "JOB_DONE", "harness"
+                else:
+                    token, mode = parse_verdict(transcript)
+                    if token == "WAITING_USER_RESPONSE":
+                        _decide("dirty-gate", token, mode, transcript)
+                        return _unfinish_waiting(token)
+                    if code != 0:
+                        done = _retry("gates", mode, transcript,
+                                      [f"harness exit code {code}: {transcript[-500:]}"])
+                        if done is not None:
+                            return done
+                        current_prompt = _exit_prompt(code, transcript)
+                        continue
                 if token == "INTENTIONALLY_UNCOMMITTED_CHANGES":
                     _decide("dirty-gate", token, mode, transcript)
                     return _finish(token)
