@@ -85,6 +85,10 @@ def _run_review_step(*a, **k):
     return _seam("_run_review_step")(*a, **k)
 
 
+def _run_fix_ci_step(*a, **k):
+    return _seam("_run_fix_ci_step")(*a, **k)
+
+
 def _run_prodtest_plan_step(*a, **k):
     return _seam("_run_prodtest_plan_step")(*a, **k)
 
@@ -190,6 +194,8 @@ def _step_command_info(kind: str, flow_key: str,
     if kind == "prodtest_plan":
         args = ["plan", flow_key] if flow_key else ["plan"]
         return "prodtest", args, "prodtest_plan"
+    if kind == "fix_ci":
+        return "fix-ci", ([flow_key] if flow_key else []), "fix_ci"
     if kind == "cleanup":
         return "cleanup", ([flow_key] if flow_key else []), "cleanup"
     if kind == "release":
@@ -689,6 +695,8 @@ def flow_run(
                         outcome = _run_action_step(key, str(step.get("action_label", "")), config, json_output)
                     elif kind == "prodtest_plan":
                         outcome = _run_prodtest_plan_step(key, config, json_output)
+                    elif kind == "fix_ci":
+                        outcome = _run_fix_ci_step(key, config, json_output)
                     elif kind == "cleanup":
                         outcome = _run_cleanup_step(key, config, json_output)
                     elif kind == "release":

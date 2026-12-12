@@ -34,16 +34,25 @@ export function CleanupDialog({
   worktreeKey: string
   invalid: boolean
   sourceBranch?: string
-  onClose: (ok: false | { force: boolean; hardDelete: boolean; createProdtest: boolean } | { action: "mergeOnly" } | { action: "deactivate" } | { action: "deleteFromDb"; hardDelete: boolean }) => void
+  onClose: (ok: false | { force: boolean; hardDelete: boolean; createProdtest: boolean; runTests?: boolean } | { action: "mergeOnly"; runTests?: boolean } | { action: "deactivate" } | { action: "deleteFromDb"; hardDelete: boolean }) => void
 }): React.JSX.Element {
   const [force, setForce] = useState(invalid)
   const [hardDelete, setHardDelete] = useState(false)
   const [createProdtest, setCreateProdtest] = useState(false)
+  const [runTests, setRunTests] = useState(false)
   const effectiveForce = invalid || force
   const longLived = isLongLivedSource(sourceBranch ?? "")
   const rows: [string, string][] = invalid
     ? [["State check", "Skipped — entry is removed either way"]]
     : [
+        ...(runTests
+          ? ([
+              [
+                "Pre-cleanup tests",
+                "Runs repo pre-release test command in worktree; aborts if tests fail",
+              ],
+            ] as [string, string][])
+          : []),
         [
           "Mergeable PR",
           longLived
@@ -139,6 +148,16 @@ export function CleanupDialog({
               flag="--create-prodtest"
               description="Keep the prodtest row (issue key + worktree ref) so the Prodtests page keeps tracking it after the worktree is gone"
             />
+            {!invalid ? (
+              <CheckRow
+                id="cleanup-run-tests"
+                checked={runTests}
+                onChange={(v) => setRunTests(v)}
+                label="Run whole repo tests"
+                flag="--run-tests"
+                description="Run the repo's configured pre-release test command in the worktree before merging or tearing down"
+              />
+            ) : null}
           </div>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -160,14 +179,14 @@ export function CleanupDialog({
           {!invalid ? (
             <AlertDialogAction
               title="cleanup --merge-only — squash-merge the open PR/MR; worktree, branch, and link all survive"
-              onClick={() => onClose({ action: "mergeOnly" })}
+              onClick={() => onClose({ action: "mergeOnly", runTests })}
             >
               Merge PR only
             </AlertDialogAction>
           ) : null}
           <AlertDialogAction
               autoFocus
-              onClick={() => onClose({ force: effectiveForce, hardDelete, createProdtest })}
+              onClick={() => onClose({ force: effectiveForce, hardDelete, createProdtest, runTests })}
             >
               {invalid ? "Delete worktree" : "Remove worktree"}
           </AlertDialogAction>

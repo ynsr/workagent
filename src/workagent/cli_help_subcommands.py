@@ -177,7 +177,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--step-config, --steps, --skip-steps, --dry-run, --yes, --fresh, --json, --harness, --acp",
         constraints="Preview with --dry-run; pass --yes for non-interactive runs; --fresh ignores prior flow state.",
         input_shape=(
-            "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|cleanup|release', "
+            "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|fix_ci|cleanup|release', "
             "execution_mode?: 'sequential|parallel', action_label?: '<str>', config?: {repo, related_repo, use_flow_default, model, effort, harness, acp, ...}}]\n"
             "--step-config: {\"<index>\": {<config_keys>}} | Discover values: repo list --json, action list --json, config show --json, ACP harness session (model/effort) | Full schema: workagent flow schema --json"
         ),
@@ -222,7 +222,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--label, --icon, --steps, --pre-execution, --post-execution, --category, --harness",
         constraints="--steps is JSON-encoded step definitions.",
         input_shape=(
-            "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|cleanup|release', "
+            "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|fix_ci|cleanup|release', "
             "execution_mode?: 'sequential|parallel', action_label?: '<str>', config?: {...}}] | "
             "Full schema: workagent flow schema --json"
         ),
@@ -255,7 +255,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--name, --icon, --steps, --pre-execution, --post-execution, --category, --harness",
         constraints="Protected templates reject edits unless overridden.",
         input_shape=(
-            "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|cleanup|release', "
+            "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|fix_ci|cleanup|release', "
             "execution_mode?: 'sequential|parallel', action_label?: '<str>', config?: {...}}] | "
             "Full schema: workagent flow schema --json"
         ),

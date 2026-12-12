@@ -20,10 +20,10 @@ def default_execution_mode(kind: str) -> str:
     return "parallel" if kind == "start" else "sequential"
 
 STEP_KINDS = ("start", "review", "fix_comments", "sync", "action",
-              "prodtest_plan", "cleanup", "release")
+              "prodtest_plan", "fix_ci", "cleanup", "release")
 #: Step kinds that support harness/model/effort configuration.
 HARNESS_STEP_KINDS = ("start", "review", "fix_comments", "sync", "action",
-                      "prodtest_plan")
+                      "prodtest_plan", "fix_ci")
 
 
 def is_flow_default_step(config: dict | None) -> bool:
@@ -165,6 +165,10 @@ def validate_template(steps: list[dict] | str,
             continue
         if cleanups and i >= min(cleanups):
             raise HarnessError("'prodtest_plan' steps must come before 'cleanup'",
+                               exit_code=2)
+    for i, k in enumerate(kinds):
+        if k == "fix_ci" and cleanups and i >= min(cleanups):
+            raise HarnessError("'fix_ci' steps must come before 'cleanup'",
                                exit_code=2)
     for step, k in zip(steps, kinds):
         config = step.get("config", {})

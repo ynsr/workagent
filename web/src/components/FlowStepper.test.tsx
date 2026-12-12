@@ -75,4 +75,14 @@ describe("FlowStepper", () => {
     expect(screen.getByRole("link", { name: /Review/ })).toHaveAttribute("href", "/runs/db-3402")
     expect(screen.queryByRole("link", { name: /Fix/ })).toBeNull()
   })
+
+  it("renders Fix CI label for fix_ci step", () => {
+    const flow = makeFlow({
+      effective_steps: [{ kind: "fix_ci" }, { kind: "cleanup" }],
+      step_results: [],
+      current_step: 0,
+    })
+    render(<FlowStepper flow={flow} />)
+    expect(screen.getByText("Fix CI")).toBeTruthy()
+  })
 })

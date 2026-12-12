@@ -560,12 +560,12 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     setCleanupTarget(key)
   }
 
-  async function submitCleanup(key: string, opts: { force: boolean; hardDelete: boolean; createProdtest?: boolean } | { action: "mergeOnly" } | { action: "deactivate" } | { action: "deleteFromDb"; hardDelete: boolean }) {
+  async function submitCleanup(key: string, opts: { force: boolean; hardDelete: boolean; createProdtest?: boolean; runTests?: boolean } | { action: "mergeOnly"; runTests?: boolean } | { action: "deactivate" } | { action: "deleteFromDb"; hardDelete: boolean }) {
     setCleanupTarget(null)
     if ("action" in opts) {
       if (opts.action === "mergeOnly") {
         try {
-          const { run_id } = await createRun.mutateAsync({ command: "cleanup", args: [key, "--merge-only"], confirm: true })
+          const { run_id } = await createRun.mutateAsync({ command: "cleanup", args: [key, "--merge-only", ...(opts.runTests ? ["--run-tests"] : [])], confirm: true })
           runCreated(run_id, `Merge PR ${key}`)
         } catch (err) {
           toast.error(errorText(err))
@@ -584,7 +584,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     try {
       const { run_id } = await createRun.mutateAsync({
         command: "cleanup",
-        args: [key, ...(opts.force ? ["--force"] : []), ...(opts.hardDelete ? ["--hard-delete"] : []), ...(opts.createProdtest ? ["--create-prodtest"] : [])],
+        args: [key, ...(opts.force ? ["--force"] : []), ...(opts.hardDelete ? ["--hard-delete"] : []), ...(opts.createProdtest ? ["--create-prodtest"] : []), ...(opts.runTests ? ["--run-tests"] : [])],
         confirm: true,
         force: opts.force || undefined,
       })

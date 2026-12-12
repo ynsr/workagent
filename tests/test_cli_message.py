@@ -221,7 +221,7 @@ def test_message_validate_default_prompt_mentions_jira(tmp_path, monkeypatch):
     res = runner.invoke(cli_mod.app, ["message", "verify-jira", mid, "--json"])
     assert res.exit_code == 0, res.output
     assert "Validate the claimed issues" in seen["prompt"]
-    assert "CONFIRMED" in seen["prompt"] and "REFUTED" in seen["prompt"]
+    assert "create-jira-issue" in seen["prompt"] and "Jira" in seen["prompt"]
 
 
 def sm_db_path(tmp_path):

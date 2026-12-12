@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Add a Fix CI flow step and an option to run repo tests during cleanup [265]
 - Fix follow-up runs failing with no_worktree error for adhoc, flow step, and other worktree-scoped runs [261]
 - Accelerate PR, CI, review, and issue cache expiry during active AI runs and invalidate immediately on exit [258]
 - Add single-user Login page with config-stored username/password and 60-day session tokens for the web UI [256]

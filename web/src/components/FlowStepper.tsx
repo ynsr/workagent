@@ -28,6 +28,7 @@ const KIND_LABELS: Record<string, string> = {
   cleanup: "Cleanup",
   release: "Release",
   prodtest_plan: "Prodtest",
+  fix_ci: "Fix CI",
   action: "Action",
 }
 

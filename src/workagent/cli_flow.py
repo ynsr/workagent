@@ -357,6 +357,12 @@ def _run_prodtest_plan_step(key: str, config: dict, json_output: bool) -> dict:
                                          _spawn_terminal_step, _manual_step)
 
 
+def _run_fix_ci_step(key: str, config: dict, json_output: bool) -> dict:
+    """Fix-CI step (delegates to cli_flow_steps; keeps this file small)."""
+    return _steps.run_fix_ci_step(key, config, json_output,
+                                  _spawn_terminal_step, _manual_step)
+
+
 def _run_cleanup_step(key: str, config: dict, json_output: bool) -> dict:
     return _steps.run_cleanup_step(key, config, json_output,
                                    _spawn_terminal_step, _manual_step)
@@ -402,7 +408,10 @@ def flow_schema(
         "sync": _flags_map(_futil.SYNC_FLAGS, harness_extra),
         "action": _flags_map(_futil.ACTION_FLAGS, harness_extra),
         "prodtest_plan": _flags_map(_futil.PRODTEST_PLAN_FLAGS, harness_extra),
-        "cleanup": {"merge_only": "bool (merge PR/MR without teardown)"},
+        "fix_ci": {**_flags_map(_futil.FIX_CI_FLAGS, harness_extra)},
+        "cleanup": {"merge_only": "bool (merge PR/MR without teardown)",
+                    "run_tests": "bool (run repo pre-release tests first)",
+                    "test_timeout": "str (default 10m)"},
         "release": _flags_map(_futil.RELEASE_FLAGS),
     }
     payload = {
@@ -420,7 +429,7 @@ def flow_schema(
             "at least 1 step object",
             "'release' must be the last step and requires a prior 'cleanup' step",
             "'review' followed later by 'cleanup' requires 'fix_comments' between them",
-            "'start', 'action', and 'prodtest_plan' must come before 'cleanup'",
+            "'start', 'action', 'prodtest_plan', and 'fix_ci' must come before 'cleanup'",
         ],
         "banned_config_keys": {
             "all_steps": list(sf._BANNED_STEP_FLAGS),

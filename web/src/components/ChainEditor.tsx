@@ -26,6 +26,7 @@ export const STEP_KINDS = [
   "sync",
   "action",
   "prodtest_plan",
+  "fix_ci",
   "cleanup",
   "release",
 ] as const
@@ -105,6 +106,12 @@ export function validateChain(steps: FlowStep[]): string[] {
       errors.push(`Step ${i + 1}: review…cleanup requires 'fix_comments' between them.`)
     }
   }
+  steps.forEach((step, i) => {
+    if (step.kind !== "fix_ci") return
+    if (cleanups.length > 0 && i >= Math.min(...cleanups)) {
+      errors.push(`Step ${i + 1}: 'fix_ci' steps must come before 'cleanup'.`)
+    }
+  })
   steps.forEach((step, i) => {
     if (step.kind !== "prodtest_plan") return
     if (cleanups.length > 0 && i >= Math.min(...cleanups)) {
@@ -233,7 +240,7 @@ function StepConfigForm({
   const showRelated = kind === "start"
   const showRepo = kind === "start"
   const showPlan = kind === "start"
-  const showExtraPrompt = kind === "start" || kind === "review" || kind === "fix_comments" || kind === "action" || kind === "prodtest_plan"
+  const showExtraPrompt = kind === "start" || kind === "review" || kind === "fix_comments" || kind === "action" || kind === "prodtest_plan" || kind === "fix_ci"
   const showNewFixSession = kind === "fix_comments"
   const showMergeOnly = kind === "cleanup"
   const showUpdate = kind === "prodtest_plan"
@@ -245,7 +252,8 @@ function StepConfigForm({
     kind === "fix_comments" ||
     kind === "sync" ||
     kind === "action" ||
-    kind === "prodtest_plan"
+    kind === "prodtest_plan" ||
+    kind === "fix_ci"
   const harness = typeof config.harness === "string" ? config.harness : ""
   const hintHarness = typeof hints?.harness === "string" ? hints.harness : ""
   const releaseChecks = typeof config.checks === "string" ? config.checks : "ci"
@@ -351,6 +359,40 @@ function StepConfigForm({
           />
           Merge PR only (keep worktree, branch, and link)
         </label>
+      ) : null}
+      {kind === "cleanup" ? (
+        <label className="flex items-center gap-2 text-sm sm:col-span-2">
+          <input
+            id={`${idPrefix}-run-tests`}
+            type="checkbox"
+            checked={config.run_tests === true}
+            onChange={(e) => patch("run_tests", e.target.checked || undefined)}
+            className="size-4 accent-current"
+          />
+          Run whole repo tests (--run-tests){hints?.run_tests === true ? " (template: on)" : ""}
+        </label>
+      ) : null}
+      {kind === "cleanup" && (config.run_tests === true || hints?.run_tests === true) ? (
+        <div className="grid gap-1.5">
+          <Label htmlFor={`${idPrefix}-test-timeout`}>Test timeout</Label>
+          <Input
+            id={`${idPrefix}-test-timeout`}
+            value={typeof config.test_timeout === "string" ? config.test_timeout : ""}
+            placeholder={typeof hints?.test_timeout === "string" && hints.test_timeout ? hints.test_timeout : "10m"}
+            onChange={(e) => patch("test_timeout", e.target.value.trim())}
+          />
+        </div>
+      ) : null}
+      {kind === "fix_ci" ? (
+        <div className="grid gap-1.5">
+          <Label htmlFor={`${idPrefix}-ci-timeout`}>CI timeout</Label>
+          <Input
+            id={`${idPrefix}-ci-timeout`}
+            value={typeof config.ci_timeout === "string" ? config.ci_timeout : ""}
+            placeholder={typeof hints?.ci_timeout === "string" && hints.ci_timeout ? hints.ci_timeout : "15m"}
+            onChange={(e) => patch("ci_timeout", e.target.value.trim())}
+          />
+        </div>
       ) : null}
       {showUpdate ? (
         <label className="flex items-center gap-2 text-sm sm:col-span-2">
