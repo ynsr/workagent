@@ -1137,3 +1137,39 @@ def test_ensure_branch_worktree_replaces_existing_path_collision(isolated_config
     assert "feat/old" not in links
 
 
+def test_ensure_branch_worktree_invalidates_negative_pr_cache(isolated_config, monkeypatch):
+    """Registering a PR on an existing worktree must invalidate any stale negative pr_cache
+    entry so status re-queries the newly registered PR instead of serving cached None (#271)."""
+    from workagent import cli_review as _cr, store_sqlite as sq
+    db = sq.db_path()
+    sq.init_db(db)
+    repo_dir = store.config_dir() / "workagent"
+    wt_dir = store.config_dir() / "wt-267"
+    repo_dir.mkdir(parents=True, exist_ok=True)
+    wt_dir.mkdir(parents=True, exist_ok=True)
+
+    branch = "267--impl"
+    store.record_link("github:ynsr/workagent#267", {
+        "branch": branch,
+        "worktree": str(wt_dir),
+        "repo": str(repo_dir),
+    })
+    # Seed a fresh negative pr_cache entry (no PR existed earlier)
+    store.cache_pr_status(branch, None, repo=str(repo_dir), base_branch="main",
+                          branch_tip="aaa", base_tip="bbb", behind=0, ahead=1)
+    before = store.lookup_pr_cache(branch, str(repo_dir))
+    assert before is not None and before.get("checked_at")
+
+    monkeypatch.setattr(_cr.worktrees, "is_valid_worktree", lambda p: True)
+    pr_url = "https://github.com/ynsr/workagent/pull/270"
+    key, worktree, got_branch = _cr._ensure_branch_worktree(repo_dir, branch, "main", pr_url)
+    assert key == "github:ynsr/workagent#267"
+    assert worktree == str(wt_dir)
+    assert got_branch == branch
+
+    after = store.lookup_pr_cache(branch, str(repo_dir))
+    # checked_at must be cleared (invalidated) so _pr_freshness returns "expired"
+    assert not (after or {}).get("checked_at")
+
+
+

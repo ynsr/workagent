@@ -524,6 +524,8 @@ def _ensure_branch_worktree(repo_dir: Path, head_ref: str, base_branch: str,
             if issue_url and not entry.get("issue_url"):
                 rec["issue_url"] = issue_url
             store.record_link(reuse, rec)
+            if pr_url:
+                store.invalidate_pr_cache_fields(branch, {"pr", "ci", "reviews"}, repo=str(repo_dir))
             return reuse, worktree, branch
     wt = gitwt.start_worktree(repo_dir, branch=head_ref, base=base_branch)
     worktree = wt.get("worktree_path", "")
@@ -538,6 +540,8 @@ def _ensure_branch_worktree(repo_dir: Path, head_ref: str, base_branch: str,
     if issue_url and not (links_now.get(use_key) or {}).get("issue_url"):
         rec["issue_url"] = issue_url
     store.record_link(use_key, rec)
+    if pr_url:
+        store.invalidate_pr_cache_fields(branch, {"pr", "ci", "reviews"}, repo=str(repo_dir))
     try:
         repos.register_repo(repos.repo_name(repo_dir), repo_dir)
     except HarnessError:
