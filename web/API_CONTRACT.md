@@ -534,11 +534,14 @@ Includes every `Run` field (`harness_name`, `resume_command`, `transcript_ready`
 (ANSI already stripped server-side). Post-restart rows (`db-<id>`) replay
 the DB-persisted output (last 2000 lines, `truncated` when the live buffer
 had dropped older lines) — the log survives `serve` restarts.
+For `gmd` runs, also includes optional `chat_url: str | null` (validated `http://`/`https://` URL)
+and `gmd_result: {"outcome", "status", "summary", "changed_files", "commands_run", "task_id"} | null`
+(omitted from `GET /api/runs` list responses).
 
 ### `GET /api/harnesses/{name}/options` → model/effort discovery (issue #112, #239, #267)
 Discovers model/effort options for harnesses with `supports_model_options` or
-`supports_acp` (ACP harnesses probe `<bin> acp`; `gmd` queries `gmd profile list --json`
-and merges curated Gemini Web models `Hydrogen`/`Neon` with empty `efforts`;
+`supports_acp` (ACP harnesses probe `<bin> acp`; `gmd` queries `gmd models --json [--profile <name>]`
+with exit-`2` fallback to `gmd profile list --json` and curated Gemini Web models `Hydrogen`/`Neon`, with empty `efforts`;
 10-min server TTL; per-request probe timeout configurable via
 `WORKAGENT_OPTIONS_PROBE_TIMEOUT_SECONDS` or `config.json` `options_probe_timeout_s`,
 default 15s). 404 unknown harness (`{"error": {"code":

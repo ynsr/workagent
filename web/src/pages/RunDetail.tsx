@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { ArrowLeft, Ban, Copy, Redo, SquareTerminal } from "@/components/ui/icon"
+import { ArrowLeft, Ban, Copy, ExternalLink, Redo, SquareTerminal } from "@/components/ui/icon"
 import { PageHeader } from "@/components/PageHeader"
 import { RunStateBadge } from "@/components/StateBadge"
 import { ErrorState, errorText } from "@/components/StatusFeedback"
@@ -25,6 +25,7 @@ import { annotateValidationLines, buildRerunArgs, commandAction, commandLabel, l
 import { RunResumeActions } from "@/components/RunActions"
 import { AcpTranscript } from "@/components/AcpTranscript"
 import { SpawnedWorkersCard } from "@/components/SpawnedWorkersCard"
+import { GmdSummaryCard } from "@/components/GmdSummaryCard"
 import { QuestionCard } from "@/components/QuestionCard"
 import { Badge } from "@/components/ui/badge"
 
@@ -218,6 +219,9 @@ export function RunDetail() {
         : prev,
     )
     void qc.invalidateQueries({ queryKey: queryKeys.runs })
+    if (sse.state !== "running") {
+      void qc.invalidateQueries({ queryKey: queryKeys.run(runId) })
+    }
   }, [sse.state, sse.exitCode, runId, qc])
 
   async function handleCancel() {
@@ -297,6 +301,8 @@ export function RunDetail() {
     !run.args.includes("--fresh") &&
     buildRerunArgs(run.command, run.args, lines).includes("--fresh")
   const terminal = state !== null && state !== "running"
+  const safeChatUrl =
+    run.chat_url && /^https?:\/\//i.test(run.chat_url) ? run.chat_url : null
 
   return (
     <div>
@@ -315,6 +321,13 @@ export function RunDetail() {
                 <ArrowLeft aria-hidden /> All runs
               </Link>
             </Button>
+            {safeChatUrl ? (
+              <Button variant="outline" size="sm" asChild>
+                <a href={safeChatUrl} target="_blank" rel="noopener noreferrer">
+                  <ExternalLink aria-hidden /> Open in Gemini Web
+                </a>
+              </Button>
+            ) : null}
             {run.session_file ? (
               <RunResumeActions
                 runId={run.id}
@@ -428,6 +441,8 @@ export function RunDetail() {
       {run.pending_question ? (
         <QuestionCard runId={run.id} question={run.pending_question} />
       ) : null}
+
+      {run.gmd_result ? <GmdSummaryCard result={run.gmd_result} /> : null}
 
       {hasAcp ? (
         <div className="mb-2 flex items-center gap-1" role="tablist" aria-label="Log view mode">

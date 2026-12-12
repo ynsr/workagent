@@ -79,7 +79,7 @@ def test_command_argv_headless_and_tty(monkeypatch, capsys):
 
     argv = h.command_argv("fix bug", no_tty=True, model="Neon", effort="high")
     assert argv == [
-        "gmd", "ask", "--stream", "--json", "--timeout", "1200",
+        "gmd", "ask", "--stream", "--json", "--strict-outcome", "--timeout", "1200",
         "--profile", "work", "--model", "Neon", "fix bug",
     ]
     assert "does not support --effort" in capsys.readouterr().err
@@ -257,13 +257,13 @@ def test_chat_url_session_flag_and_resume_argv(monkeypatch, tmp_path):
     url = "https://gemini.google.com/app/xyz"
     assert resolve_chat_url(None, {"chat_url": url}) == url
     assert resolve_chat_url(None, {"conversation_id": url}) == url
-    assert h.session_file_flag("", {"chat_url": url}) == ["--chat-url", url]
+    assert h.session_file_flag("", {"chat_url": url}) == ["--chat-url", url, "--continue"]
     assert h.session_file_flag("", {}) == []
 
     p = tmp_path / "t.jsonl"
     p.write_text(json.dumps({"type": "done", "chat_url": url}) + "\n")
-    assert h.session_file_flag(str(p)) == ["--chat-url", url]
-    assert h.resume_argv(str(p), model="Neon") == ["gmd", "ask", "--chat-url", url, "--model", "Neon"]
+    assert h.session_file_flag(str(p)) == ["--chat-url", url, "--continue"]
+    assert h.resume_argv(str(p), model="Neon") == ["gmd", "ask", "--chat-url", url, "--continue", "--model", "Neon"]
     assert h.resume_argv(str(tmp_path / "missing.jsonl")) == ["gmd", "ask", "--continue"]
 
     with pytest.raises(HarnessError) as exc:
@@ -352,13 +352,19 @@ def test_discover_options_and_fallback(monkeypatch):
     assert fb.model_efforts == {"Hydrogen": [], "Neon": []}
     assert fb.current_model == "Hydrogen"
 
-    class FakeRun:
-        returncode = 0
-        stdout = json.dumps([
-            {"name": "alt", "type": "chrome", "default_model": "CustomModel|Neon", "enabled": True},
-        ])
+    def _fake_run(argv, **kw):
+        if argv[1] == "models":
+            return subprocess.CompletedProcess(argv, 2, stdout="", stderr="No such command 'models'")
+        return subprocess.CompletedProcess(
+            argv,
+            0,
+            stdout=json.dumps([
+                {"name": "alt", "type": "chrome", "default_model": "CustomModel|Neon", "enabled": True},
+            ]),
+            stderr="",
+        )
 
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: FakeRun())
+    monkeypatch.setattr(subprocess, "run", _fake_run)
     monkeypatch.delenv("WORKAGENT_GMD_PROFILE", raising=False)
     opts = h.discover_options()
     assert [m["id"] for m in opts.models] == ["CustomModel", "Neon", "Hydrogen"]
@@ -375,7 +381,7 @@ def test_discover_options_respects_probe_timeout_and_wraps_timeout_expired(monke
     seen_timeouts: list[float] = []
 
     def _timeout_run(argv, **kw):
-        if "profile" in argv:
+        if "models" in argv or "profile" in argv:
             seen_timeouts.append(kw["timeout"])
             raise subprocess.TimeoutExpired(argv, kw["timeout"])
         return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
@@ -584,3 +590,129 @@ def test_web_api_config_options_and_guards(tmp_path, monkeypatch, isolated_confi
     assert r_fu_ok.status_code == 202
     assert spawned and "--run-mode" in spawned[0]
     assert spawned[0][spawned[0].index("--run-mode") + 1] == "headless"
+
+
+def test_default_timeout_is_1800_and_strict_outcome_in_headless_argv(monkeypatch):
+    from workagent.gmd_helpers import DEFAULT_GMD_TIMEOUT_S
+
+    monkeypatch.delenv("WORKAGENT_GMD_TIMEOUT_S", raising=False)
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gmd" if name == "gmd" else None)
+    assert DEFAULT_GMD_TIMEOUT_S == 1800
+
+    h = GmdHarness()
+    argv = h.command_argv("hello", no_tty=True)
+    assert "--timeout" in argv and argv[argv.index("--timeout") + 1] == "1800"
+    assert "--strict-outcome" in argv
+
+    tty_argv = h.command_argv("hello", no_tty=False)
+    assert "--strict-outcome" not in tty_argv
+
+
+def test_chat_url_continuation_passes_continue_flag(monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gmd" if name == "gmd" else None)
+    h = GmdHarness()
+    url = "https://gemini.google.com/app/abc123"
+    assert h.session_file_flag("", metadata={"chat_url": url}) == ["--chat-url", url, "--continue"]
+    assert h.resume_argv("", metadata={"chat_url": url}, model="Neon") == [
+        "gmd", "ask", "--chat-url", url, "--continue", "--model", "Neon",
+    ]
+    dedup_argv = h.command_argv("follow up", no_tty=True, extra_args=["--chat-url", url, "--continue", "--continue"])
+    assert dedup_argv.count("--continue") == 1
+
+
+def test_classify_headless_result_exit_9_and_10(tmp_path):
+    h = GmdHarness()
+    t_blocked = tmp_path / "blocked.jsonl"
+    t_blocked.write_text(json.dumps({"type": "done", "outcome": "blocked", "summary": "need API key"}) + "\n")
+    res9 = h.classify_headless_result(9, str(t_blocked))
+    assert res9["verdict"] == "WAITING_USER_RESPONSE"
+    assert res9["retryable"] is False
+    assert "need API key" in res9["summary"]
+
+    t_failed = tmp_path / "failed.jsonl"
+    t_failed.write_text(json.dumps({"type": "done", "outcome": "failed", "summary": "tests failed"}) + "\n")
+    res10 = h.classify_headless_result(10, str(t_failed))
+    assert res10["verdict"] == "INCOMPLETE_OR_FAILED_JOB"
+    assert res10["retryable"] is False
+    assert "tests failed" in res10["summary"]
+
+
+def test_launch_tracks_retry_task_event_and_cancels_latest_task_on_interrupt(monkeypatch, tmp_path):
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gmd" if name == "gmd" else None)
+    cancelled: list[str] = []
+    monkeypatch.setattr(
+        "workagent.gmd_harness._cancel_task_best_effort",
+        lambda binary, tid, env: cancelled.append(tid),
+    )
+    monkeypatch.setattr("workagent.gmd_harness._kill_process_group", lambda proc: None)
+
+    class _StreamInterrupt:
+        def __iter__(self):
+            yield json.dumps({"type": "start", "profile": "work", "model": "Neon", "task_id": "t-first"}) + "\n"
+            yield json.dumps({"type": "task", "task_id": "t-retry", "attempt": 1}) + "\n"
+            raise KeyboardInterrupt()
+
+    class _FakeProc:
+        pid = 12345
+        stdout = _StreamInterrupt()
+        stderr = io.StringIO("")
+        def wait(self, timeout=None): return 130
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeProc())
+    h = GmdHarness()
+    with pytest.raises(KeyboardInterrupt):
+        h.launch("hi", str(tmp_path), no_tty=True)
+    assert cancelled == ["t-retry"]
+
+
+def test_discover_options_prefers_gmd_models_json(monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gmd" if name == "gmd" else None)
+    monkeypatch.setenv("WORKAGENT_GMD_PROFILE", "work")
+    calls: list[list[str]] = []
+
+    def _fake_run(argv, **kwargs):
+        if argv and argv[0] != "gmd":
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+        calls.append(argv)
+        return subprocess.CompletedProcess(
+            argv,
+            0,
+            stdout=json.dumps({
+                "profile": "work",
+                "default_model": "Pro",
+                "models": [
+                    {"id": "Pro", "name": "Pro", "default": True, "source": "profile"},
+                    {"id": "Neon", "name": "Neon", "default": False, "source": "builtin"},
+                ],
+            }),
+            stderr="",
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    opts = GmdHarness().discover_options()
+    assert calls == [["gmd", "models", "--json", "--profile", "work"]]
+    assert opts.current_model == "Pro"
+    assert [m["id"] for m in opts.models] == ["Pro", "Neon"]
+
+
+def test_discover_options_falls_back_to_profile_list_on_exit_2(monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gmd" if name == "gmd" else None)
+    monkeypatch.delenv("WORKAGENT_GMD_PROFILE", raising=False)
+
+    def _fake_run(argv, **kwargs):
+        if argv[1] == "models":
+            return subprocess.CompletedProcess(argv, 2, stdout="", stderr="No such command 'models'")
+        return subprocess.CompletedProcess(
+            argv,
+            0,
+            stdout=json.dumps([
+                {"name": "free1", "default": False, "enabled": True, "default_model": "Flash"},
+                {"name": "work", "default": True, "enabled": True, "default_model": "Pro"},
+            ]),
+            stderr="",
+        )
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    opts = GmdHarness().discover_options()
+    assert opts.current_model == "Pro"
+    assert any(m["id"] == "Flash" for m in opts.models)

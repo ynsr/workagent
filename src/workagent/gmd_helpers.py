@@ -8,7 +8,7 @@ import signal
 import subprocess
 from pathlib import Path
 
-DEFAULT_GMD_TIMEOUT_S = 900
+DEFAULT_GMD_TIMEOUT_S = 1800
 DEFAULT_GMD_RETRIES = 1
 LARGE_PROMPT_BYTES = 32_768
 CURATED_GMD_MODELS = ("Hydrogen", "Neon")
@@ -150,6 +150,26 @@ def resolve_chat_url(path: str | None = None, metadata: dict | None = None) -> s
         except Exception:
             pass
     return ""
+
+
+def extract_gmd_run_details(
+    session_file: str | None,
+    metadata: dict | None = None,
+) -> tuple[str, dict | None]:
+    """Return `(chat_url, gmd_result)` for a Gemini Web run."""
+    chat_url = resolve_chat_url(session_file, metadata)
+    last_done, _ = read_last_gmd_events(session_file)
+    if not isinstance(last_done, dict):
+        return chat_url, None
+    gmd_result = {
+        "outcome": str(last_done.get("outcome") or ""),
+        "status": str(last_done.get("status") or ""),
+        "summary": str(last_done.get("summary") or last_done.get("response") or ""),
+        "changed_files": [str(x) for x in (last_done.get("changed_files") or []) if str(x).strip()],
+        "commands_run": [str(x) for x in (last_done.get("commands_run") or []) if str(x).strip()],
+        "task_id": str(last_done.get("task_id") or ""),
+    }
+    return chat_url, gmd_result
 
 
 def cancel_task_best_effort(binary: str, task_id: str, env: dict[str, str]) -> None:

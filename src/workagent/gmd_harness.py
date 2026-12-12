@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -40,6 +41,10 @@ def resolve_gmd_binary() -> str:
     if shutil.which("gemdelegate") is not None:
         return "gemdelegate"
     return "gmd"
+
+class _SigTerm(BaseException):
+    """Internal signal sentinel raised by the scoped SIGTERM handler in launch()."""
+
 
 _NON_RETRYABLE_EXITS = {
     2: "gmd usage/config error",
@@ -91,10 +96,20 @@ class GmdHarness(Harness):
                      model: str | None = None,
                      effort: str | None = None) -> list[str]:
         binary = resolve_gmd_binary()
-        extras = list(extra_args or [])
+        dedup_extras: list[str] = []
+        seen_continue = False
+        for arg in list(extra_args or []):
+            if arg == "--continue":
+                if seen_continue:
+                    continue
+                seen_continue = True
+            dedup_extras.append(arg)
+        extras = dedup_extras
         argv = [binary, "ask"]
         if no_tty:
             argv.extend(["--stream", "--json"])
+            if not _has_flag(extras, "--strict-outcome"):
+                argv.append("--strict-outcome")
         if not _has_flag(extras, "--timeout"):
             argv.extend(["--timeout", str(_gmd_timeout_s())])
         profile = _gmd_profile()
@@ -176,6 +191,15 @@ class GmdHarness(Harness):
                     timer.daemon = True
                     timer.start()
 
+                prev_sigterm = None
+                sigterm_installed = False
+                if hasattr(signal, "SIGTERM") and threading.current_thread() is threading.main_thread():
+                    def _on_sigterm(_signum, _frame) -> None:
+                        raise _SigTerm()
+
+                    prev_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
+                    sigterm_installed = True
+
                 try:
                     stdout = getattr(proc, "stdout", None)
                     if stdout is not None:
@@ -198,6 +222,10 @@ class GmdHarness(Harness):
                                         prof = ev.get("profile") or ""
                                         mod = ev.get("model") or ""
                                         print(f"[gmd] profile={prof} model={mod}", file=sys.stderr, flush=True)
+                                    elif ev_type == "task":
+                                        tid = ev.get("task_id")
+                                        if isinstance(tid, str) and tid.strip():
+                                            task_id = tid.strip()
                                     elif ev_type == "delta":
                                         chunk = ev.get("text")
                                         if isinstance(chunk, str) and chunk:
@@ -232,7 +260,13 @@ class GmdHarness(Harness):
                     _kill_process_group(proc)
                     _cancel_task_best_effort(binary, task_id, merged)
                     raise
+                except _SigTerm:
+                    _kill_process_group(proc)
+                    _cancel_task_best_effort(binary, task_id, merged)
+                    raise SystemExit(143)
                 finally:
+                    if sigterm_installed and prev_sigterm is not None:
+                        signal.signal(signal.SIGTERM, prev_sigterm)
                     if timer is not None:
                         timer.cancel()
                     if stderr_thread is not None:
@@ -259,7 +293,7 @@ class GmdHarness(Harness):
 
     def session_file_flag(self, path: str, metadata: dict | None = None) -> list[str]:
         chat_url = resolve_chat_url(path, metadata)
-        return ["--chat-url", chat_url] if chat_url else []
+        return ["--chat-url", chat_url, "--continue"] if chat_url else []
 
     def resume_argv(self, session_file: str, metadata: dict | None = None,
                     model: str | None = None,
@@ -268,7 +302,7 @@ class GmdHarness(Harness):
         model_args = self.model_effort_cli_args(model, None)
         chat_url = resolve_chat_url(session_file, metadata)
         if chat_url:
-            return [binary, "ask", "--chat-url", chat_url, *model_args]
+            return [binary, "ask", "--chat-url", chat_url, "--continue", *model_args]
         return [binary, "ask", "--continue", *model_args]
 
     def bare_terminal_argv(self, scope_dir: str = "",
@@ -388,6 +422,24 @@ class GmdHarness(Harness):
                 "summary": summary,
             }
 
+        if exit_code == 9:
+            summary = _format_done_text(last_done) if last_done else _err_reason("gmd reported outcome=blocked")
+            return {
+                "verdict": "WAITING_USER_RESPONSE",
+                "retryable": False,
+                "reason": "gmd exited 9 (outcome=blocked)",
+                "summary": summary,
+            }
+
+        if exit_code == 10:
+            summary = _format_done_text(last_done) if last_done else _err_reason("gmd reported outcome=failed")
+            return {
+                "verdict": "INCOMPLETE_OR_FAILED_JOB",
+                "retryable": False,
+                "reason": "gmd exited 10 (outcome=failed)",
+                "summary": summary,
+            }
+
         if exit_code in _NON_RETRYABLE_EXITS:
             reason = _err_reason(_NON_RETRYABLE_EXITS[exit_code])
             return {
@@ -416,18 +468,18 @@ class GmdHarness(Harness):
             model_efforts={m: [] for m in CURATED_GMD_MODELS},
         )
 
-    def discover_options(self, env_file: str | None = None):
-        from . import env as _env
-        from . import store as _store
+    def _discover_options_from_profiles(
+        self,
+        binary: str,
+        merged_env: dict[str, str],
+        probe_timeout: float,
+    ):
         from .acp_harness import HarnessOptions as _Options
 
-        binary = resolve_gmd_binary()
-        check_binary(binary)
-        probe_timeout = float(_store.harness_options_probe_timeout_s())
         try:
             proc = subprocess.run(
                 [binary, "profile", "list", "--json"],
-                env=_env.merged_env(env_file),
+                env=merged_env,
                 capture_output=True,
                 text=True,
                 timeout=probe_timeout,
@@ -457,6 +509,7 @@ class GmdHarness(Harness):
 
         target_profile = _gmd_profile()
         current_model = ""
+        default_profile_model = ""
         first_enabled_model = ""
         for prof in profiles:
             if not isinstance(prof, dict):
@@ -467,6 +520,8 @@ class GmdHarness(Harness):
                 first_token = dm.replace("|", ",").split(",")[0].strip()
                 if target_profile and str(prof.get("name") or "").strip() == target_profile:
                     current_model = first_token
+                elif not default_profile_model and prof.get("default") is True:
+                    default_profile_model = first_token
                 elif not first_enabled_model and prof.get("enabled", True):
                     first_enabled_model = first_token
 
@@ -474,7 +529,7 @@ class GmdHarness(Harness):
             _add_model(curated)
 
         if not current_model:
-            current_model = first_enabled_model or CURATED_GMD_MODELS[0]
+            current_model = default_profile_model or first_enabled_model or CURATED_GMD_MODELS[0]
 
         models = [{"id": m, "name": m} for m in seen]
         return _Options(
@@ -483,6 +538,72 @@ class GmdHarness(Harness):
             current_model=current_model,
             current_effort="",
             model_efforts={m: [] for m in seen},
+        )
+
+    def discover_options(self, env_file: str | None = None):
+        from . import env as _env
+        from . import store as _store
+        from .acp_harness import HarnessOptions as _Options
+
+        binary = resolve_gmd_binary()
+        check_binary(binary)
+        probe_timeout = float(_store.harness_options_probe_timeout_s())
+        merged_env = _env.merged_env(env_file)
+        target_profile = _gmd_profile()
+        cmd = [binary, "models", "--json"]
+        if target_profile:
+            cmd.extend(["--profile", target_profile])
+        try:
+            proc = subprocess.run(
+                cmd,
+                env=merged_env,
+                capture_output=True,
+                text=True,
+                timeout=probe_timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise HarnessError(
+                f"`{' '.join(cmd)}` timed out after {probe_timeout:g}s"
+            ) from exc
+        if proc.returncode == 2:
+            return self._discover_options_from_profiles(binary, merged_env, probe_timeout)
+        if proc.returncode != 0:
+            raise HarnessError(f"`{' '.join(cmd)}` failed (exit {proc.returncode})")
+        try:
+            payload = json.loads(proc.stdout or "{}")
+        except (ValueError, TypeError) as exc:
+            raise HarnessError(f"invalid JSON from `{' '.join(cmd)}`: {exc}")
+
+        raw_models = payload.get("models", []) if isinstance(payload, dict) else []
+        models: list[dict[str, str]] = []
+        seen_ids: set[str] = set()
+        default_from_entry = ""
+        for entry in raw_models:
+            if not isinstance(entry, dict):
+                continue
+            mid = str(entry.get("id") or entry.get("name") or "").strip()
+            if not mid or mid in seen_ids:
+                continue
+            seen_ids.add(mid)
+            name = str(entry.get("name") or mid).strip() or mid
+            models.append({"id": mid, "name": name})
+            if not default_from_entry and entry.get("default") is True:
+                default_from_entry = mid
+
+        if not models:
+            models = [{"id": m, "name": m} for m in CURATED_GMD_MODELS]
+
+        current_model = str(payload.get("default_model") or "").strip() if isinstance(payload, dict) else ""
+        if not current_model:
+            current_model = default_from_entry or models[0]["id"]
+
+        return _Options(
+            models=models,
+            efforts=[],
+            current_model=current_model,
+            current_effort="",
+            model_efforts={m["id"]: [] for m in models},
         )
 
 
