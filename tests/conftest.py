@@ -67,12 +67,14 @@ def _isolate_workagent_env(tmp_path, monkeypatch):
     cfg.mkdir(exist_ok=True)
     agy = tmp_path / "antigravity-home"
     agy.mkdir(exist_ok=True)
+    # Clear all inherited WORKAGENT_* env vars (e.g. WORKAGENT_RUN_ID,
+    # WORKAGENT_RUN_DIR, WORKAGENT_SERVICE when pytest runs inside a workagent
+    # session) so host run/service state never leaks into tests.
+    for key in list(os.environ):
+        if key.startswith("WORKAGENT_"):
+            monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("WORKAGENT_CONFIG_DIR", str(cfg))
     monkeypatch.setenv("ANTIGRAVITY_HOME", str(agy))
-    # Clear WORKAGENT_SERVICE before and after each test so neither a systemd
-    # host env nor a test calling run_server() leaks into later tests.
-    monkeypatch.setenv("WORKAGENT_SERVICE", "")
-    monkeypatch.delenv("WORKAGENT_SERVICE", raising=False)
     from workagent import swr as _swr
     _swr.set_background_enabled(False)
     try:
