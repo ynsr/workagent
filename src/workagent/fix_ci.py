@@ -72,6 +72,15 @@ def poll_and_fetch_ci(key: str, entry: dict, *, ci_timeout_s: int,
     while True:
         status, ci_url, checks = fetch(tool, pr_url, cwd)
         if status == "success":
+            if branch:
+                try:
+                    store.cache_ci_status(branch, "success", ci_url=ci_url, repo=repo)
+                except Exception:
+                    pass
+            try:
+                store.replace_pr_checks(key, checks)
+            except Exception:
+                pass
             return _skip("ci-green", ci_url)
         if status == "failure":
             try:
@@ -80,6 +89,11 @@ def poll_and_fetch_ci(key: str, entry: dict, *, ci_timeout_s: int,
             except Exception:  # soft-fail: keep names/URLs
                 pass
             failing = [c for c in checks if store_timeline.is_failing_check(c)]
+            if branch:
+                try:
+                    store.cache_ci_status(branch, "failure", ci_url=ci_url, repo=repo)
+                except Exception:
+                    pass
             try:
                 store.replace_pr_checks(key, checks)
             except Exception:
@@ -87,7 +101,7 @@ def poll_and_fetch_ci(key: str, entry: dict, *, ci_timeout_s: int,
             return {"state": "failure", "reason": "ci-failed",
                     "failing_checks": failing, "ci_url": ci_url}
         elapsed = now() - start
-        if status in (None, "not_started") and elapsed >= not_started_grace_s:
+        if status in (None, "not_started") and elapsed >= min(not_started_grace_s, ci_timeout_s):
             return _skip("no-ci")
         if now() >= deadline:
             raise HarnessError(

@@ -369,7 +369,7 @@ function StepConfigForm({
             onChange={(e) => patch("run_tests", e.target.checked || undefined)}
             className="size-4 accent-current"
           />
-          Run whole repo tests (--run-tests)
+          Run whole repo tests (--run-tests){hints?.run_tests === true ? " (template: on)" : ""}
         </label>
       ) : null}
       {kind === "fix_ci" ? (
@@ -378,7 +378,7 @@ function StepConfigForm({
           <Input
             id={`${idPrefix}-ci-timeout`}
             value={typeof config.ci_timeout === "string" ? config.ci_timeout : ""}
-            placeholder="15m"
+            placeholder={typeof hints?.ci_timeout === "string" && hints.ci_timeout ? hints.ci_timeout : "15m"}
             onChange={(e) => patch("ci_timeout", e.target.value.trim())}
           />
         </div>

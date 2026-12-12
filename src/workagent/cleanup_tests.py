@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import store, worktrees
-from .cli_core import EXIT_USAGE, _fail, eprint
+from .cli_core import EXIT_GENERAL, EXIT_USAGE, _fail, eprint
 from .release_util import parse_duration
 
 DEFAULT_TEST_TIMEOUT = "10m"
@@ -41,7 +41,7 @@ def run_cleanup_tests(key: str, entry: dict, test_timeout: str = DEFAULT_TEST_TI
     name, cmd, secs = validate_run_tests(entry, test_timeout)
     wt = str(entry.get("worktree", "") or "")
     if not wt or not Path(wt).is_dir():
-        _fail(f"--run-tests: worktree for {key} is missing.", EXIT_USAGE)
+        _fail(f"--run-tests: worktree for {key} is missing.", EXIT_GENERAL)
     eprint(f"cleanup: running pre-release tests for {key} in {wt}")
     release_gates.run_repo_command(name, "pre-release", cmd, wt, secs)
     eprint(f"cleanup: tests passed for {key}")

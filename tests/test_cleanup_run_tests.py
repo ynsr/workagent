@@ -57,3 +57,46 @@ def test_passing_tests_proceed(isolated_config, tmp_path, monkeypatch):
     r = _invoke("cleanup", "jira:IPG-1", "--run-tests", "--yes")
     assert r.exit_code == 0, r.output
     assert seen == [1]
+
+
+def test_dry_run_reports_run_tests_and_command(isolated_config, tmp_path, monkeypatch):
+    import json
+    _setup(tmp_path, monkeypatch, "pytest -q")
+    r = _invoke("cleanup", "jira:IPG-1", "--run-tests", "--dry-run", "--json")
+    assert r.exit_code == 0, r.output
+    data = json.loads(r.output)
+    assert data["run_tests"] is True
+    assert data["test_command"] == "pytest -q"
+
+
+def test_flow_cleanup_step_forwards_run_tests(isolated_config, tmp_path, monkeypatch):
+    from workagent import cli_cleanup
+    from workagent.cli_flow_steps import run_cleanup_step
+
+    _setup(tmp_path, monkeypatch, "true")
+    manual_calls = []
+    run_cleanup_step(
+        "jira:IPG-1",
+        {"launch": False, "run_tests": True, "test_timeout": "5m"},
+        False,
+        None,
+        lambda c, a: manual_calls.append((c, a)) or {"status": "paused"},
+    )
+    assert manual_calls == [("cleanup", ["jira:IPG-1", "--run-tests", "--test-timeout", "5m"])]
+
+    ran = []
+    monkeypatch.setattr(cli_cleanup, "_run_cleanup_tests",
+                        lambda key, entry, timeout: ran.append((key, timeout)))
+    monkeypatch.setattr(cli_cleanup, "_cleanup_one",
+                        lambda *a, **k: {"status": "cleaned", "key": "jira:IPG-1"})
+    monkeypatch.setattr(cli_cleanup, "_merge_only_one",
+                        lambda *a, **k: {"status": "merged", "key": "jira:IPG-1"})
+
+    out = run_cleanup_step("jira:IPG-1", {"run_tests": True, "test_timeout": "4m"}, False, None, None)
+    assert out["status"] == "cleaned"
+    assert ran == [("jira:IPG-1", "4m")]
+
+    ran.clear()
+    out2 = run_cleanup_step("jira:IPG-1", {"merge_only": True, "run_tests": True}, False, None, None)
+    assert out2["status"] == "merged"
+    assert ran == [("jira:IPG-1", "10m")]

@@ -39,6 +39,8 @@ subcommand. `-q` is deliberately not exposed in the UI (prompt exclusion).
 | `cleanup --dry-run` | read-only-ish | — | `cleanup:<ref>` | no | no linked state | none |
 | `cleanup --json` | mutating | — | `cleanup:<ref>` | **yes** | | |
 | `cleanup --hard-delete` | mutating | — | `cleanup:<ref>` | **yes** (immediate full teardown, no recovery) | | skips the 7-day soft-delete window |
+| `cleanup --run-tests [--test-timeout DUR]` | mutating | CleanupDialog checkbox (`--run-tests`) + ChainEditor `cleanup` step | `cleanup:<ref>` | no (pre-cleanup gate) | missing `pre-release` command (2); combined with `--merged`/`--released` (2); test failure aborts cleanup (1) | runs repo `pre-release` command in worktree before merge/teardown |
+| `fix-ci REF [--ci-timeout DUR] [--launch/-L\|--terminal\|--acp\|--run-mode] [--harness/--model/--effort/--extra-prompt/--env-file/--session-file] [--dry-run/--yes/--json]` | mutating | ChainEditor `fix_ci` step + FlowStepper | `fix-ci:<ref>` | no (spawns agent on CI failure) | no linked state (2), mutually exclusive modes (2), bad `--ci-timeout`/`--run-mode` (2), CI timeout (1) | polls CI until settled; skips (exit 0) when green/no-CI/no-PR; single harness pass with WorktreeDetails Fix CI prompt on failure |
 | `status [REF]` | read-only | `_resolve_session_key` + `_enrich_entry` / `_session_detail` (`cli.py`) | — | no | unknown ref without linked state | none |
 | `status --worktree` | read-only | same (`_session_rows(show_worktree=True)`) | — | no | | |
 | `status --refresh-pr` | read-only (network) | `_enrich_entry(entry, refresh=True)` | — | no | | |

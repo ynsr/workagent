@@ -45,6 +45,14 @@ export function CleanupDialog({
   const rows: [string, string][] = invalid
     ? [["State check", "Skipped — entry is removed either way"]]
     : [
+        ...(runTests
+          ? ([
+              [
+                "Pre-cleanup tests",
+                "Runs repo pre-release test command in worktree; aborts if tests fail",
+              ],
+            ] as [string, string][])
+          : []),
         [
           "Mergeable PR",
           longLived

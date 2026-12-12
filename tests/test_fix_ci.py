@@ -84,3 +84,134 @@ def test_flow_template_validation():
     sf.validate_template([{"kind": "start"}, {"kind": "fix_ci"}, {"kind": "cleanup"}])
     with pytest.raises(HarnessError):
         sf.validate_template([{"kind": "start"}, {"kind": "cleanup"}, {"kind": "fix_ci"}])
+
+
+def test_poll_log_fetch_soft_fails_and_persists_cache(isolated_config, tmp_path, monkeypatch):
+    cached_calls = []
+    checks_calls = []
+    monkeypatch.setattr(fix_ci.refs_ci, "populate_failing_check_logs",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(store, "cache_ci_status",
+                        lambda *a, **k: cached_calls.append((a, k)))
+    monkeypatch.setattr(store, "replace_pr_checks",
+                        lambda *a, **k: checks_calls.append((a, k)))
+    chk = {"name": "unit", "conclusion": "failure", "url": "http://ci/job/1"}
+    r = _poll(tmp_path, [("failure", "http://ci/1", [chk])])
+    assert r["state"] == "failure"
+    assert r["failing_checks"] == [chk]
+    assert cached_calls and cached_calls[0][0][:2] == ("b", "failure")
+    assert checks_calls and checks_calls[0][0][0] == "k"
+
+
+def test_poll_green_persists_cache(isolated_config, tmp_path, monkeypatch):
+    cached_calls = []
+    checks_calls = []
+    monkeypatch.setattr(store, "cache_ci_status",
+                        lambda *a, **k: cached_calls.append((a, k)))
+    monkeypatch.setattr(store, "replace_pr_checks",
+                        lambda *a, **k: checks_calls.append((a, k)))
+    r = _poll(tmp_path, [("success", "http://ci/ok", [{"name": "ci", "conclusion": "success"}])])
+    assert (r["state"], r["reason"]) == ("skipped", "ci-green")
+    assert cached_calls and cached_calls[0][0][:2] == ("b", "success")
+    assert checks_calls and checks_calls[0][0][0] == "k"
+
+
+def _seed_worktree(tmp_path, monkeypatch, key="jira:IPG-1"):
+    from workagent import worktrees
+    wt = tmp_path / "wt"; wt.mkdir(exist_ok=True)
+    repo = tmp_path / "repo"; repo.mkdir(exist_ok=True)
+    store.record_link(key, {"issue": "IPG-1", "worktree": str(wt),
+                            "branch": "feat/1", "repo": str(repo),
+                            "pr_url": "https://github.com/o/r/pull/1"})
+    monkeypatch.setattr(worktrees, "is_valid_worktree", lambda p: p == str(wt))
+    return wt, repo
+
+
+def test_cli_fix_ci_dry_run_skip_run_timeout_and_errors(isolated_config, tmp_path, monkeypatch):
+    import json
+    from tests.cli_helpers import _invoke
+    from workagent import cli_fix_ci
+
+    _seed_worktree(tmp_path, monkeypatch)
+
+    # Mutual exclusion + bad duration -> exit 2
+    assert _invoke("fix-ci", "jira:IPG-1", "--launch", "--terminal").exit_code == 2
+    assert _invoke("fix-ci", "jira:IPG-1", "--ci-timeout", "bogus").exit_code == 2
+
+    # --dry-run --json returns plan without polling
+    monkeypatch.setattr(fix_ci, "poll_and_fetch_ci",
+                        lambda *a, **k: pytest.fail("must not poll on --dry-run"))
+    r = _invoke("fix-ci", "jira:IPG-1", "--dry-run", "--json")
+    assert r.exit_code == 0, r.output
+    plan = json.loads(r.output)
+    assert plan["key"] == "jira:IPG-1" and plan["dry_run"] is True
+
+    # Skipped (green) -> exit 0, JSON status=skipped
+    monkeypatch.setattr(fix_ci, "poll_and_fetch_ci",
+                        lambda *a, **k: {"state": "skipped", "reason": "ci-green",
+                                         "failing_checks": [], "ci_url": ""})
+    r = _invoke("fix-ci", "jira:IPG-1", "--launch", "--json")
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout)["status"] == "skipped"
+
+    # Failure -> builds prompt (+ extra prompt) and invokes harness once
+    monkeypatch.setattr(fix_ci, "poll_and_fetch_ci",
+                        lambda *a, **k: {"state": "failure", "reason": "ci-failed",
+                                         "failing_checks": [{"name": "lint", "conclusion": "failure"}],
+                                         "ci_url": "http://ci/1"})
+    monkeypatch.setattr(cli_fix_ci, "_guard_harness", lambda *a, **k: None)
+    seen = []
+    monkeypatch.setattr(cli_fix_ci, "_run_harness",
+                        lambda harness_name, body, *a, **k: seen.append((harness_name, body)))
+    r = _invoke("fix-ci", "jira:IPG-1", "--launch", "--extra-prompt", "check ruff")
+    assert r.exit_code == 0, r.output
+    assert len(seen) == 1
+    assert "Investigate and fix the failing CI checks: lint." in seen[0][1]
+    assert "check ruff" in seen[0][1]
+
+    # Timeout -> exit 1
+    monkeypatch.setattr(fix_ci, "poll_and_fetch_ci",
+                        lambda *a, **k: (_ for _ in ()).throw(HarnessError("CI timed out", exit_code=1)))
+    assert _invoke("fix-ci", "jira:IPG-1", "--launch").exit_code == 1
+
+
+def test_session_type_and_web_runs_target(isolated_config, tmp_path):
+    from workagent import store_sqlite as sq, web_runs
+    assert "fix_ci" in sq.SESSION_TYPES
+    assert sq.derive_session_type("fix-ci") == "fix_ci"
+    assert sq.derive_session_type("fix_ci") == "fix_ci"
+    wt = tmp_path / "wt"; wt.mkdir()
+    store.record_link("jira:IPG-1", {"issue": "IPG-1", "worktree": str(wt),
+                                     "branch": "feat/1", "repo": str(tmp_path)})
+    assert web_runs._db_row_target("flow step fix_ci", ["fix_ci", "jira:IPG-1"]) == "jira:IPG-1"
+
+
+def test_flow_fix_ci_skipped_then_cleanup_run_tests(isolated_config, tmp_path, monkeypatch):
+    """Integration: 2-step flow (fix_ci skipped -> cleanup with run_tests=True)."""
+    from tests.cli_helpers import _invoke
+    from workagent import cli_cleanup, store_sqlite as sq
+
+    sq.init_db(sq.db_path())
+    wt, repo = _seed_worktree(tmp_path, monkeypatch)
+    tpl = {
+        "label": "ci-clean",
+        "name": "CI + Clean",
+        "steps": [
+            {"kind": "fix_ci", "config": {}},
+            {"kind": "cleanup", "config": {"run_tests": True}},
+        ],
+    }
+    monkeypatch.setattr(store, "get_template", lambda l: tpl if l == "ci-clean" else None)
+    monkeypatch.setattr(store, "list_flows", lambda **k: [])
+    monkeypatch.setattr(store, "load_repos",
+                        lambda: {"proj": {"path": str(repo), "commands": {"pre-release": "true"}}})
+    monkeypatch.setattr(fix_ci, "poll_and_fetch_ci",
+                        lambda *a, **k: {"state": "skipped", "reason": "ci-green",
+                                         "failing_checks": [], "ci_url": ""})
+    cleaned = []
+    monkeypatch.setattr(cli_cleanup, "_cleanup_one",
+                        lambda *a, **k: cleaned.append(a[0]) or {"status": "cleaned", "key": a[0]})
+
+    r = _invoke("flow", "run", "ci-clean", "jira:IPG-1", "--yes")
+    assert r.exit_code == 0, r.output
+    assert cleaned == ["jira:IPG-1"]

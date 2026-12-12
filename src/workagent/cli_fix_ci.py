@@ -7,16 +7,18 @@ import typer
 
 from . import fix_ci as _fc
 from . import store, worktrees
-from .cli_core import EXIT_USAGE, _catch_harness_errors, _fail, _print_result, app, eprint
+from .cli_core import EXIT_USAGE, _catch_harness_errors, _fail, _init_completions, _print_result, app, eprint
 from .cli_harness import _guard_harness, _run_harness, append_extra_prompt
 from .errors import HarnessError
 from .release_util import parse_duration
+
+_complete_refs = _init_completions()["refs"]
 
 
 @app.command("fix-ci")
 @_catch_harness_errors
 def fix_ci(
-    ref: str = typer.Argument(..., help="Worktree ref (key/branch/path)."),
+    ref: str = typer.Argument(..., autocompletion=_complete_refs, help="Worktree ref (key/branch/path)."),
     launch: bool = typer.Option(False, "--launch", "-L", help="Run headless."),
     terminal: bool = typer.Option(False, "--terminal", help="Run in OS terminal (XOR --launch)."),
     acp: bool = typer.Option(False, "--acp", help="Run via ACP stdio."),
@@ -37,7 +39,9 @@ def fix_ci(
         _fail("--launch, --terminal, and --acp are mutually exclusive", EXIT_USAGE)
     timeout_s = parse_duration(ci_timeout)
     rm = (run_mode or "").strip().lower()
-    mode = rm if rm in ("preview", "headless", "acp", "terminal") else (
+    if rm and rm not in ("preview", "headless", "acp", "terminal"):
+        _fail(f"invalid --run-mode {run_mode!r} (expected preview|headless|acp|terminal)", EXIT_USAGE)
+    mode = rm or (
         "acp" if acp else ("terminal" if terminal else ("headless" if launch else "preview")))
     try:
         key, entry, _ = worktrees.resolve_any(ref, store.load_links())

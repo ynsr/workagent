@@ -77,6 +77,8 @@ export function commandLabel(command: string): string {
       return "Sync"
     case "prodtest":
       return "Prodtest"
+    case "fix-ci":
+      return "Fix CI"
     case "flow":
       return "Flow"
     case "register":
@@ -100,6 +102,7 @@ const SESSION_TYPE_LABELS: Record<string, string> = {
   flow: "Flow",
   prodtest_plan: "Prodtest plan",
   prodtest_run: "Prodtest run",
+  fix_ci: "Fix CI",
 }
 
 /** Kind label for a run's transcript. The stored `session_type` wins: a

@@ -344,14 +344,18 @@ def cleanup(
         if answer not in ("y", "yes"):
             _fail("aborted", EXIT_USAGE)
 
+    test_cmd = ""
     if run_tests:
         from . import cleanup_tests as _ct
-        _ct.validate_run_tests(dict(entry), test_timeout)
+        _, test_cmd, _ = _ct.validate_run_tests(dict(entry), test_timeout)
     if dry_run:
         mode = ("merge-only" if merge_only
                 else ("hard-delete" if hard_delete else "soft-delete"))
         wt_path = str(entry.get("worktree", "") or "")
         extra: dict[str, object] = {}
+        if run_tests:
+            extra["run_tests"] = True
+            extra["test_command"] = test_cmd
         if merge_only:
             pr_url = str(entry.get("pr_url", "") or "")
             would_remove = [f"merged PR {pr_url}"] if pr_url else []

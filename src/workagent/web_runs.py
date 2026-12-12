@@ -92,6 +92,8 @@ def _db_row_target(command: str, args: list[str]) -> str:
             cmd = "prodtest"
             if not argv or argv[0] not in ("plan", "run"):
                 argv = ["run", *argv]
+        elif kind == "fix_ci":
+            cmd = "fix-ci"
         else:
             cmd = kind
     cand = ""
@@ -723,7 +725,8 @@ def _persisted_summary(row: dict, *, max_event_ids: dict[int, int] | None = None
         mapped = {"start": "start", "review": "review",
                     "fix_comments": "review", "sync": "sync",
                     "cleanup": "cleanup", "action": "action",
-                    "prodtest_plan": "prodtest", "release": "release"}.get(kind)
+                    "prodtest_plan": "prodtest", "fix_ci": "fix-ci",
+                    "release": "release"}.get(kind)
         if mapped is not None:
             if kind == "prodtest_plan":
                 cmd, argv = "prodtest", (["plan", ref] if ref else ["plan"])
@@ -859,6 +862,8 @@ def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[di
         "release": "Release",
         "prodtest": "Prodtest",
         "prodtest_plan": "Prodtest",
+        "fix-ci": "Fix CI",
+        "fix_ci": "Fix CI",
     }
 
     def _step_label(summary: dict) -> str:

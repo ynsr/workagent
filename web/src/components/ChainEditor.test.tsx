@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 import { ChainEditor, nextStartConfigForRepo, startRepoState, validateChain } from "@/components/ChainEditor"
@@ -292,9 +292,9 @@ describe("ChainEditor launch mode", () => {
 })
 
 describe("ChainEditor step harness", () => {
-  it("renders Harness select on start/sync/prodtest_plan and omits it on cleanup/release", async () => {
+  it("renders Harness select on start/sync/prodtest_plan/fix_ci and omits it on cleanup/release", async () => {
     const user = userEvent.setup()
-    for (const kind of ["start", "review", "fix_comments", "sync", "action", "prodtest_plan"]) {
+    for (const kind of ["start", "review", "fix_comments", "sync", "action", "prodtest_plan", "fix_ci"]) {
       let next: FlowStep[] = []
       const { container, unmount } = render(
         <ChainEditor
@@ -478,5 +478,43 @@ describe("ChainEditor sortable reordering", () => {
       <ChainEditor mode="launch" steps={steps} knownActions={ACTIONS} />,
     )
     expect(within(container).queryByRole("button", { name: /Reorder step/ })).toBeNull()
+  })
+})
+
+describe("ChainEditor fix_ci and cleanup run_tests", () => {
+  it("validates fix_ci before cleanup and rejects fix_ci after cleanup", () => {
+    expect(validateChain([{ kind: "start", config: {} }, { kind: "fix_ci", config: {} }, { kind: "cleanup", config: {} }])).toEqual([])
+    const errs = validateChain([{ kind: "start", config: {} }, { kind: "cleanup", config: {} }, { kind: "fix_ci", config: {} }])
+    expect(errs.some((e) => e.includes("'fix_ci'"))).toBe(true)
+  })
+
+  it("edits ci_timeout on fix_ci step and toggles run_tests on cleanup step", async () => {
+    const user = userEvent.setup()
+    let nextFix: FlowStep[] = []
+    const { container, unmount } = render(
+      <ChainEditor
+        mode="edit"
+        steps={[{ kind: "fix_ci", config: {} }]}
+        onChange={(s) => { nextFix = s }}
+        knownActions={[]}
+      />,
+    )
+    const input = within(container).getByLabelText("CI timeout")
+    fireEvent.change(input, { target: { value: "20m" } })
+    expect(nextFix[0]?.config?.ci_timeout).toBe("20m")
+    unmount()
+
+    let nextCleanup: FlowStep[] = []
+    const { container: c2, unmount: u2 } = render(
+      <ChainEditor
+        mode="edit"
+        steps={[{ kind: "cleanup", config: {} }]}
+        onChange={(s) => { nextCleanup = s }}
+        knownActions={[]}
+      />,
+    )
+    await user.click(within(c2).getByRole("checkbox", { name: /Run whole repo tests/i }))
+    expect(nextCleanup[0]?.config?.run_tests).toBe(true)
+    u2()
   })
 })
