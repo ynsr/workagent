@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 from typing import Sequence
 
+from . import refs as _refs  # noqa: F401  (avoid refs <-> refs_ci import cycle)
 from . import refs_ci, store, store_timeline
 from .errors import HarnessError
 
@@ -63,6 +64,9 @@ def poll_and_fetch_ci(key: str, entry: dict, *, ci_timeout_s: int,
     cwd = wt if wt and Path(wt).is_dir() else repo
     cached = store.lookup_pr_cache(branch, repo) if branch else None
     pr_url = str(entry.get("pr_url") or (cached or {}).get("pr_url") or "")
+    if not pr_url:
+        from . import worktrees as _wt
+        pr_url = str(_wt.worktree_pr_url(key, dict(entry)) or "")
     tool = refs_ci.infer_pr_tool(pr_url, cached) if pr_url else ""
     if not pr_url or not tool:
         return _skip("no-pr")
@@ -101,7 +105,7 @@ def poll_and_fetch_ci(key: str, entry: dict, *, ci_timeout_s: int,
             return {"state": "failure", "reason": "ci-failed",
                     "failing_checks": failing, "ci_url": ci_url}
         elapsed = now() - start
-        if status in (None, "not_started") and elapsed >= min(not_started_grace_s, ci_timeout_s):
+        if status == "not_started" and elapsed >= min(not_started_grace_s, ci_timeout_s):
             return _skip("no-ci")
         if now() >= deadline:
             raise HarnessError(

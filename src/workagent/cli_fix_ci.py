@@ -9,7 +9,6 @@ from . import fix_ci as _fc
 from . import store, worktrees
 from .cli_core import EXIT_USAGE, _catch_harness_errors, _fail, _init_completions, _print_result, app, eprint
 from .cli_harness import _guard_harness, _run_harness, append_extra_prompt
-from .errors import HarnessError
 from .release_util import parse_duration
 
 _complete_refs = _init_completions()["refs"]
@@ -69,7 +68,8 @@ def fix_ci(
     _guard_harness(key, wt)
     _run_harness(harness or store.default_harness(), body, wt, str(entry.get("repo", wt)),
                  True, mode == "headless",
-                 {"command": "fix-ci", "session_metadata": {"action": "fix_ci", "mode": mode}},
+                 {"command": "fix-ci", "key": key, "branch": str(entry.get("branch", "") or ""),
+                  "session_metadata": {"action": "fix_ci", "mode": mode}},
                  json_output, run_key=key, session_file=session_file,
                  terminal=mode == "terminal", env_file=env_file, acp=mode == "acp",
                  run_mode=run_mode, model=model, effort=effort)

@@ -12,8 +12,11 @@ DEFAULT_TEST_TIMEOUT = "10m"
 
 def _repo_for(entry: dict) -> tuple[str, str]:
     """(registry name, pre-release command) for a link entry; ('', '') if unknown."""
-    repo_path = Path(str(entry.get("repo", "") or "")).expanduser()
+    raw_repo = str(entry.get("repo", "") or "").strip()
+    repo_path = Path(raw_repo).expanduser() if raw_repo else None
     effective = worktrees.effective_repo_for_entry(dict(entry), default=repo_path) or repo_path
+    if not effective or not str(effective).strip():
+        return "", ""
     for name, row in (store.load_repos() or {}).items():
         try:
             same = Path(str(row.get("path", ""))).expanduser().resolve() == Path(effective).resolve()

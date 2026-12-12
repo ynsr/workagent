@@ -372,6 +372,17 @@ function StepConfigForm({
           Run whole repo tests (--run-tests){hints?.run_tests === true ? " (template: on)" : ""}
         </label>
       ) : null}
+      {kind === "cleanup" && (config.run_tests === true || hints?.run_tests === true) ? (
+        <div className="grid gap-1.5">
+          <Label htmlFor={`${idPrefix}-test-timeout`}>Test timeout</Label>
+          <Input
+            id={`${idPrefix}-test-timeout`}
+            value={typeof config.test_timeout === "string" ? config.test_timeout : ""}
+            placeholder={typeof hints?.test_timeout === "string" && hints.test_timeout ? hints.test_timeout : "10m"}
+            onChange={(e) => patch("test_timeout", e.target.value.trim())}
+          />
+        </div>
+      ) : null}
       {kind === "fix_ci" ? (
         <div className="grid gap-1.5">
           <Label htmlFor={`${idPrefix}-ci-timeout`}>CI timeout</Label>

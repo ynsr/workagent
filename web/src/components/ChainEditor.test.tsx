@@ -516,5 +516,19 @@ describe("ChainEditor fix_ci and cleanup run_tests", () => {
     await user.click(within(c2).getByRole("checkbox", { name: /Run whole repo tests/i }))
     expect(nextCleanup[0]?.config?.run_tests).toBe(true)
     u2()
+
+    let nextCleanupTimeout: FlowStep[] = []
+    const { container: c3, unmount: u3 } = render(
+      <ChainEditor
+        mode="edit"
+        steps={[{ kind: "cleanup", config: { run_tests: true } }]}
+        onChange={(s) => { nextCleanupTimeout = s }}
+        knownActions={[]}
+      />,
+    )
+    const timeoutInput = within(c3).getByLabelText("Test timeout")
+    fireEvent.change(timeoutInput, { target: { value: "5m" } })
+    expect(nextCleanupTimeout[0]?.config?.test_timeout).toBe("5m")
+    u3()
   })
 })

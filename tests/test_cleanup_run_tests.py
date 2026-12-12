@@ -30,6 +30,18 @@ def test_missing_pre_release_exit2_even_dry_run(isolated_config, tmp_path, monke
     assert r.exit_code == 2
 
 
+def test_empty_repo_does_not_match_cwd_repo(isolated_config, tmp_path, monkeypatch):
+    from pathlib import Path
+    import typer
+    from workagent import cleanup_tests
+
+    monkeypatch.setattr(store, "load_repos",
+                        lambda: {"cwd_repo": {"path": str(Path.cwd()), "commands": {"pre-release": "true"}}})
+    with pytest.raises(typer.Exit) as e:
+        cleanup_tests.validate_run_tests({"repo": "", "worktree": str(tmp_path)}, "10m")
+    assert e.value.exit_code == 2
+
+
 def test_failing_tests_abort_before_cleanup(isolated_config, tmp_path, monkeypatch):
     _setup(tmp_path, monkeypatch, "exit 3")
     from workagent import cli_cleanup

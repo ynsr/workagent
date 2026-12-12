@@ -67,6 +67,26 @@ def test_not_started_grace_then_skip(isolated_config, tmp_path):
     assert r["reason"] == "no-ci"
 
 
+def test_lookup_error_none_retries_and_fails_on_timeout(isolated_config, tmp_path):
+    with pytest.raises(HarnessError) as e:
+        _poll(tmp_path, [(None, "", [])] * 20, timeout=45)
+    assert e.value.exit_code == 1
+
+
+def test_poll_falls_back_to_live_worktree_pr_url(isolated_config, tmp_path, monkeypatch):
+    from workagent import worktrees
+    monkeypatch.setattr(worktrees, "worktree_pr_url",
+                        lambda key, entry: "https://github.com/o/r/pull/42")
+    clock = [0.0]
+    r = fix_ci.poll_and_fetch_ci(
+        "k", {"branch": "b", "repo": str(tmp_path)}, ci_timeout_s=30,
+        fetch=lambda tool, url, cwd: ("success", url, []),
+        sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+        now=lambda: clock[0],
+    )
+    assert (r["state"], r["reason"], r["ci_url"]) == ("skipped", "ci-green", "https://github.com/o/r/pull/42")
+
+
 def test_flow_step_manual_and_skipped(monkeypatch):
     calls = []
     out = run_fix_ci_step("k", {"launch": False, "ci_timeout": "5m"}, False, None,
@@ -162,12 +182,15 @@ def test_cli_fix_ci_dry_run_skip_run_timeout_and_errors(isolated_config, tmp_pat
     monkeypatch.setattr(cli_fix_ci, "_guard_harness", lambda *a, **k: None)
     seen = []
     monkeypatch.setattr(cli_fix_ci, "_run_harness",
-                        lambda harness_name, body, *a, **k: seen.append((harness_name, body)))
+                        lambda harness_name, body, wt, repo, no_tty, launch, result, *a, **k:
+                            seen.append((harness_name, body, result)))
     r = _invoke("fix-ci", "jira:IPG-1", "--launch", "--extra-prompt", "check ruff")
     assert r.exit_code == 0, r.output
     assert len(seen) == 1
     assert "Investigate and fix the failing CI checks: lint." in seen[0][1]
     assert "check ruff" in seen[0][1]
+    assert seen[0][2]["key"] == "jira:IPG-1"
+    assert seen[0][2]["branch"] == "feat/1"
 
     # Timeout -> exit 1
     monkeypatch.setattr(fix_ci, "poll_and_fetch_ci",
