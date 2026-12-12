@@ -1,0 +1,81 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { cleanup, render, screen } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { MemoryRouter } from "react-router-dom"
+import { StatusTable } from "./StatusTableMain"
+import type { StatusTableActions } from "./StatusTable"
+import type { PrDetail, WorktreeMap } from "@/lib/api"
+
+afterEach(cleanup)
+
+const noopActions: StatusTableActions = {
+  onOpenWorktree: vi.fn(),
+  onOpenRun: vi.fn(),
+}
+
+function renderTable(worktrees: WorktreeMap) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <StatusTable worktrees={worktrees} actions={noopActions} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+describe("StatusTable PR column", () => {
+  it("shows a visible link label and clean tooltip for a minimal recorded PR without title", () => {
+    // Matches backend _recorded_pr(): { number, state: "", url } (no title/author/tool)
+    const minimalPr = {
+      number: 270,
+      state: "",
+      url: "https://github.com/ynsr/workagent/pull/270",
+    } as unknown as PrDetail
+
+    renderTable({
+      "github:ynsr/workagent#267": {
+        worktree: "/home/bs/dev/worktrees/workagent/267--impl",
+        branch: "267--impl",
+        repo: "/home/bs/projects/personal/workagent",
+        pr: "PR #270",
+        pr_detail: minimalPr,
+        wt_valid: true,
+      },
+    })
+
+    const links = screen.getAllByRole("link", { name: "PR #270" })
+    expect(links.length).toBeGreaterThanOrEqual(1)
+    expect(links[0]!.getAttribute("href")).toBe("https://github.com/ynsr/workagent/pull/270")
+    expect(links[0]!.getAttribute("title")).not.toContain("undefined")
+
+    const badges = screen.getAllByText("#270")
+    expect(badges.length).toBeGreaterThanOrEqual(1)
+    const badgeTip = badges[0]!.closest("[title]")?.getAttribute("title") ?? ""
+    expect(badgeTip).toBe("#270")
+    expect(badgeTip).not.toContain("undefined")
+  })
+
+  it("shows PR title when pr_detail.title is present", () => {
+    renderTable({
+      "github:ynsr/workagent#267": {
+        worktree: "/home/bs/dev/worktrees/workagent/267--impl",
+        branch: "267--impl",
+        repo: "/home/bs/projects/personal/workagent",
+        pr: "PR #270 (open)",
+        pr_detail: {
+          number: 270,
+          state: "open",
+          title: "Implement Gemini web harness",
+          author: "ynsr",
+          url: "https://github.com/ynsr/workagent/pull/270",
+          tool: "gh",
+        },
+        wt_valid: true,
+      },
+    })
+
+    const link = screen.getByRole("link", { name: "Implement Gemini web harness" })
+    expect(link.getAttribute("href")).toBe("https://github.com/ynsr/workagent/pull/270")
+  })
+})

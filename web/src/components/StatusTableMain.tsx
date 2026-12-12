@@ -499,13 +499,13 @@ export function StatusTable({
                                 target="_blank"
                                 rel="noreferrer"
                                 className="min-w-0 flex-1 truncate text-muted-foreground underline-offset-2 hover:underline"
-                                title={`${entry.pr_detail ? entry.pr_detail.title + "\n" : ""}${prUrl(entry)}`}
+                                title={`${entry.pr_detail?.title ? entry.pr_detail.title + "\n" : ""}${prUrl(entry)}`}
                               >
-                                {entry.pr_detail ? entry.pr_detail.title : prLabel(prUrl(entry)) || entry.pr || "—"}
+                                {entry.pr_detail?.title || prLabel(prUrl(entry)) || entry.pr || "—"}
                               </a>
                             ) : (
                               <span className="min-w-0 flex-1 truncate text-muted-foreground" title={entry.pr}>
-                                {entry.pr_detail ? entry.pr_detail.title : entry.pr || "—"}
+                                {entry.pr_detail?.title || entry.pr || "—"}
                               </span>
                             )}
                           </div>

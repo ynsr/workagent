@@ -23,9 +23,11 @@ const PR_TONES: Record<string, StatusTone> = { open: "in-review", merged: "merge
 /** PR/MR state: glyph + `#N state`; falls back to a muted glyph. */
 export function PrBadge({ pr }: { pr: PrDetail | null | undefined }) {
   if (!pr) return null
+  const meta = [pr.author, pr.tool ? `(${pr.tool})` : ""].filter(Boolean).join(" ")
+  const tip = [pr.title, meta].filter(Boolean).join(" — ") || `#${pr.number}`
   return (
-    <StatusLabel tone={PR_TONES[pr.state] ?? "idle"} title={`${pr.title} — ${pr.author} (${pr.tool})`}>
-      #{pr.number} {pr.state}
+    <StatusLabel tone={PR_TONES[pr.state] ?? "idle"} title={tip}>
+      #{pr.number}{pr.state ? ` ${pr.state}` : ""}
     </StatusLabel>
   )
 }

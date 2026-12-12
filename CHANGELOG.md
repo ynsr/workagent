@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Show registered PRs in Worktrees StatusTable when PR title is missing and invalidate stale PR cache [271]
 - Fix start passing the main repo worktree path instead of creating a distinct child worktree for related repos on GitHub and GitLab issues [268]
 - Add a Fix CI flow step and an option to run repo tests during cleanup [265]
 - Fix follow-up runs failing with no_worktree error for adhoc, flow step, and other worktree-scoped runs [261]
