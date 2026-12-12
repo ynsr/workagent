@@ -436,6 +436,8 @@ class AcpHarness(Harness, abc.ABC):
     """Shared ACP lifecycle for ACP-capable harnesses."""
 
     supports_acp: bool = True
+    supports_model_options: bool = True
+    supports_bare_terminal: bool = True
 
     # ── abstract ACP hooks ──
     @abc.abstractmethod

@@ -399,6 +399,8 @@ export interface HarnessInfo {
   label: string
   binary: string
   available: boolean
+  supports_acp?: boolean
+  supports_bare_terminal?: boolean
 }
 
 export interface ConfigInfo {

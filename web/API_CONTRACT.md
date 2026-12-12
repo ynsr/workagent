@@ -46,16 +46,18 @@ Clears the `workagent_session` cookie and returns `200 {"ok": true}`.
   "default_harness": "agy",
   "default_model": "",
   "default_effort": "",
-  "supported_harnesses": ["agy", "omp"],
+  "supported_harnesses": ["agy", "gmd", "omp"],
   "harnesses": [
-    {"name": "agy", "label": "Antigravity (agy-guard)", "binary": "agy-guard", "available": true},
-    {"name": "omp", "label": "OMP (omp)", "binary": "omp", "available": true}
+    {"name": "agy", "label": "Antigravity (agy-guard)", "binary": "agy-guard", "available": true, "supports_acp": true, "supports_bare_terminal": true},
+    {"name": "gmd", "label": "Gemini Web", "binary": "gmd", "available": true, "supports_acp": false, "supports_bare_terminal": false},
+    {"name": "omp", "label": "OMP (omp)", "binary": "omp", "available": true, "supports_acp": true, "supports_bare_terminal": true}
   ]
 }
 ```
 Read-only runtime harness configuration (`store.default_harness()` — defaults
 to `"agy"` — plus `store.default_model()`, `store.default_effort()`, and every
-registered `Harness` in `backend.HARNESSES` with `shutil.which(binary)` availability).
+registered `Harness` in `backend.HARNESSES` with binary availability and
+`supports_acp`/`supports_bare_terminal` capability flags).
 Always 200.
 
 ### `GET /api/status` → all worktrees
@@ -533,12 +535,15 @@ Includes every `Run` field (`harness_name`, `resume_command`, `transcript_ready`
 the DB-persisted output (last 2000 lines, `truncated` when the live buffer
 had dropped older lines) — the log survives `serve` restarts.
 
-### `GET /api/harnesses/{name}/options` → model/effort discovery (issue #112, #239)
-ACP-discovered options via `<bin> acp` (`initialize` + `session/new` in a
-temp cwd, 10-min server TTL; per-request probe timeout configurable via
+### `GET /api/harnesses/{name}/options` → model/effort discovery (issue #112, #239, #267)
+Discovers model/effort options for harnesses with `supports_model_options` or
+`supports_acp` (ACP harnesses probe `<bin> acp`; `gmd` queries `gmd profile list --json`
+and merges curated Gemini Web models `Hydrogen`/`Neon` with empty `efforts`;
+10-min server TTL; per-request probe timeout configurable via
 `WORKAGENT_OPTIONS_PROBE_TIMEOUT_SECONDS` or `config.json` `options_probe_timeout_s`,
 default 15s). 404 unknown harness (`{"error": {"code":
-"not_found"}}`); 200 + `supported: false` for non-ACP harnesses (no probe);
+"not_found"}}`); 200 + `supported: false` when neither `supports_model_options`
+nor `supports_acp` is set (no probe);
 200 + `warning` (and `fallback: true` with predefined harness models/efforts
 when available, not cached) when the probe fails or returns no models/efforts. Shape:
 `{"harness", "supported", "models": [{"id", "name"}], "efforts": [...],
@@ -552,8 +557,8 @@ checks). `?refresh=1` bypasses the TTL cache and re-probes the harness
 Model/Effort selects when `supported` is
 false or the lists are empty.
 
-### `POST /api/runs/{id}/follow-up` → `202 {"run_id", "continued_from_run_id", "worktree_ref"}` (issue #144)
-Spawns a linked continuation run (`workagent adhoc <ref> --prompt <prompt> --follow-up --continue-run <id> --run-mode <mode> --yes`) on the same worktree/session without weakening `POST /api/runs/{id}/input`'s strict `pending_question` guard. Body: `{"prompt": str, "harness"?: str, "run_mode"?: "preview"|"headless"|"acp"|"terminal", "model"?: str, "effort"?: str}`. Errors: `422` blank prompt, `404` unknown run or no associated worktree, `409` active run on target `adhoc:<ref>`.
+### `POST /api/runs/{id}/follow-up` → `202 {"run_id", "continued_from_run_id", "worktree_ref"}` (issue #144, #267)
+Spawns a linked continuation run (`workagent adhoc <ref> --prompt <prompt> --follow-up --continue-run <id> --run-mode <mode> --yes`) on the same worktree/session without weakening `POST /api/runs/{id}/input`'s strict `pending_question` guard. Body: `{"prompt": str, "harness"?: str, "run_mode"?: "preview"|"headless"|"acp"|"terminal", "model"?: str, "effort"?: str}`. When `run_mode` is omitted, defaults to `"acp"` for ACP-capable harnesses and `"headless"` for non-ACP harnesses (e.g. `gmd`). Errors: `400` explicit `run_mode: "acp"` on a non-ACP harness, `422` blank prompt, `404` unknown run or no associated worktree, `409` active run on target `adhoc:<ref>`.
 
 ### `POST /api/runs/{id}/input` → `{"id", "ok": true}` (issue #112)
 Append a user answer to a running run's `input.jsonl` (the ACP run loop

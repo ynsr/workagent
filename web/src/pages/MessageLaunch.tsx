@@ -401,6 +401,7 @@ export function MessageLaunch({ embedded = false }: { embedded?: boolean } = {})
                 idPrefix="message-launch"
                 value={form.runMode}
                 onChange={(v: RunMode) => update("runMode", v)}
+                harness={form.harness}
               />
             ) : null}
             <HarnessPicker

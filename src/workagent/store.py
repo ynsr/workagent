@@ -21,7 +21,7 @@ from pathlib import Path
 DEFAULT_HARNESS = "agy"
 DEFAULT_MODEL = ""
 DEFAULT_EFFORT = ""
-SUPPORTED_HARNESSES = ("agy", "omp")
+SUPPORTED_HARNESSES = ("agy", "omp", "gmd")
 
 
 def default_harness() -> str:

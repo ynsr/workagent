@@ -5,7 +5,8 @@ import { toast } from "sonner"
 import { ChevronDown, Copy, FolderOpen, Rocket, SquareTerminal, Workflow, Zap } from "@/components/ui/icon"
 import type { WorktreeEntry } from "@/lib/api"
 import { prLabel, prUrl } from "@/lib/api"
-import { queryKeys } from "@/lib/queries"
+import { queryKeys, useConfig } from "@/lib/queries"
+import { getHarnessInfo, isBareTerminalSupported, resolveEffectiveHarness } from "@/lib/harness"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
@@ -81,6 +82,9 @@ export function WorktreeDetail({
   // harness modes.
   const qc = useQueryClient()
   const [terminalHarness, setTerminalHarness] = useState("")
+  const { data: cfg } = useConfig()
+  const bareTerminalSupported = isBareTerminalSupported(cfg, terminalHarness)
+  const terminalHarnessLabel = getHarnessInfo(cfg, terminalHarness)?.label ?? resolveEffectiveHarness(cfg, terminalHarness)
   const [terminalModel, setTerminalModel] = useState("")
   const [terminalEffort, setTerminalEffort] = useState("")
   const [pendingMode, setPendingMode] = useState<"harness" | "prodtest" | null>(null)
@@ -412,8 +416,12 @@ export function WorktreeDetail({
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={launchTerminal.isPending || networkExposed}
-                    title="Open a bare AI harness in the OS terminal (no initial prompt)"
+                    disabled={launchTerminal.isPending || networkExposed || !bareTerminalSupported}
+                    title={
+                      !bareTerminalSupported
+                        ? `Not supported by ${terminalHarnessLabel}`
+                        : "Open a bare AI harness in the OS terminal (no initial prompt)"
+                    }
                     onClick={() => launchMode("harness")}
                   >
                     <SquareTerminal aria-hidden className="size-4" />
@@ -422,8 +430,12 @@ export function WorktreeDetail({
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={launchTerminal.isPending || networkExposed}
-                    title="Run the prod test plan in the OS terminal"
+                    disabled={launchTerminal.isPending || networkExposed || !bareTerminalSupported}
+                    title={
+                      !bareTerminalSupported
+                        ? `Not supported by ${terminalHarnessLabel}`
+                        : "Run the prod test plan in the OS terminal"
+                    }
                     onClick={() => launchMode("prodtest")}
                   >
                     <SquareTerminal aria-hidden className="size-4" />

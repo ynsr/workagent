@@ -16,7 +16,7 @@ export function SegmentedControl<T extends string>({ idPrefix, label, hint, opti
   idPrefix: string
   label: string
   hint?: string
-  options: readonly { value: T; label: string; hint?: string }[]
+  options: readonly { value: T; label: string; hint?: string; disabled?: boolean; title?: string }[]
   value: T
   onChange: (v: T) => void
 }) {
@@ -50,13 +50,15 @@ export function SegmentedControl<T extends string>({ idPrefix, label, hint, opti
             id={`${idPrefix}-${opt.value}`}
             role="radio"
             aria-checked={value === opt.value}
-            title={opt.hint}
-            onClick={() => onChange(opt.value)}
-            className={
+            disabled={opt.disabled}
+            title={opt.title ?? opt.hint}
+            onClick={() => { if (!opt.disabled) onChange(opt.value) }}
+            className={cn(
               value === opt.value
                 ? "rounded-[5px] bg-background px-2.5 py-1 font-medium text-foreground shadow-xs"
-                : "rounded-[5px] bg-transparent px-2.5 py-1 text-muted-foreground hover:text-foreground"
-            }
+                : "rounded-[5px] bg-transparent px-2.5 py-1 text-muted-foreground hover:text-foreground",
+              opt.disabled && "cursor-not-allowed opacity-40 hover:text-muted-foreground",
+            )}
           >
             {opt.label}
           </button>

@@ -598,6 +598,9 @@ def test_no_bare_harness_names_outside_owning_class():
             OWNERS = {"omp": {"acp_harness.py:OmpAcpHarness",
                               "backend.py:_load_harnesses"},
                       "agy": {"agy_harness.py:AgyAcpHarness",
+                              "backend.py:_load_harnesses"},
+                      "gmd": {"gmd_harness.py:GmdHarness",
+                              "gmd_harness.py:resolve_gmd_binary",
                               "backend.py:_load_harnesses"}}
 
             def __init__(self):
@@ -620,7 +623,7 @@ def test_no_bare_harness_names_outside_owning_class():
                 self.func_stack.pop()
 
             def visit_Constant(self, node):
-                if isinstance(node.value, str) and node.value in ("omp", "agy"):
+                if isinstance(node.value, str) and node.value in ("omp", "agy", "gmd"):
                     owner = f"{py_file.name}:{self.class_stack[-1]}" if self.class_stack else f"{py_file.name}:{self.func_stack[-1]}" if self.func_stack else f"{py_file.name}:module"
                     allowed = self.OWNERS[node.value]
                     if owner not in allowed and not (

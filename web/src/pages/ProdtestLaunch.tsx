@@ -160,7 +160,7 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
             />
           </div>
           <div className="flex flex-wrap gap-x-6 gap-y-3">
-            <RunModeSelect idPrefix="ptl" value={form.runMode} onChange={(v) => update("runMode", v)} />
+            <RunModeSelect idPrefix="ptl" value={form.runMode} onChange={(v) => update("runMode", v)} harness={form.harness} />
             <ProdtestActionSelect idPrefix="ptl" value={form.prodtestAction} onChange={(v) => update("prodtestAction", v)} />
             <HarnessPicker
               idPrefix="ptl"

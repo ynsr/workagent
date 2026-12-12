@@ -18,7 +18,7 @@ def test_config_defaults(isolated_config):
 def test_default_harness_is_agy(isolated_config):
     from workagent import store
     assert store.DEFAULT_HARNESS == "agy"
-    assert set(store.SUPPORTED_HARNESSES) == {"agy", "omp"}
+    assert set(store.SUPPORTED_HARNESSES) == {"agy", "gmd", "omp"}
     assert store.default_harness() == "agy"
     cfg = store.load_config()
     assert cfg["default_harness"] == "agy"

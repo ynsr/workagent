@@ -682,12 +682,14 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
                   value={form.runMode === "preview" ? "headless" : form.runMode}
                   onChange={(v) => update("runMode", v)}
                   hidePreview
+                  harness={form.harness}
                 />
               ) : (
                 <RunModeSelect
                   idPrefix="launch"
                   value={form.runMode}
                   onChange={(v) => update("runMode", v)}
+                  harness={form.harness}
                 />
               )
             ) : null}

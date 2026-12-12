@@ -123,6 +123,12 @@ export function resumeCommand(worktree: string, sessionFile: string, harnessName
   if (harnessName === "omp") {
     return `cd ${q(worktree)} && omp --resume ${q(sessionFile)}`
   }
+  if (harnessName === "gmd") {
+    const isUrl = sessionFile.startsWith("http://") || sessionFile.startsWith("https://")
+    return isUrl
+      ? `cd ${q(worktree)} && gmd ask --chat-url ${q(sessionFile)}`
+      : `cd ${q(worktree)} && gmd ask --continue`
+  }
   const isPath = sessionFile.includes("/") || sessionFile.includes("\\") || sessionFile.endsWith(".jsonl")
   return isPath
     ? `cd ${q(worktree)} && agy-guard`
