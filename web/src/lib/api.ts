@@ -519,10 +519,23 @@ export interface SpawnedRunSummary {
   label?: string
 }
 
+export interface GmdResult {
+  outcome: string
+  status: string
+  summary: string
+  changed_files: string[]
+  commands_run: string[]
+  task_id: string
+}
+
 export interface RunDetail extends Run {
   lines: RunLine[]
   /** Child worker run summaries spawned by this run (e.g. orchestrator runs). */
   spawned_runs?: SpawnedRunSummary[]
+  /** Gemini Web chat URL (when harness_name === "gmd"). */
+  chat_url?: string | null
+  /** Structured Gemini Web completion report (when harness_name === "gmd"). */
+  gmd_result?: GmdResult | null
 }
 
 export type RunCommand =

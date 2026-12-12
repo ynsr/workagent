@@ -180,3 +180,67 @@ describe("RunDetail Re-run (issue #183)", () => {
     ).toBeInTheDocument()
   })
 })
+
+describe("RunDetail Gemini Web UX polish (issue #269)", () => {
+  afterEach(() => cleanup())
+
+  it("renders Open in Gemini Web link and GmdSummaryCard for valid https chat_url", () => {
+    mockRunData.current = {
+      id: "run-269",
+      command: "start",
+      args: ["269"],
+      state: "succeeded",
+      exit_code: 0,
+      truncated: false,
+      created: 1_760_000_000,
+      target: "start:269",
+      session_file: "/tmp/run.jsonl",
+      transcript_ready: true,
+      session_type: "start",
+      worktree: "/tmp/wt",
+      harness_name: "gmd",
+      last_seq: 1,
+      lines: [],
+      chat_url: "https://gemini.google.com/app/abc",
+      gmd_result: {
+        outcome: "completed",
+        status: "ok",
+        summary: "All checks passed",
+        changed_files: ["src/a.py"],
+        commands_run: ["pytest -q"],
+        task_id: "t-1",
+      },
+    }
+    renderRunDetail()
+    const link = screen.getByRole("link", { name: /Open in Gemini Web/i })
+    expect(link).toHaveAttribute("href", "https://gemini.google.com/app/abc")
+    expect(link).toHaveAttribute("target", "_blank")
+    expect(link).toHaveAttribute("rel", "noopener noreferrer")
+    expect(screen.getByText("Gemini Web Result")).toBeInTheDocument()
+    expect(screen.getByText("All checks passed")).toBeInTheDocument()
+  })
+
+  it("omits Open in Gemini Web link for non-http chat_url", () => {
+    mockRunData.current = {
+      id: "run-269-bad",
+      command: "start",
+      args: ["269"],
+      state: "succeeded",
+      exit_code: 0,
+      truncated: false,
+      created: 1_760_000_000,
+      target: "start:269",
+      session_file: "",
+      transcript_ready: false,
+      session_type: "start",
+      worktree: "/tmp/wt",
+      harness_name: "gmd",
+      last_seq: 0,
+      lines: [],
+      chat_url: "javascript:alert(1)",
+      gmd_result: null,
+    }
+    renderRunDetail()
+    expect(screen.queryByRole("link", { name: /Open in Gemini Web/i })).not.toBeInTheDocument()
+  })
+})

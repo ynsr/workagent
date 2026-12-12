@@ -659,6 +659,19 @@ def register_runs_routes(app, registry) -> None:
         except Exception:
             persisted = []
         return live + persisted
+    def _is_gmd_harness(name: object) -> bool:
+        from .gmd_harness import GmdHarness
+        return name == GmdHarness.name
+
+    def _attach_gmd_details(out: dict, metadata: dict | None) -> None:
+        if not _is_gmd_harness(out.get("harness_name")):
+            return
+        from .gmd_helpers import extract_gmd_run_details
+
+        chat_url, gmd_result = extract_gmd_run_details(str(out.get("session_file") or ""), metadata)
+        out["chat_url"] = chat_url or None
+        out["gmd_result"] = gmd_result
+
     @app.get("/api/runs/{run_id}")
     def get_run(run_id: str) -> dict:
         try:
@@ -674,15 +687,27 @@ def register_runs_routes(app, registry) -> None:
                     [ln["text"] for ln in out["lines"]]
                 )
             out["spawned_runs"] = _spawned_runs_for(int(row["id"]), registry)
+            _attach_gmd_details(out, row.get("metadata") if isinstance(row.get("metadata"), dict) else None)
             return out
         with run.lock:
             out = _summary(run, lines=list(run.lines))
             db_id = run.db_run_id
+        live_meta: dict | None = None
         if db_id:
             try:
                 from . import store_sqlite as _sq
                 db = _sq.db_path()
                 if db.exists():
+                    if _is_gmd_harness(out.get("harness_name")):
+                        db_row = _sq.get_run(db, db_id, include_deleted_worktrees=True)
+                        if isinstance(db_row, dict):
+                            if isinstance(db_row.get("metadata"), dict):
+                                live_meta = db_row["metadata"]
+                            cur_sf = str(out.get("session_file") or "")
+                            if not cur_sf or not Path(cur_sf).exists():
+                                db_sf = _stored_transcript(str(db_row.get("file_path") or ""))
+                                if db_sf:
+                                    out["session_file"] = db_sf
                     evs = _sq.list_run_events(db, db_id, limit=10_000)
                     if evs:
                         out["lines"] = [{
@@ -701,6 +726,7 @@ def register_runs_routes(app, registry) -> None:
             except Exception:
                 pass
         out["spawned_runs"] = _spawned_runs_for(db_id, registry)
+        _attach_gmd_details(out, live_meta)
         return out
 
     @app.get("/api/runs/{run_id}/events")

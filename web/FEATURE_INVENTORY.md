@@ -126,7 +126,7 @@ is no separate Sessions page or surface — old `/sessions` links land on Runs.
 
 ## AI harnesses (`agy-guard`, `omp` & `gmd`)
 
-- `DEFAULT_HARNESS = "agy"` (`AgyHarness` via `agy-guard` binary; `OmpHarness` via `omp`; `GmdHarness` via `gmd` / `gemdelegate` for Gemini Web MCP `gmd__report_task_done` delegation).
+- `DEFAULT_HARNESS = "agy"` (`AgyHarness` via `agy-guard` binary; `OmpHarness` via `omp`; `GmdHarness` via `gmd` / `gemdelegate` for Gemini Web MCP `gmd__report_task_done` delegation with 30m default timeout, `--strict-outcome`, `--chat-url --continue`, dynamic `gmd models --json` discovery with `profile list` fallback, and `RunDetail` Gemini Web link + summary card).
 - `GET /api/config` supplies `default_harness`, `supported_harnesses`, per-harness availability, and `supports_acp`/`supports_bare_terminal` capabilities to `<HarnessPicker>` and all run-mode selectors (ACP and bare-terminal options are disabled with automatic `acp → headless` fallback when unsupported, e.g. `gmd`).
 - `<HarnessPicker>` appears across Settings (Default AI Harness card, `allowDefault={false}` → `config set default-harness`), Launch (`StartForm` / Review / Sync / Adhoc tabs), MessageLaunch, ProdtestLaunch, ActionForm (default options), ImmediateRunForm, ChainEditor (per-step config), FlowWizard (flow override), Dashboard bulk confirms (Sync / Sync-all / Review-all / Fix-all), ReleaseCard `FixDefaultDialog`, and WorktreeDetail terminal picker (`POST /api/worktrees/{ref}/terminal` optional `harness` body param).
 
