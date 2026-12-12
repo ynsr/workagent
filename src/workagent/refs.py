@@ -223,7 +223,7 @@ def issue_url(key: str, stored: str | None = None) -> str | None:
 
     jira:KEY[@repo] → <site>/browse/KEY (repo suffix stripped; site from
     jira config)
-    github:r#N → https://github.com/r/issues/N
+    github:r#N[@repo] → https://github.com/r/issues/N
     gitlab:…#N → None (the key does not carry the host)
     """
     if stored and stored.startswith("http"):
