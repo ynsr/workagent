@@ -188,16 +188,26 @@ export function StatusTable({
     })
     const byAdded = (a: string, b: string) =>
       (worktrees[b]?.added_at ?? "").localeCompare(worktrees[a]?.added_at ?? "")
-    // Multi-repo fan-out: child rows (parent_key_ref set) render directly
-    // under their parent when the parent is visible; orphaned children
-    // (parent filtered out) stay top-level so they are never hidden.
-    const live = new Set(visible)
-    const parents = visible.filter((k) => !worktrees[k]?.parent_key_ref).sort(byAdded)
+    // Multi-repo fan-out: child rows (parent_key_ref set to a distinct visible
+    // top-level parent) render directly under their parent; self-references,
+    // cycles, and orphaned children stay top-level so rows are never hidden.
+    const parents = visible
+      .filter((k) => {
+        const p = worktrees[k]?.parent_key_ref
+        return !p || p === k
+      })
+      .sort(byAdded)
+    const parentSet = new Set(parents)
     const childrenOf = new Map<string, string[]>()
     const orphans: string[] = []
-    for (const k of visible.filter((k) => worktrees[k]?.parent_key_ref).sort(byAdded)) {
+    for (const k of visible
+      .filter((k) => {
+        const p = worktrees[k]?.parent_key_ref
+        return Boolean(p && p !== k)
+      })
+      .sort(byAdded)) {
       const p = worktrees[k]?.parent_key_ref ?? ""
-      if (p && live.has(p)) {
+      if (p && parentSet.has(p)) {
         const list = childrenOf.get(p) ?? []
         list.push(k)
         childrenOf.set(p, list)
@@ -435,7 +445,7 @@ export function StatusTable({
                         </TableCell>
                         <TableCell className="max-w-48 font-medium">
                           <span className="flex min-w-0 items-center gap-1.5">
-                            {entry.parent_key_ref ? (
+                            {entry.parent_key_ref && entry.parent_key_ref !== key ? (
                               <span aria-hidden className="shrink-0 select-none text-muted-foreground">└</span>
                             ) : null}
                             <span className="min-w-0 flex-1">
@@ -454,7 +464,7 @@ export function StatusTable({
                                 <CopyCell text={key} className="font-mono text-[13px] font-semibold" />
                               )}
                             </span>
-                            {entry.parent_key_ref ? (
+                            {entry.parent_key_ref && entry.parent_key_ref !== key ? (
                               <Badge variant="outline" title={`Child worktree of ${entry.parent_key_ref}`}>
                                 child
                               </Badge>

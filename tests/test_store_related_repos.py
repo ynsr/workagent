@@ -48,3 +48,25 @@ def test_roundtrip_parent_and_child(isolated_config):
     assert links["jira:IPG-1@main"]["parent_key_ref"] == ""
     assert links["jira:IPG-1@other"]["parent_key_ref"] == "jira:IPG-1@main"
     assert links["jira:IPG-1@other"]["related_repos"] == []
+
+
+def test_self_referencing_parent_key_ref_cleared_on_write_and_read(isolated_config):
+    from workagent.store_sqlite import db_path
+    init_db(db_path())
+    key = "github:ynsr/workagent#267"
+    store.record_link(key, {"issue": key, "worktree": "/tmp/wt267",
+                            "branch": "267--impl", "repo": "/tmp/workagent",
+                            "parent_key_ref": key})
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    assert links[key]["parent_key_ref"] == ""
+
+    # Simulate a pre-existing corrupted row written directly to SQLite.
+    conn = sqlite3.connect(str(db_path()))
+    try:
+        conn.execute("UPDATE worktrees SET parent_key_ref = ? WHERE ref_key = ?", (key, key))
+        conn.commit()
+    finally:
+        conn.close()
+
+    links_after = store.load_links(include_inactive=True, include_deleted=True)
+    assert links_after[key]["parent_key_ref"] == ""
