@@ -20,10 +20,10 @@ export interface AuthStatus {
 export interface PrDetail {
   number: number
   state: string
-  title: string
-  author: string
+  title?: string
+  author?: string
   url: string
-  tool: string
+  tool?: string
 }
 
 export interface CommitsDetail {

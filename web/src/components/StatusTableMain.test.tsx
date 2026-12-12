@@ -27,11 +27,11 @@ function renderTable(worktrees: WorktreeMap) {
 describe("StatusTable PR column", () => {
   it("shows a visible link label and clean tooltip for a minimal recorded PR without title", () => {
     // Matches backend _recorded_pr(): { number, state: "", url } (no title/author/tool)
-    const minimalPr = {
+    const minimalPr: PrDetail = {
       number: 270,
       state: "",
       url: "https://github.com/ynsr/workagent/pull/270",
-    } as unknown as PrDetail
+    }
 
     renderTable({
       "github:ynsr/workagent#267": {

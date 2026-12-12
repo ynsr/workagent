@@ -69,9 +69,10 @@ function rowsFromDetail(detail: WorktreeDetail | undefined): ConfirmDetailRow[] 
     rows.push({ label: "Issue", value: detail.issue_url, href: detail.issue_url })
   }
   if (pr) {
+    const head = [`#${pr.number}`, pr.state].filter(Boolean).join(" ")
     rows.push({
       label: "PR",
-      value: `#${pr.number} ${pr.state} — ${pr.title}`,
+      value: pr.title ? `${head} — ${pr.title}` : head,
       href: pr.url,
     })
   } else if (detail.pr) {
