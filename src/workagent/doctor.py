@@ -65,6 +65,7 @@ def check(json_output: bool = False) -> dict:
     import shutil
     import sys
     tools = {t: shutil.which(t) is not None for t in ("git-wt", "agy-guard", "omp", "gh", "glab", "jira")}
+    tools["gmd"] = (shutil.which("gmd") is not None) or (shutil.which("gemdelegate") is not None)
     live = source_hash()
     receipt = receipt_path()
     try:

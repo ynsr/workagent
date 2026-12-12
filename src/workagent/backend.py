@@ -158,6 +158,9 @@ class Harness(abc.ABC):
     name: str = ""
     label: str = ""
     binary: str = ""
+    supports_acp: bool = False
+    supports_model_options: bool = False
+    supports_bare_terminal: bool = True
     judge_argv: list[str] = []
     watches_headless: bool = True
 
@@ -224,6 +227,19 @@ class Harness(abc.ABC):
         """Whether headless validation should run the LLM judgment step."""
         return True
 
+    def classify_headless_result(
+        self,
+        exit_code: int,
+        transcript_path: str | None,
+        stderr_tail: str = "",
+    ) -> dict | None:
+        """Optional harness-specific verdict/retry classification."""
+        return None
+
+    def max_headless_retries(self) -> int | None:
+        """Optional per-harness retry cap override (None = use global default)."""
+        return None
+
 
 HARNESSES: dict[str, Harness] = {}
 
@@ -241,6 +257,12 @@ def _load_harnesses() -> None:
         from .agy_harness import AgyAcpHarness as _Agy
         if _Agy.name not in HARNESSES:
             HARNESSES[_Agy.name] = _Agy()
+    except ImportError:
+        pass
+    try:
+        from .gmd_harness import GmdHarness as _Gmd
+        if _Gmd.name not in HARNESSES:
+            HARNESSES[_Gmd.name] = _Gmd()
     except ImportError:
         pass
 
