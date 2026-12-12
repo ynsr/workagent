@@ -358,6 +358,7 @@ export function WorktreeWorkspace() {
                   value={runMode}
                   onChange={setRunMode}
                   hidePreview
+                  harness={harness || (activeRunId ? (runQ.data?.harness_name ?? "") : "")}
                 />
               </div>
 

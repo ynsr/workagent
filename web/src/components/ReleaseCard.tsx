@@ -411,7 +411,7 @@ export function FixDefaultDialog({ status, onClose }: { status: ReleaseStatus; o
           ))}
         </div>
       </div>
-      <RunModeSelect idPrefix="fix-default" value={runMode} onChange={setRunMode} />
+      <RunModeSelect idPrefix="fix-default" value={runMode} onChange={setRunMode} harness={harness} />
       <HarnessPicker
         idPrefix="fix-default"
         harness={harness}

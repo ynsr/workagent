@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { useCreateRun } from "@/lib/queries"
+import { useConfig, useCreateRun } from "@/lib/queries"
 import {
   ROW_CATEGORIES,
   buildFlowTemplateUpsertArgs,
@@ -115,7 +115,7 @@ export function FlowTemplateFormCard({ seed, knownActions, usedIcons, onDone }: 
   }
 
   async function handleSave() {
-    if (!name.trim() || !labelValid || validateChain(steps).length > 0 || saving) return
+    if (!name.trim() || !labelValid || validateChain(steps, { flowDefaults: { harness, model, effort }, cfg }).length > 0 || saving) return
     setSaving(true)
     try {
       const { run_id } = await createRun.mutateAsync({
@@ -136,7 +136,8 @@ export function FlowTemplateFormCard({ seed, knownActions, usedIcons, onDone }: 
     }
   }
 
-  const chainErrors = validateChain(steps)
+  const { data: cfg } = useConfig()
+  const chainErrors = validateChain(steps, { flowDefaults: { harness, model, effort }, cfg })
   const canSave = name.trim().length > 0 && labelValid && steps.length > 0 && chainErrors.length === 0 && !saving
 
   return (

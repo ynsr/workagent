@@ -269,7 +269,7 @@ export function ImmediateRunForm({
         </div>
       )}
       {kind === "action" ? (
-        <RunModeSelect idPrefix="immediate-run" value={runMode} onChange={setRunMode} />
+        <RunModeSelect idPrefix="immediate-run" value={runMode} onChange={setRunMode} harness={harness} />
       ) : null}
       <HarnessPicker
         idPrefix="immediate-run"

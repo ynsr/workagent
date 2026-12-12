@@ -12,7 +12,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { Button } from "@/components/ui/button"
 import { QuietReveal } from "@/components/ui/motion"
 import { errorText } from "@/components/StatusFeedback"
-import { queryKeys, useActions, useCreateRun } from "@/lib/queries"
+import { queryKeys, useActions, useConfig, useCreateRun } from "@/lib/queries"
 import type { FlowStep, FlowTemplateRow } from "@/lib/api"
 
 
@@ -39,7 +39,8 @@ export function FlowWizard({
   const [fresh, setFresh] = useState(false)
   const [saving, setSaving] = useState(false)
   const knownActions = (actionsData?.actions ?? []).map((a) => ({ label: a.label, name: a.name }))
-  const chainErrors = validateChain(working)
+  const { data: cfg } = useConfig()
+  const chainErrors = validateChain(working, { flowDefaults: { harness, model, effort }, cfg })
   const sorted = [...refs].sort()
   const repoState = startRepoState(working)
   const repoMissing = repoState === "missing"

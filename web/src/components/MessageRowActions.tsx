@@ -73,7 +73,7 @@ export function MessageRowActions({ row, onDone }: { row: MessageRow; onDone?: (
     <div className="flex flex-wrap items-center gap-2">
       <div className="flex items-center gap-1">
         <Input className="h-8 w-44" placeholder="Custom prompt…" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
-        <RunModeSelect idPrefix="msg-adhoc-mode" value={runMode} onChange={setRunMode} hidePreview />
+        <RunModeSelect idPrefix="msg-adhoc-mode" value={runMode} onChange={setRunMode} hidePreview harness={harness} />
         <HarnessPicker
           idPrefix="msg-adhoc"
           compact

@@ -16,8 +16,9 @@ import {
   summarizeExecution,
 } from "@/lib/flowExecution"
 import { cn } from "@/lib/utils"
-import type { FlowStep } from "@/lib/api"
-import { useRepos } from "@/lib/queries"
+import type { ConfigInfo, FlowStep } from "@/lib/api"
+import { isAcpSupported, resolveEffectiveHarness } from "@/lib/harness"
+import { useConfig, useRepos } from "@/lib/queries"
 
 export const STEP_KINDS = [
   "start",
@@ -73,7 +74,10 @@ function formatFlowDefaultHint(flowDefaults?: FlowDefaults): string | undefined 
 /** Backend rule order (mirrors store_flows.validate_template):
  * Release-last, review→cleanup needs fix_comments, start/action/prodtest_plan
  * before the first cleanup. */
-export function validateChain(steps: FlowStep[]): string[] {
+export function validateChain(
+  steps: FlowStep[],
+  opts?: { flowDefaults?: FlowDefaults; cfg?: ConfigInfo },
+): string[] {
   const errors: string[] = []
   if (steps.length === 0) {
     errors.push("The chain needs at least one step.")
@@ -141,6 +145,17 @@ export function validateChain(steps: FlowStep[]): string[] {
     }
     if (step.kind === "cleanup" && /hard_delete|hard-delete|no_squash|no-squash/.test(cfg)) {
       errors.push(`Step ${i + 1}: cleanup is fixed to squash + soft-delete — hard-delete/no-squash overrides are rejected.`)
+    }
+    if (opts?.cfg) {
+      const stepCfg = (step.config ?? {}) as Record<string, unknown>
+      const rm = String(stepCfg.run_mode ?? "").trim().toLowerCase()
+      if (rm === "acp") {
+        const useFlowDef = isStepFlowDefault(stepCfg)
+        const effH = useFlowDef ? (opts.flowDefaults?.harness || "") : String(stepCfg.harness ?? "")
+        if (!isAcpSupported(opts.cfg, effH)) {
+          errors.push(`Step ${i + 1}: harness '${resolveEffectiveHarness(opts.cfg, effH)}' does not support ACP run mode.`)
+        }
+      }
     }
     const mode = effectiveExecutionMode(step)
     if (!(EXECUTION_MODES as readonly string[]).includes(mode)) {
@@ -221,6 +236,7 @@ function StepConfigForm({
     return []
   }
   const { data: repos } = useRepos()
+  const { data: cfg } = useConfig()
   const repoNames = (repos ?? []).map((r) => r.name)
   const repo = typeof config.repo === "string" ? config.repo : ""
   const hintRepo = typeof hints?.repo === "string" ? hints.repo : ""
@@ -476,6 +492,9 @@ function StepConfigForm({
                 delete next.harness
                 delete next.model
                 delete next.effort
+                if (String(next.run_mode ?? "").trim().toLowerCase() === "acp" && !isAcpSupported(cfg, flowDefaults?.harness || "")) {
+                  next.run_mode = "headless"
+                }
                 onChange(next)
               }}
               harness={useFlowDefault ? "" : (harness || hintHarness)}
@@ -492,6 +511,9 @@ function StepConfigForm({
                 }
                 delete next.model
                 delete next.effort
+                if (String(next.run_mode ?? "").trim().toLowerCase() === "acp" && !isAcpSupported(cfg, v)) {
+                  next.run_mode = "headless"
+                }
                 onChange(next)
               }}
               onModelChange={(v) => {
@@ -551,17 +573,26 @@ function StepConfigForm({
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor={`${idPrefix}-run-mode`}>Run mode{hints ? ` (template: ${hintRunMode})` : ""}</Label>
-              <select
-                id={`${idPrefix}-run-mode`}
-                value={runMode}
-                onChange={(e) => patch("run_mode", e.target.value)}
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring"
-              >
-                <option value="headless">headless</option>
-                <option value="preview">preview</option>
-                <option value="acp">acp</option>
-                <option value="terminal">terminal</option>
-              </select>
+              {(() => {
+                const useFlowDefault = isStepFlowDefault(config)
+                const effHarness = useFlowDefault ? (flowDefaults?.harness || "") : (harness || hintHarness)
+                const acpSupported = isAcpSupported(cfg, effHarness)
+                return (
+                  <select
+                    id={`${idPrefix}-run-mode`}
+                    value={runMode}
+                    onChange={(e) => patch("run_mode", e.target.value)}
+                    className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring"
+                  >
+                    <option value="headless">headless</option>
+                    <option value="preview">preview</option>
+                    <option value="acp" disabled={!acpSupported}>
+                      {acpSupported ? "acp" : "acp (unsupported)"}
+                    </option>
+                    <option value="terminal">terminal</option>
+                  </select>
+                )
+              })()}
             </div>
             {showExtraPrompt ? (
               <div className="grid gap-1.5">
@@ -658,7 +689,8 @@ export function ChainEditor({
 }: ChainEditorProps) {
   const stepIdsRef = useRef(new WeakMap<FlowStep, string>())
   const nextStepIdRef = useRef(1)
-  const errors = mode === "edit" ? validateChain(steps) : []
+  const { data: cfg } = useConfig()
+  const errors = mode === "edit" ? validateChain(steps, { flowDefaults, cfg }) : []
 
   function getStepId(step: FlowStep): string {
     let id = stepIdsRef.current.get(step)

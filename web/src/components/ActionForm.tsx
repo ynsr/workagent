@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Pencil, Plus } from "@/components/ui/icon"
 import { toast } from "sonner"
 import { useNavigate } from "react-router-dom"
@@ -11,7 +11,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { useCreateRun } from "@/lib/queries"
+import { useConfig, useCreateRun } from "@/lib/queries"
+import { getHarnessInfo, isAcpSupported, resolveEffectiveHarness } from "@/lib/harness"
 import { ACTION_PRESETS } from "@/lib/actionPresets"
 import {
   ROW_CATEGORIES,
@@ -58,6 +59,14 @@ export function ActionFormCard({ editing, onDone, onCancel, usedIcons }: {
   const [category, setCategory] = useState<RowCategory>(
     (editing?.category as RowCategory | undefined) ?? "worktree",
   )
+  const { data: cfg } = useConfig()
+  const acpSupported = isAcpSupported(cfg, harness)
+  const harnessLabel = getHarnessInfo(cfg, harness)?.label || resolveEffectiveHarness(cfg, harness)
+  useEffect(() => {
+    if (!acpSupported && mode === "acp") {
+      setMode("headless")
+    }
+  }, [acpSupported, mode])
   const [runImmediately, setRunImmediately] = useState(
     editing ? isRunImmediateAction(editing) : false,
   )
@@ -203,7 +212,7 @@ export function ActionFormCard({ editing, onDone, onCancel, usedIcons }: {
           options={[
             { value: "preview", label: "Preview", hint: "Print the harness command without running" },
             { value: "headless", label: "Headless", hint: "Run the agent now with auto-approve" },
-            { value: "acp", label: "ACP", hint: "Stream structured ACP events to the Run page" },
+            { value: "acp", label: "ACP", hint: "Stream structured ACP events to the Run page", disabled: !acpSupported, title: !acpSupported ? `ACP is not supported by ${harnessLabel}` : undefined },
             { value: "terminal", label: "Terminal", hint: "Open the agent in the OS terminal" },
           ]}
           value={RUN_MODES.includes(mode as (typeof RUN_MODES)[number]) ? mode as (typeof RUN_MODES)[number] : "preview"}
