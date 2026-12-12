@@ -700,8 +700,14 @@ def register_runs_routes(app, registry) -> None:
                 if db.exists():
                     if _is_gmd_harness(out.get("harness_name")):
                         db_row = _sq.get_run(db, db_id, include_deleted_worktrees=True)
-                        if isinstance(db_row, dict) and isinstance(db_row.get("metadata"), dict):
-                            live_meta = db_row["metadata"]
+                        if isinstance(db_row, dict):
+                            if isinstance(db_row.get("metadata"), dict):
+                                live_meta = db_row["metadata"]
+                            cur_sf = str(out.get("session_file") or "")
+                            if not cur_sf or not Path(cur_sf).exists():
+                                db_sf = _stored_transcript(str(db_row.get("file_path") or ""))
+                                if db_sf:
+                                    out["session_file"] = db_sf
                     evs = _sq.list_run_events(db, db_id, limit=10_000)
                     if evs:
                         out["lines"] = [{

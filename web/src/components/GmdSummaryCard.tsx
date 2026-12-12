@@ -36,8 +36,8 @@ export function GmdSummaryCard({ result }: { result: GmdResult }) {
           <div>
             <div className="mb-1 text-xs font-medium text-muted-foreground">Changed files</div>
             <div className="flex flex-wrap gap-1.5">
-              {result.changed_files.map((file) => (
-                <Badge key={file} variant="outline" className="font-mono text-xs">
+              {result.changed_files.map((file, idx) => (
+                <Badge key={`${idx}-${file}`} variant="outline" className="font-mono text-xs">
                   {file}
                 </Badge>
               ))}

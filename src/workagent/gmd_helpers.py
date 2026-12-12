@@ -161,12 +161,14 @@ def extract_gmd_run_details(
     last_done, _ = read_last_gmd_events(session_file)
     if not isinstance(last_done, dict):
         return chat_url, None
+    raw_files = last_done.get("changed_files")
+    raw_cmds = last_done.get("commands_run")
     gmd_result = {
         "outcome": str(last_done.get("outcome") or ""),
         "status": str(last_done.get("status") or ""),
-        "summary": str(last_done.get("summary") or last_done.get("response") or ""),
-        "changed_files": [str(x) for x in (last_done.get("changed_files") or []) if str(x).strip()],
-        "commands_run": [str(x) for x in (last_done.get("commands_run") or []) if str(x).strip()],
+        "summary": str(last_done.get("summary") or last_done.get("response") or last_done.get("reply_excerpt") or ""),
+        "changed_files": [str(x) for x in raw_files if str(x).strip()] if isinstance(raw_files, list) else [],
+        "commands_run": [str(x) for x in raw_cmds if str(x).strip()] if isinstance(raw_cmds, list) else [],
         "task_id": str(last_done.get("task_id") or ""),
     }
     return chat_url, gmd_result
