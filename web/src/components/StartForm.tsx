@@ -5,10 +5,10 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { errorText } from "@/components/StatusFeedback"
-import { useRepos } from "@/lib/queries"
+import { useConfig, useRepos } from "@/lib/queries"
 import { api } from "@/lib/api"
 import { RUN_MODE_OPTIONS, REVIEW_ACTION_OPTIONS, PRODTEST_ACTION_OPTIONS, START_ACTION_OPTIONS, SYNC_ACTION_OPTIONS, INITIAL, extraPromptArgs, runModeArgs } from "@/lib/launchConfig"
-import { modelEffortArgs } from "@/lib/harness"
+import { getHarnessInfo, isAcpSupported, modelEffortArgs, resolveEffectiveHarness } from "@/lib/harness"
 import type { LaunchForm, RunMode, ReviewAction, ProdtestAction, StartAction, SyncAction } from "@/lib/launchConfig"
 import { RelatedReposSelect } from "@/components/RelatedReposSelect"
 import { HarnessPicker } from "@/components/HarnessPicker"
@@ -19,13 +19,25 @@ export interface StartFormValue extends LaunchForm {}
 /** Four-option segmented run-mode control: Preview prints the command,
  * Headless launches it now, ACP streams structured events to the Run page,
  * Terminal opens it in the OS terminal (workagent --terminal). */
-export function RunModeSelect({ idPrefix, value, onChange, hidePreview = false }: {
+export function RunModeSelect({ idPrefix, value, onChange, hidePreview = false, harness = "" }: {
   idPrefix: string
   value: RunMode
   onChange: (v: RunMode) => void
   /** Hide the Preview option (adhoc has no meaningful preview-per-row). */
   hidePreview?: boolean
+  /** Effective harness override (empty string = global default_harness). */
+  harness?: string
 }) {
+  const { data: cfg } = useConfig()
+  const acpSupported = isAcpSupported(cfg, harness)
+  const harnessLabel = getHarnessInfo(cfg, harness)?.label || resolveEffectiveHarness(cfg, harness)
+
+  useEffect(() => {
+    if (!acpSupported && value === "acp") {
+      onChange("headless")
+    }
+  }, [acpSupported, value, onChange])
+
   return (
     <div className="grid gap-1">
       <Label>
@@ -40,22 +52,30 @@ export function RunModeSelect({ idPrefix, value, onChange, hidePreview = false }
         aria-label="Run mode"
         className="flex w-fit divide-x overflow-hidden rounded-md border text-sm"
       >
-        {(hidePreview ? RUN_MODE_OPTIONS.filter((o) => o.value !== "preview") : RUN_MODE_OPTIONS).map((opt) => (
-          <button
-            key={opt.value}
-            type="button"
-            id={`${idPrefix}-runmode-${opt.value}`}
-            role="radio"
-            aria-checked={value === opt.value}
-            title={opt.hint}
-            onClick={() => onChange(opt.value)}
-            className={value === opt.value
-              ? "bg-primary px-3 py-1.5 font-medium text-primary-foreground"
-              : "bg-transparent px-3 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"}
-          >
-            {opt.label}
-          </button>
-        ))}
+        {(hidePreview ? RUN_MODE_OPTIONS.filter((o) => o.value !== "preview") : RUN_MODE_OPTIONS).map((opt) => {
+          const disabled = opt.value === "acp" && !acpSupported
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              id={`${idPrefix}-runmode-${opt.value}`}
+              role="radio"
+              aria-checked={value === opt.value}
+              disabled={disabled}
+              title={disabled ? `ACP is not supported by ${harnessLabel}` : opt.hint}
+              onClick={() => { if (!disabled) onChange(opt.value) }}
+              className={
+                disabled
+                  ? "cursor-not-allowed bg-transparent px-3 py-1.5 text-muted-foreground opacity-40"
+                  : value === opt.value
+                    ? "bg-primary px-3 py-1.5 font-medium text-primary-foreground"
+                    : "bg-transparent px-3 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              }
+            >
+              {opt.label}
+            </button>
+          )
+        })}
       </div>
     </div>
   )
@@ -354,6 +374,7 @@ export function StartFormFields({
             idPrefix={idPrefix}
             value={form.runMode}
             onChange={(v) => onChange("runMode", v)}
+            harness={form.harness}
           />
           <HarnessPicker
             idPrefix={idPrefix}

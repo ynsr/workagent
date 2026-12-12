@@ -90,8 +90,10 @@ export function HarnessPicker({
     { name: "agy", label: "Antigravity (agy-guard)", binary: "agy-guard", available: true },
     { name: "omp", label: "OMP (omp)", binary: "omp", available: true },
   ]
-  // Issue #112: the AI harness toggle contains only OMP and AGY.
-  const list = raw.filter((h) => h.name === "omp" || h.name === "agy")
+  const list = raw.length > 0 ? raw : [
+    { name: "agy", label: "Antigravity (agy-guard)", binary: "agy-guard", available: true },
+    { name: "omp", label: "OMP (omp)", binary: "omp", available: true },
+  ]
   const harnessOptions = [
     ...(allowDefault
       ? [{

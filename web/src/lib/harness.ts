@@ -1,4 +1,26 @@
 /** Shared ACP harness helpers (issue #112): model/effort flags + ACP log parsing. */
+import type { ConfigInfo, HarnessInfo } from "@/lib/api"
+
+export function resolveEffectiveHarness(cfg: ConfigInfo | undefined, harness?: string): string {
+  const explicit = (harness ?? "").trim()
+  if (explicit) return explicit
+  return (cfg?.default_harness ?? "").trim() || "agy"
+}
+
+export function getHarnessInfo(cfg: ConfigInfo | undefined, harness?: string): HarnessInfo | undefined {
+  const name = resolveEffectiveHarness(cfg, harness)
+  return cfg?.harnesses?.find((h) => h.name === name)
+}
+
+export function isAcpSupported(cfg: ConfigInfo | undefined, harness?: string): boolean {
+  const info = getHarnessInfo(cfg, harness)
+  return info?.supports_acp !== false
+}
+
+export function isBareTerminalSupported(cfg: ConfigInfo | undefined, harness?: string): boolean {
+  const info = getHarnessInfo(cfg, harness)
+  return info?.supports_bare_terminal !== false
+}
 
 export interface ModelEffort {
   model: string
