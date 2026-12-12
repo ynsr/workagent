@@ -4,18 +4,18 @@
 **Upstream Dependency:** `ynsr/gemdelegate#5`  
 **Base Implementation:** `ynsr/workagent#267`  
 **Date:** 2026-12-12  
-**Status:** Draft (pending user review before implementation plan)
+**Status:** Approved (plan ready for implementation)
 
 ---
 
 ## 1. Goal & Scope
 
-Adopt the upstream `gemdelegate` (`gmd`) CLI ergonomics and orchestration hooks from `ynsr/gemdelegate#5` in `workagent`, raise the default Gemini Web task timeout to 20 minutes, and polish the `RunDetail` web UI to surface Gemini Web chat links and structured MCP completion summaries.
+Adopt the upstream `gemdelegate` (`gmd`) CLI ergonomics and orchestration hooks from `ynsr/gemdelegate#5` in `workagent`, raise the default Gemini Web task timeout to 30 minutes, and polish the `RunDetail` web UI to surface Gemini Web chat links and structured MCP completion summaries.
 
 ### Deliverables (5 Enhancements)
 1. **Mid-flight MCP task cancellation:** Track `task_id` from both `start` and `task` NDJSON events in `GmdHarness.launch()` and cancel active tasks on timeout, interrupt, or `SIGTERM` (complementing `gemdelegate`'s own `SIGTERM` cleanup).
 2. **Clean `--chat-url` continuations:** Pass `--continue` alongside `--chat-url <url>` in `GmdHarness.session_file_flag()` and `GmdHarness.resume_argv()` so follow-up turns do not re-prefix `@Gembridge`.
-3. **20-minute default timeout & `--strict-outcome` adoption:** Raise `DEFAULT_GMD_TIMEOUT_S` from `900` to `1200` (relying on `gemdelegate`'s automatic TTL alignment), pass `--strict-outcome` on headless runs, and classify exit codes `9` (`TASK_BLOCKED`) and `10` (`TASK_FAILED`) while preserving exit-`0` + `outcome` fallback for older `gmd` versions.
+3. **30-minute default timeout & `--strict-outcome` adoption:** Raise `DEFAULT_GMD_TIMEOUT_S` from `900` to `1800` (relying on `gemdelegate`'s automatic TTL alignment), pass `--strict-outcome` on headless runs, and classify exit codes `9` (`TASK_BLOCKED`) and `10` (`TASK_FAILED`) while preserving exit-`0` + `outcome` fallback for older `gmd` versions.
 4. **Dynamic model discovery:** Query `gmd models --json` in `GmdHarness.discover_options()`, with graceful fallback to `gmd profile list --json` when running against an older `gmd` binary that lacks `models`.
 5. **RunDetail Gemini Web UX polish:** Expose `chat_url` and structured `gmd_result` metadata (`outcome`, `status`, `summary`, `changed_files`, `commands_run`, `task_id`) on `GET /api/runs/{run_id}` and render an **"Open in Gemini Web"** link + compact **Gemini Web Summary** card in `web/src/pages/RunDetail.tsx`.
 
@@ -74,7 +74,7 @@ Every change in `workagent` must degrade gracefully if the user has not yet upgr
 
 ---
 
-### 2.3 20-Minute Default Timeout & `--strict-outcome` Adoption
+### 2.3 30-Minute Default Timeout & `--strict-outcome` Adoption
 
 **Current state:**
 - `DEFAULT_GMD_TIMEOUT_S = 900` in `src/workagent/gmd_helpers.py`.
@@ -82,8 +82,8 @@ Every change in `workagent` must degrade gracefully if the user has not yet upgr
 - `classify_headless_result()` only checks `outcome` on `exit_code == 0` and treats exit `9`/`10` as transient retryable errors.
 
 **Design:**
-1. Raise `DEFAULT_GMD_TIMEOUT_S = 1200` (20 minutes) in `src/workagent/gmd_helpers.py`.
-   - `gmd` automatically clamps effective task TTL to `max(1200, ceil(timeout_s) + 60)` = `1260`s, so `workagent` does not need to pass `--task-ttl` unless a user explicitly supplies it via `extra_args`.
+1. Raise `DEFAULT_GMD_TIMEOUT_S = 1800` (30 minutes) in `src/workagent/gmd_helpers.py`.
+   - `gmd` automatically clamps effective task TTL to `max(1800, ceil(timeout_s) + 60)` = `1860`s, so `workagent` does not need to pass `--task-ttl` unless a user explicitly supplies it via `extra_args`.
 2. In `GmdHarness.command_argv()` (`src/workagent/gmd_harness.py`):
    - When `no_tty=True` and `--strict-outcome` is not already in `extras`, append `"--strict-outcome"`.
 3. In `GmdHarness.classify_headless_result()`:
@@ -152,7 +152,7 @@ Every change in `workagent` must degrade gracefully if the user has not yet upgr
    - Returns `(chat_url, gmd_result)`.
 2. Enrich `GET /api/runs/{run_id}` in `src/workagent/web_runs_routes.py` (only on the detail endpoint, not the list endpoint, to keep `GET /api/runs` fast and lightweight):
    - When `out.get("harness_name") == "gmd"`:
-     - Look up `metadata` from the persisted DB row (or `_sq.run_by_id(db, db_id)` for live runs with `db_id`).
+     - Look up `metadata` from the persisted DB row (or `_sq.get_run(db, db_id, include_deleted_worktrees=True)` for live runs with `db_id`).
      - Call `chat_url, gmd_result = extract_gmd_run_details(out.get("session_file"), metadata)`.
      - Set `out["chat_url"] = chat_url or None` and `out["gmd_result"] = gmd_result`.
    - For non-`gmd` runs, omit or leave `chat_url` / `gmd_result` unset (backwards-compatible optional fields).
@@ -178,7 +178,7 @@ Every change in `workagent` must degrade gracefully if the user has not yet upgr
    }
    ```
 2. Create focused component `web/src/components/GmdSummaryCard.tsx`:
-   - Props: `{ result: GmdResult; chatUrl?: string | null }`.
+   - Props: `{ result: GmdResult }`.
    - Renders a compact `Card` with:
      - Header: title `"Gemini Web Result"`, outcome `Badge` (`completed` -> green/secondary, `blocked` -> amber/outline, `failed` -> destructive, plus `status` badge if `status !== "ok"` such as `completed_unreported`), and optional `task_id` mono tag.
      - Body:
@@ -189,7 +189,7 @@ Every change in `workagent` must degrade gracefully if the user has not yet upgr
    - In `PageHeader` `actions` (when `run.chat_url` starts with `https://` or `http://`):
      - Render an outline `sm` `Button` (`asChild`) wrapping `<a href={run.chat_url} target="_blank" rel="noopener noreferrer">` with `ExternalLink` icon and label `"Open in Gemini Web"`.
    - Above the log viewer (when `run.gmd_result` is present):
-     - Render `<GmdSummaryCard result={run.gmd_result} chatUrl={run.chat_url} />`.
+     - Render `<GmdSummaryCard result={run.gmd_result} />`.
    - When SSE transitions a live `gmd` run to a terminal state, invalidate `queryKeys.run(runId)` (in addition to `queryKeys.runs`) so `chat_url` and `gmd_result` populate immediately without a manual page refresh.
 
 ---
@@ -207,7 +207,7 @@ Every change in `workagent` must degrade gracefully if the user has not yet upgr
 ### Backend (`tests/test_gmd_harness.py` & `tests/test_web_runs_gmd.py`)
 1. `task` NDJSON event updates tracked `task_id` and is passed to `gmd task cancel` on timeout / interrupt / `SIGTERM`.
 2. `session_file_flag()` and `resume_argv()` include `--continue` alongside `--chat-url <url>`.
-3. `DEFAULT_GMD_TIMEOUT_S == 1200`; `command_argv(no_tty=True)` includes `--strict-outcome` and `--timeout 1200`.
+3. `DEFAULT_GMD_TIMEOUT_S == 1800`; `command_argv(no_tty=True)` includes `--strict-outcome` and `--timeout 1800`.
 4. `classify_headless_result()` maps exit `9` -> `WAITING_USER_RESPONSE` (`retryable=False`) and exit `10` -> `INCOMPLETE_OR_FAILED_JOB` (`retryable=False`), while retaining exit `0` + `outcome` fallback.
 5. `discover_options()` parses `gmd models --json`, forwards `--profile` when `WORKAGENT_GMD_PROFILE` is set, and falls back to `gmd profile list --json` (honoring `"default": true`) when `gmd models` exits `2`.
 6. `GET /api/runs/{run_id}` returns `chat_url` and `gmd_result` for persisted and finished live `gmd` runs, and omits them for non-`gmd` runs or invalid (non-http) URLs.
