@@ -254,6 +254,25 @@ def last_assistant_text(transcript: str | Path, max_chars: int | None = 4000) ->
                     stream_deltas.append(delta)
             continue
 
+        # Gemini Web (gmd) NDJSON events
+        gtype = data.get("type")
+        if gtype == "start":
+            stream_deltas.clear()
+            continue
+        elif gtype == "delta":
+            chunk = data.get("text")
+            if isinstance(chunk, str) and chunk:
+                stream_deltas.append(chunk)
+            continue
+        elif gtype == "done":
+            summary = str(data.get("summary") or "").strip()
+            body = str(data.get("response") or data.get("reply_excerpt") or "").strip()
+            parts = [p for p in (summary, body if body != summary else "") if p]
+            if parts:
+                last = "\n\n".join(parts)
+            stream_deltas.clear()
+            continue
+
     stream_text = "".join(stream_deltas).strip()
     final_text = stream_text if stream_text else last
     if limit is not None and len(final_text) > limit:

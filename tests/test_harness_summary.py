@@ -130,3 +130,19 @@ def test_extract_usage_missing_file_returns_empty(tmp_path):
     }
 
 
+def test_gmd_ndjson_summary(tmp_path):
+    p = _write(tmp_path / "gmd.jsonl", [
+        {"type": "start", "profile": "default", "model": "Hydrogen"},
+        {"type": "delta", "text": "Part A "},
+        {"type": "delta", "text": "Part B"},
+    ])
+    assert hs.last_assistant_text(p) == "Part A Part B"
+
+    p2 = _write(tmp_path / "gmd_done.jsonl", [
+        {"type": "start"},
+        {"type": "delta", "text": "draft"},
+        {"type": "done", "summary": "Completed task", "response": "Details here"},
+    ])
+    assert hs.last_assistant_text(p2) == "Completed task\n\nDetails here"
+
+
