@@ -84,7 +84,7 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
             "workagent start PROJ-123 --repo my-service --launch --no-tty --yes",
             "workagent start OWNER/REPO#22 --dry-run --json",
         ),
-        env_vars="WORKAGENT_ALWAYS_JUDGE, WORKAGENT_MAX_RETRIES, WORKAGENT_CONFIG_DIR",
+        env_vars="WORKAGENT_ALWAYS_JUDGE, WORKAGENT_MAX_RETRIES, WORKAGENT_GMD_TIMEOUT_S, WORKAGENT_GMD_PROFILE, WORKAGENT_GMD_RETRIES, WORKAGENT_CONFIG_DIR",
     ),
     "review": HelpMeta(
         summary="Create/reuse a worktree from a PR/MR and launch review.",
@@ -97,7 +97,7 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
             "workagent review https://github.com/OWNER/REPO/pull/33 --launch --no-tty",
             "workagent review PROJ-123 --dry-run --json",
         ),
-        env_vars="WORKAGENT_ALWAYS_JUDGE, WORKAGENT_MAX_RETRIES, WORKAGENT_CONFIG_DIR",
+        env_vars="WORKAGENT_ALWAYS_JUDGE, WORKAGENT_MAX_RETRIES, WORKAGENT_GMD_TIMEOUT_S, WORKAGENT_GMD_PROFILE, WORKAGENT_GMD_RETRIES, WORKAGENT_CONFIG_DIR",
     ),
     "sync": HelpMeta(
         summary="Bring a worktree branch up to date with its base branch.",
@@ -110,7 +110,7 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
             "workagent sync PROJ-123 --yes --json",
             "workagent sync --all --dry-run --json",
         ),
-        env_vars="WORKAGENT_ALWAYS_JUDGE, WORKAGENT_MAX_RETRIES, WORKAGENT_CONFIG_DIR",
+        env_vars="WORKAGENT_ALWAYS_JUDGE, WORKAGENT_MAX_RETRIES, WORKAGENT_GMD_TIMEOUT_S, WORKAGENT_GMD_PROFILE, WORKAGENT_GMD_RETRIES, WORKAGENT_CONFIG_DIR",
     ),
     "cleanup": HelpMeta(
         summary="Close issue and remove worktree, local branch, and PR/MR.",

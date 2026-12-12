@@ -512,9 +512,10 @@ def test_get_config_lists_harnesses(client, monkeypatch):
     assert r.status_code == 200
     body = r.json()
     assert body["default_harness"] == "agy"
-    assert body["supported_harnesses"] == ["agy", "omp"]
+    assert body["supported_harnesses"] == ["agy", "gmd", "omp"]
     by_name = {h["name"]: h for h in body["harnesses"]}
     assert by_name["agy"]["available"] is True and by_name["agy"]["binary"] == "agy-guard"
+    assert by_name["gmd"]["available"] is False and by_name["gmd"]["binary"] == "gmd"
     assert by_name["omp"]["available"] is False and by_name["omp"]["binary"] == "omp"
 
 

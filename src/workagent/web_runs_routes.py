@@ -1236,10 +1236,10 @@ def register_runs_routes(app, registry) -> None:
         if not worktree_ref:
             raise ApiError("no_worktree", f"no worktree associated with run {run_id!r}", 404)
 
+        from . import backend as _backend, store as _store
         harness = str(raw_body.get("harness") or default_harness or "").strip()
         eff_harness_name = harness or _store.default_harness()
         try:
-            from . import backend as _backend
             eff_harness = _backend.get_harness(eff_harness_name)
             acp_ok = bool(getattr(eff_harness, "supports_acp", False))
         except Exception:

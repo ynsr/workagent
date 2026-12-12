@@ -124,10 +124,10 @@ into `runs/agy/….jsonl`; for `omp`, resolves the minted `.jsonl`); copy only
 when `transcript_ready` is true (a preview row's path is the scope hint). There
 is no separate Sessions page or surface — old `/sessions` links land on Runs.
 
-## AI harnesses (`agy-guard` & `omp`)
+## AI harnesses (`agy-guard`, `omp` & `gmd`)
 
-- `DEFAULT_HARNESS = "agy"` (`AgyHarness` via `agy-guard` binary; `OmpHarness` via `omp`).
-- `GET /api/config` supplies `default_harness`, `supported_harnesses`, and per-harness availability to `<HarnessPicker>`.
+- `DEFAULT_HARNESS = "agy"` (`AgyHarness` via `agy-guard` binary; `OmpHarness` via `omp`; `GmdHarness` via `gmd` / `gemdelegate` for Gemini Web MCP `gmd__report_task_done` delegation).
+- `GET /api/config` supplies `default_harness`, `supported_harnesses`, per-harness availability, and `supports_acp`/`supports_bare_terminal` capabilities to `<HarnessPicker>` and all run-mode selectors (ACP and bare-terminal options are disabled with automatic `acp → headless` fallback when unsupported, e.g. `gmd`).
 - `<HarnessPicker>` appears across Settings (Default AI Harness card, `allowDefault={false}` → `config set default-harness`), Launch (`StartForm` / Review / Sync / Adhoc tabs), MessageLaunch, ProdtestLaunch, ActionForm (default options), ImmediateRunForm, ChainEditor (per-step config), FlowWizard (flow override), Dashboard bulk confirms (Sync / Sync-all / Review-all / Fix-all), ReleaseCard `FixDefaultDialog`, and WorktreeDetail terminal picker (`POST /api/worktrees/{ref}/terminal` optional `harness` body param).
 
 ## Headless agent mechanism (reused, not reimplemented)
