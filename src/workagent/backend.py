@@ -147,6 +147,7 @@ def exec_tty(argv: list[str], workdir: str, env_file: str | None = None) -> int:
     if os.environ.get("WORKAGENT_SERVICE"):
         os.environ.pop("NO_COLOR", None)
         os.environ.pop("WORKAGENT_SERVICE", None)
+    os.environ.update(_env.graphical_session_env(os.environ))
     os.environ.update(_env.launch_env(env_file))
     cd_worktree(workdir)
     os.execvp(argv[0], argv)

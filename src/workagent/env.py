@@ -12,11 +12,29 @@ The default file content is seeded on first launch (ensure_env_file).
 """
 from __future__ import annotations
 import os
+import shutil
+import sys
 import threading
 import time
 import shlex
 import socket
+from collections.abc import Mapping
 from pathlib import Path
+
+#: Graphical / clipboard session variables exported by the user's desktop
+#: session into `systemd --user`. `workagent serve` starts under linger before
+#: login and misses these, breaking clipboard tools (`xclip`/`xsel`/`wl-copy`)
+#: in spawned terminals and harness subprocesses.
+GRAPHICAL_ENV_KEYS: tuple[str, ...] = (
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
+    "XDG_RUNTIME_DIR",
+    "XDG_SESSION_TYPE",
+    "XDG_CURRENT_DESKTOP",
+    "DESKTOP_SESSION",
+    "DBUS_SESSION_BUS_ADDRESS",
+)
 
 #: Local egress proxy address (xray on :10808 on this workstation). Mirrors
 #: the guard block in ~/.config/workagent/env.sh and the egress-proxy.sh
@@ -293,6 +311,73 @@ def launch_env(env_file: str | Path | None = None) -> dict[str, str]:
     return out
 
 
+def _systemd_user_environment() -> dict[str, str]:
+    """Query `systemctl --user show-environment` for live graphical session vars.
+
+    Best-effort on Linux: returns {} on non-Linux, missing systemctl, timeout,
+    or non-zero exit. Only returns non-empty keys in GRAPHICAL_ENV_KEYS.
+    """
+    if (
+        os.environ.get("WORKAGENT_DISABLE_SYSTEMD_ENV")
+        or not sys.platform.startswith("linux")
+        or shutil.which("systemctl") is None
+    ):
+        return {}
+    import subprocess
+    try:
+        proc = subprocess.run(
+            ["systemctl", "--user", "show-environment"],
+            capture_output=True, text=True, timeout=2,
+        )
+    except Exception:
+        return {}
+    if proc.returncode != 0 or not isinstance(getattr(proc, "stdout", None), str):
+        return {}
+    out: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        if "=" not in line:
+            continue
+        k, _, v = line.partition("=")
+        if k in GRAPHICAL_ENV_KEYS and v:
+            out[k] = v
+    return out
+
+
+def graphical_session_env(current: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Return missing (or stale XAUTHORITY) graphical session env vars on Linux.
+
+    Fills gaps from `systemctl --user show-environment` without overwriting
+    existing valid values. Replaces XAUTHORITY when the current path no longer
+    exists on disk (e.g. mutter's rotating `.mutter-Xwaylandauth.*` across
+    desktop relogins) and systemd advertises an existing file.
+    """
+    if not sys.platform.startswith("linux"):
+        return {}
+    cur = os.environ if current is None else current
+    xauth = cur.get("XAUTHORITY", "")
+    xauth_stale = bool(xauth) and not Path(xauth).exists()
+    needs_probe = (
+        bool(cur.get("WORKAGENT_SERVICE"))
+        or (not cur.get("DISPLAY") and not cur.get("WAYLAND_DISPLAY"))
+        or (bool(cur.get("DISPLAY")) and (not xauth or xauth_stale))
+        or (bool(cur.get("WAYLAND_DISPLAY")) and not cur.get("XDG_RUNTIME_DIR"))
+        or xauth_stale
+    )
+    if not needs_probe:
+        return {}
+    sd_env = _systemd_user_environment()
+    if not sd_env:
+        return {}
+    out: dict[str, str] = {}
+    for k in GRAPHICAL_ENV_KEYS:
+        val = sd_env.get(k, "")
+        if not val:
+            continue
+        if not cur.get(k) or (k == "XAUTHORITY" and xauth_stale and Path(val).exists()):
+            out[k] = val
+    return out
+
+
 def merged_env(env_file: str | Path | None = None) -> dict[str, str]:
     """os.environ overlaid with the sourced env file (empty when none).
 
@@ -306,6 +391,7 @@ def merged_env(env_file: str | Path | None = None) -> dict[str, str]:
     if env_file is None:
         env_file = ensure_env_file(None)
     merged = ensure_proxy_env(dict(os.environ))
+    merged.update(graphical_session_env(merged))
     for k, v in launch_env(env_file).items():
         merged.setdefault(k, v)
     return merged
