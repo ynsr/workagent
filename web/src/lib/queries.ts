@@ -48,6 +48,7 @@ const RELEASE_SWR_MS = 3600 * 1000            // release diff: 1h fresh
 /** Safety-fallback poll interval when the global SSE stream is connected. */
 const SSE_FALLBACK_POLL_MS = 60_000
 const STATUS_ACTIVE_POLL_MS = 15_000
+const RELEASE_POLL_MS = 30_000
 
 /** True when any active, non-deleted worktree currently has an in-progress CI pipeline. */
 export function hasRunningCi(data: WorktreeMap | undefined): boolean {
@@ -293,7 +294,6 @@ export function useCandidatesWorktrees() {
 /** Release releasability for one repo (1h SWR; retention matches).
  * Polls every 30 s like StatusTable: cached rows render instantly, the
  * background refetch only swaps in fresh data (no skeleton/block). */
-const RELEASE_POLL_MS = 30_000
 export function useReleaseStatus(name: string) {
   const sseConnected = useServerEventsConnected()
   return useQuery({

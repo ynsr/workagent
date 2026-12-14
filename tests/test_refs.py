@@ -1621,10 +1621,11 @@ def test_fetch_ci_glab_running_pipeline_respects_ci_ignore_and_retries(monkeypat
         return "[]"
 
     monkeypatch.setattr(refs, "run_cmd", fake_run)
-    state, _, _ = refs.fetch_ci_details(
+    state, url, _ = refs.fetch_ci_details(
         "glab", "https://git.example.com/g/p/-/merge_requests/11", "/repo"
     )
     assert state == "running"
+    assert url == "https://git.example.com/g/p/-/jobs/20"
 
 
 def test_fetch_ci_glab_success_pipeline_with_allow_failure_stays_success(monkeypatch):
@@ -1664,3 +1665,19 @@ def test_pick_job_url_prefers_required_failed_job_over_allow_failure():
          "web_url": "https://git.example.com/g/p/-/jobs/200"},
     ]
     assert refs_ci._pick_job_url(jobs) == "https://git.example.com/g/p/-/jobs/100"
+
+
+def test_pick_job_url_respects_retries_and_ci_ignore():
+    from workagent import refs_ci
+
+    jobs = [
+        {"id": 10, "name": "test", "stage": "test", "status": "failed",
+         "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/10"},
+        {"id": 20, "name": "test", "stage": "test", "status": "success",
+         "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/20"},
+        {"id": 30, "name": "lint", "stage": "lint", "status": "failed",
+         "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/30"},
+        {"id": 40, "name": "flaky:e2e", "stage": "e2e", "status": "failed",
+         "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/40"},
+    ]
+    assert refs_ci._pick_job_url(jobs, ["flaky:*"]) == "https://git.example.com/g/p/-/jobs/30"
