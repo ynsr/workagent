@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { toast } from "sonner"
 import { AlertTriangle, CheckCircle2, Copy, FileCode2, ListChecks } from "@/components/ui/icon"
+import { ApiError } from "@/lib/api"
 import { useProdtestPlan } from "@/lib/queries"
 import { copyToClipboard } from "@/lib/format"
 import { HighlightedLine } from "@/lib/syntaxHighlight"
@@ -29,6 +30,15 @@ export function ProdtestPlanViewer({
     return <div className="py-6 text-center text-sm text-muted-foreground">Loading prodtest plan…</div>
   }
   if (isError) {
+    if (error instanceof ApiError && error.status === 404) {
+      return (
+        <EmptyState
+          icon={<FileCode2 className="size-8" aria-hidden />}
+          title="No prodtest plan"
+          description={error.message || `No plan file found for ${issueKey}.`}
+        />
+      )
+    }
     return <ErrorState error={error} onRetry={() => void refetch()} />
   }
   if (!data) {

@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Fix loading production test plans from worktrees, repos, or release commits when stored path is missing [281]
 - Stop reporting cancelled CI jobs and pipelines as failures [283]
 - Release keeps failing closed on a cancelled CI pipeline, while fix-ci skips it [283]
 - Skip AI validation judgment when the agent already ended with an explicit verdict token such as JOB_DONE [288]

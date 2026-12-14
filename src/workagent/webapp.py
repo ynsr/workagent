@@ -808,7 +808,7 @@ def create_app(static_dir: Path, host: str, port: int,
         return {"prodtests": store.list_prodtests()}
 
 
-    @app.get("/api/prodtests/{issue_key}/plan")
+    @app.get("/api/prodtests/{issue_key:path}/plan")
     def prodtest_plan_view(issue_key: str) -> dict:
         """Read-only prodtest YAML plan content + parsed cases/metadata."""
         from . import prodtest_plan

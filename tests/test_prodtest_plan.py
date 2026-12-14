@@ -46,3 +46,143 @@ def test_read_prodtest_plan(isolated_config: Path, tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         prodtest_plan.read_prodtest_plan("UNKNOWN-999")
+
+
+def test_read_prodtest_plan_resolves_from_linked_worktree_when_plan_path_empty(
+    isolated_config: Path, tmp_path: Path
+) -> None:
+    from workagent import store_sqlite as sq
+
+    sq.init_db(sq.db_path())
+    wt = tmp_path / "wt-ipg-1142"
+    plan = wt / ".workagent" / "prodtest" / "plans" / "IPG-1142.yaml"
+    plan.parent.mkdir(parents=True)
+    plan.write_text(
+        "plan_version: 1\n"
+        "revision: 1\n"
+        "issue: IPG-1142\n"
+        "base:\n"
+        "  default_branch: develop\n"
+        "  diff_hash: 'sha256:abc123'\n"
+        "summary: Remove legacy bulk IBAN APIs\n"
+        "risk:\n"
+        "  level: high\n"
+        "  reasons:\n"
+        "    - Destructive migration\n"
+        "preconditions:\n"
+        "  - id: P1\n"
+        "    description: Baseline active\n"
+        "cases:\n"
+        "  - id: TC1\n"
+        "    title: Migration applied cleanly\n"
+        "    kind: acceptance\n",
+        encoding="utf-8",
+    )
+    store.record_link(
+        "jira:IPG-1142@projectx",
+        {
+            "worktree": str(wt),
+            "branch": "IPG-1142--remove-legacy",
+            "repo": str(tmp_path / "projectx"),
+            "issue": "IPG-1142",
+        },
+    )
+    store.upsert_prodtest(
+        "IPG-1142",
+        status="pending_prodtest",
+        plan_path="",
+        plan_revision=0,
+        plan_risk="",
+    )
+
+    for ref in ("IPG-1142", "jira:IPG-1142@projectx"):
+        out = prodtest_plan.read_prodtest_plan(ref)
+        assert out["issue_key"] == "IPG-1142"
+        assert out["plan_path"] == str(plan)
+        assert out["plan_revision"] == 1
+        assert out["plan_risk"] == "high"
+        assert out["plan_diff_hash"] == "sha256:abc123"
+        assert out["summary"] == "Remove legacy bulk IBAN APIs"
+        assert len(out["cases"]) == 1
+        assert out["cases"][0]["id"] == "TC1"
+
+
+def test_read_prodtest_plan_falls_back_to_registered_repo_when_plan_path_stale(
+    isolated_config: Path, tmp_path: Path
+) -> None:
+    repo = tmp_path / "projectx"
+    plan = repo / ".workagent" / "prodtest" / "plans" / "IPG-1069.yaml"
+    plan.parent.mkdir(parents=True)
+    plan.write_text(
+        "issue: IPG-1069\nrevision: 2\nrisk: medium\nsummary: Repo fallback\ncases: []\n",
+        encoding="utf-8",
+    )
+    from workagent import store_sqlite as sq, store_trackers as st
+
+    db = sq.db_path()
+    sq.init_db(db)
+    st.register_repo_row_unlinked(db, "projectx", str(repo))
+    store.upsert_prodtest(
+        "IPG-1069",
+        status="pending_prodtest",
+        plan_path=str(tmp_path / "deleted-wt" / ".workagent" / "prodtest" / "plans" / "IPG-1069.yaml"),
+    )
+
+    out = prodtest_plan.read_prodtest_plan("IPG-1069")
+    assert out["issue_key"] == "IPG-1069"
+    assert out["plan_path"] == str(plan)
+    assert out["plan_revision"] == 2
+    assert out["plan_risk"] == "medium"
+    assert out["summary"] == "Repo fallback"
+
+
+def test_read_prodtest_plan_falls_back_to_release_sha_git_blob(
+    isolated_config: Path, tmp_path: Path
+) -> None:
+    import subprocess
+
+    repo = tmp_path / "gitrepo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True)
+    plan = repo / ".workagent" / "prodtest" / "plans" / "IPG-1099.yaml"
+    plan.parent.mkdir(parents=True)
+    plan.write_text(
+        "issue: IPG-1099\nrevision: 4\nrisk:\n  level: critical\nsummary: From release sha\ncases: []\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "add plan"], cwd=repo, check=True)
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+    plan.unlink()
+
+    from workagent import store_sqlite as sq, store_trackers as st
+
+    db = sq.db_path()
+    sq.init_db(db)
+    st.register_repo_row_unlinked(db, "gitrepo", str(repo))
+    store.upsert_prodtest(
+        "IPG-1099",
+        status="pending_prodtest",
+        plan_path="",
+        release_sha=sha,
+    )
+
+    out = prodtest_plan.read_prodtest_plan("IPG-1099")
+    assert out["issue_key"] == "IPG-1099"
+    assert out["plan_path"] == f"{sha[:12]}:.workagent/prodtest/plans/IPG-1099.yaml"
+    assert out["plan_revision"] == 4
+    assert out["plan_risk"] == "critical"
+    assert out["summary"] == "From release sha"
+
+
+def test_read_prodtest_plan_rejects_non_yaml_stored_path(
+    isolated_config: Path, tmp_path: Path
+) -> None:
+    bad = tmp_path / "IPG-50.txt"
+    bad.write_text("not yaml", encoding="utf-8")
+    store.upsert_prodtest("IPG-50", status="pending", plan_path=str(bad))
+
+    with pytest.raises(prodtest_plan.PlanPathError):
+        prodtest_plan.read_prodtest_plan("IPG-50")
