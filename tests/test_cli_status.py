@@ -790,3 +790,65 @@ def test_status_cells_missing_deleted_worktree_reuses_cache_without_remote_calls
     assert cells["pr"] == "MR #42 (open)"
     assert cells["ci"] == "success"
     assert cells["reviews"] == "1|0|2"
+
+
+def test_status_cells_gitlab_running_pipeline_with_failed_job_reports_failure(
+    isolated_config, tmp_path, monkeypatch
+):
+    """Issue #279: _status_cells reports failure + ci_failed event when required GitLab job fails mid-pipeline."""
+    from workagent import refs, refs_ci, store, store_sqlite
+
+    store_sqlite.init_db(isolated_config / "state.db")
+    wt = tmp_path / "wt-279"
+    wt.mkdir()
+    repo_dir = str(tmp_path / "repo")
+    branch = "IPG-1142--test"
+    key = "jira:IPG-1142@projectx"
+    pr_url = "https://git.example.com/server/projectx/-/merge_requests/1858"
+    entry = {"worktree": str(wt), "branch": branch, "repo": repo_dir, "pr_url": pr_url}
+    store.record_link(key, entry)
+    store.cache_pr_status(
+        branch,
+        {"number": 1858, "state": "open", "url": pr_url, "target_branch": "develop"},
+        tool="glab",
+        base_branch="develop",
+        branch_tip="sha279",
+        base_tip="base279",
+        behind=0,
+        ahead=2,
+        repo=repo_dir,
+    )
+
+    def fake_run(cmd, *args, **kw):
+        api = args[1] if len(args) > 1 else ""
+        if api.endswith("/pipelines"):
+            return json.dumps([
+                {"id": 83551, "status": "running", "sha": "sha279", "source": "push",
+                 "web_url": "https://git.example.com/server/projectx/-/pipelines/83551"},
+            ])
+        if api.endswith("/merge_requests/1858"):
+            return json.dumps({"sha": "sha279"})
+        if "/pipelines/83551/jobs" in api:
+            return json.dumps([
+                {"id": 211937, "name": "test", "stage": "test", "status": "failed",
+                 "allow_failure": False,
+                 "web_url": "https://git.example.com/server/projectx/-/jobs/211937"},
+                {"id": 211938, "name": "trivy:source", "stage": "security", "status": "created",
+                 "allow_failure": True,
+                 "web_url": "https://git.example.com/server/projectx/-/jobs/211938"},
+            ])
+        if "/jobs/211937/trace" in api:
+            return "FAILED tests/test_x.py"
+        return "[]"
+
+    monkeypatch.setattr(cli, "_git_tip", lambda path, ref: "base279" if ref.startswith("origin/") else "sha279")
+    monkeypatch.setattr(refs, "run_cmd", fake_run)
+    monkeypatch.setattr(refs, "fetch_pr_review_details", lambda *a, **kw: ({"reviews": 0, "unresolved": 0, "resolved": 0}, []))
+    monkeypatch.setattr(refs_ci, "_repo_ci_ignore", lambda cwd: [])
+
+    cells = cli._status_cells(key, entry, refresh_pr=False)
+    assert cells["ci"] == "failure"
+    assert cells["ci_url"] == "https://git.example.com/server/projectx/-/jobs/211937"
+    assert cells["failing_checks"] == ["test"]
+    events = store.list_worktree_events(key)
+    assert any(ev["event_type"] == "ci_failed" for ev in events)

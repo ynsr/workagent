@@ -1531,3 +1531,153 @@ def test_infer_pr_tool_detects_ghes_gitlab_and_cached():
     assert refs_ci.infer_pr_tool("https://git.jibit.cloud/server/projectx/-/merge_requests/10") == "glab"
     assert refs_ci.infer_pr_tool("https://ghe.example.com/org/repo/pull/12", {"tool": "glab"}) == "glab"
     assert refs_ci.infer_pr_tool("") == ""
+
+
+def test_fetch_ci_glab_running_pipeline_escalates_on_required_failed_job(monkeypatch):
+    """Issue #279: running GitLab pipeline with a failed required job reports failure immediately."""
+    def fake_run(cmd, *args, **kw):
+        api = args[1] if len(args) > 1 else ""
+        if api.endswith("/pipelines"):
+            return json.dumps([
+                {"id": 83551, "status": "running", "sha": "abc123", "source": "push",
+                 "web_url": "https://git.example.com/g/p/-/pipelines/83551"},
+            ])
+        if api.endswith("/merge_requests/1858"):
+            return json.dumps({"sha": "abc123"})
+        if "/pipelines/83551/jobs" in api:
+            return json.dumps([
+                {"id": 211936, "name": "script-tests", "stage": "check", "status": "success",
+                 "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/211936"},
+                {"id": 211937, "name": "test", "stage": "test", "status": "failed",
+                 "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/211937"},
+                {"id": 211938, "name": "trivy:source", "stage": "security", "status": "running",
+                 "allow_failure": True, "web_url": "https://git.example.com/g/p/-/jobs/211938"},
+                {"id": 211939, "name": "trivy:ship", "stage": "security", "status": "created",
+                 "allow_failure": True, "web_url": "https://git.example.com/g/p/-/jobs/211939"},
+            ])
+        return "[]"
+
+    monkeypatch.setattr(refs, "run_cmd", fake_run)
+    state, url, checks = refs.fetch_ci_details(
+        "glab", "https://git.example.com/g/p/-/merge_requests/1858", "/repo"
+    )
+    assert state == "failure"
+    assert url == "https://git.example.com/g/p/-/jobs/211937"
+    assert any(c["name"] == "test" and c["conclusion"] == "failure" for c in checks)
+
+
+def test_fetch_ci_glab_running_pipeline_ignores_allow_failure_job(monkeypatch):
+    """Issue #279: a failed allow_failure=True job must not escalate a running pipeline."""
+    def fake_run(cmd, *args, **kw):
+        api = args[1] if len(args) > 1 else ""
+        if api.endswith("/pipelines"):
+            return json.dumps([
+                {"id": 900, "status": "running", "sha": "abc123", "source": "push",
+                 "web_url": "https://git.example.com/g/p/-/pipelines/900"},
+            ])
+        if api.endswith("/merge_requests/10"):
+            return json.dumps({"sha": "abc123"})
+        if "/pipelines/900/jobs" in api:
+            return json.dumps([
+                {"id": 10, "name": "trivy:source", "stage": "security", "status": "failed",
+                 "allow_failure": True, "web_url": "https://git.example.com/g/p/-/jobs/10"},
+                {"id": 11, "name": "test", "stage": "test", "status": "running",
+                 "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/11"},
+            ])
+        return "[]"
+
+    monkeypatch.setattr(refs, "run_cmd", fake_run)
+    state, url, _ = refs.fetch_ci_details(
+        "glab", "https://git.example.com/g/p/-/merge_requests/10", "/repo"
+    )
+    assert state == "running"
+    assert url == "https://git.example.com/g/p/-/jobs/11"
+
+
+def test_fetch_ci_glab_running_pipeline_respects_ci_ignore_and_retries(monkeypatch):
+    """Issue #279: ignored jobs and superseded retried job failures do not escalate running pipelines."""
+    from workagent import refs_ci
+
+    monkeypatch.setattr(refs_ci, "_repo_ci_ignore", lambda cwd: ["flaky:*"])
+
+    def fake_run(cmd, *args, **kw):
+        api = args[1] if len(args) > 1 else ""
+        if api.endswith("/pipelines"):
+            return json.dumps([
+                {"id": 901, "status": "running", "sha": "abc123", "source": "push",
+                 "web_url": "https://git.example.com/g/p/-/pipelines/901"},
+            ])
+        if api.endswith("/merge_requests/11"):
+            return json.dumps({"sha": "abc123"})
+        if "/pipelines/901/jobs" in api:
+            return json.dumps([
+                {"id": 10, "name": "test", "stage": "test", "status": "failed",
+                 "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/10"},
+                {"id": 20, "name": "test", "stage": "test", "status": "running",
+                 "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/20"},
+                {"id": 21, "name": "flaky:e2e", "stage": "e2e", "status": "failed",
+                 "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/21"},
+            ])
+        return "[]"
+
+    monkeypatch.setattr(refs, "run_cmd", fake_run)
+    state, url, _ = refs.fetch_ci_details(
+        "glab", "https://git.example.com/g/p/-/merge_requests/11", "/repo"
+    )
+    assert state == "running"
+    assert url == "https://git.example.com/g/p/-/jobs/20"
+
+
+def test_fetch_ci_glab_success_pipeline_with_allow_failure_stays_success(monkeypatch):
+    """A completed success pipeline with a failed allow_failure=True job remains success."""
+    def fake_run(cmd, *args, **kw):
+        api = args[1] if len(args) > 1 else ""
+        if api.endswith("/pipelines"):
+            return json.dumps([
+                {"id": 902, "status": "success", "sha": "abc123", "source": "push",
+                 "web_url": "https://git.example.com/g/p/-/pipelines/902"},
+            ])
+        if api.endswith("/merge_requests/12"):
+            return json.dumps({"sha": "abc123"})
+        if "/pipelines/902/jobs" in api:
+            return json.dumps([
+                {"id": 30, "name": "test", "stage": "test", "status": "success",
+                 "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/30"},
+                {"id": 31, "name": "trivy:source", "stage": "security", "status": "failed",
+                 "allow_failure": True, "web_url": "https://git.example.com/g/p/-/jobs/31"},
+            ])
+        return "[]"
+
+    monkeypatch.setattr(refs, "run_cmd", fake_run)
+    state, _, _ = refs.fetch_ci_details(
+        "glab", "https://git.example.com/g/p/-/merge_requests/12", "/repo"
+    )
+    assert state == "success"
+
+
+def test_pick_job_url_prefers_required_failed_job_over_allow_failure():
+    from workagent import refs_ci
+
+    jobs = [
+        {"id": 100, "status": "failed", "allow_failure": False,
+         "web_url": "https://git.example.com/g/p/-/jobs/100"},
+        {"id": 200, "status": "failed", "allow_failure": True,
+         "web_url": "https://git.example.com/g/p/-/jobs/200"},
+    ]
+    assert refs_ci._pick_job_url(jobs) == "https://git.example.com/g/p/-/jobs/100"
+
+
+def test_pick_job_url_respects_retries_and_ci_ignore():
+    from workagent import refs_ci
+
+    jobs = [
+        {"id": 10, "name": "test", "stage": "test", "status": "failed",
+         "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/10"},
+        {"id": 20, "name": "test", "stage": "test", "status": "success",
+         "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/20"},
+        {"id": 30, "name": "lint", "stage": "lint", "status": "failed",
+         "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/30"},
+        {"id": 40, "name": "flaky:e2e", "stage": "e2e", "status": "failed",
+         "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/40"},
+    ]
+    assert refs_ci._pick_job_url(jobs, ["flaky:*"]) == "https://git.example.com/g/p/-/jobs/30"

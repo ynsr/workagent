@@ -183,6 +183,69 @@ def _filter_glab_commit_pipelines(data: list, head_sha: str) -> list[dict]:
     return _filter_commit_items(ordered, head_sha, "sha")
 
 
+def _glab_filter_ignored_jobs(
+    jobs: list,
+    ignore_patterns: list[str] | None = None,
+) -> list[dict]:
+    """Return dict jobs excluding *ignore_patterns*."""
+    result: list[dict] = []
+    for j in jobs:
+        if not isinstance(j, dict):
+            continue
+        if ignore_patterns and (
+            _matches_ci_ignore(str(j.get("name") or ""), ignore_patterns)
+            or _matches_ci_ignore(str(j.get("stage") or ""), ignore_patterns)
+        ):
+            continue
+        result.append(j)
+    return result
+
+
+def _glab_latest_effective_jobs(
+    jobs: list,
+    ignore_patterns: list[str] | None = None,
+) -> list[dict]:
+    """Return latest-per-name GitLab jobs excluding *ignore_patterns*."""
+    latest_by_name: dict[str, dict] = {}
+    unnamed: list[dict] = []
+    for j in jobs:
+        if not isinstance(j, dict):
+            continue
+        name = str(j.get("name") or "").strip()
+        if not name:
+            unnamed.append(j)
+            continue
+        prev = latest_by_name.get(name)
+        if prev is None or int(j.get("id") or 0) >= int(prev.get("id") or 0):
+            latest_by_name[name] = j
+    return _glab_filter_ignored_jobs([*latest_by_name.values(), *unnamed], ignore_patterns)
+
+
+def _glab_pipeline_effective_state(
+    pipeline: dict,
+    jobs: list,
+    ignore_patterns: list[str],
+) -> str:
+    """Effective CI state for one GitLab pipeline.
+
+    A GitLab pipeline stays ``running`` while optional/later jobs (e.g.
+    ``when: always`` security scans) finish even after a required job has
+    already failed. Escalate ``running`` -> ``failure`` as soon as any
+    non-``allow_failure``, non-ignored latest job has failed/canceled.
+    Terminal pipeline states (``success``, ``failure``, ``not_started``)
+    are never overridden.
+    """
+    p_state = _glab_state((pipeline.get("status") or "").lower())
+    if p_state != "running" or not jobs:
+        return p_state
+    for j in _glab_latest_effective_jobs(jobs, ignore_patterns):
+        if j.get("allow_failure"):
+            continue
+        if _glab_state(str(j.get("status") or "").lower()) == "failure":
+            return "failure"
+    return "running"
+
+
 def _evaluate_glab_commit_pipelines(
     same_sha: list[dict],
     path: str,
@@ -212,8 +275,12 @@ def _evaluate_glab_commit_pipelines(
     selected = main_pipes if main_pipes else [same_sha[0]]
     worst_state = "not_started"
     worst_pipe = selected[0]
+    evaluated: list[tuple[dict, list, str]] = []
     for p in selected:
-        p_state = _glab_state((p.get("status") or "").lower())
+        pid = p.get("id")
+        p_jobs = jobs_by_id.get(int(pid), []) if pid is not None else []
+        p_state = _glab_pipeline_effective_state(p, p_jobs, ignore_patterns)
+        evaluated.append((p, p_jobs, p_state))
         if _CI_RANK[p_state] > _CI_RANK[worst_state]:
             worst_state = p_state
             worst_pipe = p
@@ -222,17 +289,20 @@ def _evaluate_glab_commit_pipelines(
     worst_jobs: list[dict] = []
     all_jobs: list[dict] = []
     checks: list[dict] = []
-    for p in selected:
-        pid = p.get("id")
-        jobs = jobs_by_id.get(int(pid), []) if pid is not None else []
+    for p, jobs, p_state in evaluated:
         p_sha = str(p.get("sha") or "")
-        p_state = _glab_state((p.get("status") or "").lower())
+        effective_jobs = _glab_latest_effective_jobs(jobs, ignore_patterns)
+        if p_state == "failure" and not any(
+            _glab_state(str(j.get("status") or "").lower()) == "failure"
+            for j in effective_jobs
+        ):
+            effective_jobs = _glab_filter_ignored_jobs(jobs, ignore_patterns)
+        all_jobs.extend(effective_jobs)
+        if p_state == worst_state:
+            worst_jobs.extend(effective_jobs)
         for idx, j in enumerate(jobs):
             if not isinstance(j, dict):
                 continue
-            all_jobs.append(j)
-            if p_state == worst_state:
-                worst_jobs.append(j)
             checks.append({
                 "name": str(j.get("name") or f"job-{j.get('id') or idx + 1}").strip(),
                 "commit_sha": str((j.get("commit") or {}).get("id") or p_sha),
@@ -241,8 +311,9 @@ def _evaluate_glab_commit_pipelines(
                 "url": str(j.get("web_url") or ""),
                 "log_tail": "",
             })
-    url = _pick_job_url(worst_jobs) or (
-        "" if worst_state in ("failure", "running") else _pick_job_url(all_jobs)
+    url = _pick_job_url(worst_jobs, ignore_patterns, dedupe=False) or (
+        "" if worst_state in ("failure", "running")
+        else _pick_job_url(all_jobs, ignore_patterns, dedupe=False)
     )
     if url:
         return worst_state, url, checks
@@ -600,7 +671,12 @@ def _glab_state(status: str) -> str:
     return "not_started"
 
 
-def _pick_job_url(jobs: list) -> str:
+def _pick_job_url(
+    jobs: list,
+    ignore_patterns: list[str] | None = None,
+    *,
+    dedupe: bool = True,
+) -> str:
     """Newest failed job's page; newest running when none failed, else newest.
 
     Issue #116: picking max(job id) linked a successful job (e.g. .../203730)
@@ -610,17 +686,25 @@ def _pick_job_url(jobs: list) -> str:
     cancelled pipeline links the cancelled job, not an adjacent
     skipped/manual one.
     """
-    dicts = [j for j in jobs if isinstance(j, dict) and j.get("web_url")]
+    candidates = (
+        _glab_latest_effective_jobs(jobs, ignore_patterns)
+        if dedupe
+        else _glab_filter_ignored_jobs(jobs, ignore_patterns)
+    )
+    dicts = [j for j in candidates if j.get("web_url")]
     if not dicts:
         return ""
     failed = [j for j in dicts
               if _glab_state(str(j.get("status") or "").lower()) == "failure"]
-    if failed:
-        return str(max(failed, key=lambda j: j.get("id", 0)).get("web_url"))
+    required_failed = [j for j in failed if not j.get("allow_failure")]
+    if required_failed:
+        return str(max(required_failed, key=lambda j: j.get("id", 0)).get("web_url"))
     running = [j for j in dicts
                if _glab_state(str(j.get("status") or "").lower()) == "running"]
     if running:
         return str(max(running, key=lambda j: j.get("id", 0)).get("web_url"))
+    if failed:
+        return str(max(failed, key=lambda j: j.get("id", 0)).get("web_url"))
     return str(max(dicts, key=lambda j: j.get("id", 0)).get("web_url"))
 
 

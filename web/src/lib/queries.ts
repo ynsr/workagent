@@ -47,7 +47,33 @@ const SWR_DAY_MS = 24 * 3600 * 1000           // issue/CI cache: 1h/10min * 10 â
 const RELEASE_SWR_MS = 3600 * 1000            // release diff: 1h fresh
 /** Safety-fallback poll interval when the global SSE stream is connected. */
 const SSE_FALLBACK_POLL_MS = 60_000
-/** Poll /api/status every 15 s (or 60 s fallback when SSE is connected). */
+const STATUS_ACTIVE_POLL_MS = 15_000
+const RELEASE_POLL_MS = 30_000
+
+/** True when any active, non-deleted worktree currently has an in-progress CI pipeline. */
+export function hasRunningCi(data: WorktreeMap | undefined): boolean {
+  if (!data) return false
+  for (const entry of Object.values(data)) {
+    if (entry && entry.active !== 0 && !entry.deleted_at && entry.ci === "running") {
+      return true
+    }
+  }
+  return false
+}
+
+/** Poll /api/status every 15 s when SSE is disconnected or any active CI is running, else 60 s. */
+export function statusRefetchInterval(sseConnected: boolean, data: WorktreeMap | undefined): number {
+  return sseConnected && !hasRunningCi(data) ? SSE_FALLBACK_POLL_MS : STATUS_ACTIVE_POLL_MS
+}
+
+/** Poll /api/release every 30 s when SSE is disconnected or release CI is running, else 60 s. */
+export function releaseRefetchInterval(
+  sseConnected: boolean,
+  data: { ci?: string | null } | undefined,
+): number {
+  return sseConnected && data?.ci !== "running" ? SSE_FALLBACK_POLL_MS : RELEASE_POLL_MS
+}
+
 function filterStatusMap(
   data: WorktreeMap,
   predicate: (entry: WorktreeEntry) => boolean,
@@ -70,7 +96,8 @@ function useSharedStatusBase(refresh?: boolean) {
         includeDeleted: true,
         ...(doRefresh ? { refresh: true } : {}),
       }),
-    refetchInterval: sseConnected ? SSE_FALLBACK_POLL_MS : 15_000,
+    refetchInterval: (query: { state: { data: WorktreeMap | undefined } }) =>
+      statusRefetchInterval(sseConnected, query.state.data),
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
     staleTime: SWR_STATUS_MS,
@@ -267,7 +294,6 @@ export function useCandidatesWorktrees() {
 /** Release releasability for one repo (1h SWR; retention matches).
  * Polls every 30 s like StatusTable: cached rows render instantly, the
  * background refetch only swaps in fresh data (no skeleton/block). */
-const RELEASE_POLL_MS = 30_000
 export function useReleaseStatus(name: string) {
   const sseConnected = useServerEventsConnected()
   return useQuery({
@@ -276,7 +302,7 @@ export function useReleaseStatus(name: string) {
     staleTime: RELEASE_SWR_MS,
     gcTime: RELEASE_SWR_MS,
     enabled: !!name,
-    refetchInterval: sseConnected ? SSE_FALLBACK_POLL_MS : RELEASE_POLL_MS,
+    refetchInterval: (query) => releaseRefetchInterval(sseConnected, query.state.data),
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
   })
@@ -291,7 +317,8 @@ export function useReleaseStatuses(names: string[]) {
       queryFn: () => api.releaseStatus(name),
       staleTime: RELEASE_SWR_MS,
       gcTime: RELEASE_SWR_MS,
-      refetchInterval: sseConnected ? SSE_FALLBACK_POLL_MS : RELEASE_POLL_MS,
+      refetchInterval: (query: { state: { data: { ci?: string | null } | undefined } }) =>
+        releaseRefetchInterval(sseConnected, query.state.data),
       refetchIntervalInBackground: false,
       refetchOnWindowFocus: false,
     })),
