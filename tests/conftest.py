@@ -75,6 +75,7 @@ def _isolate_workagent_env(tmp_path, monkeypatch):
             monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("WORKAGENT_CONFIG_DIR", str(cfg))
     monkeypatch.setenv("ANTIGRAVITY_HOME", str(agy))
+    monkeypatch.setenv("WORKAGENT_DISABLE_SYSTEMD_ENV", "1")
     from workagent import swr as _swr
     _swr.set_background_enabled(False)
     try:

@@ -1138,6 +1138,96 @@ def test_spawn_in_terminal_keeps_user_no_color(monkeypatch):
     assert "unset NO_COLOR" not in seen["argv"][-1]
 
 
+def test_exec_tty_hydrates_graphical_session_env(monkeypatch, tmp_path):
+    from workagent import env as _env
+    monkeypatch.setattr(backend.os, "environ", dict(backend.os.environ))
+    monkeypatch.setattr(_env.sys, "platform", "linux")
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("WORKAGENT_SERVICE", "1")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.delenv("XAUTHORITY", raising=False)
+    monkeypatch.setattr(
+        _env, "_systemd_user_environment",
+        lambda: {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0", "XAUTHORITY": "/tmp/xauth-tty"},
+    )
+    monkeypatch.setattr(backend, "cd_worktree", lambda wd: None)
+    monkeypatch.setattr(backend.os, "execvp", lambda a, argv: None)
+    backend.exec_tty(["x"], str(tmp_path))
+    assert "NO_COLOR" not in backend.os.environ
+    assert "WORKAGENT_SERVICE" not in backend.os.environ
+    assert backend.os.environ["DISPLAY"] == ":0"
+    assert backend.os.environ["WAYLAND_DISPLAY"] == "wayland-0"
+    assert backend.os.environ["XAUTHORITY"] == "/tmp/xauth-tty"
+
+
+def test_exec_tty_hydrates_partial_graphical_env_under_service(monkeypatch, tmp_path):
+    from workagent import env as _env
+    monkeypatch.setattr(backend.os, "environ", dict(backend.os.environ))
+    monkeypatch.setattr(_env.sys, "platform", "linux")
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("WORKAGENT_SERVICE", "1")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("XAUTHORITY", raising=False)
+    monkeypatch.setattr(
+        _env, "_systemd_user_environment",
+        lambda: {"DISPLAY": ":0", "XAUTHORITY": "/tmp/xauth-partial"},
+    )
+    monkeypatch.setattr(backend, "cd_worktree", lambda wd: None)
+    monkeypatch.setattr(backend.os, "execvp", lambda a, argv: None)
+    backend.exec_tty(["x"], str(tmp_path))
+    assert "NO_COLOR" not in backend.os.environ
+    assert "WORKAGENT_SERVICE" not in backend.os.environ
+    assert backend.os.environ["WAYLAND_DISPLAY"] == "wayland-0"
+    assert backend.os.environ["DISPLAY"] == ":0"
+    assert backend.os.environ["XAUTHORITY"] == "/tmp/xauth-partial"
+
+
+def test_spawn_in_terminal_hydrates_graphical_env_both_layers(monkeypatch):
+    import subprocess as sp
+    from workagent import env as _env
+    real_popen = sp.Popen
+    monkeypatch.setattr(_env.sys, "platform", "linux")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.delenv("XAUTHORITY", raising=False)
+    monkeypatch.setattr(
+        _env, "_systemd_user_environment",
+        lambda: {
+            "DISPLAY": ":0",
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XAUTHORITY": "/run/user/1000/.mutter-Xwaylandauth.TEST",
+        },
+    )
+    seen = _spawn(monkeypatch, True)
+    assert seen["env"]["DISPLAY"] == ":0"
+    assert seen["env"]["WAYLAND_DISPLAY"] == "wayland-0"
+    assert seen["env"]["XAUTHORITY"] == "/run/user/1000/.mutter-Xwaylandauth.TEST"
+    assert "NO_COLOR" not in seen["env"]
+    assert "WORKAGENT_SERVICE" not in seen["env"]
+    shell_cmd = seen["argv"][-1]
+    assert "unset NO_COLOR WORKAGENT_SERVICE" in shell_cmd
+    assert "export " in shell_cmd
+    assert "DISPLAY=:0" in shell_cmd or "DISPLAY=':0'" in shell_cmd
+    assert "XAUTHORITY=/run/user/1000/.mutter-Xwaylandauth.TEST" in shell_cmd
+
+    # Integration check: execute the generated bash -lc command in a stripped
+    # environment (simulating a reused terminal server that ignores Popen env=).
+    monkeypatch.setattr(sp, "Popen", real_popen)
+    probe_cmd = shell_cmd.replace(
+        "echo hi",
+        'printf "%s|%s|%s|%s" "${DISPLAY:-}" "${WAYLAND_DISPLAY:-}" "${XAUTHORITY:-}" "${NO_COLOR:-}"',
+    )
+    cp = sp.run(
+        ["bash", "-lc", probe_cmd],
+        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "NO_COLOR": "1", "WORKAGENT_SERVICE": "1"},
+        capture_output=True, text=True, check=True,
+    )
+    assert cp.stdout == ":0|wayland-0|/run/user/1000/.mutter-Xwaylandauth.TEST|"
+
+
 def test_is_effort_unsupported_error():
     assert backend.is_effort_unsupported_error(
         'error: invalid model selection (--model "gemini-pro-orchestrator-neon" --effort "medium"): '

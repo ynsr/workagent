@@ -91,23 +91,36 @@ def spawn_in_terminal(cmd: str, cwd: str = "") -> int | None:
         except ValueError:
             cwd = ""
     # serve's unit exports NO_COLOR=1 plus WORKAGENT_SERVICE=1 (agy-guard
-    # honors NO_COLOR, omp doesn't). Strip it only in that case so a
-    # user-set NO_COLOR survives. Two layers: env= covers the terminal
-    # process; the `unset` prefix covers emulators that reuse an existing
-    # server (ptyxis/kitty/macOS open) and ignore our env.
+    # honors NO_COLOR, omp doesn't) and starts under linger before the
+    # desktop session exports DISPLAY/WAYLAND_DISPLAY/XAUTHORITY. Strip
+    # NO_COLOR only when from_service, and hydrate missing graphical session
+    # vars. Two layers: env= covers the terminal process; the shell prefix
+    # covers emulators that reuse an existing server (ptyxis/kitty/macOS
+    # open) and ignore our env.
+    from . import env as _env
     from_service = bool(os.environ.get("WORKAGENT_SERVICE"))
-    if os.name == "posix" and from_service:
-        cmd = f"unset NO_COLOR WORKAGENT_SERVICE; {cmd}"
+    gfx_env = _env.graphical_session_env(os.environ)
+    if os.name == "posix":
+        prefixes: list[str] = []
+        if from_service:
+            prefixes.append("unset NO_COLOR WORKAGENT_SERVICE")
+        if gfx_env:
+            exports = " ".join(f"{k}={shlex.quote(v)}" for k, v in gfx_env.items())
+            prefixes.append(f"export {exports}")
+        if prefixes:
+            cmd = f"{'; '.join(prefixes)}; {cmd}"
     kwargs: dict = {"stdin": subprocess.DEVNULL,
                     "stdout": subprocess.DEVNULL,
                     "stderr": subprocess.DEVNULL}
     if os.name == "posix":
         kwargs["start_new_session"] = True
-    if from_service:
-        kwargs["env"] = {
+    if from_service or gfx_env:
+        base_env = {
             k: v for k, v in os.environ.items()
-            if k not in ("NO_COLOR", "WORKAGENT_SERVICE")
+            if not (from_service and k in ("NO_COLOR", "WORKAGENT_SERVICE"))
         }
+        base_env.update(gfx_env)
+        kwargs["env"] = base_env
     if sys.platform == "darwin":
         argv = ["open", "-a", "Terminal", *([cwd] if cwd else []),
                 "--args", "bash", "-lc", cmd]
@@ -115,7 +128,8 @@ def spawn_in_terminal(cmd: str, cwd: str = "") -> int | None:
         argv = ["cmd", "/c", "start", "", "cmd", "/k", cmd]
     else:
         term = os.environ.get("TERMINAL", "")
-        has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        eff_env = kwargs.get("env", os.environ)
+        has_display = bool(eff_env.get("DISPLAY") or eff_env.get("WAYLAND_DISPLAY"))
         for t in ([term] if term else []) + [
             "x-terminal-emulator", "ptyxis", "gnome-terminal", "kgx",
             "konsole", "xfce4-terminal", "alacritty", "kitty",

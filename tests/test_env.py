@@ -209,3 +209,127 @@ def test_spawn_terminal_step_wraps_with_env_sh(isolated_config, monkeypatch):
     cli_flow_util.spawn_terminal_step("start", ["github:o/r#1"], cwd="/tmp")
     ef = store.config_dir() / "env.sh"
     assert seen["cmd"].startswith(f"source {ef} && ")
+
+
+def test_systemd_user_environment_parses_graphical_keys(monkeypatch):
+    import subprocess
+    monkeypatch.delenv("WORKAGENT_DISABLE_SYSTEMD_ENV", raising=False)
+    monkeypatch.setattr(env.sys, "platform", "linux")
+    monkeypatch.setattr(env.shutil, "which", lambda n: "/usr/bin/systemctl")
+
+    class _Proc:
+        returncode = 0
+        stdout = (
+            "DISPLAY=:0\n"
+            "WAYLAND_DISPLAY=wayland-0\n"
+            "XAUTHORITY=/run/user/1000/.mutter-Xwaylandauth.ABC123\n"
+            "XDG_RUNTIME_DIR=/run/user/1000\n"
+            "UNRELATED_SECRET=nope\n"
+            "MALFORMED_LINE\n"
+        )
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Proc())
+    got = env._systemd_user_environment()
+    assert got == {
+        "DISPLAY": ":0",
+        "WAYLAND_DISPLAY": "wayland-0",
+        "XAUTHORITY": "/run/user/1000/.mutter-Xwaylandauth.ABC123",
+        "XDG_RUNTIME_DIR": "/run/user/1000",
+    }
+
+
+def test_systemd_user_environment_unquotes_shell_values(monkeypatch):
+    import subprocess
+    monkeypatch.delenv("WORKAGENT_DISABLE_SYSTEMD_ENV", raising=False)
+    monkeypatch.setattr(env.sys, "platform", "linux")
+    monkeypatch.setattr(env.shutil, "which", lambda n: "/usr/bin/systemctl")
+
+    class _Proc:
+        returncode = 0
+        stdout = (
+            'XAUTHORITY="/path/with space/.Xauthority"\n'
+            "XDG_CURRENT_DESKTOP=$'GNOME\\x20Shell'\n"
+            "DISPLAY=''\n"
+        )
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Proc())
+    got = env._systemd_user_environment()
+    assert got == {
+        "XAUTHORITY": "/path/with space/.Xauthority",
+        "XDG_CURRENT_DESKTOP": "GNOME Shell",
+    }
+
+
+def test_systemd_user_environment_fails_closed(monkeypatch):
+    import subprocess
+    monkeypatch.delenv("WORKAGENT_DISABLE_SYSTEMD_ENV", raising=False)
+    monkeypatch.setattr(env.sys, "platform", "linux")
+    monkeypatch.setattr(env.shutil, "which", lambda n: None)
+    assert env._systemd_user_environment() == {}
+
+    called = []
+    monkeypatch.setattr(env.shutil, "which", lambda n: "/usr/bin/systemctl")
+    monkeypatch.setattr(
+        subprocess, "run",
+        lambda *a, **k: called.append(a) or type("P", (), {"returncode": 1, "stdout": "DISPLAY=:0\n"})(),
+    )
+    assert env._systemd_user_environment() == {}
+    assert len(called) == 1
+
+
+def test_graphical_session_env_hydrates_missing_and_replaces_stale_xauth(tmp_path, monkeypatch):
+    monkeypatch.setattr(env.sys, "platform", "linux")
+    live_xauth = tmp_path / ".mutter-Xwaylandauth.NEW"
+    live_xauth.write_text("cookie")
+    stale_xauth = tmp_path / ".mutter-Xwaylandauth.OLD"
+
+    probed = []
+
+    def _fake_sd():
+        probed.append(1)
+        return {
+            "DISPLAY": ":0",
+            "WAYLAND_DISPLAY": "wayland-0",
+            "XAUTHORITY": str(live_xauth),
+            "XDG_RUNTIME_DIR": "/run/user/1000",
+        }
+
+    monkeypatch.setattr(env, "_systemd_user_environment", _fake_sd)
+
+    # Missing display/wayland/xauth (typical systemd service env) -> hydrated.
+    got = env.graphical_session_env({"WORKAGENT_SERVICE": "1", "XDG_RUNTIME_DIR": "/run/user/1000"})
+    assert got == {
+        "DISPLAY": ":0",
+        "WAYLAND_DISPLAY": "wayland-0",
+        "XAUTHORITY": str(live_xauth),
+    }
+
+    # Stale XAUTHORITY file -> replaced with live existing one; existing DISPLAY kept.
+    got_stale = env.graphical_session_env({"DISPLAY": ":1", "XAUTHORITY": str(stale_xauth)})
+    assert got_stale["XAUTHORITY"] == str(live_xauth)
+    assert "DISPLAY" not in got_stale
+
+    # Complete valid env outside WORKAGENT_SERVICE -> fast-path skip (no probe).
+    probed.clear()
+    got_complete = env.graphical_session_env({"DISPLAY": ":0", "XAUTHORITY": str(live_xauth)})
+    assert got_complete == {}
+    assert probed == []
+
+    # Non-Linux -> always empty.
+    monkeypatch.setattr(env.sys, "platform", "darwin")
+    assert env.graphical_session_env({}) == {}
+
+
+def test_merged_env_hydrates_graphical_session_env(isolated_config, monkeypatch):
+    monkeypatch.setattr(env.sys, "platform", "linux")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.delenv("XAUTHORITY", raising=False)
+    monkeypatch.setattr(
+        env, "_systemd_user_environment",
+        lambda: {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0", "XAUTHORITY": "/tmp/xauth"},
+    )
+    out = env.merged_env(None)
+    assert out["DISPLAY"] == ":0"
+    assert out["WAYLAND_DISPLAY"] == "wayland-0"
+    assert out["XAUTHORITY"] == "/tmp/xauth"

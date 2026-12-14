@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Hydrate desktop display and clipboard session environment variables for subprocesses and spawned terminals [277]
 - Adopt gemdelegate hooks (30m timeout, strict outcomes, dynamic models) and add Gemini Web link and summary card to RunDetail [269]
 - Fix registered worktrees disappearing from Dashboard StatusTable when parent reference points to itself or forms a cycle [274]
 - Show registered PRs in Worktrees StatusTable when PR title is missing and invalidate stale PR cache [271]
