@@ -238,18 +238,43 @@ def test_systemd_user_environment_parses_graphical_keys(monkeypatch):
     }
 
 
+def test_systemd_user_environment_unquotes_shell_values(monkeypatch):
+    import subprocess
+    monkeypatch.delenv("WORKAGENT_DISABLE_SYSTEMD_ENV", raising=False)
+    monkeypatch.setattr(env.sys, "platform", "linux")
+    monkeypatch.setattr(env.shutil, "which", lambda n: "/usr/bin/systemctl")
+
+    class _Proc:
+        returncode = 0
+        stdout = (
+            'XAUTHORITY="/path/with space/.Xauthority"\n'
+            "XDG_CURRENT_DESKTOP=$'GNOME\\x20Shell'\n"
+            "DISPLAY=''\n"
+        )
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: _Proc())
+    got = env._systemd_user_environment()
+    assert got == {
+        "XAUTHORITY": "/path/with space/.Xauthority",
+        "XDG_CURRENT_DESKTOP": "GNOME Shell",
+    }
+
+
 def test_systemd_user_environment_fails_closed(monkeypatch):
     import subprocess
+    monkeypatch.delenv("WORKAGENT_DISABLE_SYSTEMD_ENV", raising=False)
     monkeypatch.setattr(env.sys, "platform", "linux")
     monkeypatch.setattr(env.shutil, "which", lambda n: None)
     assert env._systemd_user_environment() == {}
 
+    called = []
     monkeypatch.setattr(env.shutil, "which", lambda n: "/usr/bin/systemctl")
     monkeypatch.setattr(
         subprocess, "run",
-        lambda *a, **k: type("P", (), {"returncode": 1, "stdout": "DISPLAY=:0\n"})(),
+        lambda *a, **k: called.append(a) or type("P", (), {"returncode": 1, "stdout": "DISPLAY=:0\n"})(),
     )
     assert env._systemd_user_environment() == {}
+    assert len(called) == 1
 
 
 def test_graphical_session_env_hydrates_missing_and_replaces_stale_xauth(tmp_path, monkeypatch):

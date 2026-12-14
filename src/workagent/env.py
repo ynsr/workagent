@@ -311,6 +311,40 @@ def launch_env(env_file: str | Path | None = None) -> dict[str, str]:
     return out
 
 
+_ANSI_C_ESCAPES = {
+    "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f",
+    "n": "\n", "r": "\r", "t": "\t", "v": "\v", "\\": "\\",
+    "'": "'", '"': '"', "?": "?",
+}
+
+
+def _unquote_systemd_value(val: str) -> str:
+    """Unquote shell-formatted values emitted by `systemctl show-environment`."""
+    if len(val) >= 3 and val.startswith("$'") and val.endswith("'"):
+        import re
+        def _sub(m: re.Match) -> str:
+            esc = m.group(1)
+            if esc in _ANSI_C_ESCAPES:
+                return _ANSI_C_ESCAPES[esc]
+            if esc.startswith("x"):
+                return chr(int(esc[1:], 16))
+            if esc.startswith(("u", "U")):
+                return chr(int(esc[1:], 16))
+            return chr(int(esc, 8))
+        return re.sub(
+            r"\\([abefnrtvE\\'\"?]|x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{1,3})",
+            _sub, val[2:-1],
+        )
+    if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+        try:
+            parts = shlex.split(val)
+            if len(parts) == 1:
+                return parts[0]
+        except ValueError:
+            pass
+    return val
+
+
 def _systemd_user_environment() -> dict[str, str]:
     """Query `systemctl --user show-environment` for live graphical session vars.
 
@@ -339,7 +373,9 @@ def _systemd_user_environment() -> dict[str, str]:
             continue
         k, _, v = line.partition("=")
         if k in GRAPHICAL_ENV_KEYS and v:
-            out[k] = v
+            unquoted = _unquote_systemd_value(v)
+            if unquoted:
+                out[k] = unquoted
     return out
 
 

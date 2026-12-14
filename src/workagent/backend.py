@@ -142,12 +142,15 @@ def run_blocking_cmd_tee_stderr(argv: list[str], workdir: str,
 
 def exec_tty(argv: list[str], workdir: str, env_file: str | None = None) -> int:
     from . import env as _env
+    # Hydrate graphical session env before popping WORKAGENT_SERVICE so
+    # graphical_session_env() still sees the service marker when only a partial
+    # graphical env is present (e.g. WAYLAND_DISPLAY + XDG_RUNTIME_DIR).
+    os.environ.update(_env.graphical_session_env(os.environ))
     # Only the serve unit's NO_COLOR is dropped (marker set by service.py);
     # a NO_COLOR from the user's shell or env.sh (applied below) is kept.
     if os.environ.get("WORKAGENT_SERVICE"):
         os.environ.pop("NO_COLOR", None)
         os.environ.pop("WORKAGENT_SERVICE", None)
-    os.environ.update(_env.graphical_session_env(os.environ))
     os.environ.update(_env.launch_env(env_file))
     cd_worktree(workdir)
     os.execvp(argv[0], argv)
