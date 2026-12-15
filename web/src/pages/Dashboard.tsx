@@ -293,12 +293,12 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   // that no longer exists, so prune both sets against the live maps. `null`
   // = data not loaded yet: never prune on a missing map.
   const activeKeys = useMemo(
-    () => (worktrees ? new Set(Object.keys(scopedWorktrees)) : null),
-    [worktrees, scopedWorktrees],
+    () => (worktrees && (!repoFilter || repoScope.isReady) ? new Set(Object.keys(scopedWorktrees)) : null),
+    [worktrees, repoFilter, repoScope.isReady, scopedWorktrees],
   )
   const deletedKeys = useMemo(
-    () => (deletedAll ? new Set(Object.keys(scopedDeleted)) : null),
-    [deletedAll, scopedDeleted],
+    () => (deletedAll && (!repoFilter || repoScope.isReady) ? new Set(Object.keys(scopedDeleted)) : null),
+    [deletedAll, repoFilter, repoScope.isReady, scopedDeleted],
   )
   useEffect(() => {
     if (activeKeys) setSelected((prev) => pruneSet(prev, activeKeys))
@@ -608,7 +608,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     .sort()
   async function handleCloseReleased() {
     const repoAllKeys = repoFilter
-      ? [...Object.keys(scopedWorktrees), ...Object.keys(scopedInactive), ...Object.keys(scopedDeleted)].sort()
+      ? [...new Set([...Object.keys(scopedWorktrees), ...Object.keys(scopedInactive), ...Object.keys(scopedDeleted)])].sort()
       : null
     const targetKeys = scopeKeys.length > 0 ? scopeKeys : repoAllKeys
     if (targetKeys !== null && targetKeys.length === 0) {
@@ -1020,8 +1020,13 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     refreshingKeys,
   }
   const [visibleKeys, setVisibleKeys] = useState<string[]>([])
+  const scopedVisibleKeys = useMemo(() => {
+    if (scopedActiveKeys.length === 0) return []
+    const allowed = new Set(scopedActiveKeys)
+    return visibleKeys.filter((k) => allowed.has(k))
+  }, [visibleKeys, scopedActiveKeys])
   const { activeItem: focusedKey } = useListHotkeys({
-    items: visibleKeys,
+    items: scopedVisibleKeys,
     onOpen: (key) => handleOpenWorktree(key),
     onSync: (key) => tableActions.onSync?.(key),
     onReview: (key) => tableActions.onReview?.(key),
@@ -1199,7 +1204,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
             worktrees={{ ...scopedWorktrees, ...scopedInactive, ...scopedDeleted }}
             idPrefix="dashboard"
           />
-          {repoFilter && scopedActiveKeys.length === 0 ? (
+          {repoFilter && repoScope.isReady && scopedActiveKeys.length === 0 ? (
             <EmptyState
               icon={<FolderGit2 className="size-10" aria-hidden />}
               title={`No active worktrees in ${repoFilter}`}

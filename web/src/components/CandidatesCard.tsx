@@ -264,7 +264,11 @@ export function CandidatesCard({
                 <EmptyState
                   icon={<GitPullRequest className="size-10" aria-hidden />}
                   title="No unlinked PRs"
-                  description="Every open PR/MR is already linked to a worktree."
+                  description={
+                    repoFilter
+                      ? `Every open PR/MR for ${repoFilter} is already linked to a worktree.`
+                      : "Every open PR/MR is already linked to a worktree."
+                  }
                 />
               ) : (
                 <ul className="divide-y rounded-md border">
@@ -347,7 +351,11 @@ export function CandidatesCard({
               <EmptyState
                 icon={<GitPullRequest className="size-10" aria-hidden />}
                 title="No unregistered worktrees"
-                description="Every worktree under the scan root is already linked."
+                description={
+                  repoFilter
+                    ? `Every worktree for ${repoFilter} under the scan root is already linked.`
+                    : "Every worktree under the scan root is already linked."
+                }
               />
             ) : (
               <ul className="divide-y rounded-md border">
