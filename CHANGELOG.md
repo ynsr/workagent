@@ -1,6 +1,7 @@
 # Changelog
 ## Unreleased
 - Pass --no-tty when launching prodtest actions in headless mode from the web UI to prevent TTY errors [297]
+- Ensure web-spawned headless prodtest, start, and review runs always append --no-tty on the server to prevent bubbletea TTY errors [297]
 - Expand the Dashboard repository filter to all page sections and redesign it as a prominent top scope bar with searchable overflow [284]
 - Add auto-sync, auto-fix test failures, and redesigned cleanup dialog options [294]
 - Sync prodtest plan validator and redaction rules with updated prodtest-plan and prodtest-run skills [292]

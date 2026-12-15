@@ -1784,3 +1784,79 @@ def test_get_run_includes_spawned_runs_for_orchestrator(isolated_config, tmp_pat
     assert by_id[f"db-{child2_id}"]["branch"] == "feat/202-billing"
     assert by_id[f"db-{child2_id}"]["state"] == "succeeded"
     assert by_id[f"db-{child2_id}"]["harness_name"] == "agy"
+
+
+def test_create_run_appends_no_tty_for_headless_prodtest_and_start(isolated_config, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from workagent import web_runs_routes, webapp
+
+    captured: list[list[str]] = []
+
+    def fake_spawn(run, registry):
+        captured.append(list(run.argv))
+        registry.release_target(run)
+
+    monkeypatch.setattr(web_runs_routes, "_spawn", fake_spawn)
+    client = TestClient(webapp.create_app(tmp_path, "127.0.0.1", 8000, {"127.0.0.1", "testserver"}))
+
+    # prodtest plan --launch without --no-tty -> server injects --no-tty (issue #297)
+    res = client.post("/api/runs", json={
+        "command": "prodtest",
+        "args": ["plan", "jira:IPG-1153@projectx", "--launch"],
+        "confirm": True,
+    })
+    assert res.status_code == 202, res.text
+    assert "--no-tty" in captured[-1]
+
+    # prodtest plan --launch --no-tty -> not duplicated
+    res = client.post("/api/runs", json={
+        "command": "prodtest",
+        "args": ["plan", "jira:IPG-1154@projectx", "--launch", "--no-tty"],
+        "confirm": True,
+    })
+    assert res.status_code == 202, res.text
+    assert captured[-1].count("--no-tty") == 1
+
+    # prodtest plan preview (no --launch) -> no --no-tty injected
+    res = client.post("/api/runs", json={
+        "command": "prodtest",
+        "args": ["plan", "jira:IPG-1155@projectx"],
+        "confirm": True,
+    })
+    assert res.status_code == 202, res.text
+    assert "--no-tty" not in captured[-1]
+
+    # prodtest run --launch -> server injects --no-tty
+    res = client.post("/api/runs", json={
+        "command": "prodtest",
+        "args": ["run", "jira:IPG-1156@projectx", "--launch"],
+        "confirm": True,
+    })
+    assert res.status_code == 202, res.text
+    assert "--no-tty" in captured[-1]
+
+    # leading -v before prodtest plan --launch -> still injects --no-tty
+    res = client.post("/api/runs", json={
+        "command": "prodtest",
+        "args": ["-v", "plan", "jira:IPG-1157@projectx", "--launch"],
+        "confirm": True,
+    })
+    assert res.status_code == 202, res.text
+    assert "--no-tty" in captured[-1]
+
+    # start --launch -> server injects --no-tty; start --terminal -> no --no-tty
+    res = client.post("/api/runs", json={
+        "command": "start",
+        "args": ["github:o/r#301", "--launch"],
+        "confirm": True,
+    })
+    assert res.status_code == 202, res.text
+    assert "--no-tty" in captured[-1]
+
+    res = client.post("/api/runs", json={
+        "command": "start",
+        "args": ["github:o/r#302", "--terminal"],
+        "confirm": True,
+    })
+    assert res.status_code == 202, res.text
+    assert "--no-tty" not in captured[-1]

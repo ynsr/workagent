@@ -51,6 +51,35 @@ def _message_needs_yes(args: list[str]) -> bool:
     """
     return bool(args) and args[0] in ("custom-prompt", "verify-jira", "draft-reply", "action", "flow")
 
+
+def _needs_no_tty(command: str, args: list[str]) -> bool:
+    """True when a web-spawned headless launch accepts --no-tty and lacks it.
+
+    Web runs always spawn detached (stdin=DEVNULL, start_new_session=True),
+    so there is never a controlling TTY (/dev/tty). Without --no-tty, commands
+    that default --launch to interactive exec_tty (start, review, prodtest
+    plan/run) crash inside bubbletea with 'open /dev/tty: no such device'.
+    """
+    if "--no-tty" in args or "--terminal" in args or "--acp" in args or "--dry-run" in args:
+        return False
+    is_headless = (
+        "--launch" in args
+        or "-L" in args
+        or "--run-mode=headless" in args
+        or any(
+            args[i] == "--run-mode" and i + 1 < len(args) and args[i + 1] == "headless"
+            for i in range(len(args))
+        )
+    )
+    if not is_headless:
+        return False
+    if command in ("start", "review"):
+        return True
+    rest = [a for a in args if a not in ("-v", "--verbose")]
+    if command == "prodtest" and rest[:1] in (["plan"], ["run"]):
+        return True
+    return False
+
 def _stored_transcript(file_path: str) -> str:
     """Stored transcript path → the readable file (new tree first, old as fallback).
 
@@ -592,6 +621,8 @@ def register_runs_routes(app, registry) -> None:
             tail.append("--yes")
         if body.force and spec["force"]:
             tail.append("--force")
+        if _needs_no_tty(body.command, body.args):
+            tail.append("--no-tty")
         if body.command in ("start", "review", "sync", "orchestrate") \
                 and "--dry-run" not in body.args \
                 and "--all" not in body.args \
