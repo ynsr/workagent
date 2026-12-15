@@ -153,6 +153,7 @@ def test_wait_post_push_settle_polls_mergeability_and_ci(tmp_path: Path) -> None
     states = iter([
         {"state": "OPEN", "mergeable": "UNKNOWN", "merge_state": "checking"},
         {"state": "OPEN", "mergeable": "MERGEABLE", "merge_state": "CLEAN"},
+        {"state": "OPEN", "mergeable": "MERGEABLE", "merge_state": "CLEAN"},
     ])
     ci_called = {"n": 0}
     t = [0.0]

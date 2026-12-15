@@ -85,6 +85,11 @@ export function CleanupDialog({
   const longLived = isLongLivedSource(sourceBranch ?? "")
   const recoveryEnabled = autoSync || autoFixTests
 
+  function handleModeChange(nextMode: CleanupMode) {
+    setMode(nextMode)
+    setHardDelete(false)
+  }
+
   function handleRunTestsChange(checked: boolean) {
     setRunTests(checked)
     if (!checked) setAutoFixTests(false)
@@ -214,7 +219,7 @@ export function CleanupDialog({
         </AlertDialogHeader>
 
         {!invalid ? (
-          <Tabs value={mode} onValueChange={(v) => setMode(v as CleanupMode)}>
+          <Tabs value={mode} onValueChange={(v) => handleModeChange(v as CleanupMode)}>
             <TabsList className="grid w-full grid-cols-4">
               <TabsTrigger value="remove">Remove</TabsTrigger>
               <TabsTrigger value="mergeOnly">Merge PR</TabsTrigger>

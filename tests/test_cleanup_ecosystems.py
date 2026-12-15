@@ -64,7 +64,7 @@ def test_detect_polyglot_python_and_web_node(tmp_path: Path) -> None:
 
     ecos = detect_ecosystems(tmp_path)
     assert [e.label for e in ecos] == ["python:uv", "node:npm(web/)"]
-    assert detect_prerelease_command(tmp_path) == "uv sync --frozen; uv run pytest && (cd web && npm ci && npm test)"
+    assert detect_prerelease_command(tmp_path) == "(uv sync --frozen; uv run pytest) && (cd web && npm ci && npm test)"
 
 
 def test_detect_unreadable_path() -> None:

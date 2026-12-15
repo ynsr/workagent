@@ -441,7 +441,11 @@ def cleanup(
     if merge_only:
         if run_tests:
             if recovery_cfg and recovery_cfg.auto_fix_tests:
-                _cr.run_tests_with_autofix(key=key, entry=dict(entry), cfg=recovery_cfg)
+                if _cr.run_tests_with_autofix(key=key, entry=dict(entry), cfg=recovery_cfg) and entry.get("pr_url"):
+                    _cr.wait_post_push_settle(
+                        key=key, entry=dict(entry), pr_url=str(entry["pr_url"]),
+                        host_cwd=str(entry.get("worktree") or "."), ci_timeout_s=recovery_cfg.ci_timeout_s,
+                    )
             else:
                 _run_cleanup_tests(key, dict(entry), test_timeout)
         result = _merge_only_one(key, dict(entry), force, json_output,
@@ -458,7 +462,11 @@ def cleanup(
 
     if run_tests:
         if recovery_cfg and recovery_cfg.auto_fix_tests:
-            _cr.run_tests_with_autofix(key=key, entry=dict(entry), cfg=recovery_cfg)
+            if _cr.run_tests_with_autofix(key=key, entry=dict(entry), cfg=recovery_cfg) and entry.get("pr_url"):
+                _cr.wait_post_push_settle(
+                    key=key, entry=dict(entry), pr_url=str(entry["pr_url"]),
+                    host_cwd=str(entry.get("worktree") or "."), ci_timeout_s=recovery_cfg.ci_timeout_s,
+                )
         else:
             _run_cleanup_tests(key, dict(entry), test_timeout)
     if create_prodtest:

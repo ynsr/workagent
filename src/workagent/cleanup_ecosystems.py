@@ -166,7 +166,7 @@ def detect_prerelease_command(path: str | Path) -> str | None:
                 break
         web_cmd = _command_for_ecosystem(web_ecos[0]) if web_ecos else None
         if root_cmd and web_cmd:
-            return f"{root_cmd} && (cd web && {web_cmd})"
+            return f"({root_cmd}) && (cd web && {web_cmd})"
         if root_cmd:
             return root_cmd
         if web_cmd:

@@ -385,8 +385,14 @@ function StepConfigForm({
               type="checkbox"
               checked={config.run_tests === true || config.auto_fix_tests === true}
               onChange={(e) => {
-                patch("run_tests", e.target.checked || undefined)
-                if (!e.target.checked) patch("auto_fix_tests", undefined)
+                const next = { ...config }
+                if (e.target.checked) {
+                  next.run_tests = true
+                } else {
+                  delete next.run_tests
+                  delete next.auto_fix_tests
+                }
+                onChange(next)
               }}
               className="size-4 accent-current"
             />
@@ -398,8 +404,14 @@ function StepConfigForm({
               type="checkbox"
               checked={config.auto_fix_tests === true}
               onChange={(e) => {
-                patch("auto_fix_tests", e.target.checked || undefined)
-                if (e.target.checked) patch("run_tests", true)
+                const next = { ...config }
+                if (e.target.checked) {
+                  next.auto_fix_tests = true
+                  next.run_tests = true
+                } else {
+                  delete next.auto_fix_tests
+                }
+                onChange(next)
               }}
               className="size-4 accent-current"
             />

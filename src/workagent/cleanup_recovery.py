@@ -281,7 +281,7 @@ def wait_post_push_settle(
     if pr_url:
         ci_entry["pr_url"] = pr_url
     _poll_ci(key, ci_entry, ci_timeout_s=ci_timeout_s)
-    return fresh
+    return _fetch_pr(pr_url, host_cwd)
 
 
 def run_merge_with_autosync(
@@ -349,7 +349,8 @@ def run_merge_with_autosync(
         head_before = _head(wt)
         res = _sync(extra)
         if _cs.result_failed(res):
-            raise HarnessError(f"cleanup --auto-sync failed ({res.get('result')}); aborting.", exit_code=EXIT_GENERAL)
+            code = EXIT_USAGE if res.get("exit_code") == EXIT_USAGE or res.get("result") == "WAITING_USER_RESPONSE" else EXIT_GENERAL
+            raise HarnessError(f"cleanup --auto-sync failed ({res.get('result')}); aborting.", exit_code=code)
         head_after = _head(wt)
         fresh = _settle()
         if cfg.run_tests and head_after != head_before and _retest():
