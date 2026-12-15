@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, useLocation } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -7,7 +7,16 @@ import { ConfirmProvider } from "@/lib/confirm"
 import { Dashboard } from "@/pages/Dashboard"
 import type * as QueriesModule from "@/lib/queries"
 
-const { mutateAsync, mockConfig, mockStatusAll } = vi.hoisted(() => ({
+const {
+  mutateAsync,
+  mockConfig,
+  mockStatusAll,
+  mockStatusInactive,
+  mockStatusDeleted,
+  mockRepos,
+  mockFlows,
+  mockCandidatesPrs,
+} = vi.hoisted(() => ({
   mutateAsync: vi.fn(() => Promise.resolve({ run_id: "run-1" })),
   mockConfig: {
     default_harness: "agy",
@@ -18,6 +27,11 @@ const { mutateAsync, mockConfig, mockStatusAll } = vi.hoisted(() => ({
     ],
   },
   mockStatusAll: vi.fn(() => ({})),
+  mockStatusInactive: vi.fn(() => ({})),
+  mockStatusDeleted: vi.fn(() => ({})),
+  mockRepos: vi.fn(() => [] as { name: string; path: string; release_branch?: string }[]),
+  mockFlows: vi.fn(() => ({ flows: [] as unknown[] })),
+  mockCandidatesPrs: vi.fn(() => ({ prs: [] as unknown[], warnings: [] as string[] })),
 }))
 
 vi.mock("@/lib/queries", async () => {
@@ -42,16 +56,16 @@ vi.mock("@/lib/queries", async () => {
       error: null,
       refetch: vi.fn(),
     }),
-    useStatusInactive: settled({}),
-    useStatusDeleted: settled({}),
+    useStatusInactive: () => settled(mockStatusInactive())(),
+    useStatusDeleted: () => settled(mockStatusDeleted())(),
     useInfo: settled({ version: "1", host: "127.0.0.1", port: 8000, network_exposed: false }),
-    useRepos: settled([]),
+    useRepos: () => settled(mockRepos())(),
     useLinks: settled({ trackers: {}, worktrees: {} }),
-    useFlows: settled({ flows: [] }),
+    useFlows: () => settled(mockFlows())(),
     useActions: settled({ actions: [] }),
     useFlowTemplates: settled({ templates: [] }),
     useRuns: settled([]),
-    useCandidatesPrs: settled({ prs: [], warnings: [] }),
+    useCandidatesPrs: () => settled(mockCandidatesPrs())(),
     useCandidatesIssues: settled({ issues: [], warnings: [] }),
     useCandidatesWorktrees: settled({ worktrees: [], warnings: [] }),
     useStopTerminal: () => ({ mutate: vi.fn() }),
@@ -63,10 +77,10 @@ function LocationEcho() {
   return <div data-testid="location-echo">{`${loc.pathname}${loc.search}`}</div>
 }
 
-function renderDashboard() {
+function renderDashboard(initialEntry = "/") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <QueryClientProvider client={client}>
         <ConfirmProvider>
           <Dashboard />
@@ -81,6 +95,11 @@ beforeEach(() => {
   localStorage.clear()
   mutateAsync.mockClear()
   mockStatusAll.mockReturnValue({})
+  mockStatusInactive.mockReturnValue({})
+  mockStatusDeleted.mockReturnValue({})
+  mockRepos.mockReturnValue([])
+  mockFlows.mockReturnValue({ flows: [] })
+  mockCandidatesPrs.mockReturnValue({ prs: [], warnings: [] })
 })
 
 afterEach(cleanup)
@@ -184,5 +203,104 @@ describe("Dashboard bulk confirm harness", () => {
     expect(screen.getByTestId("location-echo")).toHaveTextContent(
       "/launch?mode=sync&ref=jira%3AIPG-1",
     )
+  })
+})
+
+describe("Dashboard page-wide repo filter", () => {
+  const REPOS = [
+    { name: "alpha", path: "/repos/alpha", release_branch: "release" },
+    { name: "beta", path: "/repos/beta", release_branch: "release" },
+    { name: "gamma", path: "/repos/gamma", release_branch: "release" },
+  ]
+
+  it("renders RepoScopeBar with no duplicate inner Filter by repo and filters banners + sections", async () => {
+    const user = userEvent.setup()
+    mockRepos.mockReturnValue(REPOS)
+    mockStatusAll.mockReturnValue({
+      "a-1": { repo: "/repos/alpha", branch: "feat/a1", worktree: "/wt/a1", wt_valid: true },
+      "b-1": { repo: "/repos/beta", branch: "feat/b1", worktree: "/wt/b1", wt_valid: false },
+    })
+    mockFlows.mockReturnValue({
+      flows: [
+        { id: "f1", status: "paused", worktree_ref: "b-1", repo_snapshot: { repo: "/repos/beta" } },
+      ],
+    })
+
+    renderDashboard()
+    expect(screen.getByRole("region", { name: "Repository filter" })).toBeInTheDocument()
+    expect(screen.queryByRole("tablist", { name: /filter by repo/i })).toBeNull()
+    expect(screen.getByText(/1 paused flow/i)).toBeInTheDocument()
+    expect(screen.getByText(/1 worktree is invalid/i)).toBeInTheDocument()
+
+    // Filter to alpha: beta's invalid worktree and paused flow disappear
+    const repoBar = screen.getByRole("region", { name: "Repository filter" })
+    await user.click(within(repoBar).getByRole("button", { name: /alpha/i }))
+    expect(screen.queryByText(/paused flow/i)).toBeNull()
+    expect(screen.queryByText(/worktree is invalid/i)).toBeNull()
+  })
+
+  it("shows in-section empty state for a repo with 0 active worktrees while keeping Candidates & Release visible", async () => {
+    const user = userEvent.setup()
+    mockRepos.mockReturnValue(REPOS)
+    mockStatusAll.mockReturnValue({
+      "a-1": { repo: "/repos/alpha", branch: "feat/a1", worktree: "/wt/a1", wt_valid: true },
+    })
+
+    renderDashboard("/?repo=gamma")
+    expect(screen.getByText("No active worktrees in gamma")).toBeInTheDocument()
+    expect(screen.getByText("Candidates")).toBeInTheDocument()
+    expect(screen.getByText(/Ready to release/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "Show all repos" }))
+    expect(screen.queryByText("No active worktrees in gamma")).toBeNull()
+  })
+
+  it("scopes bulk Sync and Cleanup merged to the selected repo when 0 checkboxes are selected", async () => {
+    const user = userEvent.setup()
+    mockRepos.mockReturnValue(REPOS)
+    mockStatusAll.mockReturnValue({
+      "a-open": {
+        repo: "/repos/alpha",
+        branch: "feat/open",
+        worktree: "/wt/a-open",
+        wt_valid: true,
+        pr_detail: { number: 1, state: "open", url: "https://x/1" },
+      },
+      "a-merged": {
+        repo: "/repos/alpha",
+        branch: "feat/merged",
+        worktree: "/wt/a-merged",
+        wt_valid: true,
+        pr_detail: { number: 2, state: "merged", url: "https://x/2" },
+      },
+      "b-merged": {
+        repo: "/repos/beta",
+        branch: "feat/b-merged",
+        worktree: "/wt/b-merged",
+        wt_valid: true,
+        pr_detail: { number: 3, state: "merged", url: "https://x/3" },
+      },
+    })
+
+    renderDashboard("/?repo=alpha")
+
+    // Sync alpha (2): dispatches per-key for alpha only, never --all
+    await user.click(screen.getByRole("button", { name: "Bulk actions" }))
+    await user.click(screen.getByRole("button", { name: "Sync alpha (2)" }))
+    await user.click(screen.getByRole("button", { name: "Sync 2" }))
+
+    expect(mutateAsync).toHaveBeenCalledWith({ command: "sync", args: ["a-merged"], confirm: true })
+    expect(mutateAsync).toHaveBeenCalledWith({ command: "sync", args: ["a-open"], confirm: true })
+    expect(mutateAsync).not.toHaveBeenCalledWith(expect.objectContaining({ args: expect.arrayContaining(["--all"]) }))
+
+    mutateAsync.mockClear()
+
+    // Cleanup merged in alpha: only dispatches cleanup for a-merged, never a-open or b-merged
+    await user.click(screen.getByRole("button", { name: "Bulk actions" }))
+    await user.click(screen.getByRole("button", { name: "Cleanup alpha (1)" }))
+    await user.click(screen.getByRole("button", { name: "Cleanup 1" }))
+
+    expect(mutateAsync).toHaveBeenCalledTimes(1)
+    expect(mutateAsync).toHaveBeenCalledWith({ command: "cleanup", args: ["a-merged"], confirm: true })
   })
 })
