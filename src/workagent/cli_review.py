@@ -533,9 +533,20 @@ def _resolve_pr_checkout(
     return head_ref, None, True
 
 
+def _resolve_pr_remote(repo_dir: Path, parsed: dict) -> str:
+    """Return the local git remote name matching *parsed*'s target tracker, or ``"origin"``."""
+    target_tid = trackers.tracker_id(parsed)
+    if target_tid:
+        for name, url in repos.all_remote_urls(repo_dir).items():
+            if trackers.tracker_for_remote_url(url).lower() == target_tid.lower():
+                return name
+    return "origin"
+
+
 def _ensure_branch_worktree(repo_dir: Path, head_ref: str, base_branch: str,
                             pr_url: str, *, issue_url: str = "",
                             pr_number: str | None = None,
+                            pr_remote: str = "origin",
                             set_upstream: bool = True) -> tuple[str, str, str]:
     """Reuse or create the worktree for a PR/MR source branch.
 
@@ -567,7 +578,7 @@ def _ensure_branch_worktree(repo_dir: Path, head_ref: str, base_branch: str,
     if pr_number is not None or not set_upstream:
         wt = gitwt.start_worktree(
             repo_dir, branch=head_ref, base=base_branch,
-            pr_number=pr_number, set_upstream=set_upstream,
+            pr_number=pr_number, pr_remote=pr_remote, set_upstream=set_upstream,
         )
     else:
         wt = gitwt.start_worktree(repo_dir, branch=head_ref, base=base_branch)
@@ -634,9 +645,10 @@ def auto_register_pr_worktree(
                     "key": _preview_branch_key(repo_dir, local_branch),
                     "branch": local_branch}
     issue_url = refs.derive_issue_url(head_ref, info, parsed)
+    pr_remote = _resolve_pr_remote(repo_dir, parsed) if pr_num_fetch else "origin"
     key, worktree, branch = _ensure_branch_worktree(
         repo_dir, local_branch, base_branch, parsed["url"],
-        issue_url=issue_url, pr_number=pr_num_fetch, set_upstream=set_up)
+        issue_url=issue_url, pr_number=pr_num_fetch, pr_remote=pr_remote, set_upstream=set_up)
     eprint(f"note: auto-registered worktree {key} ({worktree}) for {ref}")
     links = store.load_links(include_deleted=True)
     entry = links.get(key) or {
@@ -954,7 +966,10 @@ def review(
                 # the command is printed without touching git.
                 try:
                     if pr_num_fetch:
-                        pulled = sync_mod.pull_pr_ref(Path(worktree), pr_num_fetch)
+                        pulled = sync_mod.pull_pr_ref(
+                            Path(worktree), pr_num_fetch,
+                            remote=_resolve_pr_remote(repo_dir, parsed),
+                        )
                     else:
                         pulled = sync_mod.pull_branch(Path(worktree), branch)
                 except HarnessError as e:
@@ -991,10 +1006,11 @@ def review(
         _fail(f"could not determine the MR head branch for {pr_url}.\n"
               f"  Run `git fetch origin` in {repo_dir} and check `glab`/`gh` auth for that host.",
               EXIT_USAGE)
+    pr_remote = _resolve_pr_remote(repo_dir, parsed) if pr_num_fetch else "origin"
     review_key, worktree, branch = _ensure_branch_worktree(
         repo_dir, local_branch or head_ref, base_branch, pr_url,
         issue_url=refs.derive_issue_url(head_ref, info, parsed),
-        pr_number=pr_num_fetch, set_upstream=set_up)
+        pr_number=pr_num_fetch, pr_remote=pr_remote, set_upstream=set_up)
 
     if fix_comments:
         prompt = backend.prompt_for_fix_comments(pr_url, worktree=worktree, branch=branch)

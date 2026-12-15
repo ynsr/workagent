@@ -128,7 +128,7 @@ def _github_fork_parent_tracker(origin_tid: str, repo: str) -> str:
         return ""
     try:
         out = run_cmd("gh", "repo", "view", gh_repo, "--json", "isFork,parent",
-                      cwd=repo or None)
+                      cwd=repo or None, timeout=15)
         data = json.loads(out or "{}")
     except (HarnessError, json.JSONDecodeError, ValueError):
         return ""

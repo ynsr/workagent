@@ -21,6 +21,7 @@ def start_worktree(repo: Path, branch: str | None = None, issue: str | None = No
                    base: str | None = None, depth: int = 7,
                    ensure_branch: bool = True,
                    pr_number: str | None = None,
+                   pr_remote: str = "origin",
                    set_upstream: bool = True) -> dict:
     """Create a worktree via `git-wt start --json`. Never fails on existing state.
 
@@ -40,7 +41,8 @@ def start_worktree(repo: Path, branch: str | None = None, issue: str | None = No
     require_git_wt()
     _ = depth  # git-wt owns fetch depth today; kept for CLI compatibility
     if branch and ensure_branch:
-        _ensure_local_branch(repo, branch, pr_number=pr_number)
+        _ensure_local_branch(repo, branch, pr_number=pr_number,
+                             pr_remote=pr_remote)
     _fetch_base(repo, base)
     args = _start_args(repo, branch, issue, slug, link, base)
     try:
@@ -72,7 +74,9 @@ def _fetch_base(repo: Path, base: str | None) -> None:
         eprint(f"warning: cannot fetch origin/{base} — branching from last-known tip")
 
 
-def _ensure_local_branch(repo: Path, branch: str, pr_number: str | None = None) -> None:
+def _ensure_local_branch(repo: Path, branch: str,
+                         pr_number: str | None = None,
+                         pr_remote: str = "origin") -> None:
     """Make sure ``--branch <branch>`` names a local branch git-wt can check out.
 
     When *pr_number* is set (external contributor fork PR — Topology B),
@@ -88,14 +92,14 @@ def _ensure_local_branch(repo: Path, branch: str, pr_number: str | None = None) 
                cwd=repo, check=False) is not None:
         return
     if pr_number:
-        run_cmd("git", "fetch", "origin",
+        run_cmd("git", "fetch", pr_remote,
                 f"+refs/pull/{pr_number}/head:refs/heads/{branch}",
                 cwd=repo, check=False)
         if run_cmd("git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}",
                    cwd=repo, check=False) is not None:
             return
         raise HarnessError(
-            f"PR #{pr_number} ref (refs/pull/{pr_number}/head) not found on origin "
+            f"PR #{pr_number} ref (refs/pull/{pr_number}/head) not found on {pr_remote} "
             f"(repo: {repo})"
         )
     run_cmd("git", "fetch", "origin",

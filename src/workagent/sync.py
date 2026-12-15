@@ -560,19 +560,21 @@ def pull_branch(worktree: Path, branch: str) -> str:
     return "merged"
 
 
-def pull_pr_ref(worktree: Path, pr_number: str) -> str:
-    """Fetch ``refs/pull/<pr_number>/head`` from origin and integrate into HEAD.
+def pull_pr_ref(worktree: Path, pr_number: str, remote: str = "origin") -> str:
+    """Fetch ``refs/pull/<pr_number>/head`` from *remote* and integrate into HEAD.
 
     Used when refreshing an existing Topology B (external contributor fork PR)
     worktree whose branch does not exist on ``origin``. Returns ``"up-to-date"``,
     ``"fast-forward"``, or ``"merged"``.
     """
-    run_cmd("git", "-C", str(worktree), "fetch", "origin",
+    run_cmd("git", "-C", str(worktree), "fetch", remote,
             f"refs/pull/{pr_number}/head")
     head = run_cmd("git", "-C", str(worktree), "rev-parse", "HEAD")
     fetched = run_cmd("git", "-C", str(worktree), "rev-parse", "--verify",
                       "-q", "FETCH_HEAD")
     if not fetched or head == fetched:
+        return "up-to-date"
+    if _is_ancestor(worktree, "FETCH_HEAD", "HEAD"):
         return "up-to-date"
     if _is_ancestor(worktree, "HEAD", "FETCH_HEAD"):
         run_cmd("git", "-C", str(worktree), "merge", "--ff-only", "FETCH_HEAD")

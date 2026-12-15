@@ -25,7 +25,7 @@ from .cli_core import (
     eprint,
 )
 from .cli_harness import _guard_harness, _launch_in_worktree, _run_harness, append_extra_prompt, is_exec_mode
-from .cli_review import _ensure_branch_worktree, _preview_branch_key, _resolve_pr_checkout
+from .cli_review import _ensure_branch_worktree, _preview_branch_key, _resolve_pr_checkout, _resolve_pr_remote
 from .errors import HarnessError
 
 def _backfill_active_flow_and_runs(key: str) -> None:
@@ -465,9 +465,10 @@ def _start_from_pr(ref: str, parsed: dict, repo: str | None, depth: int,
                        "harness": harness_name,
                        "tracker": tid, "tracker_link": outcome}, json_output)
         return
+    pr_remote = _resolve_pr_remote(repo_dir, parsed) if pr_num_fetch else "origin"
     key, worktree, branch = _ensure_branch_worktree(
         repo_dir, local_branch, base_branch, pr_url,
-        pr_number=pr_num_fetch, set_upstream=set_up)
+        pr_number=pr_num_fetch, pr_remote=pr_remote, set_upstream=set_up)
     _backfill_active_flow_and_runs(key)
     result = {"worktree_path": worktree, "branch": branch,
               "base": base_branch, "key": key, "pr_url": pr_url,

@@ -244,3 +244,53 @@ def test_status_query_pr_uses_fetch_pr_by_url_for_cross_repo_pr(tmp_path, monkey
         pr_url="https://github.com/ynsr/GemBridge/pull/10",
     )
     assert calls == [("list", "feat/local")]
+
+
+def test_resolve_pr_remote_matches_upstream_tracker(monkeypatch):
+    from workagent import cli_review, repos
+
+    monkeypatch.setattr(
+        repos, "all_remote_urls",
+        lambda _p: {
+            "origin": "git@github.com:alice/repo.git",
+            "upstream": "git@github.com:org/repo.git",
+        },
+    )
+    parsed = {"tool": "gh", "repo": "org/repo", "number": "42"}
+    assert cli_review._resolve_pr_remote(Path("/tmp/repo"), parsed) == "upstream"
+    assert cli_review._resolve_pr_remote(
+        Path("/tmp/repo"), {"tool": "gh", "repo": "other/repo", "number": "42"}
+    ) == "origin"
+
+
+def test_ensure_local_branch_uses_pr_remote(monkeypatch):
+    from workagent import gitwt
+
+    cmds = []
+
+    def fake_run_cmd(*args, **kwargs):
+        cmds.append(args)
+        if args[:3] == ("git", "rev-parse", "--verify"):
+            # First call: branch does not exist; second call (after fetch): exists.
+            return None if len(cmds) == 1 else "abc123"
+        return ""
+
+    monkeypatch.setattr(gitwt, "run_cmd", fake_run_cmd)
+    gitwt._ensure_local_branch(Path("/tmp/repo"), "pr/42--fix", pr_number="42", pr_remote="upstream")
+    assert ("git", "fetch", "upstream", "+refs/pull/42/head:refs/heads/pr/42--fix") in cmds
+
+
+def test_pull_pr_ref_ahead_head_returns_up_to_date(monkeypatch):
+    from workagent import sync
+
+    def fake_run_cmd(*args, **kwargs):
+        if "rev-parse" in args and "HEAD" in args:
+            return "head_sha"
+        if "rev-parse" in args and "FETCH_HEAD" in args:
+            return "fetch_sha"
+        return ""
+
+    monkeypatch.setattr(sync, "run_cmd", fake_run_cmd)
+    # FETCH_HEAD is an ancestor of HEAD -> HEAD is ahead, no merge needed.
+    monkeypatch.setattr(sync, "_is_ancestor", lambda _wt, a, b: (a, b) == ("FETCH_HEAD", "HEAD"))
+    assert sync.pull_pr_ref(Path("/tmp/wt"), "42", remote="upstream") == "up-to-date"
