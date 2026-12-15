@@ -5,7 +5,7 @@ Usage: validate_plan.py PLAN.yaml [--manifest .workagent/prodtest.yaml] [--json]
 Exit codes: 0 valid (warnings allowed), 1 invalid, 2 usage / IO error.
 Requires: PyYAML.
 """
-import argparse, json, re, sys
+import argparse, json, re, sys, urllib.parse
 
 try:
     import yaml
@@ -44,6 +44,31 @@ SECRET_PATTERNS = [
     (re.compile(r"(?i)\b(password|passwd|secret|api[_-]?key|token)\b\s*[:=]\s*(?!\$\{)[^\s,;}]{6,}"), "inline credential"),
 ]
 CARD_RE = re.compile(r"(?<!\d)\d{13,19}(?!\d)")
+
+
+def _host_allowed(url: str, hosts: list[str]) -> bool:
+    """Return True if url's parsed hostname matches an entry in hosts."""
+    parsed = urllib.parse.urlparse(url)
+    hostname = (parsed.hostname or "").lower()
+    if not hostname:
+        return False
+    netloc = (parsed.netloc or "").lower()
+    for raw_h in hosts:
+        h = str(raw_h).strip().lower()
+        if not h:
+            continue
+        if h.startswith("*."):
+            suffix = h[1:]
+            if hostname.endswith(suffix) and len(hostname) > len(suffix):
+                return True
+        elif ":" in h and "://" not in h:
+            if netloc.rsplit("@", 1)[-1] == h:
+                return True
+        else:
+            h_host = (urllib.parse.urlparse(h).hostname or h) if "://" in h else h
+            if hostname == h_host:
+                return True
+    return False
 
 
 def luhn(num: str) -> bool:
@@ -183,7 +208,7 @@ def main() -> int:
                 url = str(req.get("url", ""))
                 if url and manifest is not None:
                     hosts = (((manifest or {}).get("tools") or {}).get("http", {}) or {}).get("allowed_hosts") or []
-                    if hosts and not any(h in url for h in hosts):
+                    if hosts and not _host_allowed(url, hosts):
                         err(f"{sp}: http url host not in manifest tools.http.allowed_hosts {hosts}")
             if tool in ("admin_api", "http"):
                 method = str(req.get("method", "")).upper()
@@ -243,8 +268,7 @@ def main() -> int:
                 limit = req.get("limit", MBAPI_ROW_CAP)
                 if isinstance(limit, int) and limit > MBAPI_ROW_CAP:
                     err(f"{sp}: metabase.request.limit {limit} exceeds cap {MBAPI_ROW_CAP}")
-                if method == "POST" and c.get("safety") == "read-only" and re.search(
-                        r"(?i)\b(insert|update|delete|drop|alter|create)\b", str(req.get("dataset_sql", ""))):
+                if method == "POST" and c.get("safety") == "read-only" and SQL_FORBIDDEN.search(str(req.get("dataset_sql", ""))):
                     err(f"{sp}: metabase dataset write in a read-only case is not allowed")
             if tool == "metrics":
                 method = str(req.get("method", "GET")).upper()

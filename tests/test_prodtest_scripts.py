@@ -100,3 +100,94 @@ cases:
     assert out["valid"] is False
     assert any("system catalogs" in e for e in out["errors"])
     assert any("requires sql with op: schema" in e for e in out["errors"])
+
+
+def test_validate_http_allowed_hosts_blocks_substring_bypass(tmp_path):
+    from workagent import prodtest_scripts as ps
+    man = tmp_path / "m.yaml"
+    man.write_text(
+        """subjects:
+  merchant-smoke: {mutating_ok: false}
+tools:
+  http: {allowed_hosts: [allowed.example.com, "*.sub.example.org"]}
+"""
+    )
+
+    def _run_with_url(url: str):
+        plan = tmp_path / "p.yaml"
+        plan.write_text(
+            f"""plan_version: 1
+issue: IPG-1142
+summary: HTTP allowlist check
+risk: {{level: low}}
+change_kinds: [api]
+budget: {{max_cases: 3, max_minutes: 10}}
+not_covered: []
+smoke: []
+cases:
+  - id: TC1
+    title: Check host allowlist
+    kind: acceptance
+    priority: must
+    safety: read-only
+    subject: merchant-smoke
+    covers: {{acceptance: [AC1]}}
+    if_fails: {{severity: low, suspect_hint: code}}
+    steps:
+      - id: S1
+        tool: http
+        request: {{method: GET, url: "{url}"}}
+        expect:
+          - {{type: status, equals: 200}}
+"""
+        )
+        return ps.run_validate(str(plan), str(man))
+
+    assert _run_with_url("https://allowed.example.com/health")["valid"] is True
+    assert _run_with_url("https://api.sub.example.org/v1")["valid"] is True
+    for bad_url in (
+        "https://evil.com/allowed.example.com",
+        "https://allowed.example.com.evil.com/health",
+        "https://user:allowed.example.com@evil.com/health",
+        "https://sub.example.org.evil.com/v1",
+    ):
+        out = _run_with_url(bad_url)
+        assert out["valid"] is False, bad_url
+        assert any("allowed_hosts" in e for e in out["errors"]), bad_url
+
+
+def test_validate_metabase_dataset_sql_uses_sql_forbidden(tmp_path):
+    from workagent import prodtest_scripts as ps
+    plan = tmp_path / "p.yaml"
+    plan.write_text(
+        """plan_version: 1
+issue: IPG-1142
+summary: Metabase dataset_sql write check
+risk: {level: low}
+change_kinds: [api]
+budget: {max_cases: 3, max_minutes: 10}
+not_covered: []
+smoke: []
+cases:
+  - id: TC1
+    title: Metabase read-only write check
+    kind: acceptance
+    priority: must
+    safety: read-only
+    subject: merchant-smoke
+    covers: {acceptance: [AC1]}
+    if_fails: {severity: low, suspect_hint: code}
+    steps:
+      - id: S1
+        tool: metabase
+        request:
+          method: POST
+          dataset_sql: "TRUNCATE TABLE payments"
+        expect:
+          - {type: status, equals: 200}
+"""
+    )
+    out = ps.run_validate(str(plan), None)
+    assert out["valid"] is False
+    assert any("metabase dataset write" in e for e in out["errors"])
+
