@@ -82,4 +82,19 @@ describe("ProdtestLaunch harness integration", () => {
       confirm: true,
     })
   })
+
+  it("emits --launch and --no-tty in headless mode for prodtest plan", async () => {
+    const user = userEvent.setup()
+    renderProdtestLaunch("/prodtest-launch?ref=IPG-10&prodtestAction=plan")
+
+    await user.click(screen.getByRole("radio", { name: "Headless" }))
+    await user.click(screen.getByRole("button", { name: "Plan prodtest" }))
+    await user.click(screen.getByRole("button", { name: "Launch" }))
+
+    expect(mutateAsync).toHaveBeenCalledWith({
+      command: "prodtest",
+      args: ["plan", "IPG-10", "--launch", "--no-tty"],
+      confirm: true,
+    })
+  })
 })
