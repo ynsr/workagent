@@ -17,7 +17,8 @@ import {
   TableSkeleton,
   errorText,
 } from "@/components/StatusFeedback"
-import { api, type IssueRow } from "@/lib/api"
+import { api, type IssueRow, type Repo } from "@/lib/api"
+import { repoKeyForItem } from "@/lib/useRepoTabs"
 import { IssuesFilterForm, NoFilteredIssues, filterIssues, useIssuesFilter, type IssuesFilterState } from "@/components/IssuesFilter"
 import type { UseQueryResult } from "@tanstack/react-query"
 import { queryKeys, useCandidatesIssues, useCandidatesPrs, useCandidatesWorktrees } from "@/lib/queries"
@@ -38,10 +39,20 @@ const TABS: readonly { value: Tab; label: (n: number) => string }[] = [
  * Per-row copy-ref plus explicit Start/Review/Register actions through the
  * run pipeline (confirm modal for start/review). Never auto-starts or links.
  */
-export function CandidatesCard() {
+export function CandidatesCard({
+  repoFilter = "",
+  repos = [],
+}: {
+  repoFilter?: string
+  repos?: Repo[]
+} = {}) {
   const navigate = useNavigate()
   const runConfirmed = useConfirmedRun()
   const qc = useQueryClient()
+  const [showUnmappedIssues, setShowUnmappedIssues] = useState(false)
+  useEffect(() => {
+    setShowUnmappedIssues(false)
+  }, [repoFilter])
   // Per-tab queries: each source loads independently, so the slow live-PR
   // fetch never blocks issues/worktrees; switching tabs shows ready data
   // immediately while the rest streams in (per-tab skeletons below).
@@ -77,11 +88,26 @@ export function CandidatesCard() {
   const broadIssuesQuery = useCandidatesIssues(false, broadRange, broadMine, needsBroad)
   const issuesQuery = broadIssuesQuery.data ? broadIssuesQuery : initialIssuesQuery
   const issues = issuesQuery.data?.issues ?? []
+  const { scopedIssues, unmappedIssueCount } = useMemo(() => {
+    if (!repoFilter) return { scopedIssues: issues, unmappedIssueCount: 0 }
+    let unmapped = 0
+    const matched: IssueRow[] = []
+    for (const issue of issues) {
+      const hint = (issue.repo_hint ?? "").trim()
+      if (!hint) {
+        unmapped += 1
+        if (showUnmappedIssues) matched.push(issue)
+      } else if (hint === repoFilter) {
+        matched.push(issue)
+      }
+    }
+    return { scopedIssues: matched, unmappedIssueCount: unmapped }
+  }, [issues, repoFilter, showUnmappedIssues])
   const filter: IssuesFilterState = {
     ...filterProbe,
     filtered: useMemo(
-      () => filterIssues(issues, filterProbe.scope, filterProbe.after, filterProbe.query, filterProbe.status),
-      [issues, filterProbe.scope, filterProbe.after, filterProbe.query, filterProbe.status],
+      () => filterIssues(scopedIssues, filterProbe.scope, filterProbe.after, filterProbe.query, filterProbe.status),
+      [scopedIssues, filterProbe.scope, filterProbe.after, filterProbe.query, filterProbe.status],
     ),
   }
   const worktreesQuery = useCandidatesWorktrees()
@@ -144,8 +170,16 @@ export function CandidatesCard() {
     })
   }
 
-  const prs = prsQuery.data?.prs ?? []
-  const scanned = worktreesQuery.data?.worktrees ?? []
+  const allPrs = prsQuery.data?.prs ?? []
+  const prs = useMemo(
+    () => (repoFilter ? allPrs.filter((pr) => repoKeyForItem({ repo: pr.repo_name ?? pr.repo }, repos) === repoFilter) : allPrs),
+    [allPrs, repoFilter, repos],
+  )
+  const allScanned = worktreesQuery.data?.worktrees ?? []
+  const scanned = useMemo(
+    () => (repoFilter ? allScanned.filter((wt) => repoKeyForItem({ repo: wt.repo, worktree: wt.path }, repos) === repoFilter) : allScanned),
+    [allScanned, repoFilter, repos],
+  )
   const warnings = [
     ...(prsQuery.data?.warnings ?? []),
     ...(issuesQuery.data?.warnings ?? []),
@@ -163,7 +197,7 @@ export function CandidatesCard() {
           <div>
             <CardTitle>Candidates</CardTitle>
             <CardDescription>
-              Unlinked open PR/MRs across every registered repo, plus issues
+              Unlinked open PR/MRs {repoFilter ? `for ${repoFilter}` : "across every registered repo"}, plus issues
               from the{" "}
               {filterProbe.range === "365"
                 ? "last year"
@@ -277,8 +311,12 @@ export function CandidatesCard() {
         ) : tab === "issues" ? (
           <IssuesTab
             query={issuesQuery}
-            issues={issues}
+            issues={scopedIssues}
             filter={filter}
+            repoFilter={repoFilter}
+            unmappedIssueCount={unmappedIssueCount}
+            showUnmappedIssues={showUnmappedIssues}
+            onToggleUnmapped={() => setShowUnmappedIssues((v) => !v)}
             onStart={(issue) => void handleAction({
               command: "start", args: [issue.key],
               label: `Start ${issue.key}`,
@@ -357,6 +395,10 @@ function IssuesTab({
   query,
   issues,
   filter: f,
+  repoFilter,
+  unmappedIssueCount,
+  showUnmappedIssues,
+  onToggleUnmapped,
   onStart,
   onRegister,
   onCopyRef,
@@ -365,6 +407,10 @@ function IssuesTab({
   query: UseQueryResult<{ issues: IssueRow[]; warnings: string[] }, unknown>
   issues: IssueRow[]
   filter: IssuesFilterState
+  repoFilter: string
+  unmappedIssueCount: number
+  showUnmappedIssues: boolean
+  onToggleUnmapped: () => void
   onStart: (issue: IssueRow) => void
   onRegister: (issue: IssueRow) => void
   onCopyRef: (key: string) => void
@@ -399,6 +445,20 @@ function IssuesTab({
         total={issues.length}
         shown={f.filtered.length}
       />
+      {repoFilter && unmappedIssueCount > 0 ? (
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
+          <span>
+            {showUnmappedIssues
+              ? `Including ${unmappedIssueCount} unmapped ${unmappedIssueCount === 1 ? "issue" : "issues"} with no repo hint.`
+              : `${unmappedIssueCount} unmapped ${unmappedIssueCount === 1 ? "issue" : "issues"} hidden while filtering by ${repoFilter}.`}
+          </span>
+          <Button variant="quiet" size="xs" onClick={onToggleUnmapped} className="h-6 text-xs">
+            {showUnmappedIssues
+              ? "Hide unmapped issues"
+              : `Show ${unmappedIssueCount} unmapped ${unmappedIssueCount === 1 ? "issue" : "issues"}`}
+          </Button>
+        </div>
+      ) : null}
       {issues.length === 0 ? (
         <EmptyState
           icon={<Ticket className="size-10" aria-hidden />}
