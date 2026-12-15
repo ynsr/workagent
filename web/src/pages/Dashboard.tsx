@@ -23,11 +23,12 @@ import { CleanupDialog, type CleanupDialogResult, type CleanupRecoveryOptions } 
 import { DeactivatedTable } from "@/components/DeactivatedTable"
 import { DeletedTable } from "@/components/DeletedTable"
 import { PageHeader } from "@/components/PageHeader"
+import { RepoScopeBar } from "@/components/RepoScopeBar"
 import { StatusTable } from "@/components/StatusTable"
 import { WorktreeBoard } from "@/components/WorktreeBoard"
 import { WorktreeFilterForm } from "@/components/WorktreeFilterForm"
 import { useListHotkeys } from "@/hooks/useHotkeys"
-import type { IssueFilter, PrStatusFilter, WorktreeFilterState } from "@/lib/worktreeFilter"
+import { prStatusOf, type IssueFilter, type PrStatusFilter, type WorktreeFilterState } from "@/lib/worktreeFilter"
 import {
   EmptyState,
   ErrorState,
@@ -39,11 +40,12 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { Button } from "@/components/ui/button"
 import { CheckRow } from "@/components/FieldHelp"
 import { Switch } from "@/components/ui/switch"
-import { ApiError, api, type WorktreeMap } from "@/lib/api"
+import { ApiError, api, type Repo, type WorktreeMap } from "@/lib/api"
 import { useConfirm } from "@/lib/confirm"
 import { copyToClipboard, downloadText, toCsv } from "@/lib/format"
-import { queryKeys, useCreateRun, useFlows, useInfo, useRepos, useStatusAll, useStatusDeleted, useStatusInactive, useStopTerminal } from "@/lib/queries"
-import { useRepoTabs } from "@/lib/useRepoTabs"
+import { queryKeys, useCandidatesIssues, useCandidatesPrs, useCandidatesWorktrees, useCreateRun, useFlows, useInfo, useRepos, useStatusAll, useStatusDeleted, useStatusInactive, useStopTerminal } from "@/lib/queries"
+import { useDashboardRepoScope } from "@/lib/useDashboardRepoScope"
+import { repoKeyForItem } from "@/lib/useRepoTabs"
 import {
   type DashboardView,
   getDashboardView,
@@ -84,6 +86,18 @@ function worktreeRows(worktrees: WorktreeMap): string[][] {
     String(e.reviews_detail?.unresolved ?? ""),
     String(e.reviews_detail?.resolved ?? ""),
   ])
+}
+
+function filterWorktreesByRepo(
+  map: WorktreeMap | undefined,
+  repoFilter: string,
+  repos: Repo[],
+): WorktreeMap {
+  if (!map) return {}
+  if (!repoFilter) return map
+  return Object.fromEntries(
+    Object.entries(map).filter(([, entry]) => repoKeyForItem(entry, repos) === repoFilter),
+  )
 }
 
 /** Drop keys that no longer exist; returns the same Set when nothing changed
@@ -185,11 +199,77 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   const { data: info } = useInfo()
   const { data: repos } = useRepos()
   const { data: flowsData } = useFlows()
-  const pausedCount = (flowsData?.flows ?? []).filter((f) => f.status === "paused").length
-  const repoTabs = useRepoTabs(
-    Object.values(worktrees ?? {}),
-    repos,
+  const prsQuery = useCandidatesPrs()
+  const issuesQuery = useCandidatesIssues(false, 90, true)
+  const candidateWtsQuery = useCandidatesWorktrees()
+
+  const inactiveMap = useMemo<WorktreeMap>(
+    () =>
+      Object.fromEntries(
+        Object.entries(inactiveAll ?? {}).filter(
+          ([k, e]) => !(k in (worktrees ?? {})) && !e.deleted_at,
+        ),
+      ),
+    [inactiveAll, worktrees],
   )
+  const deletedMap = useMemo<WorktreeMap>(
+    () =>
+      Object.fromEntries(
+        Object.entries(deletedAll ?? {}).filter(([, e]) => !!e.deleted_at),
+      ),
+    [deletedAll],
+  )
+
+  const repoScope = useDashboardRepoScope({
+    repos,
+    active: worktrees,
+    deactivated: inactiveMap,
+    deleted: deletedMap,
+    candidatePrs: prsQuery.data?.prs,
+    candidateIssues: issuesQuery.data?.issues,
+    candidateWorktrees: candidateWtsQuery.data?.worktrees,
+  })
+  const repoFilter = repoScope.repoFilter
+
+  const scopedWorktrees = useMemo(
+    () => filterWorktreesByRepo(worktrees, repoFilter, repos ?? []),
+    [worktrees, repoFilter, repos],
+  )
+  const scopedInactive = useMemo(
+    () => filterWorktreesByRepo(inactiveMap, repoFilter, repos ?? []),
+    [inactiveMap, repoFilter, repos],
+  )
+  const scopedDeleted = useMemo(
+    () => filterWorktreesByRepo(deletedMap, repoFilter, repos ?? []),
+    [deletedMap, repoFilter, repos],
+  )
+  const scopedActiveKeys = useMemo(() => Object.keys(scopedWorktrees).sort(), [scopedWorktrees])
+  const eligibleMergedKeys = useMemo(
+    () =>
+      Object.entries(scopedWorktrees)
+        .filter(
+          ([, e]) =>
+            (prStatusOf(e) === "merged" || prStatusOf(e) === "closed") &&
+            !e.harness &&
+            e.wt_valid !== false,
+        )
+        .map(([k]) => k)
+        .sort(),
+    [scopedWorktrees],
+  )
+
+  const pausedCount = useMemo(() => {
+    const paused = (flowsData?.flows ?? []).filter((f) => f.status === "paused")
+    if (!repoFilter) return paused.length
+    const repoList = repos ?? []
+    return paused.filter(
+      (f) =>
+        repoKeyForItem(
+          { repo: f.repo_snapshot?.repo, worktree: worktrees?.[f.worktree_ref]?.worktree },
+          repoList,
+        ) === repoFilter,
+    ).length
+  }, [flowsData?.flows, repoFilter, repos, worktrees])
 
   const [showWorktree, setShowWorktreeState] = useState<boolean>(getShowWorktree)
   function setShowWorktree(value: boolean): void {
@@ -212,10 +292,13 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   // the selection counts and send `cleanup <ghost> --released` for a link
   // that no longer exists, so prune both sets against the live maps. `null`
   // = data not loaded yet: never prune on a missing map.
-  const activeKeys = useMemo(() => (worktrees ? new Set(Object.keys(worktrees)) : null), [worktrees])
+  const activeKeys = useMemo(
+    () => (worktrees && (!repoFilter || repoScope.isReady) ? new Set(Object.keys(scopedWorktrees)) : null),
+    [worktrees, repoFilter, repoScope.isReady, scopedWorktrees],
+  )
   const deletedKeys = useMemo(
-    () => (deletedAll ? new Set(Object.keys(deletedAll).filter((k) => !!deletedAll[k]?.deleted_at)) : null),
-    [deletedAll],
+    () => (deletedAll && (!repoFilter || repoScope.isReady) ? new Set(Object.keys(scopedDeleted)) : null),
+    [deletedAll, repoFilter, repoScope.isReady, scopedDeleted],
   )
   useEffect(() => {
     if (activeKeys) setSelected((prev) => pruneSet(prev, activeKeys))
@@ -247,13 +330,20 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     setSearchParams(p, { replace: true })
   }
   function scopeLabel(verb: string): string {
-    return selCount > 0 ? `${verb} (${selCount})` : `${verb} all`
+    if (selCount > 0) return `${verb} (${selCount})`
+    if (repoFilter) return `${verb} ${repoFilter} (${scopedActiveKeys.length})`
+    return `${verb} all`
   }
   function scopeDetail(allText: string): { label: string; value: string } {
-    if (selCount === 0) return { label: "Scope", value: allText }
-    const keys = [...selected].sort()
-    const shown = keys.slice(0, 5).join(", ") + (keys.length > 5 ? ` +${keys.length - 5} more` : "")
-    return { label: "Scope", value: `${keys.length} selected: ${shown}` }
+    if (selCount > 0) {
+      const keys = [...selected].sort()
+      const shown = keys.slice(0, 5).join(", ") + (keys.length > 5 ? ` +${keys.length - 5} more` : "")
+      return { label: "Scope", value: `${keys.length} selected: ${shown}` }
+    }
+    if (repoFilter) {
+      return { label: "Scope", value: `${repoFilter} (${scopedActiveKeys.length} active)` }
+    }
+    return { label: "Scope", value: allText }
   }
   async function handleRefreshPr() {
     setRefreshingPr(true)
@@ -305,15 +395,24 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     const harnessRef = { current: "" }
     const modelRef = { current: "" }
     const effortRef = { current: "" }
-    const targeting = selCount > 0
+    const targetKeys = selCount > 0 ? [...selected].sort() : repoFilter ? scopedActiveKeys : null
+    if (targetKeys !== null && targetKeys.length === 0) {
+      toast.info(`No active worktrees in ${repoFilter}`)
+      return
+    }
+    const targeting = targetKeys !== null
     const ok = await confirm({
       action: "sync",
-      title: targeting ? `Sync ${selCount} selected worktrees` : "Sync all worktrees",
+      title: selCount > 0
+        ? `Sync ${selCount} selected worktrees`
+        : repoFilter
+          ? `Sync ${repoFilter} (${targetKeys!.length} worktrees)`
+          : "Sync all worktrees",
       description: targeting
-        ? "Runs sync for each selected worktree (implies --yes). Same strategy as a single sync: remote rebase by default, local merge with -m."
+        ? "Runs sync for each targeted worktree (implies --yes). Same strategy as a single sync: remote rebase by default, local merge with -m."
         : "Runs sync for every active linked worktree (implies --yes). Same strategy as a single sync: remote rebase by default, local merge with -m.",
       destructive: true,
-      confirmLabel: targeting ? `Sync ${selCount}` : "Sync all",
+      confirmLabel: targetKeys ? `Sync ${targetKeys.length}` : "Sync all",
       details: [scopeDetail("Every active linked worktree")],
       extras: (
         <BulkConfirmExtras
@@ -351,7 +450,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
       }
       return
     }
-    for (const key of [...selected].sort()) {
+    for (const key of targetKeys) {
       try {
         const { run_id } = await createRun.mutateAsync({
           command: "sync",
@@ -372,15 +471,24 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     const harnessRef = { current: "" }
     const modelRef = { current: "" }
     const effortRef = { current: "" }
-    const targeting = selCount > 0
+    const targetKeys = selCount > 0 ? [...selected].sort() : repoFilter ? scopedActiveKeys : null
+    if (targetKeys !== null && targetKeys.length === 0) {
+      toast.info(`No active worktrees in ${repoFilter}`)
+      return
+    }
+    const targeting = targetKeys !== null
     const ok = await confirm({
       action: "review",
-      title: targeting ? `Review ${selCount} selected worktrees` : "Review all worktrees",
+      title: selCount > 0
+        ? `Review ${selCount} selected worktrees`
+        : repoFilter
+          ? `Review ${repoFilter} (${targetKeys!.length} worktrees)`
+          : "Review all worktrees",
       description: targeting
-        ? "Reviews each selected worktree (non-TTY). Skips worktrees without a PR/MR, with a live harness, or with unresolved PR comments."
+        ? "Reviews each targeted worktree (non-TTY). Skips worktrees without a PR/MR, with a live harness, or with unresolved PR comments."
         : "Reviews every not-reviewed active linked worktree in parallel (non-TTY). Skips worktrees without a PR/MR, with a live harness, or with unresolved PR comments. Reviewed worktrees whose tip moved are reviewed again.",
       destructive: true,
-      confirmLabel: targeting ? `Review ${selCount}` : "Review all",
+      confirmLabel: targetKeys ? `Review ${targetKeys.length}` : "Review all",
       details: [scopeDetail("Every active linked worktree")],
       extras: (
         <BulkConfirmExtras
@@ -418,7 +526,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
       }
       return
     }
-    for (const key of [...selected].sort()) {
+    for (const key of targetKeys) {
       try {
         const { run_id } = await createRun.mutateAsync({
           command: "review",
@@ -438,15 +546,24 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     const harnessRef = { current: "" }
     const modelRef = { current: "" }
     const effortRef = { current: "" }
-    const targeting = selCount > 0
+    const targetKeys = selCount > 0 ? [...selected].sort() : repoFilter ? scopedActiveKeys : null
+    if (targetKeys !== null && targetKeys.length === 0) {
+      toast.info(`No active worktrees in ${repoFilter}`)
+      return
+    }
+    const targeting = targetKeys !== null
     const ok = await confirm({
       action: "review",
-      title: targeting ? `Fix PR comments on ${selCount} selected worktrees` : "Fix PR comments on all worktrees",
+      title: selCount > 0
+        ? `Fix PR comments on ${selCount} selected worktrees`
+        : repoFilter
+          ? `Fix PR comments in ${repoFilter} (${targetKeys!.length} worktrees)`
+          : "Fix PR comments on all worktrees",
       description: targeting
-        ? "Fixes open (not-resolved) PR/MR review comments on each selected worktree (non-TTY). Validates each finding against the code and PR/MR description, resolves/closes fixed comments, then commits and pushes."
+        ? "Fixes open (not-resolved) PR/MR review comments on each targeted worktree (non-TTY). Validates each finding against the code and PR/MR description, resolves/closes fixed comments, then commits and pushes."
         : "Fixes open (not-resolved) PR/MR review comments on every active linked worktree with a PR/MR (non-TTY). Validates each finding against the code and PR/MR description, resolves/closes fixed comments (bot comments get a `Status: RESOLVED` second line), then commits and pushes.",
       destructive: true,
-      confirmLabel: targeting ? `Fix ${selCount}` : "Fix all",
+      confirmLabel: targetKeys ? `Fix ${targetKeys.length}` : "Fix all",
       details: [scopeDetail("Every active linked worktree with a PR/MR")],
       extras: <BulkConfirmExtras idPrefix="fixall" harnessRef={harnessRef} modelRef={modelRef} effortRef={effortRef} />,
     })
@@ -465,7 +582,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
       }
       return
     }
-    for (const key of [...selected].sort()) {
+    for (const key of targetKeys) {
       try {
         const { run_id } = await createRun.mutateAsync({
           command: "review",
@@ -490,16 +607,28 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     .filter((k) => !!activeKeys?.has(k) || !!deletedKeys?.has(k))
     .sort()
   async function handleCloseReleased() {
-    const targeting = scopeKeys.length > 0
+    const repoAllKeys = repoFilter
+      ? [...new Set([...Object.keys(scopedWorktrees), ...Object.keys(scopedInactive), ...Object.keys(scopedDeleted)])].sort()
+      : null
+    const targetKeys = scopeKeys.length > 0 ? scopeKeys : repoAllKeys
+    if (targetKeys !== null && targetKeys.length === 0) {
+      toast.info(`No linked worktrees in ${repoFilter}`)
+      return
+    }
+    const targeting = targetKeys !== null
     const ok = await confirm({
       action: "cleanup",
-      title: targeting ? `Close released issues (${scopeKeys.length} selected)` : "Close released issues",
+      title: scopeKeys.length > 0
+        ? `Close released issues (${scopeKeys.length} selected)`
+        : repoFilter
+          ? `Close released issues in ${repoFilter} (${targetKeys!.length})`
+          : "Close released issues",
       description: targeting
-        ? "Closes the tracker issue for each selected worktree (active + deleted selections) whose branch is contained in its repo release branch (merge-base --is-ancestor). Deactivated, deleted, or release-branch-less rows still close when their Jira issue is already in Product Test. Worktrees, branches, and PRs are left untouched — issue state only."
+        ? "Closes the tracker issue for each targeted worktree whose branch is contained in its repo release branch (merge-base --is-ancestor). Deactivated, deleted, or release-branch-less rows still close when their Jira issue is already in Product Test. Worktrees, branches, and PRs are left untouched — issue state only."
         : "Closes the tracker issue for every linked worktree (active, deactivated, and soft-deleted) whose branch is contained in its repo release branch (merge-base --is-ancestor). Deactivated, deleted, or release-branch-less rows still close when their Jira issue is already in Product Test. Worktrees, branches, and PRs are left untouched — issue state only.",
       destructive: true,
-      confirmLabel: targeting ? `Close ${scopeKeys.length}` : "Close released",
-      details: [{ label: "Scope", value: "Release-branch-contained links only" }],
+      confirmLabel: targetKeys ? `Close ${targetKeys.length}` : "Close released",
+      details: [{ label: "Scope", value: repoFilter && scopeKeys.length === 0 ? `${repoFilter} (release-branch-contained links only)` : "Release-branch-contained links only" }],
     })
     if (!ok) return
     if (!targeting) {
@@ -515,7 +644,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
       }
       return
     }
-    for (const key of scopeKeys) {
+    for (const key of targetKeys) {
       try {
         const { run_id } = await createRun.mutateAsync({
           command: "cleanup",
@@ -532,6 +661,37 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   }
 
   async function handleCleanupMerged() {
+    if (repoFilter) {
+      if (eligibleMergedKeys.length === 0) {
+        toast.info(`No merged or closed worktrees in ${repoFilter}`)
+        return
+      }
+      const ok = await confirm({
+        action: "cleanup",
+        title: `Cleanup merged worktrees in ${repoFilter} (${eligibleMergedKeys.length})`,
+        description:
+          "Removes every active linked worktree in this repo whose PR/MR is merged or closed. Live harnesses and invalid worktrees are skipped, never torn down.",
+        destructive: true,
+        confirmLabel: `Cleanup ${eligibleMergedKeys.length}`,
+        details: [{ label: "Scope", value: `${repoFilter} (${eligibleMergedKeys.length} merged/closed)` }],
+      })
+      if (!ok) return
+      for (const key of eligibleMergedKeys) {
+        try {
+          const { run_id } = await createRun.mutateAsync({
+            command: "cleanup",
+            args: [key],
+            confirm: true,
+          })
+          toast.success(`Cleanup ${key} started`, {
+            action: { label: "View", onClick: () => navigate(`/runs/${run_id}`) },
+          })
+        } catch (err) {
+          toast.error(`${key}: ${errorText(err)}`)
+        }
+      }
+      return
+    }
     const ok = await confirm({
       action: "cleanup",
       title: "Cleanup merged worktrees",
@@ -812,7 +972,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   async function handleCopyJson() {
     if (!worktrees) return
     try {
-      await copyToClipboard(JSON.stringify(worktrees, null, 2))
+      await copyToClipboard(JSON.stringify(scopedWorktrees, null, 2))
       toast.success("Status JSON copied")
     } catch (err) {
       toast.error(errorText(err))
@@ -823,7 +983,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     if (!worktrees) return
     downloadText(
       "workagent-status.csv",
-      toCsv(CSV_HEADERS, worktreeRows(worktrees)),
+      toCsv(CSV_HEADERS, worktreeRows(scopedWorktrees)),
       "text/csv",
     )
   }
@@ -860,17 +1020,20 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     refreshingKeys,
   }
   const [visibleKeys, setVisibleKeys] = useState<string[]>([])
+  const scopedVisibleKeys = useMemo(() => {
+    if (scopedActiveKeys.length === 0) return []
+    const allowed = new Set(scopedActiveKeys)
+    return visibleKeys.filter((k) => allowed.has(k))
+  }, [visibleKeys, scopedActiveKeys])
   const { activeItem: focusedKey } = useListHotkeys({
-    items: visibleKeys,
+    items: scopedVisibleKeys,
     onOpen: (key) => handleOpenWorktree(key),
     onSync: (key) => tableActions.onSync?.(key),
     onReview: (key) => tableActions.onReview?.(key),
     onCleanup: (key) => tableActions.onCleanup?.(key),
     onFocusSearch: () => document.getElementById("dashboard-q")?.focus(),
   })
-  const invalidCount = worktrees
-    ? Object.values(worktrees).filter((e) => e.wt_valid === false).length
-    : 0
+  const invalidCount = Object.values(scopedWorktrees).filter((e) => e.wt_valid === false).length
 
   return (
     <div className="min-w-0">
@@ -898,24 +1061,38 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
               adhocTitle={selCount > 0 ? `Run an adhoc prompt on ${selCount} selected worktrees` : "Run an adhoc prompt (pick worktrees on the Launch tab)"}
               onAdhoc={() => navigate("/launch?mode=adhoc" + (selCount > 0 ? `&ref=${encodeURIComponent([...selected].sort().join("\n"))}` : ""))}
               syncLabel={scopeLabel("Sync")}
-              syncTitle={selCount > 0 ? `Sync ${selCount} selected worktrees` : "Sync every active linked worktree"}
+              syncTitle={selCount > 0 ? `Sync ${selCount} selected worktrees` : repoFilter ? `Sync ${repoFilter} active worktrees` : "Sync every active linked worktree"}
               onSync={() => void handleSyncAll()}
               reviewLabel={scopeLabel("Review")}
-              reviewTitle={selCount > 0 ? `Review ${selCount} selected worktrees` : "Review every active linked worktree"}
+              reviewTitle={selCount > 0 ? `Review ${selCount} selected worktrees` : repoFilter ? `Review ${repoFilter} active worktrees` : "Review every active linked worktree"}
               onReview={() => void handleReviewAll()}
-              fixLabel={selCount > 0 ? `Fix (${selCount})` : "Fix all PR comments"}
-              fixTitle={selCount > 0 ? `Fix PR comments on ${selCount} selected worktrees` : "Fix PR comments on every active linked worktree"}
+              fixLabel={selCount > 0 ? `Fix (${selCount})` : repoFilter ? `Fix ${repoFilter} (${scopedActiveKeys.length})` : "Fix all PR comments"}
+              fixTitle={selCount > 0 ? `Fix PR comments on ${selCount} selected worktrees` : repoFilter ? `Fix PR comments on ${repoFilter} active worktrees` : "Fix PR comments on every active linked worktree"}
               onFix={() => void handleFixAll()}
-              cleanupLabel={scopeLabel("Cleanup")}
-              cleanupDisabled={selCount > 0}
-              cleanupTitle={selCount > 0 ? "Clear selection to clean all merged (or Delete per row)" : "Clean every merged/closed linked worktree"}
+              cleanupLabel={
+                selCount > 0
+                  ? `Cleanup (${selCount})`
+                  : repoFilter
+                    ? `Cleanup ${repoFilter} (${eligibleMergedKeys.length})`
+                    : "Cleanup all"
+              }
+              cleanupDisabled={selCount > 0 || (Boolean(repoFilter) && eligibleMergedKeys.length === 0)}
+              cleanupTitle={
+                selCount > 0
+                  ? "Clear selection to clean all merged (or Delete per row)"
+                  : repoFilter
+                    ? eligibleMergedKeys.length > 0
+                      ? `Clean ${eligibleMergedKeys.length} merged/closed worktrees in ${repoFilter}`
+                      : `No merged/closed worktrees in ${repoFilter}`
+                    : "Clean every merged/closed linked worktree"
+              }
               onCleanup={() => void handleCleanupMerged()}
               onCopyJson={() => void handleCopyJson()}
               onDownloadCsv={handleDownloadCsv}
             />
-            <span title={scopeKeys.length > 0 ? `Close issues for ${scopeKeys.length} selected worktrees (active + deleted) contained in the release branch` : "Close every released linked issue"}>
+            <span title={scopeKeys.length > 0 ? `Close issues for ${scopeKeys.length} selected worktrees (active + deleted) contained in the release branch` : repoFilter ? `Close released issues in ${repoFilter}` : "Close every released linked issue"}>
               <Button variant="outline" size="sm" onClick={handleCloseReleased}>
-                {scopeKeys.length > 0 ? `Close released (${scopeKeys.length})` : "Close released"}
+                {scopeKeys.length > 0 ? `Close released (${scopeKeys.length})` : repoFilter ? `Close released (${repoFilter})` : "Close released"}
               </Button>
             </span>
             <div
@@ -963,6 +1140,8 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
           </div>
         }
       />
+
+      <RepoScopeBar scope={repoScope} />
 
       {pausedCount > 0 ? (
         <div className="mb-3">
@@ -1022,15 +1201,24 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
           <WorktreeFilterForm
             filter={sharedFilter}
             onChange={setSharedFilter}
-            worktrees={{ ...(worktrees ?? {}), ...(inactiveAll ?? {}), ...(deletedAll ?? {}) }}
+            worktrees={{ ...scopedWorktrees, ...scopedInactive, ...scopedDeleted }}
             idPrefix="dashboard"
           />
-          {viewMode === "board" ? (
+          {repoFilter && repoScope.isReady && scopedActiveKeys.length === 0 ? (
+            <EmptyState
+              icon={<FolderGit2 className="size-10" aria-hidden />}
+              title={`No active worktrees in ${repoFilter}`}
+              description="Other sections below still show candidates, deactivated, deleted, and release items for this repository."
+            >
+              <Button variant="outline" size="sm" onClick={() => repoScope.setRepo("")}>
+                Show all repos
+              </Button>
+            </EmptyState>
+          ) : viewMode === "board" ? (
             <WorktreeBoard
-              worktrees={worktrees}
+              worktrees={scopedWorktrees}
               actions={tableActions}
               filter={sharedFilter}
-              repoTabs={repos ? { ...repoTabs, repos } : undefined}
               selection={{ selected, onSelectionChange: setSelected, onVisibleKeys: setVisibleKeys }}
               flows={flowsData?.flows}
             />
@@ -1038,10 +1226,9 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
             <>
               <div className="md:hidden">
                 <WorktreeBoard
-                  worktrees={worktrees}
+                  worktrees={scopedWorktrees}
                   actions={tableActions}
                   filter={sharedFilter}
-                  repoTabs={repos ? { ...repoTabs, repos } : undefined}
                   selection={{ selected, onSelectionChange: setSelected, onVisibleKeys: setVisibleKeys }}
                   flows={flowsData?.flows}
                   stacked
@@ -1049,11 +1236,11 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
               </div>
               <div className="hidden md:block">
                 <StatusTable
-                  worktrees={worktrees}
+                  worktrees={scopedWorktrees}
                   actions={tableActions}
                   showWorktree={showWorktree}
                   networkExposed={info?.network_exposed ?? false}
-                  repoTabs={repos ? { ...repoTabs, repos } : undefined}
+                  repos={repos}
                   selection={{ selected, onSelectionChange: setSelected, onVisibleKeys: setVisibleKeys }}
                   embed={{ externalFilter: sharedFilter, onExternalFilterChange: setSharedFilter, filterParam: null, hideFilter: true }}
                   focusedKey={focusedKey}
@@ -1065,11 +1252,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         </div>
       )}
       <DeactivatedTable
-        worktrees={Object.fromEntries(
-          Object.entries(inactiveAll ?? {}).filter(
-            ([k, e]) => !(k in (worktrees ?? {})) && !e.deleted_at,
-          ),
-        )}
+        worktrees={scopedInactive}
         filter={sharedFilter}
         actions={{
           onOpenWorktree: handleOpenWorktree,
@@ -1078,9 +1261,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         }}
       />
       <DeletedTable
-        worktrees={Object.fromEntries(
-          Object.entries(deletedAll ?? {}).filter(([, e]) => !!e.deleted_at),
-        )}
+        worktrees={scopedDeleted}
         repos={repos}
         filter={sharedFilter}
         onDestroyDeleted={handleDestroyDeletedMany}
@@ -1094,10 +1275,10 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         }}
       />
       <div className="mt-6">
-        <CandidatesCard />
+        <CandidatesCard repoFilter={repoFilter} repos={repos} />
       </div>
       <div className="mt-6">
-        <ReleaseCard />
+        <ReleaseCard repoFilter={repoFilter} />
       </div>
       <Accordion type="single" collapsible className="mt-3 rounded-md border border-border/70 px-3">
         <AccordionItem value="cache-ttls">

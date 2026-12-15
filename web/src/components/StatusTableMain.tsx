@@ -98,6 +98,7 @@ export function StatusTable({
   networkExposed = false,
   className,
   repoTabs,
+  repos: reposProp,
   selection,
   embed,
   focusedKey,
@@ -109,6 +110,7 @@ export function StatusTable({
   networkExposed?: boolean
   className?: string
   repoTabs?: { repoFilter: string; setRepo: (v: string) => void; tabs: { names: string[]; counts: Map<string, number>; other: number }; repos: Repo[] }
+  repos?: Repo[]
   selection?: StatusTableSelection
   embed?: StatusTableEmbed
   focusedKey?: string
@@ -166,7 +168,7 @@ export function StatusTable({
    * ({button_id: false} hides); rows resolve via the same repo matcher as
    * the repo tabs. Missing repo/map → empty set (all visible). */
   const overlayHiddenByRow = useMemo(() => {
-    const repos = repoTabs?.repos ?? []
+    const repos = reposProp ?? repoTabs?.repos ?? []
     const byRepo = new Map<string, Set<string>>()
     for (const r of repos) byRepo.set(r.name, hiddenOverlayIds(r.overlay_buttons))
     const out = new Map<string, Set<string>>()
@@ -177,7 +179,7 @@ export function StatusTable({
       out.set(key, byRepo.get(repoKey) ?? new Set<string>())
     }
     return out
-  }, [worktrees, repoTabs])
+  }, [worktrees, reposProp, repoTabs])
   const keys = useMemo(() => {
     const f: WorktreeFilterState = { q, pr: prFilter, issue: issueFilter, author: authorFilter }
     const repoOf = repoTabs ? (entry: WorktreeMap[string]) => repoKeyForItem(entry, repoTabs.repos) : undefined

@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Expand the Dashboard repository filter to all page sections and redesign it as a prominent top scope bar with searchable overflow [284]
 - Add auto-sync, auto-fix test failures, and redesigned cleanup dialog options [294]
 - Sync prodtest plan validator and redaction rules with updated prodtest-plan and prodtest-run skills [292]
 - Detect and display production test plans from PRs, MRs, and releases in the Prodtests table, plan viewer, and prodtest actions [290]

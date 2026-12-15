@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { MemoryRouter } from "react-router-dom"
 import { StatusTable } from "./StatusTableMain"
 import type { StatusTableActions } from "./StatusTable"
-import type { PrDetail, WorktreeMap } from "@/lib/api"
+import type { PrDetail, Repo, WorktreeMap } from "@/lib/api"
 
 afterEach(cleanup)
 
@@ -139,5 +139,39 @@ describe("StatusTable parent_key_ref visibility", () => {
     expect(screen.getAllByText("github:ynsr/workagent#3").length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText("github:ynsr/workagent#4").length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText("github:ynsr/workagent#5").length).toBeGreaterThanOrEqual(1)
+  })
+})
+
+describe("StatusTable standalone repos prop", () => {
+  it("accepts repos without repoTabs, omits inner Filter by repo pills, and hides configured overlay buttons", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const repos: Repo[] = [
+      {
+        name: "workagent",
+        path: "/home/bs/projects/personal/workagent",
+        overlay_buttons: { review: false },
+      },
+    ]
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <StatusTable
+            worktrees={{
+              "github:ynsr/workagent#284": {
+                worktree: "/home/bs/dev/worktrees/workagent/284--impl",
+                branch: "284--impl",
+                repo: "/home/bs/projects/personal/workagent",
+                wt_valid: true,
+              },
+            }}
+            actions={{ ...noopActions, onReview: vi.fn() }}
+            repos={repos}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(screen.queryByRole("tablist", { name: /filter by repo/i })).toBeNull()
+    expect(screen.queryByRole("button", { name: /^review$/i })).toBeNull()
   })
 })

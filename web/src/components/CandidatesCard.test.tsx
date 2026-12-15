@@ -36,6 +36,18 @@ vi.mock("@/lib/queries", () => ({
           repo_name: "proj",
           author: "alice",
         },
+        {
+          key: "github:o/other#13",
+          number: 13,
+          title: "Other repo PR",
+          url: "https://github.com/o/other/pull/13",
+          branch: "feat/other",
+          updated: "2026-11-20T00:00:00Z",
+          state: "open",
+          repo: "o/other",
+          repo_name: "other",
+          author: "bob",
+        },
       ],
       warnings: [],
     },
@@ -58,6 +70,16 @@ vi.mock("@/lib/queries", () => ({
           creator: "me",
           repo_hint: "proj",
         },
+        {
+          key: "IPG-88",
+          title: "Unmapped issue",
+          url: "https://jira.example.com/browse/IPG-88",
+          status: "To Do",
+          created: "2026-11-20T00:00:00Z",
+          assignee: "me",
+          creator: "me",
+          repo_hint: "",
+        },
       ],
       warnings: [],
     },
@@ -67,20 +89,26 @@ vi.mock("@/lib/queries", () => ({
   })
   },
   useCandidatesWorktrees: () => ({
-    data: { worktrees: [], warnings: [] },
+    data: {
+      worktrees: [
+        { path: "/wt/proj/feat-a", branch: "feat/a", repo: "/repos/proj", key_guess: "IPG-1" },
+        { path: "/wt/other/feat-b", branch: "feat/b", repo: "/repos/other", key_guess: "IPG-2" },
+      ],
+      warnings: [],
+    },
     isPending: false,
     isError: false,
     isFetching: false,
   }),
 }))
 
-function renderCard() {
+function renderCard(props: { repoFilter?: string; repos?: { name: string; path: string }[] } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <MemoryRouter>
       <QueryClientProvider client={client}>
         <ConfirmProvider>
-          <CandidatesCard />
+          <CandidatesCard {...props} />
         </ConfirmProvider>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -100,7 +128,7 @@ describe("CandidatesCard Register buttons", () => {
     const user = userEvent.setup()
     renderCard()
 
-    await user.click(screen.getByRole("button", { name: "Register" }))
+    await user.click(screen.getAllByRole("button", { name: "Register" })[0]!)
     await user.click(screen.getByRole("button", { name: "Register #12" }))
 
     expect(mutateAsync).toHaveBeenCalledWith({
@@ -115,7 +143,7 @@ describe("CandidatesCard Register buttons", () => {
     renderCard()
 
     await user.click(screen.getByRole("tab", { name: /Recent issues/ }))
-    await user.click(screen.getByRole("button", { name: "Register" }))
+    await user.click(screen.getAllByRole("button", { name: "Register" })[0]!)
     expect(screen.getByRole("heading", { name: "Register IPG-77" })).toBeInTheDocument()
 
     await user.click(screen.getByText("Select a repo…"))
@@ -143,5 +171,67 @@ describe("CandidatesCard cache behavior", () => {
     for (const call of useCandidatesIssuesSpy.mock.calls) {
       expect(call[0]).toBe(false)
     }
+  })
+})
+
+describe("CandidatesCard repoFilter", () => {
+  const repos = [
+    { name: "proj", path: "/repos/proj" },
+    { name: "other", path: "/repos/other" },
+  ]
+
+  it("filters PRs, worktrees, and issues by repoFilter and toggles unmapped issues", async () => {
+    const user = userEvent.setup()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { rerender } = render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <ConfirmProvider>
+            <CandidatesCard repoFilter="proj" repos={repos} />
+          </ConfirmProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+
+    // PRs tab: only proj PR
+    expect(screen.getByText("Fix bug")).toBeInTheDocument()
+    expect(screen.queryByText("Other repo PR")).toBeNull()
+
+    // Worktrees tab: only proj worktree
+    await user.click(screen.getByRole("tab", { name: /Worktrees \(1\)/ }))
+    expect(screen.getByText("feat/a")).toBeInTheDocument()
+    expect(screen.queryByText("feat/b")).toBeNull()
+
+    // Issues tab: only proj issue, plus unmapped toggle
+    await user.click(screen.getByRole("tab", { name: /Recent issues \(1\)/ }))
+    expect(screen.getByText("Add feature")).toBeInTheDocument()
+    expect(screen.queryByText("Unmapped issue")).toBeNull()
+
+    const toggle = screen.getByRole("button", { name: /show 1 unmapped issue/i })
+    await user.click(toggle)
+    expect(screen.getByText("Unmapped issue")).toBeInTheDocument()
+
+    // Switching repoFilter resets unmapped toggle to false
+    rerender(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <ConfirmProvider>
+            <CandidatesCard repoFilter="other" repos={repos} />
+          </ConfirmProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    expect(screen.queryByText("Unmapped issue")).toBeNull()
+    expect(screen.getByRole("button", { name: /show 1 unmapped issue/i })).toBeInTheDocument()
+  })
+
+  it("shows all items and hides unmapped toggle when repoFilter is empty", async () => {
+    const user = userEvent.setup()
+    renderCard({ repoFilter: "", repos })
+    expect(screen.getByText("Fix bug")).toBeInTheDocument()
+    expect(screen.getByText("Other repo PR")).toBeInTheDocument()
+    await user.click(screen.getByRole("tab", { name: /Recent issues \(2\)/ }))
+    expect(screen.getByText("Unmapped issue")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /unmapped/i })).toBeNull()
   })
 })

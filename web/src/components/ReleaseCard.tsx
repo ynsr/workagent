@@ -50,11 +50,13 @@ function relativeFetchMs(iso: string | null | undefined): string {
   return new Date(ms).toLocaleString()
 }
 
-export function ReleaseCard() {
+export function ReleaseCard({ repoFilter = "" }: { repoFilter?: string } = {}) {
   const qc = useQueryClient()
   const { data: repos, isPending, isError } = useRepos()
   const [refreshing, setRefreshing] = useState(false)
-  const branchedNames = (repos ?? []).filter((r) => r.release_branch).map((r) => r.name)
+  const allBranched = (repos ?? []).filter((r) => r.release_branch)
+  const branched = repoFilter ? allBranched.filter((r) => r.name === repoFilter) : allBranched
+  const branchedNames = branched.map((r) => r.name)
   const releaseQueries = useReleaseStatuses(branchedNames)
   const anyFetching = refreshing || (Array.isArray(releaseQueries) && releaseQueries.some((q) => q?.isFetching))
 
@@ -116,21 +118,26 @@ export function ReleaseCard() {
       </Card>
     )
   }
-  const branched = repos.filter((r) => r.release_branch)
   if (branched.length === 0) {
     return (
       <Card>
         <CardHeader>
           <CardTitle>Ready to release</CardTitle>
           <CardDescription>
-            No registered repo has a release branch yet.
+            {repoFilter
+              ? `Release status for ${repoFilter}.`
+              : "No registered repo has a release branch yet."}
           </CardDescription>
         </CardHeader>
         <CardContent>
           <EmptyState
             icon={<Rocket aria-hidden />}
-            title="No release branches"
-            description="Set one via repo update NAME --release-branch X."
+            title={repoFilter ? "No release branch" : "No release branches"}
+            description={
+              repoFilter
+                ? `${repoFilter} has no release branch configured.`
+                : "Set one via repo update NAME --release-branch X."
+            }
           />
         </CardContent>
       </Card>
