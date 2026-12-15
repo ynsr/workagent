@@ -759,21 +759,19 @@ def test_git_status_error_fails_gates(monkeypatch):
     assert gate.get("error")
 
 
-def test_skip_bar_for_review_and_clean_sync():
-    """Bot 8: review sessions and do-nothing syncs always run the judge."""
+def test_skip_bar_for_review_and_clean_sync(monkeypatch):
+    """Issue #288: exact JOB_DONE with passing gates skips the judge regardless of expect_changes."""
     from workagent import cli_validate as cv
+    monkeypatch.delenv("WORKAGENT_ALWAYS_JUDGE", raising=False)
     delivered = {"passed": True, "checks": {
         "pushed": {"detail": "in sync"},
         "diff": {"detail": "pushed and clean; work delivered"}}}
-    assert cv._judge_may_skip("JOB_DONE", "exact", delivered, True,
-                              "review") is False
-    assert cv._judge_may_skip("JOB_DONE", "exact", delivered, True,
-                              "start") is False
+    assert cv._judge_may_skip("JOB_DONE", "exact", delivered, False) is True
+    assert cv._judge_may_skip("JOB_DONE", "exact", delivered, True) is True
     delivered_origin = {"passed": True, "checks": {
         "pushed": {"detail": "in sync with origin/feat/x"},
         "diff": {"detail": "pushed and clean; work delivered"}}}
-    assert cv._judge_may_skip("JOB_DONE", "exact", delivered_origin, True,
-                              "fix_comments") is False
+    assert cv._judge_may_skip("JOB_DONE", "exact", delivered_origin, True) is True
 
 
 def test_max_retries_defaults_and_precedence(monkeypatch, isolated_config):
@@ -1000,7 +998,8 @@ def test_fix_comments_pushed_without_upstream_does_not_retry(tmp_path, monkeypat
     assert res["verdict"] == "JOB_DONE"
     assert res["attempts"] == 1
     assert len(run_calls) == 1
-    assert len(judge_calls) == 1
+    assert len(judge_calls) == 0
+    assert res["runs"][0]["trace"]["phase"] == "judge-skipped"
 
 
 def test_real_git_push_without_upstream_passes_gates(tmp_path):
@@ -1060,7 +1059,7 @@ def test_validate_headless_ignores_judge_when_harness_disables_it(monkeypatch):
 
 
 def test_validate_headless_runs_judge_for_omp(monkeypatch):
-    """Issue #223: omp (need_judgment=True) invokes run_judge on review."""
+    """Issue #223: omp (need_judgment=True) invokes run_judge when no verdict token is emitted."""
     from workagent import cli_validate as cv
     monkeypatch.setattr(cv, "dirty_gate", lambda *a, **k: {"dirty": False, "porcelain": ""})
     monkeypatch.setattr(cv, "run_deterministic_gates",
@@ -1069,7 +1068,7 @@ def test_validate_headless_runs_judge_for_omp(monkeypatch):
     res = cv.validate_headless(
         worktree="/wt", branch="feat/x", prompt="review this",
         session_type="review",
-        run_once=lambda p: {"exit_code": 0, "transcript": "done\nJOB_DONE"},
+        run_once=lambda p: {"exit_code": 0, "transcript": "done"},
         run_judge=lambda p: (judge_calls.append(p) or "ok\nJOB_DONE"),
         harness_name="omp")
     assert res["verdict"] == "JOB_DONE"
@@ -1395,7 +1394,8 @@ def test_run_harness_emits_judge_logs_when_judge_runs(
         launch_calls.append(args)
         sf = kw.get("session_file")
         if sf:
-            Path(sf).write_text("looks good\nJOB_DONE", encoding="utf-8")
+            text = "looks good" if len(launch_calls) == 1 else "looks good\nJOB_DONE"
+            Path(sf).write_text(text, encoding="utf-8")
         return 0
 
     monkeypatch.setattr(backend, "launch", fake_launch)
@@ -1422,3 +1422,133 @@ def test_run_harness_emits_judge_logs_when_judge_runs(
     assert len(val_evs) == 1
     assert val_evs[0]["stream"] == "system"
     assert val_evs[0]["payload"] == "validation: JOB_DONE (attempts=1)"
+
+
+def test_issue_288_job_done_skips_judge_for_fix_comments_start_and_review(monkeypatch):
+    """Issue #288: exact JOB_DONE with passing gates skips judge for fix_comments, start, and review."""
+    from workagent import cli_validate as cv
+    monkeypatch.delenv("WORKAGENT_ALWAYS_JUDGE", raising=False)
+    monkeypatch.setattr(cv, "dirty_gate", lambda *a, **k: {"dirty": False, "porcelain": ""})
+    delivered = {
+        "passed": True,
+        "checks": {
+            "pushed": {"ok": True, "detail": "in sync with origin/feat/288"},
+            "diff": {"ok": True, "detail": "pushed and clean; work delivered"},
+        },
+        "reasons": [],
+    }
+    monkeypatch.setattr(cv, "run_deterministic_gates", lambda *a, **k: delivered)
+
+    for session_type in ("fix_comments", "start", "review"):
+        judge_calls = []
+        res = cv.validate_headless(
+            worktree="/wt", branch="feat/288", prompt="do work",
+            session_type=session_type,
+            run_once=lambda p: {"exit_code": 0, "transcript": "all done\n\nJOB_DONE"},
+            run_judge=lambda p: (judge_calls.append(p) or "ok\nJOB_DONE"),
+            harness_name="omp",
+        )
+        assert res["verdict"] == "JOB_DONE", session_type
+        assert res["attempts"] == 1, session_type
+        assert judge_calls == [], f"judge must not run for {session_type}"
+        assert res["runs"][0]["trace"]["phase"] == "judge-skipped", session_type
+
+
+def test_issue_288_incomplete_token_retries_without_judge(monkeypatch):
+    """Issue #288: exact INCOMPLETE_OR_FAILED_JOB retries directly without calling run_judge."""
+    from workagent import cli_validate as cv
+    monkeypatch.delenv("WORKAGENT_ALWAYS_JUDGE", raising=False)
+    monkeypatch.setattr(cv, "dirty_gate", lambda *a, **k: {"dirty": False, "porcelain": ""})
+    monkeypatch.setattr(cv, "run_deterministic_gates",
+                        lambda *a, **k: {"passed": True, "checks": {}, "reasons": []})
+    judge_calls = []
+    attempts = []
+
+    def run_once(prompt):
+        attempts.append(prompt)
+        if len(attempts) == 1:
+            return {"exit_code": 0, "transcript": "still broken\nINCOMPLETE_OR_FAILED_JOB"}
+        return {"exit_code": 0, "transcript": "fixed\nJOB_DONE"}
+
+    res = cv.validate_headless(
+        worktree="/wt", branch="feat/288", prompt="do work",
+        session_type="fix_comments", max_retries=3,
+        run_once=run_once,
+        run_judge=lambda p: (judge_calls.append(p) or "ok\nJOB_DONE"),
+        harness_name="omp",
+    )
+    assert res["verdict"] == "JOB_DONE"
+    assert res["attempts"] == 2
+    assert judge_calls == []
+    assert res["runs"][0]["trace"]["phase"] == "judge-skipped"
+    assert res["runs"][0]["trace"]["verdict"] == "INCOMPLETE_OR_FAILED_JOB"
+    assert res["runs"][1]["trace"]["phase"] == "judge-skipped"
+    assert res["runs"][1]["trace"]["terminal"] == "JOB_DONE"
+
+    # Exhausting retries on exact INCOMPLETE_OR_FAILED_JOB ends with MAX_RETRIES_EXCEEDED without judge.
+    judge_calls.clear()
+    res_max = cv.validate_headless(
+        worktree="/wt", branch="feat/288", prompt="do work",
+        session_type="review", max_retries=1,
+        run_once=lambda p: {"exit_code": 0, "transcript": "failed\nINCOMPLETE_OR_FAILED_JOB"},
+        run_judge=lambda p: (judge_calls.append(p) or "nope\nINCOMPLETE_OR_FAILED_JOB"),
+        harness_name="omp",
+    )
+    assert res_max["verdict"] == "MAX_RETRIES_EXCEEDED"
+    assert res_max["attempts"] == 2
+    assert judge_calls == []
+
+
+def test_issue_288_intentional_on_review_skips_judge(monkeypatch):
+    """Issue #288: exact INTENTIONALLY_UNCOMMITTED_CHANGES on review with passing gates skips judge."""
+    from workagent import cli_validate as cv
+    monkeypatch.delenv("WORKAGENT_ALWAYS_JUDGE", raising=False)
+    monkeypatch.setattr(cv, "dirty_gate", lambda *a, **k: {"dirty": False, "porcelain": ""})
+    monkeypatch.setattr(cv, "run_deterministic_gates",
+                        lambda *a, **k: {"passed": True, "checks": {}, "reasons": []})
+    judge_calls = []
+    res = cv.validate_headless(
+        worktree="/wt", branch="feat/288", prompt="review",
+        session_type="review",
+        run_once=lambda p: {"exit_code": 0, "transcript": "kept local\nINTENTIONALLY_UNCOMMITTED_CHANGES"},
+        run_judge=lambda p: (judge_calls.append(p) or "ok\nJOB_DONE"),
+        harness_name="omp",
+    )
+    assert res["verdict"] == "INTENTIONALLY_UNCOMMITTED_CHANGES"
+    assert judge_calls == []
+    assert res["runs"][0]["trace"]["phase"] == "judge-skipped"
+
+
+def test_issue_288_missing_or_tolerant_token_and_always_judge_still_run_judge(monkeypatch):
+    """Issue #288: missing/tolerant verdict tokens and WORKAGENT_ALWAYS_JUDGE=1 still invoke judge."""
+    from workagent import cli_validate as cv
+    monkeypatch.delenv("WORKAGENT_ALWAYS_JUDGE", raising=False)
+    monkeypatch.setattr(cv, "dirty_gate", lambda *a, **k: {"dirty": False, "porcelain": ""})
+    monkeypatch.setattr(cv, "run_deterministic_gates",
+                        lambda *a, **k: {"passed": True, "checks": {}, "reasons": []})
+
+    for tx in ("finished without token", "Not JOB_DONE yet"):
+        judge_calls = []
+        res = cv.validate_headless(
+            worktree="/wt", branch="feat/288", prompt="do work",
+            session_type="fix_comments",
+            run_once=lambda p, _tx=tx: {"exit_code": 0, "transcript": _tx},
+            run_judge=lambda p: (judge_calls.append(p) or "ok\nJOB_DONE"),
+            harness_name="omp",
+        )
+        assert res["verdict"] == "JOB_DONE"
+        assert len(judge_calls) == 1
+        assert res["runs"][0]["trace"]["phase"] == "judge"
+
+    monkeypatch.setenv("WORKAGENT_ALWAYS_JUDGE", "1")
+    for tx in ("done\nJOB_DONE", "failed\nINCOMPLETE_OR_FAILED_JOB"):
+        judge_calls = []
+        res = cv.validate_headless(
+            worktree="/wt", branch="feat/288", prompt="do work",
+            session_type="fix_comments", max_retries=0,
+            run_once=lambda p, _tx=tx: {"exit_code": 0, "transcript": _tx},
+            run_judge=lambda p: (judge_calls.append(p) or "ok\nJOB_DONE"),
+            harness_name="omp",
+        )
+        assert len(judge_calls) == 1
+        assert res["runs"][0]["trace"]["phase"] == "judge"
