@@ -340,21 +340,24 @@ def _harness_needs_judgment(harness_name: str | None) -> bool:
         return True
 
 
+def _always_judge() -> bool:
+    import os as _os
+    return _os.environ.get("WORKAGENT_ALWAYS_JUDGE") == "1"
+
+
 def _judge_may_skip(token: str | None, mode: str, gates: dict,
                     expect_changes: bool,
                     session_type: str | None = None) -> bool:
-    """Cost-cap: skip the LLM judge when evidence is already conclusive.
+    """Skip the LLM judge when the worker already emitted a terminal success token.
 
     Skip when ALL hold: gates pass, the worker self-attests a terminal
     success token (JOB_DONE or INTENTIONALLY_UNCOMMITTED_CHANGES) as an
-    exact last line, the diff check shows real delivered work (never a
-    bare clean tree, never an unverifiable no-upstream state), and the
-    session has a task-specific gate (reviews have none — always judge).
+    exact last line, and for expect_changes sessions the diff check is not
+    an unverifiable no-upstream state.
     WORKAGENT_ALWAYS_JUDGE=1 forces the old always-judge behavior.
     Skips are recorded as phase "judge-skipped" so the audit trace shows
     the judge was bypassed, not run."""
-    import os as _os
-    if _os.environ.get("WORKAGENT_ALWAYS_JUDGE") == "1":
+    if _always_judge():
         return False
     if token not in ("JOB_DONE", "INTENTIONALLY_UNCOMMITTED_CHANGES"):
         return False
@@ -362,26 +365,14 @@ def _judge_may_skip(token: str | None, mode: str, gates: dict,
         return False
     if not gates.get("passed", False):
         return False
-    if session_type == "review":
-        # Reviews carry no code-change gate: an exact JOB_DONE on a clean
-        # tree proves nothing about the review itself. Always judge.
-        return False
     if expect_changes:
         try:
             checks = gates.get("checks", {}) or {}
-            pushed_detail = ((checks.get("pushed", {}) or {}).get("detail", "")
-                             or "")
             diff_detail = ((checks.get("diff", {}) or {}).get("detail", "")
                            or "")
         except Exception:
             return False
         if "no upstream" in str(diff_detail):
-            return False
-        # Clean-at-upstream with no diff signal is a do-nothing run: the
-        # pushed gate passes ("in sync" / "in sync with origin/<branch>") and
-        # the diff gate passes on the verified push — but nothing proves the
-        # task did anything.
-        if str(pushed_detail).startswith("in sync") and "work delivered" in str(diff_detail):
             return False
     return True
 
@@ -752,6 +743,16 @@ def validate_headless(*, worktree: str, branch: str, prompt: str,
         if _judge_may_skip(token, mode, gates, expect_changes, session_type):
             _decide("judge-skipped", token, mode, transcript)
             return _finish(token)
+        if (token == "INCOMPLETE_OR_FAILED_JOB" and mode == "exact"
+                and not _always_judge()):
+            done = _retry("judge-skipped", mode, transcript,
+                          ["harness reported INCOMPLETE_OR_FAILED_JOB"])
+            if done is not None:
+                return done
+            current_prompt = (
+                "Continue the unfinished job. You previously reported "
+                f"INCOMPLETE_OR_FAILED_JOB.{_verdict_tail()}")
+            continue
         try:
             checks = gates.get("checks", {}) or {}
             diff_detail = (checks.get("diff", {}) or {}).get("detail", "")

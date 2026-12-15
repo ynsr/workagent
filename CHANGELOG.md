@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Skip AI validation judgment when the agent already ended with an explicit verdict token such as JOB_DONE [288]
 - Show failed CI status immediately when a required GitLab job fails mid-pipeline and poll running CI faster in the web UI [279]
 - Hydrate desktop display and clipboard session environment variables for subprocesses and spawned terminals [277]
 - Adopt gemdelegate hooks (30m timeout, strict outcomes, dynamic models) and add Gemini Web link and summary card to RunDetail [269]
