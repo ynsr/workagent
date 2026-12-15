@@ -87,8 +87,8 @@ export function CandidatesCard({
   const needsBroad = filterProbe.range === "365" || filterProbe.scope.all
   const broadIssuesQuery = useCandidatesIssues(false, broadRange, broadMine, needsBroad)
   const issuesQuery = broadIssuesQuery.data ? broadIssuesQuery : initialIssuesQuery
-  const issues = issuesQuery.data?.issues ?? []
   const { scopedIssues, unmappedIssueCount } = useMemo(() => {
+    const issues = issuesQuery.data?.issues ?? []
     if (!repoFilter) return { scopedIssues: issues, unmappedIssueCount: 0 }
     let unmapped = 0
     const matched: IssueRow[] = []
@@ -102,7 +102,7 @@ export function CandidatesCard({
       }
     }
     return { scopedIssues: matched, unmappedIssueCount: unmapped }
-  }, [issues, repoFilter, showUnmappedIssues])
+  }, [issuesQuery.data?.issues, repoFilter, showUnmappedIssues])
   const filter: IssuesFilterState = {
     ...filterProbe,
     filtered: useMemo(
@@ -170,16 +170,18 @@ export function CandidatesCard({
     })
   }
 
-  const allPrs = prsQuery.data?.prs ?? []
-  const prs = useMemo(
-    () => (repoFilter ? allPrs.filter((pr) => repoKeyForItem({ repo: pr.repo_name ?? pr.repo }, repos) === repoFilter) : allPrs),
-    [allPrs, repoFilter, repos],
-  )
-  const allScanned = worktreesQuery.data?.worktrees ?? []
-  const scanned = useMemo(
-    () => (repoFilter ? allScanned.filter((wt) => repoKeyForItem({ repo: wt.repo, worktree: wt.path }, repos) === repoFilter) : allScanned),
-    [allScanned, repoFilter, repos],
-  )
+  const prs = useMemo(() => {
+    const allPrs = prsQuery.data?.prs ?? []
+    return repoFilter
+      ? allPrs.filter((pr) => repoKeyForItem({ repo: pr.repo_name ?? pr.repo }, repos) === repoFilter)
+      : allPrs
+  }, [prsQuery.data?.prs, repoFilter, repos])
+  const scanned = useMemo(() => {
+    const allScanned = worktreesQuery.data?.worktrees ?? []
+    return repoFilter
+      ? allScanned.filter((wt) => repoKeyForItem({ repo: wt.repo, worktree: wt.path }, repos) === repoFilter)
+      : allScanned
+  }, [worktreesQuery.data?.worktrees, repoFilter, repos])
   const warnings = [
     ...(prsQuery.data?.warnings ?? []),
     ...(issuesQuery.data?.warnings ?? []),

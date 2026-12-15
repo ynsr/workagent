@@ -412,7 +412,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         ? "Runs sync for each targeted worktree (implies --yes). Same strategy as a single sync: remote rebase by default, local merge with -m."
         : "Runs sync for every active linked worktree (implies --yes). Same strategy as a single sync: remote rebase by default, local merge with -m.",
       destructive: true,
-      confirmLabel: targeting ? `Sync ${targetKeys!.length}` : "Sync all",
+      confirmLabel: targetKeys ? `Sync ${targetKeys.length}` : "Sync all",
       details: [scopeDetail("Every active linked worktree")],
       extras: (
         <BulkConfirmExtras
@@ -488,7 +488,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         ? "Reviews each targeted worktree (non-TTY). Skips worktrees without a PR/MR, with a live harness, or with unresolved PR comments."
         : "Reviews every not-reviewed active linked worktree in parallel (non-TTY). Skips worktrees without a PR/MR, with a live harness, or with unresolved PR comments. Reviewed worktrees whose tip moved are reviewed again.",
       destructive: true,
-      confirmLabel: targeting ? `Review ${targetKeys!.length}` : "Review all",
+      confirmLabel: targetKeys ? `Review ${targetKeys.length}` : "Review all",
       details: [scopeDetail("Every active linked worktree")],
       extras: (
         <BulkConfirmExtras
@@ -563,7 +563,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         ? "Fixes open (not-resolved) PR/MR review comments on each targeted worktree (non-TTY). Validates each finding against the code and PR/MR description, resolves/closes fixed comments, then commits and pushes."
         : "Fixes open (not-resolved) PR/MR review comments on every active linked worktree with a PR/MR (non-TTY). Validates each finding against the code and PR/MR description, resolves/closes fixed comments (bot comments get a `Status: RESOLVED` second line), then commits and pushes.",
       destructive: true,
-      confirmLabel: targeting ? `Fix ${targetKeys!.length}` : "Fix all",
+      confirmLabel: targetKeys ? `Fix ${targetKeys.length}` : "Fix all",
       details: [scopeDetail("Every active linked worktree with a PR/MR")],
       extras: <BulkConfirmExtras idPrefix="fixall" harnessRef={harnessRef} modelRef={modelRef} effortRef={effortRef} />,
     })
@@ -627,7 +627,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         ? "Closes the tracker issue for each targeted worktree whose branch is contained in its repo release branch (merge-base --is-ancestor). Deactivated, deleted, or release-branch-less rows still close when their Jira issue is already in Product Test. Worktrees, branches, and PRs are left untouched — issue state only."
         : "Closes the tracker issue for every linked worktree (active, deactivated, and soft-deleted) whose branch is contained in its repo release branch (merge-base --is-ancestor). Deactivated, deleted, or release-branch-less rows still close when their Jira issue is already in Product Test. Worktrees, branches, and PRs are left untouched — issue state only.",
       destructive: true,
-      confirmLabel: targeting ? `Close ${targetKeys!.length}` : "Close released",
+      confirmLabel: targetKeys ? `Close ${targetKeys.length}` : "Close released",
       details: [{ label: "Scope", value: repoFilter && scopeKeys.length === 0 ? `${repoFilter} (release-branch-contained links only)` : "Release-branch-contained links only" }],
     })
     if (!ok) return
@@ -1056,10 +1056,10 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
               adhocTitle={selCount > 0 ? `Run an adhoc prompt on ${selCount} selected worktrees` : "Run an adhoc prompt (pick worktrees on the Launch tab)"}
               onAdhoc={() => navigate("/launch?mode=adhoc" + (selCount > 0 ? `&ref=${encodeURIComponent([...selected].sort().join("\n"))}` : ""))}
               syncLabel={scopeLabel("Sync")}
-              syncTitle={selCount > 0 ? `Sync ${selCount} selected worktrees` : "Sync every active linked worktree"}
+              syncTitle={selCount > 0 ? `Sync ${selCount} selected worktrees` : repoFilter ? `Sync ${repoFilter} active worktrees` : "Sync every active linked worktree"}
               onSync={() => void handleSyncAll()}
               reviewLabel={scopeLabel("Review")}
-              reviewTitle={selCount > 0 ? `Review ${selCount} selected worktrees` : "Review every active linked worktree"}
+              reviewTitle={selCount > 0 ? `Review ${selCount} selected worktrees` : repoFilter ? `Review ${repoFilter} active worktrees` : "Review every active linked worktree"}
               onReview={() => void handleReviewAll()}
               fixLabel={selCount > 0 ? `Fix (${selCount})` : repoFilter ? `Fix ${repoFilter} (${scopedActiveKeys.length})` : "Fix all PR comments"}
               fixTitle={selCount > 0 ? `Fix PR comments on ${selCount} selected worktrees` : repoFilter ? `Fix PR comments on ${repoFilter} active worktrees` : "Fix PR comments on every active linked worktree"}
@@ -1085,9 +1085,9 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
               onCopyJson={() => void handleCopyJson()}
               onDownloadCsv={handleDownloadCsv}
             />
-            <span title={scopeKeys.length > 0 ? `Close issues for ${scopeKeys.length} selected worktrees (active + deleted) contained in the release branch` : "Close every released linked issue"}>
+            <span title={scopeKeys.length > 0 ? `Close issues for ${scopeKeys.length} selected worktrees (active + deleted) contained in the release branch` : repoFilter ? `Close released issues in ${repoFilter}` : "Close every released linked issue"}>
               <Button variant="outline" size="sm" onClick={handleCloseReleased}>
-                {scopeKeys.length > 0 ? `Close released (${scopeKeys.length})` : "Close released"}
+                {scopeKeys.length > 0 ? `Close released (${scopeKeys.length})` : repoFilter ? `Close released (${repoFilter})` : "Close released"}
               </Button>
             </span>
             <div

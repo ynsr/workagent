@@ -289,9 +289,9 @@ describe("Dashboard page-wide repo filter", () => {
     await user.click(screen.getByRole("button", { name: "Sync alpha (2)" }))
     await user.click(screen.getByRole("button", { name: "Sync 2" }))
 
+    expect(mutateAsync).toHaveBeenCalledTimes(2)
     expect(mutateAsync).toHaveBeenCalledWith({ command: "sync", args: ["a-merged"], confirm: true })
     expect(mutateAsync).toHaveBeenCalledWith({ command: "sync", args: ["a-open"], confirm: true })
-    expect(mutateAsync).not.toHaveBeenCalledWith(expect.objectContaining({ args: expect.arrayContaining(["--all"]) }))
 
     mutateAsync.mockClear()
 

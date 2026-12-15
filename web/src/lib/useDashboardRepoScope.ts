@@ -38,6 +38,18 @@ export interface DashboardRepoScopeInput {
   candidateWorktrees?: CandidateWorktree[]
 }
 
+export function formatRepoBreakdown(b: RepoSectionBreakdown): string {
+  const parts: string[] = []
+  if (b.active > 0) parts.push(`${b.active} active`)
+  if (b.deactivated > 0) parts.push(`${b.deactivated} deactivated`)
+  if (b.deleted > 0) parts.push(`${b.deleted} deleted`)
+  if (b.candidatePrs > 0) parts.push(`${b.candidatePrs} ${b.candidatePrs === 1 ? "PR" : "PRs"}`)
+  if (b.candidateIssues > 0) parts.push(`${b.candidateIssues} ${b.candidateIssues === 1 ? "issue" : "issues"}`)
+  if (b.candidateWorktrees > 0) parts.push(`${b.candidateWorktrees} unregistered`)
+  if (b.hasReleaseBranch) parts.push("release branch")
+  return parts.join(" · ") || "No items"
+}
+
 function emptyBreakdown(hasReleaseBranch: boolean): RepoSectionBreakdown {
   return {
     active: 0,
@@ -135,6 +147,7 @@ export function useDashboardRepoScope({
   const known =
     raw === "" ||
     (raw === "(other)" && otherCount > 0) ||
+    (repos ?? []).some((r) => r.name === raw) ||
     entries.some((e) => e.name === raw)
   const repoFilter = !isReady ? raw : known ? raw : ""
 

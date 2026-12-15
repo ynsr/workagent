@@ -4,22 +4,10 @@ import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Tooltip, TooltipProvider } from "@/components/ui/tooltip"
-import type { DashboardRepoEntry, DashboardRepoScope, RepoSectionBreakdown } from "@/lib/useDashboardRepoScope"
+import { formatRepoBreakdown, type DashboardRepoEntry, type DashboardRepoScope } from "@/lib/useDashboardRepoScope"
 import { cn } from "@/lib/utils"
 
 const MAX_VISIBLE_REPOS = 6
-
-export function formatRepoBreakdown(b: RepoSectionBreakdown): string {
-  const parts: string[] = []
-  if (b.active > 0) parts.push(`${b.active} active`)
-  if (b.deactivated > 0) parts.push(`${b.deactivated} deactivated`)
-  if (b.deleted > 0) parts.push(`${b.deleted} deleted`)
-  if (b.candidatePrs > 0) parts.push(`${b.candidatePrs} ${b.candidatePrs === 1 ? "PR" : "PRs"}`)
-  if (b.candidateIssues > 0) parts.push(`${b.candidateIssues} ${b.candidateIssues === 1 ? "issue" : "issues"}`)
-  if (b.candidateWorktrees > 0) parts.push(`${b.candidateWorktrees} unregistered`)
-  if (b.hasReleaseBranch) parts.push("release branch")
-  return parts.join(" · ") || "No items"
-}
 
 function pillClass(active: boolean): string {
   return cn(

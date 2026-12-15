@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { render, screen, fireEvent } from "@testing-library/react"
-import { RepoScopeBar, formatRepoBreakdown } from "@/components/RepoScopeBar"
-import type { DashboardRepoEntry, DashboardRepoScope } from "@/lib/useDashboardRepoScope"
+import { RepoScopeBar } from "@/components/RepoScopeBar"
+import { formatRepoBreakdown, type DashboardRepoEntry, type DashboardRepoScope } from "@/lib/useDashboardRepoScope"
 
 function makeEntry(
   name: string,
