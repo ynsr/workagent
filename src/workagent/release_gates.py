@@ -36,6 +36,26 @@ class SkippedGate(HarnessError):
         self.reason = reason
 
 
+class CommandFailedError(HarnessError):
+    """Command exited non-zero or timed out; carries captured stdout/stderr."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        command: str = "",
+        returncode: int = 1,
+        stdout: str = "",
+        stderr: str = "",
+        exit_code: int = 1,
+    ) -> None:
+        super().__init__(message, exit_code)
+        self.command = command
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
 def _run_group(argv: list[str], cwd: str, timeout_s: int,
                env_file: str | None = None,
                extra_env: dict | None = None) -> str:
@@ -72,11 +92,17 @@ def _run_group(argv: list[str], cwd: str, timeout_s: int,
         assert proc.pid is not None
         os.killpg(proc.pid, signal.SIGTERM)
         try:
-            proc.communicate(timeout=_GRACE_S)
+            t_out, t_err = proc.communicate(timeout=_GRACE_S)
         except subprocess.TimeoutExpired:
             os.killpg(proc.pid, signal.SIGKILL)
-            proc.communicate()
-        raise HarnessError(f"command timed out: {' '.join(argv)}")
+            t_out, t_err = proc.communicate()
+        raise CommandFailedError(
+            f"command timed out: {' '.join(argv)}",
+            command=" ".join(argv),
+            returncode=124,
+            stdout=t_out or "",
+            stderr=t_err or "",
+        )
     if proc.returncode == SKIP_EXIT_CODE:
         reason = f"exit {SKIP_EXIT_CODE}"
         for line in ((out or "") + "\n" + (err or "")).splitlines():
@@ -85,7 +111,13 @@ def _run_group(argv: list[str], cwd: str, timeout_s: int,
                 reason = stripped.split(":", 1)[1].strip() or reason
         raise SkippedGate(reason)
     if proc.returncode != 0:
-        raise HarnessError(f"{' '.join(argv)} failed with exit {proc.returncode}")
+        raise CommandFailedError(
+            f"{' '.join(argv)} failed with exit {proc.returncode}",
+            command=" ".join(argv),
+            returncode=proc.returncode,
+            stdout=out or "",
+            stderr=err or "",
+        )
     return out or ""
 
 def run_repo_command(repo_name: str, key: str, command: str, cwd: str,
