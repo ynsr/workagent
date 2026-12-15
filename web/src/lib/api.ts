@@ -637,6 +637,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const err = (body as ErrorBody | null)?.error
+    const rawDetail = (body as { detail?: unknown } | null)?.detail
+    const detail =
+      typeof rawDetail === "string" && rawDetail.trim()
+        ? rawDetail.trim()
+        : undefined
     const code = err?.code ?? "http_error"
     if (res.status === 401 && code === "unauthorized" && !path.startsWith("/api/auth/")) {
       for (const listener of unauthorizedListeners) {
@@ -646,7 +651,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(
       res.status,
       code,
-      err?.message ?? `Request failed with HTTP ${res.status}`,
+      err?.message ?? detail ?? `Request failed with HTTP ${res.status}`,
     )
   }
   return body as T

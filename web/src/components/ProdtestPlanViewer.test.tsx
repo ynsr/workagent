@@ -3,7 +3,7 @@ import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { ProdtestPlanViewer } from "./ProdtestPlanViewer"
-import { api } from "@/lib/api"
+import { ApiError, api } from "@/lib/api"
 
 function wrap(ui: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -49,5 +49,27 @@ describe("ProdtestPlanViewer", () => {
 
     await user.click(screen.getByRole("button", { name: "YAML" }))
     expect(screen.getByText("revision")).toBeInTheDocument()
+  })
+
+  it("renders a friendly empty state on HTTP 404 with server detail", async () => {
+    vi.spyOn(api, "prodtestPlan").mockRejectedValue(
+      new ApiError(404, "http_error", "no plan file found for prodtest 'IPG-99'"),
+    )
+
+    wrap(<ProdtestPlanViewer issueKey="IPG-99" />)
+
+    expect(await screen.findByText("No prodtest plan")).toBeInTheDocument()
+    expect(screen.getByText("no plan file found for prodtest 'IPG-99'")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /retry/i })).not.toBeInTheDocument()
+  })
+
+  it("renders ErrorState with retry on non-404 errors", async () => {
+    vi.spyOn(api, "prodtestPlan").mockRejectedValue(
+      new ApiError(500, "http_error", "internal server error"),
+    )
+
+    wrap(<ProdtestPlanViewer issueKey="IPG-99" />)
+
+    expect(await screen.findByRole("button", { name: /retry/i })).toBeInTheDocument()
   })
 })

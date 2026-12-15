@@ -808,7 +808,7 @@ def create_app(static_dir: Path, host: str, port: int,
         return {"prodtests": store.list_prodtests()}
 
 
-    @app.get("/api/prodtests/{issue_key}/plan")
+    @app.get("/api/prodtests/{issue_key:path}/plan")
     def prodtest_plan_view(issue_key: str) -> dict:
         """Read-only prodtest YAML plan content + parsed cases/metadata."""
         from . import prodtest_plan
@@ -819,7 +819,7 @@ def create_app(static_dir: Path, host: str, port: int,
         except prodtest_plan.PlanPathError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
-    @app.get("/api/prodtests/{ref}")
+    @app.get("/api/prodtests/{ref:path}")
     def prodtest_detail(ref: str) -> dict:
         """One prodtest item by issue key; 404 when unknown."""
         from .cli_prodtest import _prodtest_key_for_status

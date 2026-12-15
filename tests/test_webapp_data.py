@@ -913,3 +913,34 @@ def test_api_prodtest_plan_endpoint(client, tmp_path):
     assert body["cases"][0]["id"] == "C1"
 
     assert client.get("/api/prodtests/UNKNOWN-1/plan").status_code == 404
+
+
+def test_api_prodtest_plan_resolves_worktree_and_slash_refs(client, tmp_path):
+    """GET /api/prodtests/{issue_key:path}/plan resolves empty plan_path from worktree and accepts slash refs."""
+    from workagent import store, store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    wt = tmp_path / "wt-gh"
+    plan = wt / ".workagent" / "prodtest" / "plans" / "github-org-repo-12.yaml"
+    plan.parent.mkdir(parents=True)
+    plan.write_text(
+        "issue: 'github:org/repo#12'\nrevision: 1\nrisk:\n  level: low\nsummary: Slash ref plan\ncases: []\n",
+        encoding="utf-8",
+    )
+    store.record_link(
+        "github:org/repo#12",
+        {
+            "worktree": str(wt),
+            "branch": "feat/12",
+            "repo": str(tmp_path / "repo"),
+        },
+    )
+    sq.upsert_prodtest(db, "github:org/repo#12", status="pending_prodtest", plan_path="")
+
+    r = client.get("/api/prodtests/github:org/repo%2312/plan")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["issue_key"] == "github:org/repo#12"
+    assert body["plan_risk"] == "low"
+    assert body["summary"] == "Slash ref plan"
