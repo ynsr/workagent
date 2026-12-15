@@ -5,7 +5,7 @@ Usage: validate_plan.py PLAN.yaml [--manifest .workagent/prodtest.yaml] [--json]
 Exit codes: 0 valid (warnings allowed), 1 invalid, 2 usage / IO error.
 Requires: PyYAML.
 """
-import argparse, json, re, sys
+import argparse, json, re, sys, urllib.parse
 
 try:
     import yaml
@@ -19,18 +19,56 @@ SAFETY = {"read-only", "mutating-test-data"}
 PRIORITY = {"must", "should", "nice"}
 SEVERITY = {"low", "medium", "high", "critical"}
 SUSPECT = {"code", "data", "env", "test"}
-TOOLS = {"admin_api", "http", "sql", "lokiq"}
+TOOLS = {"admin_api", "http", "sql", "lokiq", "solr", "metabase",
+         "metrics", "storage"}
 EXPECT = {"status", "jsonpath", "sql_rows", "sql_value", "log_contains",
-          "log_absent", "duration_ms_lt", "header", "body_contains"}
+         "log_absent", "duration_ms_lt", "header", "body_contains",
+         "body_not_contains", "no_responder", "schema_contains",
+         "schema_not_contains", "solr_numfound", "solr_field", "facet_count",
+         "metric_value", "p95_lt", "object_exists"}
+SQL_OPS = {"query", "schema"}
+SQL_SCHEMA_KINDS = {"table", "object-type", "view", "sequence", "materialized-view"}
+SOLR_OPS = {"select", "doc", "facet", "schema", "update", "delete-by-query"}
+SOLR_MUTATING_OPS = {"update", "delete-by-query"}
+METABASE_METHODS = {"GET", "POST"}
+METRICS_METHODS = {"GET", "POST"}
+MBAPI_ROW_CAP = 1000
 HTTP_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"}
 SQL_FORBIDDEN = re.compile(
     r"\b(insert|update|delete|drop|alter|truncate|grant|revoke|create|merge|call|copy|vacuum|upsert)\b", re.I)
+SQL_CATALOG_FORBIDDEN = re.compile(
+    r"\b(information_schema|pg_catalog|pg_class|pg_attribute|pg_enum|pg_type|pg_tables|pg_indexes|pg_namespace|pg_constraint)\b", re.I)
 SECRET_PATTERNS = [
     (re.compile(r"Bearer\s+[A-Za-z0-9\-._~+/]{20,}"), "bearer token"),
     (re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}"), "JWT"),
     (re.compile(r"(?i)\b(password|passwd|secret|api[_-]?key|token)\b\s*[:=]\s*(?!\$\{)[^\s,;}]{6,}"), "inline credential"),
 ]
 CARD_RE = re.compile(r"(?<!\d)\d{13,19}(?!\d)")
+
+
+def _host_allowed(url: str, hosts: list[str]) -> bool:
+    """Return True if url's parsed hostname matches an entry in hosts."""
+    parsed = urllib.parse.urlparse(url)
+    hostname = (parsed.hostname or "").lower()
+    if not hostname:
+        return False
+    netloc = (parsed.netloc or "").lower()
+    for raw_h in hosts:
+        h = str(raw_h).strip().lower()
+        if not h:
+            continue
+        if h.startswith("*."):
+            suffix = h[1:]
+            if hostname.endswith(suffix) and len(hostname) > len(suffix):
+                return True
+        elif ":" in h and "://" not in h:
+            if netloc.rsplit("@", 1)[-1] == h:
+                return True
+        else:
+            h_host = (urllib.parse.urlparse(h).hostname or h) if "://" in h else h
+            if hostname == h_host:
+                return True
+    return False
 
 
 def luhn(num: str) -> bool:
@@ -158,8 +196,20 @@ def main() -> int:
             if not exp:
                 err(f"{sp}: needs at least one machine-checkable 'expect'")
             for e in exp:
-                if e.get("type") not in EXPECT:
+                etype = e.get("type")
+                if etype not in EXPECT:
                     err(f"{sp}: expect.type must be one of {sorted(EXPECT)}")
+                elif etype == "no_responder" and tool not in ("admin_api", "http"):
+                    err(f"{sp}: expect.type 'no_responder' is only valid for admin_api/http steps")
+                elif etype in ("schema_contains", "schema_not_contains") and not (
+                        tool == "sql" and str(req.get("op", "query")).lower() == "schema"):
+                    err(f"{sp}: expect.type '{etype}' requires sql with op: schema")
+            if tool == "http":
+                url = str(req.get("url", ""))
+                if url and manifest is not None:
+                    hosts = (((manifest or {}).get("tools") or {}).get("http", {}) or {}).get("allowed_hosts") or []
+                    if hosts and not _host_allowed(url, hosts):
+                        err(f"{sp}: http url host not in manifest tools.http.allowed_hosts {hosts}")
             if tool in ("admin_api", "http"):
                 method = str(req.get("method", "")).upper()
                 if method not in HTTP_METHODS:
@@ -174,13 +224,63 @@ def main() -> int:
                     elif amt > cap:
                         err(f"{sp}: amount {amt} exceeds subject max_amount {cap}")
             if tool == "sql":
-                body = str(req.get("query", "")).strip().rstrip(";")
-                if not re.match(r"(?is)^\s*(select|with)\b", body):
-                    err(f"{sp}: SQL must start with SELECT/WITH")
-                if ";" in body:
-                    err(f"{sp}: multiple SQL statements are not allowed")
-                if SQL_FORBIDDEN.search(body):
-                    err(f"{sp}: SQL contains a write/DDL keyword")
+                op = str(req.get("op", "query")).lower()
+                if op not in SQL_OPS:
+                    err(f"{sp}: sql.request.op must be one of {sorted(SQL_OPS)}")
+                elif op == "schema":
+                    if req.get("kind") not in SQL_SCHEMA_KINDS:
+                        err(f"{sp}: sql schema op requires kind in {sorted(SQL_SCHEMA_KINDS)}")
+                    if not str(req.get("object", "")).strip():
+                        err(f"{sp}: sql schema op requires non-empty 'object' name")
+                else:
+                    body = str(req.get("query", "")).strip().rstrip(";")
+                    if not re.match(r"(?is)^\s*(select|with)\b", body):
+                        err(f"{sp}: SQL must start with SELECT/WITH")
+                    if ";" in body:
+                        err(f"{sp}: multiple SQL statements are not allowed")
+                    if SQL_FORBIDDEN.search(body):
+                        err(f"{sp}: SQL contains a write/DDL keyword")
+                    if SQL_CATALOG_FORBIDDEN.search(body):
+                        err(f"{sp}: manual SQL against system catalogs (information_schema/pg_*) is forbidden; use sql op: schema via IDEA MCP instead")
+            if tool == "lokiq":
+                window = str(req.get("window", ""))
+                if window and not re.fullmatch(r"\d+[smh]", window.strip()):
+                    err(f"{sp}: lokiq.request.window must look like '5m' (bounded, e.g. 30s/5m/1h)")
+            if tool == "solr":
+                op = req.get("op", "select")
+                if op not in SOLR_OPS:
+                    err(f"{sp}: solr.request.op must be one of {sorted(SOLR_OPS)}")
+                if not req.get("collection"):
+                    err(f"{sp}: solr.request.collection required (e.g. orders)")
+                if op in SOLR_MUTATING_OPS:
+                    if c.get("safety") != "mutating-test-data":
+                        err(f"{sp}: solr {op} is mutating: case safety must be mutating-test-data")
+                    if c.get("priority") != "nice":
+                        err(f"{sp}: solr {op} allowed only in priority:nice cases")
+                    if not req.get("dry_run_first"):
+                        err(f"{sp}: solr {op} needs request.dry_run_first: true (blast-radius check first)")
+                    if op == "delete-by-query" and not str(req.get("query", "")).startswith("id:"):
+                        err(f"{sp}: solr delete-by-query must be id-scoped (query starts with 'id:')")
+            if tool == "metabase":
+                method = str(req.get("method", "GET")).upper()
+                if method not in METABASE_METHODS:
+                    err(f"{sp}: metabase.request.method must be GET or POST")
+                limit = req.get("limit", MBAPI_ROW_CAP)
+                if isinstance(limit, int) and limit > MBAPI_ROW_CAP:
+                    err(f"{sp}: metabase.request.limit {limit} exceeds cap {MBAPI_ROW_CAP}")
+                if method == "POST" and c.get("safety") == "read-only" and SQL_FORBIDDEN.search(str(req.get("dataset_sql", ""))):
+                    err(f"{sp}: metabase dataset write in a read-only case is not allowed")
+            if tool == "metrics":
+                method = str(req.get("method", "GET")).upper()
+                if method not in METRICS_METHODS:
+                    err(f"{sp}: metrics.request.method must be GET or POST")
+                if not (req.get("endpoint") or req.get("promql")):
+                    err(f"{sp}: metrics.request needs endpoint (e.g. /actuator/prometheus) or promql")
+            if tool == "storage":
+                if str(req.get("op", "list")).lower() not in ("list", "head", "stat"):
+                    err(f"{sp}: storage.request.op must be list | head | stat (read-only; no PII downloads)")
+                if not (req.get("bucket") or req.get("path") or req.get("url")):
+                    err(f"{sp}: storage.request needs bucket/path or url")
 
     for rx, label in SECRET_PATTERNS:
         if rx.search(raw):
