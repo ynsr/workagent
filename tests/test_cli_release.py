@@ -310,7 +310,7 @@ _CASES = [
     ("maven", {"pom.xml": "<project/>"}, "mvn clean; rc=0; mvn verify || rc=$?; command -v ft >/dev/null 2>&1 && ft || true; exit $rc"),
     ("gradle", {"build.gradle": ""}, "gradle clean test"),
     ("gradle-wrapper", {"build.gradle": "", "gradlew": "#!/bin/sh"}, "./gradlew clean test"),
-    ("python-uv", {"pyproject.toml": "[project]", "uv.lock": ""}, "uv sync; uv run pytest"),
+    ("python-uv", {"pyproject.toml": "[project]", "uv.lock": ""}, "uv sync --frozen; uv run pytest"),
     ("python-pep517", {"pyproject.toml": "[project]"}, "pip install -e .; python -m pytest"),
     ("python-reqs", {"requirements.txt": "pytest"}, "pip install -r requirements.txt; python -m pytest"),
     ("empty", {}, None),

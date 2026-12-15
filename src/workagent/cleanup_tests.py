@@ -29,11 +29,16 @@ def _repo_for(entry: dict) -> tuple[str, str]:
 
 def validate_run_tests(entry: dict, test_timeout: str) -> tuple[str, str, int]:
     """Fail closed (exit 2) on missing pre-release command/bad timeout; return (name, cmd, secs)."""
+    from . import cleanup_ecosystems as _ce
     secs = parse_duration(test_timeout or DEFAULT_TEST_TIMEOUT)
     name, cmd = _repo_for(entry)
     if not cmd:
+        wt_or_repo = str(entry.get("worktree", "") or entry.get("repo", "") or "")
+        detected = _ce.detect_prerelease_command(wt_or_repo) if wt_or_repo else None
+        repo_label = name or "<repo>"
+        hint_cmd = detected or "<cmd>"
         _fail(f"--run-tests: no pre-release command for {name or entry.get('repo', '')}.\n"
-              "  Set one with `workagent repo update <repo> --pre-release '<cmd>'`.",
+              f"  Set one with `workagent repo update {repo_label} --pre-release '{hint_cmd}'`.",
               EXIT_USAGE)
     return name, cmd, secs
 

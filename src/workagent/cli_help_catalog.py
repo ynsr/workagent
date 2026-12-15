@@ -115,13 +115,13 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
     "cleanup": HelpMeta(
         summary="Close issue and remove worktree, local branch, and PR/MR.",
         panel="Core Lifecycle",
-        safety=("destructive", "mutates-local", "mutates-remote"),
+        safety=("destructive", "mutates-local", "mutates-remote", "invokes-harness"),
         required="none (optional <ref>; interactive pick on TTY)",
-        key_flags="--force, --yes, --dry-run, --json, --merged, --released, --hard-delete, --run-tests",
-        constraints="Irreversible once confirmed; always preview with --dry-run and pass --force --yes non-interactively.",
+        key_flags="--force, --yes, --dry-run, --json, --merged, --released, --hard-delete, --run-tests, --auto-sync, --auto-fix-tests",
+        constraints="Irreversible once confirmed; preview with --dry-run. Recovery flags (--auto-sync/--auto-fix-tests) are single-worktree only.",
         examples=(
             "workagent cleanup PROJ-123 --dry-run --json",
-            "workagent cleanup OWNER/REPO#22 --force --yes",
+            "workagent cleanup OWNER/REPO#22 --auto-sync --auto-fix-tests --yes",
         ),
     ),
     "release": HelpMeta(

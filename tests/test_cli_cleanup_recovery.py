@@ -1,0 +1,121 @@
+"""CLI tests for cleanup --auto-sync, --auto-fix-tests, --dry-run, and --force interactions."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from typer.testing import CliRunner
+
+from workagent import cleanup_recovery as cr, cli, store
+
+runner = CliRunner()
+
+
+def test_cleanup_invalid_recovery_flags(isolated_config) -> None:
+    for argv in (
+        ["cleanup", "--merged", "--yes", "--auto-sync"],
+        ["cleanup", "--released", "--yes", "--auto-fix-tests"],
+        ["cleanup", "K-1", "--max-sync-retries", "0"],
+        ["cleanup", "K-1", "--max-fix-retries", "0"],
+        ["cleanup", "K-1", "--ci-timeout", "notaduration"],
+        ["cleanup", "K-1", "--run-mode", "bogus"],
+        ["cleanup", "K-1", "--acp", "--run-mode", "headless"],
+    ):
+        res = runner.invoke(cli.app, argv)
+        assert res.exit_code == 2, f"expected exit 2 for {argv}, got {res.exit_code}: {res.output}"
+
+
+def test_cleanup_dry_run_reports_recovery_plan(isolated_config, monkeypatch, tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "pyproject.toml").write_text("[project]\n")
+    (repo / "uv.lock").write_text("")
+    store.record_link("K-1", {"repo": str(repo), "worktree": str(repo), "branch": "feat/k-1", "pr_url": "https://github.com/o/r/pull/1"})
+    monkeypatch.setattr(store, "load_repos", lambda: {"repo": {"path": str(repo), "commands": {"pre-release": "uv run pytest"}}})
+
+    res = runner.invoke(
+        cli.app,
+        ["cleanup", "K-1", "--auto-sync", "--auto-fix-tests", "--max-sync-retries", "3",
+         "--max-fix-retries", "4", "--ci-timeout", "20m", "--harness", "omp", "--dry-run", "--json"],
+    )
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["auto_sync"] is True
+    assert data["auto_fix_tests"] is True
+    assert data["run_tests"] is True
+    assert data["max_sync_retries"] == 3
+    assert data["max_fix_retries"] == 4
+    assert data["ci_timeout"] == "20m"
+    assert data["test_command"] == "uv run pytest"
+    assert data["detected_ecosystems"] == ["python:uv"]
+    assert data["harness"] == "omp"
+    assert data["run_mode"] == "headless"
+
+
+def test_cleanup_auto_fix_implies_run_tests_and_force_never_bypasses(isolated_config, monkeypatch, tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    store.record_link("K-2", {"repo": str(repo), "worktree": str(repo), "branch": "feat/k-2"})
+    monkeypatch.setattr(store, "load_repos", lambda: {"repo": {"path": str(repo), "commands": {"pre-release": "true"}}})
+    seen: list[cr.RecoveryConfig] = []
+
+    def fake_run_tests_with_autofix(*, key, entry, cfg, **kw):
+        seen.append(cfg)
+        return False
+
+    from workagent import cli_cleanup
+    monkeypatch.setattr(cr, "run_tests_with_autofix", fake_run_tests_with_autofix)
+    monkeypatch.setattr(cli_cleanup, "_cleanup_one", lambda *a, **kw: {"key": "K-2", "status": "cleaned", "removed": []})
+
+    res = runner.invoke(cli.app, ["cleanup", "K-2", "--auto-fix-tests", "--force", "--yes", "--json"])
+    assert res.exit_code == 0, res.output
+    assert len(seen) == 1
+    assert seen[0].run_tests is True
+    assert seen[0].auto_fix_tests is True
+
+
+def test_cleanup_integration_autofix_then_autosync_then_merge(isolated_config, monkeypatch, tmp_path: Path) -> None:
+    """End-to-end integration: failing test -> auto-fix commit -> re-test pass -> conflicted PR -> auto-sync -> merge -> soft-delete."""
+    import subprocess
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True, capture_output=True)
+    flag_file = repo / "ok.txt"
+    flag_file.write_text("bad\n")
+    subprocess.run(["git", "add", "ok.txt"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "checkout", "-b", "feat/int-294"], cwd=repo, check=True, capture_output=True)
+
+    pr_url = "https://github.com/o/r/pull/294"
+    store.record_link("INT-294", {"repo": str(repo), "worktree": str(repo), "branch": "feat/int-294", "pr_url": pr_url})
+    monkeypatch.setattr(store, "load_repos", lambda: {"repo": {"path": str(repo), "commands": {"pre-release": "grep -q fixed ok.txt"}}})
+
+    def fake_harness(_key, _entry, _cfg, _prompt):
+        flag_file.write_text("fixed\n")
+        subprocess.run(["git", "add", "ok.txt"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "fix test"], cwd=repo, check=True, capture_output=True)
+
+    monkeypatch.setattr(cr, "_default_harness_invoke", fake_harness)
+    monkeypatch.setattr(cr, "_git_unpushed", lambda _wt, _br: [])
+    monkeypatch.setattr(cli, "_status_cells", lambda *a, **kw: {"pr_data": {"state": "OPEN"}})
+    monkeypatch.setattr(
+        cli, "_resolve_branch_pr",
+        lambda *a, **kw: (pr_url, {"state": "OPEN", "mergeable": "CONFLICTING", "merge_state": "DIRTY"}, False),
+    )
+    from workagent import cli_sync as _cs
+    monkeypatch.setattr(_cs, "_sync_one", lambda *a, **kw: {"result": "rebased"})
+    monkeypatch.setattr(
+        cr, "wait_post_push_settle",
+        lambda **kw: {"state": "OPEN", "mergeable": "MERGEABLE", "merge_state": "CLEAN"},
+    )
+    merged_called = {"n": 0}
+    monkeypatch.setattr(cli, "_merge_pr", lambda *a, **kw: merged_called.__setitem__("n", merged_called["n"] + 1) or True)
+
+    res = runner.invoke(cli.app, ["cleanup", "INT-294", "--auto-sync", "--auto-fix-tests", "--yes", "--json"])
+    assert res.exit_code == 0, res.output
+    out = json.loads(res.stdout)
+    assert out["status"] == "cleaned"
+    assert merged_called["n"] == 1
+

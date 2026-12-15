@@ -119,7 +119,7 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
               "--yes", "--json", "--no-status", "--no-review", "--plan", "--register-only"),
     "review": ("-L", "--no-tty", "--launch", "--terminal", "--acp", "--dry-run",
                "--yes", "--json", "--all", "--sequential", "--fix", "--fix-comments", "--then-fix-comments", "--use-review-session", "--force-all", "--post-comments", "--no-status"),
-    "cleanup": ("--force", "--yes", "--dry-run", "--json", "--merged", "--released", "--no-squash", "--hard-delete", "--merge-only", "--create-prodtest", "--run-tests"),
+    "cleanup": ("--force", "--yes", "--dry-run", "--json", "--merged", "--released", "--no-squash", "--hard-delete", "--merge-only", "--create-prodtest", "--run-tests", "--auto-sync", "--auto-fix-tests", "--acp"),
     "release": ("--yes", "--dry-run", "--json", "--no-status", "--acp"),
     "open": (),
     "sync": ("-m", "--merge", "--rebase", "--all", "--yes", "--force",
@@ -217,7 +217,7 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
 }
 VAL_FLAGS: dict[str, tuple[str, ...]] = {
     "adhoc": ("--prompt", "--harness", "--run-mode", "--model", "--effort", "--extra-prompt", "--session-file", "--env-file", "--continue-run"),
-    "cleanup": ("--test-timeout",),
+    "cleanup": ("--test-timeout", "--max-sync-retries", "--max-fix-retries", "--ci-timeout", "--harness", "--model", "--effort", "--run-mode", "--env-file", "--extra-prompt"),
     "fix-ci": ("--ci-timeout", "--harness", "--run-mode", "--model", "--effort", "--extra-prompt", "--session-file", "--env-file"),
     "orchestrate": ("--repo", "--prompt", "--harness", "--run-mode", "--model", "--effort", "--extra-prompt", "--env-file", "--session-file", "--continue-run"),
     "prodtest": (),

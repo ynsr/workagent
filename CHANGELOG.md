@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Add auto-sync, auto-fix test failures, and redesigned cleanup dialog options [294]
 - Sync prodtest plan validator and redaction rules with updated prodtest-plan and prodtest-run skills [292]
 - Detect and display production test plans from PRs, MRs, and releases in the Prodtests table, plan viewer, and prodtest actions [290]
 - Fix loading production test plans from worktrees, repos, or release commits when stored path is missing [281]

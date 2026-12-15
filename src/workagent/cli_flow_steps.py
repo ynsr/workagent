@@ -302,8 +302,28 @@ def run_cleanup_step(key: str, config: dict, json_output: bool,
     from .errors import HarnessError as _HE
     cfg = dict(config or {})
     merge_only = bool(cfg.pop("merge_only", False))
-    run_tests = bool(cfg.get("run_tests", False))
+    auto_sync = bool(cfg.get("auto_sync", False))
+    auto_fix_tests = bool(cfg.get("auto_fix_tests", False))
+    run_tests = bool(cfg.get("run_tests", False)) or auto_fix_tests
     test_timeout = str(cfg.get("test_timeout") or "10m")
+    from . import cleanup_recovery as _cr
+    from .release_util import parse_duration as _parse_dur
+    recovery_cfg = _cr.RecoveryConfig(
+        auto_sync=auto_sync,
+        auto_fix_tests=auto_fix_tests,
+        run_tests=run_tests,
+        max_sync_retries=max(1, int(cfg.get("max_sync_retries") or 2)),
+        max_fix_retries=max(1, int(cfg.get("max_fix_retries") or 2)),
+        ci_timeout_s=_parse_dur(str(cfg.get("ci_timeout") or "15m")),
+        test_timeout=test_timeout,
+        harness=cfg.get("harness") or None,
+        model=cfg.get("model") or None,
+        effort=cfg.get("effort") or None,
+        run_mode="acp" if (cfg.get("acp") or cfg.get("run_mode") == "acp") else "headless",
+        env_file=cfg.get("env_file") or None,
+        extra_prompt=cfg.get("extra_prompt") or None,
+        json_output=json_output,
+    ) if (auto_sync or auto_fix_tests) else None
     cleanup_extra = flag_argv(config, *CLEANUP_FLAGS)
     if has_banned(cfg, _sfx._BANNED_CLEANUP_FLAGS):
         raise _HE("cleanup is fixed to squash + soft-delete — "
@@ -321,9 +341,16 @@ def run_cleanup_step(key: str, config: dict, json_output: bool,
         if not key or not entry:
             raise _HE(f"no linked state for {key}", exit_code=2)
         if run_tests:
-            _mod._run_cleanup_tests(key, dict(entry), test_timeout)
-        _mod._merge_only_one(key, dict(entry), bool(config.get("force", False)),
-                             json_output, squash=True)
+            if recovery_cfg and recovery_cfg.auto_fix_tests:
+                _cr.run_tests_with_autofix(key=key, entry=dict(entry), cfg=recovery_cfg)
+            else:
+                _mod._run_cleanup_tests(key, dict(entry), test_timeout)
+        if recovery_cfg is not None:
+            _mod._merge_only_one(key, dict(entry), bool(config.get("force", False)),
+                                 json_output, squash=True, recovery=recovery_cfg)
+        else:
+            _mod._merge_only_one(key, dict(entry), bool(config.get("force", False)),
+                                 json_output, squash=True)
         return {"key": key, "status": "merged", "merge_only": True}
     if bool(config.get("terminal", False)):
         wt = str((_store.load_links().get(key, {}) or {}).get("worktree", "") or "")
@@ -335,10 +362,19 @@ def run_cleanup_step(key: str, config: dict, json_output: bool,
     if not key or not entry:
         raise _HE(f"no linked state for {key}", exit_code=2)
     if run_tests:
-        _mod._run_cleanup_tests(key, dict(entry), test_timeout)
-    res = _mod._cleanup_one(key, dict(entry), bool(config.get("force", False)),
-                            True, False, json_output,
-                            squash=True, merge=None, hard_delete=False)
+        if recovery_cfg and recovery_cfg.auto_fix_tests:
+            _cr.run_tests_with_autofix(key=key, entry=dict(entry), cfg=recovery_cfg)
+        else:
+            _mod._run_cleanup_tests(key, dict(entry), test_timeout)
+    if recovery_cfg is not None:
+        res = _mod._cleanup_one(key, dict(entry), bool(config.get("force", False)),
+                                True, False, json_output,
+                                squash=True, merge=None, hard_delete=False,
+                                recovery=recovery_cfg)
+    else:
+        res = _mod._cleanup_one(key, dict(entry), bool(config.get("force", False)),
+                                True, False, json_output,
+                                squash=True, merge=None, hard_delete=False)
     out = {"key": key, "status": "cleaned"}
     if isinstance(res, dict):
         if "removed" in res:

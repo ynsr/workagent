@@ -113,6 +113,18 @@ def cleanup(
     create_prodtest: bool = typer.Option(False, "--create-prodtest", help="Ensure a prodtest_items row exists for the issue key (preserving plan/release fields) before teardown; teardown proceeds normally."),
     run_tests: bool = typer.Option(False, "--run-tests", help="Run the repo's pre-release command in the worktree first; abort cleanup/merge on failure (exit 2 if none configured)."),
     test_timeout: str = typer.Option("10m", "--test-timeout", help="Timeout for --run-tests (e.g. 90s, 10m, 1h)."),
+    auto_sync: bool = typer.Option(False, "--auto-sync", help="Reactively sync and retry merge on sync-fixable PR blockers."),
+    auto_fix_tests: bool = typer.Option(False, "--auto-fix-tests", help="Auto-fix failing pre-release tests via AI harness and retry (implies --run-tests)."),
+    max_sync_retries: int = typer.Option(2, "--max-sync-retries", help="Max auto-sync retries (>=1)."),
+    max_fix_retries: int = typer.Option(2, "--max-fix-retries", help="Max auto-fix-tests retries (>=1)."),
+    ci_timeout: str = typer.Option("15m", "--ci-timeout", help="CI settle timeout after recovery push (e.g. 15m)."),
+    harness: Optional[str] = typer.Option(None, "--harness", help="AI harness for recovery runs."),
+    model: Optional[str] = typer.Option(None, "--model", help="Model override for recovery runs."),
+    effort: Optional[str] = typer.Option(None, "--effort", help="Effort override for recovery runs."),
+    acp: bool = typer.Option(False, "--acp", help="Run recovery harness over ACP."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Recovery run mode: headless or acp."),
+    env_file: Optional[str] = typer.Option(None, "--env-file", help="Env file for recovery harness runs."),
+    extra_prompt: Optional[str] = typer.Option(None, "--extra-prompt", help="Extra instructions for recovery prompts."),
 ) -> None:
     """Close issue + remove worktree/branch/PR.
 
@@ -128,8 +140,26 @@ def cleanup(
         _fail("--merged and --released cannot be combined.", EXIT_USAGE)
     if merge_only and (merged or released):
         _fail("--merge-only cannot be combined with --merged/--released.", EXIT_USAGE)
+    if auto_fix_tests:
+        run_tests = True
     if run_tests and (merged or released):
         _fail("--run-tests cannot be combined with --merged/--released.", EXIT_USAGE)
+    if (auto_sync or auto_fix_tests) and (merged or released):
+        _fail("--auto-sync/--auto-fix-tests cannot be combined with --merged/--released.", EXIT_USAGE)
+    if max_sync_retries < 1:
+        _fail("--max-sync-retries must be >= 1.", EXIT_USAGE)
+    if max_fix_retries < 1:
+        _fail("--max-fix-retries must be >= 1.", EXIT_USAGE)
+    from .release_util import parse_duration as _parse_dur
+    try:
+        ci_timeout_s = _parse_dur(ci_timeout or "15m")
+    except Exception as e:
+        _fail(f"invalid --ci-timeout {ci_timeout!r}: {e}", EXIT_USAGE)
+    if run_mode is not None and run_mode not in ("headless", "acp"):
+        _fail(f"invalid --run-mode {run_mode!r}: expected 'headless' or 'acp'.", EXIT_USAGE)
+    if acp and run_mode == "headless":
+        _fail("--acp cannot be combined with --run-mode headless.", EXIT_USAGE)
+    effective_run_mode = "acp" if (acp or run_mode == "acp") else "headless"
     if merge_only and not ref:
         _fail("--merge-only takes a ref (per-worktree merge, no teardown).", EXIT_USAGE)
     if not ref and not merged and not released and not merge_only:
@@ -344,6 +374,23 @@ def cleanup(
         if answer not in ("y", "yes"):
             _fail("aborted", EXIT_USAGE)
 
+    from . import cleanup_recovery as _cr
+    recovery_cfg = _cr.RecoveryConfig(
+        auto_sync=auto_sync,
+        auto_fix_tests=auto_fix_tests,
+        run_tests=run_tests,
+        max_sync_retries=max_sync_retries,
+        max_fix_retries=max_fix_retries,
+        ci_timeout_s=ci_timeout_s,
+        test_timeout=test_timeout,
+        harness=harness,
+        model=model,
+        effort=effort,
+        run_mode=effective_run_mode,
+        env_file=env_file,
+        extra_prompt=extra_prompt,
+        json_output=json_output,
+    ) if (auto_sync or auto_fix_tests) else None
     test_cmd = ""
     if run_tests:
         from . import cleanup_tests as _ct
@@ -356,6 +403,23 @@ def cleanup(
         if run_tests:
             extra["run_tests"] = True
             extra["test_command"] = test_cmd
+        if auto_sync or auto_fix_tests:
+            from . import cleanup_ecosystems as _ce
+            ecos = _ce.detect_ecosystems(wt_path or str(repo))
+            extra.update({
+                "auto_sync": auto_sync,
+                "auto_fix_tests": auto_fix_tests,
+                "max_sync_retries": max_sync_retries,
+                "max_fix_retries": max_fix_retries,
+                "ci_timeout": ci_timeout,
+                "detected_ecosystems": [e.label for e in ecos],
+                "harness": harness or store.default_harness(),
+                "run_mode": effective_run_mode,
+            })
+            if model:
+                extra["model"] = model
+            if effort:
+                extra["effort"] = effort
         if merge_only:
             pr_url = str(entry.get("pr_url", "") or "")
             would_remove = [f"merged PR {pr_url}"] if pr_url else []
@@ -376,9 +440,16 @@ def cleanup(
 
     if merge_only:
         if run_tests:
-            _run_cleanup_tests(key, dict(entry), test_timeout)
+            if recovery_cfg and recovery_cfg.auto_fix_tests:
+                if _cr.run_tests_with_autofix(key=key, entry=dict(entry), cfg=recovery_cfg) and entry.get("pr_url"):
+                    _cr.wait_post_push_settle(
+                        key=key, entry=dict(entry), pr_url=str(entry["pr_url"]),
+                        host_cwd=str(entry.get("worktree") or "."), ci_timeout_s=recovery_cfg.ci_timeout_s,
+                    )
+            else:
+                _run_cleanup_tests(key, dict(entry), test_timeout)
         result = _merge_only_one(key, dict(entry), force, json_output,
-                                 squash=not no_squash)
+                                 squash=not no_squash, recovery=recovery_cfg)
         _print_cleanup_report(result, json_output)
         return
     if not yes and not force and sys.stdin.isatty():
@@ -390,11 +461,23 @@ def cleanup(
             _fail("aborted", EXIT_USAGE)
 
     if run_tests:
-        _run_cleanup_tests(key, dict(entry), test_timeout)
+        if recovery_cfg and recovery_cfg.auto_fix_tests:
+            if _cr.run_tests_with_autofix(key=key, entry=dict(entry), cfg=recovery_cfg) and entry.get("pr_url"):
+                _cr.wait_post_push_settle(
+                    key=key, entry=dict(entry), pr_url=str(entry["pr_url"]),
+                    host_cwd=str(entry.get("worktree") or "."), ci_timeout_s=recovery_cfg.ci_timeout_s,
+                )
+        else:
+            _run_cleanup_tests(key, dict(entry), test_timeout)
     if create_prodtest:
         _ensure_prodtest_row(key, dict(entry))
-    result = _cleanup_one(key, dict(entry), force, True, False, json_output,
-                          squash=not no_squash, hard_delete=hard_delete)
+    if recovery_cfg is not None:
+        result = _cleanup_one(key, dict(entry), force, True, False, json_output,
+                              squash=not no_squash, hard_delete=hard_delete,
+                              recovery=recovery_cfg)
+    else:
+        result = _cleanup_one(key, dict(entry), force, True, False, json_output,
+                              squash=not no_squash, hard_delete=hard_delete)
     _print_cleanup_report(result, json_output)
 
 
@@ -404,7 +487,7 @@ def _run_cleanup_tests(key: str, entry: dict, test_timeout: str = "10m") -> None
 
 
 def _merge_only_one(key: str, entry: dict, force: bool, json_output: bool,
-                    squash: bool = True) -> dict:
+                    squash: bool = True, recovery=None) -> dict:
     """Squash-merge the open PR/MR for *key*; tear nothing down.
 
     Shared resolution/startup with _cleanup_one up to PR dispatch, then
@@ -442,6 +525,29 @@ def _merge_only_one(key: str, entry: dict, force: bool, json_output: bool,
     # stale/invalid plan — prodtest state no longer blocks the merge.
     open_states = ("open", "opened")
     if pr_url and fresh_state in open_states:
+        if recovery is not None and recovery.auto_sync:
+            from . import cleanup_recovery as _cr
+            try:
+                _cr.run_merge_with_autosync(
+                    key=key, entry=dict(entry), pr_url=pr_url, host_cwd=host_cwd,
+                    cfg=recovery, fresh_pr=fresh,
+                    merge_fn=lambda: bool(_cli._merge_pr(
+                        pr_url, squash=squash, cwd=host_cwd,
+                        source_branch=branch, no_squash=not squash)),
+                )
+            except HarnessError as e:
+                if force and not _pr_missing(str(e)) and e.exit_code != EXIT_USAGE:
+                    eprint(f"note: {pr_url} could not be merged ({e}); left open.")
+                    return {"key": key, "branch": branch, "mode": "merge-only",
+                            "status": "merge-failed", "pr_url": pr_url,
+                            "removed": [], "kept": ["worktree", "local branch", "worktree row"]}
+                raise
+            if not json_output:
+                eprint(f"{key}: merged {pr_url} (worktree/branch/link kept)")
+            return {"key": key, "branch": branch, "mode": "merge-only",
+                    "status": "merged", "pr_url": pr_url,
+                    "removed": [f"merged PR {pr_url}"],
+                    "kept": ["worktree", "local branch", "worktree row"]}
         if not force and _pr_conflicted(fresh):
             _fail(f"{pr_url} conflicts with its destination branch — remote branch kept.\n"
                   "  Resolve the conflict on the host, then re-run.",
@@ -481,7 +587,8 @@ def _merge_only_one(key: str, entry: dict, force: bool, json_output: bool,
 
 def _cleanup_one(key: str, entry: dict, force: bool, yes: bool,
                  dry_run: bool, json_output: bool, squash: bool = True,
-                 merge: bool | None = None, hard_delete: bool = False) -> dict:
+                 merge: bool | None = None, hard_delete: bool = False,
+                 recovery=None) -> dict:
     """Clean one linked worktree: merge open PR/MR, git-wt cleanup, close + drop link.
 
     Shared by `cleanup <ref>` (after confirmation) and the `cleanup --merged`
@@ -564,30 +671,43 @@ def _cleanup_one(key: str, entry: dict, force: bool, yes: bool,
     # "no git remote points to a known host" (IPG-953). Merge failures
     # raise BEFORE teardown — nothing is torn down on a failed merge.
     open_states = ("open", "opened")
-    if (not force and pr_url and fresh_state in open_states and conflicted):
-        # Rule 2: conflicted PR stays open; nothing is torn down.
-        _fail(f"{pr_url} conflicts with its destination branch — remote branch kept.\n"
-              "  Resolve the conflict on the host, then re-run cleanup.",
-              EXIT_GENERAL)
-    blocked_reason = _merge_blocked_reason(fresh)
-    if (not force and pr_url and fresh_state in open_states and blocked_reason):
-        # Same Rule 2 for non-conflict blockers (e.g. unresolved
-        # discussions, pipeline gate): the host would refuse the merge
-        # (405), so fail closed BEFORE attempting it — nothing torn down.
-        _fail(f"{pr_url} cannot merge yet ({blocked_reason}) — remote branch kept.\n"
-              "  Resolve it on the host (threads/pipeline/approvals), then re-run cleanup.",
-              EXIT_GENERAL)
+    use_auto_sync = bool(recovery is not None and recovery.auto_sync and merge and pr_url and fresh_state in open_states)
+    if not use_auto_sync:
+        if (not force and pr_url and fresh_state in open_states and conflicted):
+            # Rule 2: conflicted PR stays open; nothing is torn down.
+            _fail(f"{pr_url} conflicts with its destination branch — remote branch kept.\n"
+                  "  Resolve the conflict on the host, then re-run cleanup.",
+                  EXIT_GENERAL)
+        blocked_reason = _merge_blocked_reason(fresh)
+        if (not force and pr_url and fresh_state in open_states and blocked_reason):
+            # Same Rule 2 for non-conflict blockers (e.g. unresolved
+            # discussions, pipeline gate): the host would refuse the merge
+            # (405), so fail closed BEFORE attempting it — nothing torn down.
+            _fail(f"{pr_url} cannot merge yet ({blocked_reason}) — remote branch kept.\n"
+                  "  Resolve it on the host (threads/pipeline/approvals), then re-run cleanup.",
+                  EXIT_GENERAL)
     # Run-only gate (issue #50): cleanup proceeds regardless of a
     # stale/invalid plan — prodtest state no longer blocks teardown.
     issue_closed: str | None = None
     pr_closed: str | None = None
     if merge:
         try:
-            remote_deleted = bool(_cli._merge_pr(
-                pr_url, squash=squash, cwd=host_cwd,
-                source_branch=branch, no_squash=not squash))
+            if use_auto_sync:
+                from . import cleanup_recovery as _cr
+                mres = _cr.run_merge_with_autosync(
+                    key=key, entry=dict(entry), pr_url=pr_url, host_cwd=host_cwd,
+                    cfg=recovery, fresh_pr=fresh,
+                    merge_fn=lambda: bool(_cli._merge_pr(
+                        pr_url, squash=squash, cwd=host_cwd,
+                        source_branch=branch, no_squash=not squash)),
+                )
+                remote_deleted = bool(mres.get("remote_deleted", False))
+            else:
+                remote_deleted = bool(_cli._merge_pr(
+                    pr_url, squash=squash, cwd=host_cwd,
+                    source_branch=branch, no_squash=not squash))
         except HarnessError as e:
-            if force and not _pr_missing(str(e)):
+            if force and not _pr_missing(str(e)) and e.exit_code != EXIT_USAGE:
                 # Rule 3: --force merge failed (e.g. conflicts) → leave the
                 # PR open, keep the remote branch, continue local cleanup.
                 issue_closed = _cli._close_issue(parsed, force)

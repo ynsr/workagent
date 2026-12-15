@@ -19,7 +19,7 @@ import { ActionsMenu } from "@/components/ActionsMenu"
 import { DashboardBulkMenu } from "@/components/DashboardBulkMenu"
 import { FlowsMenu } from "@/components/FlowsMenu"
 import { HarnessPicker } from "@/components/HarnessPicker"
-import { CleanupDialog } from "@/components/CleanupDialog"
+import { CleanupDialog, type CleanupDialogResult, type CleanupRecoveryOptions } from "@/components/CleanupDialog"
 import { DeactivatedTable } from "@/components/DeactivatedTable"
 import { DeletedTable } from "@/components/DeletedTable"
 import { PageHeader } from "@/components/PageHeader"
@@ -560,12 +560,30 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     setCleanupTarget(key)
   }
 
-  async function submitCleanup(key: string, opts: { force: boolean; hardDelete: boolean; createProdtest?: boolean; runTests?: boolean } | { action: "mergeOnly"; runTests?: boolean } | { action: "deactivate" } | { action: "deleteFromDb"; hardDelete: boolean }) {
+  function recoveryArgs(opts: CleanupRecoveryOptions): string[] {
+    const out: string[] = []
+    if (opts.runTests) out.push("--run-tests")
+    if (opts.autoFixTests) out.push("--auto-fix-tests")
+    if (opts.autoSync) out.push("--auto-sync")
+    if (opts.testTimeout) out.push("--test-timeout", opts.testTimeout)
+    if (opts.autoSync || opts.autoFixTests) {
+      if (opts.maxSyncRetries) out.push("--max-sync-retries", String(opts.maxSyncRetries))
+      if (opts.maxFixRetries) out.push("--max-fix-retries", String(opts.maxFixRetries))
+      if (opts.ciTimeout) out.push("--ci-timeout", opts.ciTimeout)
+      if (opts.harness) out.push("--harness", opts.harness)
+      if (opts.model) out.push("--model", opts.model)
+      if (opts.effort) out.push("--effort", opts.effort)
+      if (opts.runMode) out.push("--run-mode", opts.runMode)
+    }
+    return out
+  }
+
+  async function submitCleanup(key: string, opts: Exclude<CleanupDialogResult, false>) {
     setCleanupTarget(null)
     if ("action" in opts) {
       if (opts.action === "mergeOnly") {
         try {
-          const { run_id } = await createRun.mutateAsync({ command: "cleanup", args: [key, "--merge-only", ...(opts.runTests ? ["--run-tests"] : [])], confirm: true })
+          const { run_id } = await createRun.mutateAsync({ command: "cleanup", args: [key, "--merge-only", ...recoveryArgs(opts)], confirm: true })
           runCreated(run_id, `Merge PR ${key}`)
         } catch (err) {
           toast.error(errorText(err))
@@ -584,7 +602,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     try {
       const { run_id } = await createRun.mutateAsync({
         command: "cleanup",
-        args: [key, ...(opts.force ? ["--force"] : []), ...(opts.hardDelete ? ["--hard-delete"] : []), ...(opts.createProdtest ? ["--create-prodtest"] : []), ...(opts.runTests ? ["--run-tests"] : [])],
+        args: [key, ...(opts.force ? ["--force"] : []), ...(opts.hardDelete ? ["--hard-delete"] : []), ...(opts.createProdtest ? ["--create-prodtest"] : []), ...recoveryArgs(opts)],
         confirm: true,
         force: opts.force || undefined,
       })
