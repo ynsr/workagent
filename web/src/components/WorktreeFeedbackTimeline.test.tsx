@@ -354,4 +354,23 @@ describe("WorktreeFeedbackTimeline", () => {
     expect(screen.getAllByText("CI running")).toHaveLength(1)
     expect(screen.getAllByText("5 unresolved review comments")).toHaveLength(1)
   })
+
+  it("renders a ci_cancelled event and collapses consecutive duplicates", () => {
+    const timeline: WorktreeTimeline = {
+      ref: "ao/replace-iban/ipg-283",
+      checks: [],
+      threads: [],
+      events: [
+        { id: 1, worktree_ref: "ao/replace-iban/ipg-283", event_type: "ci_failed", summary: "CI failed", details: {}, created_at: "2026-11-25T06:22:01Z" },
+        { id: 2, worktree_ref: "ao/replace-iban/ipg-283", event_type: "ci_cancelled", summary: "CI cancelled", details: {}, created_at: "2026-11-25T06:30:01Z" },
+        { id: 3, worktree_ref: "ao/replace-iban/ipg-283", event_type: "ci_cancelled", summary: "CI cancelled", details: {}, created_at: "2026-11-25T06:31:01Z" },
+      ],
+      summary: { failing_checks: [], unresolved_threads: 0 },
+    }
+    mockTimeline.mockReturnValue({ data: timeline, isLoading: false, isError: false })
+
+    wrap(<WorktreeFeedbackTimeline worktreeKey="ao/replace-iban/ipg-283" />)
+
+    expect(screen.getAllByText("CI cancelled")).toHaveLength(1)
+  })
 })

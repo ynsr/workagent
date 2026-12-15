@@ -19,8 +19,6 @@ FAILING_CONCLUSIONS: frozenset[str] = frozenset(
     }
 )
 
-CANCELLED_CONCLUSIONS: frozenset[str] = frozenset({"cancelled", "canceled"})
-
 
 def is_failing_check(check: dict[str, Any]) -> bool:
     """Return True when a normalized PR check represents a failure."""
@@ -208,6 +206,7 @@ _STATE_TRANSITION_EVENTS = frozenset({
     "ci_passed",
     "ci_failed",
     "ci_running",
+    "ci_cancelled",
     "review_comments_arrived",
     "review_comments_resolved",
 })

@@ -276,3 +276,14 @@ def test_ci_cancelled_is_not_a_failure():
         "display_status": "CI cancelled",
         "attention_reason": None,
     }
+
+    # Behind-base is actionable and never clears by itself, so it outranks
+    # the cancelled label (issue #283 review).
+    behind = derive_delivery_status(
+        {
+            "pr_detail": {"state": "open"},
+            "ci": "cancelled",
+            "commits_detail": {"behind": 3, "ahead": 1},
+        }
+    )
+    assert behind["display_status"] == "Behind base by 3 commits"

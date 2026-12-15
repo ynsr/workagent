@@ -238,18 +238,20 @@ def _glab_pipeline_effective_state(
     already failed. Escalate ``running`` -> ``failure`` as soon as any
     non-``allow_failure``, non-ignored latest job has failed. Cancelled jobs
     never escalate (issue #283) — a cancelled/superseded run is not a
-    failure. Terminal pipeline states (``success``, ``failure``,
-    ``cancelled``, ``not_started``) are never overridden.
+    failure. A ``cancelled`` pipeline still escalates to ``failure`` when a
+    required job genuinely failed: GitLab keeps job statuses when the
+    pipeline is cancelled, so dropping them would hide a real red job.
+    Terminal ``success``/``failure``/``not_started`` are never overridden.
     """
     p_state = _glab_state((pipeline.get("status") or "").lower())
-    if p_state != "running" or not jobs:
+    if p_state not in ("running", "cancelled") or not jobs:
         return p_state
     for j in _glab_latest_effective_jobs(jobs, ignore_patterns):
         if j.get("allow_failure"):
             continue
         if _glab_state(str(j.get("status") or "").lower()) == "failure":
             return "failure"
-    return "running"
+    return p_state
 
 
 def _evaluate_glab_commit_pipelines(

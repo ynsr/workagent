@@ -59,7 +59,7 @@ const CI_TONES: Record<CiState, StatusTone> = {
   success: "done",
   failure: "failed",
   running: "working",
-  cancelled: "idle",
+  cancelled: "cancelled",
   not_started: "idle",
 }
 

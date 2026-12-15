@@ -245,3 +245,18 @@ def test_cancelled_ci_skips_without_failure(isolated_config, tmp_path):
     r = _poll(tmp_path, [("cancelled", "http://ci/1", [{"name": "test", "conclusion": "cancelled"}])])
     assert (r["state"], r["reason"]) == ("skipped", "ci-cancelled")
     assert r["ci_url"] == "http://ci/1"
+
+
+def test_cancelled_ci_persists_status_and_checks(isolated_config, tmp_path, monkeypatch):
+    """Issue #283: the cancelled branch caches like success/failure so the
+    badge and timeline stop showing the previous CI state."""
+    cached_calls, checks_calls = [], []
+    monkeypatch.setattr(store, "cache_ci_status",
+                        lambda *a, **k: cached_calls.append((a, k)))
+    monkeypatch.setattr(store, "replace_pr_checks",
+                        lambda *a, **k: checks_calls.append((a, k)))
+    chk = {"name": "test", "conclusion": "cancelled"}
+    r = _poll(tmp_path, [("cancelled", "http://ci/1", [chk])])
+    assert r["reason"] == "ci-cancelled"
+    assert cached_calls == [(("b", "cancelled"), {"ci_url": "http://ci/1", "repo": str(tmp_path)})]
+    assert checks_calls == [(("k", [chk]), {})]

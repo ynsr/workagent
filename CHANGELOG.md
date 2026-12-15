@@ -1,6 +1,7 @@
 # Changelog
 ## Unreleased
 - Stop reporting cancelled CI jobs and pipelines as failures [283]
+- Release keeps failing closed on a cancelled CI pipeline, while fix-ci skips it [283]
 - Skip AI validation judgment when the agent already ended with an explicit verdict token such as JOB_DONE [288]
 - Cancel running flow steps and persisted runs instead of 404ing in the web UI [285]
 - Show failed CI status immediately when a required GitLab job fails mid-pipeline and poll running CI faster in the web UI [279]

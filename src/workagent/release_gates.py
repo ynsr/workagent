@@ -134,7 +134,7 @@ def local_gate_path(repo_name: str) -> Path:
 
 def _ci_sha_status(tool: str, path: str, sha: str) -> tuple[str, str]:
     """Pinned-SHA CI status: (status, url). Statuses mirror fetch_ci_status."""
-    from .refs_ci import _matches_ci_ignore, _repo_ci_ignore, _split_remote
+    from .refs_ci import _GH_RUNNING, _GLAB_RUNNING, _matches_ci_ignore, _repo_ci_ignore, _split_remote
     from . import env as _env
     merged = _env.merged_env()
     try:
@@ -179,13 +179,16 @@ def _ci_sha_status(tool: str, path: str, sha: str) -> tuple[str, str]:
                 break
         if not url:
             url = str((rows[0] or {}).get("target_url", "") or "")
-        if states <= {"success"}:
-            return "success", url
+        # Precedence, not an allowlist (issue #283): a cancelled status is
+        # terminal but never outranks a real failure/running/success on the
+        # same SHA, matching refs_ci._CI_RANK.
         if states & {"failed"}:
             return "failure", url
-        # Issue #283: a cancelled status is terminal but not a failure; the
-        # gate reports it distinctly instead of blaming the code.
-        if states & {"canceled", "cancelled"} and states <= {"success", "canceled", "cancelled", "skipped"}:
+        if states & _GLAB_RUNNING:
+            return "running", url
+        if states & {"success", "passed"}:
+            return "success", url
+        if states & {"canceled", "cancelled"}:
             return "cancelled", url
         return "running", url
     if tool == "gh":
@@ -207,7 +210,7 @@ def _ci_sha_status(tool: str, path: str, sha: str) -> tuple[str, str]:
             if kept:
                 runs = kept
         conclusions = {str(r.get("conclusion", "") or "").lower() for r in runs}
-        statuses = {str(r.get("status", "") or "").lower() for r in runs}
+        statuses = {str(r.get("status", "") or "").upper() for r in runs}
         # Failed-first (#116): prefer a failing check's URL over runs[0].
         # Cancelled checks only link after a real failure.
         url = ""
@@ -222,21 +225,29 @@ def _ci_sha_status(tool: str, path: str, sha: str) -> tuple[str, str]:
                 break
         if not url:
             url = str((runs[0] or {}).get("html_url", "") or "")
-        if conclusions and conclusions <= {"success"}:
-            return "success", url
+        # Precedence, not an allowlist (issue #283): cancelled check runs are
+        # terminal but never outrank failure/running/success on the same SHA.
         if conclusions & {"failure", "timed_out", "action_required", "startup_failure"}:
             return "failure", url
-        # Issue #283: cancelled check runs are terminal but not failures.
+        if statuses & _GH_RUNNING:
+            return "running", url
+        if conclusions & {"success"}:
+            return "success", url
         if conclusions & {"cancelled", "canceled"}:
             return "cancelled", url
-        if statuses <= {"completed"}:
+        if statuses <= {"COMPLETED"}:
             return "failure", url
         return "running", url
     raise HarnessError(f"unknown host CLI: {tool}", exit_code=2)
 
 
 def run_ci_gate(tool: str, path: str, sha: str, timeout_s: int) -> None:
-    """Poll pinned-SHA CI until success/failure/timeout. Raises HarnessError."""
+    """Poll pinned-SHA CI until success/failure/cancelled/timeout.
+
+    Fails closed (HarnessError/exit 1) on a cancelled alongside a failure:
+    unlike `fix-ci`, which skips a cancelled run, a release cannot ship a
+    commit whose pipeline never finished. Raises HarnessError.
+    """
     deadline = _now() + timeout_s
     wait = 5.0
     while True:

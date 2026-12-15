@@ -1760,6 +1760,43 @@ def test_issue283_cancelled_job_does_not_escalate_running_pipeline(monkeypatch):
     jobs = [{"id": 10, "name": "test", "status": "failed", "allow_failure": False}]
     assert refs_ci._glab_pipeline_effective_state(pipe, jobs, []) == "failure"
 
-    # A cancelled pipeline is terminal and stays cancelled.
+    # A cancelled pipeline with no failed required job stays cancelled.
     assert refs_ci._glab_pipeline_effective_state(
-        {"status": "canceled", "id": 1}, jobs, []) == "cancelled"
+        {"status": "canceled", "id": 1},
+        [{"id": 10, "name": "test", "status": "canceled", "allow_failure": False}],
+        []) == "cancelled"
+
+    # GitLab keeps job statuses when a pipeline is cancelled, so a real red
+    # required job must still surface as failure (issue #283's inverse).
+    assert refs_ci._glab_pipeline_effective_state(
+        {"status": "canceled", "id": 1}, jobs, []) == "failure"
+
+
+def test_issue283_cancelled_pipeline_with_failed_job_reports_failure(monkeypatch):
+    """A cancelled pipeline containing a failed required job is a failure."""
+    from workagent import refs_ci, store_timeline
+
+    def fake(*a, **k):
+        api = a[2]
+        if api.endswith("/pipelines"):
+            return json.dumps([
+                {"id": 9001, "status": "canceled", "sha": "abc",
+                 "source": "push", "web_url": "https://git.x/p/9001"},
+            ])
+        if api.endswith("/merge_requests/8"):
+            return json.dumps({"sha": "abc"})
+        if "/pipelines/9001/jobs" in api:
+            return json.dumps([
+                {"id": 700, "name": "pytest", "stage": "test", "status": "failed",
+                 "allow_failure": False, "web_url": "https://git.x/j/700"},
+                {"id": 701, "name": "lint", "stage": "lint", "status": "canceled",
+                 "allow_failure": False, "web_url": "https://git.x/j/701"},
+            ])
+        return "[]"
+
+    monkeypatch.setattr(refs, "run_cmd", fake)
+    state, url, checks = refs.fetch_ci_details(
+        "glab", "https://git.x/g/r/-/merge_requests/8", "/repo")
+    assert state == "failure"
+    assert url == "https://git.x/j/700"
+    assert [c["name"] for c in checks if store_timeline.is_failing_check(c)] == ["pytest"]

@@ -44,4 +44,14 @@ describe("CiBadge accessible labels", () => {
     render(<CiBadge ci="cancelled" ciUrl="https://example.com/jobs/1" />)
     expect(screen.getByText("CI: cancelled")).toHaveClass("sr-only")
   })
+
+  it("gives cancelled its own glyph shape, distinct from no-CI-status", () => {
+    const { container, unmount } = render(<CiBadge ci="cancelled" />)
+    const cancelled = container.querySelector("svg")?.outerHTML
+    unmount()
+    const { container: idleBox, unmount: unmountIdle } = render(<CiBadge ci={null} />)
+    expect(cancelled).toBeTruthy()
+    expect(cancelled).not.toBe(idleBox.querySelector("svg")?.outerHTML)
+    unmountIdle()
+  })
 })

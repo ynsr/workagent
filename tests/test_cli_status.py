@@ -852,3 +852,46 @@ def test_status_cells_gitlab_running_pipeline_with_failed_job_reports_failure(
     assert cells["failing_checks"] == ["test"]
     events = store.list_worktree_events(key)
     assert any(ev["event_type"] == "ci_failed" for ev in events)
+
+
+def test_status_cells_cancelled_ci_emits_ci_cancelled_event(
+    isolated_config, tmp_path, monkeypatch
+):
+    """Issue #283: failure -> cancelled appends ci_cancelled so the stale
+    ci_failed row stops being the newest timeline entry."""
+    from workagent import cli_status, refs, store, store_sqlite
+
+    store_sqlite.init_db(isolated_config / "state.db")
+    wt = tmp_path / "wt-283"
+    wt.mkdir()
+    key = "github:o/r#283"
+    entry = {"worktree": str(wt), "branch": "feat/283", "repo": "/repo"}
+    store.record_link(key, entry)
+    cells = {"pr_data": {"url": "https://github.com/o/r/pull/283"}, "_tip": "sha283"}
+
+    monkeypatch.setattr(
+        refs,
+        "fetch_ci_details",
+        lambda tool, url, repo: (
+            "failure",
+            "https://ci/bad",
+            [{"name": "unit-tests", "status": "completed", "conclusion": "failure", "url": "https://ci/bad"}],
+        ),
+    )
+    cli_status._ci_cell(entry, cells, refresh_pr=True, key=key)
+    assert [e["event_type"] for e in store.list_worktree_events(key)] == ["ci_failed"]
+
+    monkeypatch.setattr(
+        refs,
+        "fetch_ci_details",
+        lambda tool, url, repo: (
+            "cancelled",
+            "https://ci/cancelled",
+            [{"name": "unit-tests", "status": "canceled", "conclusion": "cancelled", "url": "https://ci/cancelled"}],
+        ),
+    )
+    cli_status._ci_cell(entry, cells, refresh_pr=True, key=key)
+    events = store.list_worktree_events(key)
+    assert [e["event_type"] for e in events] == ["ci_failed", "ci_cancelled"]
+    assert events[-1]["summary"] == "CI cancelled"
+    assert events[-1]["details"]["prior_ci"] == "failure"
