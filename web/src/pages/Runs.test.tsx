@@ -6,7 +6,9 @@ import { RunResumeActions } from "@/components/RunActions"
 import { Runs } from "@/pages/Runs"
 import type { Run } from "@/lib/api"
 
-const { mutateAsync } = vi.hoisted(() => ({ mutateAsync: vi.fn(() => Promise.resolve(undefined)) }))
+const { mutateAsync } = vi.hoisted(() => ({
+  mutateAsync: vi.fn(() => Promise.resolve({ id: "db-1", state: "cancelled" })),
+}))
 
 const RUNS: Run[] = [
   {

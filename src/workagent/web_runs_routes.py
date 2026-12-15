@@ -39,6 +39,7 @@ from .web_runs import (
     _summary,
     _transcript_ready,
     _worktree_for_target,
+    cancel_persisted_run,
 )
 
 
@@ -843,7 +844,21 @@ def register_runs_routes(app, registry) -> None:
 
     @app.post("/api/runs/{run_id}/cancel")
     async def cancel_run(run_id: str) -> dict:
-        run = registry.get(run_id)
+        """Cancel a live run (SIGTERM→SIGKILL its process group).
+
+        A registry miss falls back to the runs row, so persisted `db-<id>`
+        runs still cancel after a `serve` restart and a flow step cancels
+        through its parent flow run (steps own no process; issue #285).
+        """
+        try:
+            run = registry.get(run_id)
+        except ApiError:
+            row = _persisted_row(run_id)
+            if row is None:
+                raise
+            if row.get("exit_code") is not None or row.get("state") != "running":
+                raise ApiError("conflict", f"run {run_id} is not running", 409)
+            return {"id": run_id, "state": cancel_persisted_run(row, registry)}
         if run.state != "running":
             raise ApiError("conflict", f"run {run_id} is not running", 409)
         _cancel(run)

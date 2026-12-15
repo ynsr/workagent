@@ -1382,6 +1382,103 @@ def _cancel(run: Run) -> None:
             run.state = "cancelled"
 
 
+PARENT_CANCEL_DEPTH = 5
+
+
+def _close_stuck_rows(chain: list[dict]) -> str:
+    """Fail every still-running row in *chain* plus its flow children.
+
+    A `running` row with no process left behind it keeps the UI stuck, and a
+    closed flow must not leave its steps `running`. Rows already finalized
+    by their own supervisor are left untouched. No exit code is stamped:
+    none was observed, so every reader derives `failed`.
+    """
+    try:
+        from . import store_sqlite as _sq
+        db = _sq.db_path()
+        if db.exists():
+            # The chain plus every descendant (flow steps and the runs they
+            # spawned) is stuck: none of them owns a process now.
+            ids = [int(c["id"]) for c in chain]
+            with _sq.connect(db) as conn:
+                pending = list(ids)
+                while pending:
+                    for (child,) in conn.execute(
+                            "SELECT id FROM runs WHERE parent_run_id = ?",
+                            (pending.pop(),)).fetchall():
+                        if int(child) not in ids:
+                            ids.append(int(child))
+                            pending.append(int(child))
+            for rid in ids:
+                cur = _sq.get_run(db, rid, include_deleted_worktrees=True)
+                if (cur is None or cur.get("exit_code") is not None
+                        or cur.get("state") != "running"):
+                    continue
+                _sq.finish_run(db, rid, "failed")
+            _reconcile_failed_flow_run(db, int(chain[-1]["id"]), None)
+    except Exception:
+        pass
+    return "failed"
+
+
+def cancel_persisted_run(row: dict, registry: Registry) -> str:
+    """Cancel a run known only from its runs row (registry miss, issue #285).
+
+    A flow step owns no process — it executes inside its parent flow run —
+    so the parent chain is walked to the row whose live registry entry or
+    persisted pid group (ticks-guarded against pid reuse) can be
+    signalled. Returns the resulting state: ``cancelled`` once a process
+    was signalled, ``failed`` when the chain has no live process and its
+    rows were closed instead of left `running` forever.
+    """
+    from . import run_store as _rs
+    from . import store as _store
+
+    chain: list[dict] = [row]
+    seen = {int(row.get("id") or 0)}
+    cur = row
+    for _ in range(PARENT_CANCEL_DEPTH):
+        parent = cur.get("parent_run_id")
+        if not parent:
+            break
+        parent_row = _persisted_row(f"db-{int(parent)}")
+        if parent_row is None or int(parent_row["id"]) in seen:
+            break
+        seen.add(int(parent_row["id"]))
+        chain.append(parent_row)
+        cur = parent_row
+
+    for cand in chain:
+        cid = int(cand.get("id") or 0)
+        if cid <= 0:
+            continue
+        key = f"db-{cid}"
+        live = registry.runs.get(key)
+        if live is not None:
+            with live.lock:
+                if live.state != "running":
+                    continue
+            _cancel(live)
+            with live.lock:
+                return live.state
+        d = _rs.runs_root() / key
+        pid, ticks = _rs.read_pid(d)
+        if pid is None or not _store._pid_alive(pid):
+            continue
+        if ticks is not None and _store._proc_start_ticks(pid) not in (None, ticks):
+            # Pid reused by an unrelated process: never kill it.
+            continue
+        # Signalling the group makes the supervisor/tailer finalize the
+        # row; a transient Run just drives the shared kill path.
+        transient = _run_from_meta(d, _rs.read_meta(d), cid)
+        _cancel(transient)
+        with transient.lock:
+            return transient.state
+
+    # `running` with no live process of its own behind it. Nothing is
+    # signalled (a harness lock on the worktree may belong to an unrelated
+    # CLI/terminal run), so the rows close as failed rather than cancelled.
+    return _close_stuck_rows(chain)
 
 
 def _resume_shell_command(worktree: str, session_file: str,
