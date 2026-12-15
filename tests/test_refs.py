@@ -392,7 +392,7 @@ def test_fetch_ci_glab_hostname_retry(monkeypatch):
 
 
 def test_fetch_ci_glab_status_map(monkeypatch):
-    for raw, want in (("canceled", "failure"), ("skipped", "not_started"),
+    for raw, want in (("canceled", "cancelled"), ("skipped", "not_started"),
                       ("pending", "running")):
         def fake_run(cmd, *args, r=raw, **kw):
             if len(args) > 1 and "/jobs" in args[1]:
@@ -742,8 +742,8 @@ def test_pick_job_url_prefers_running_over_success():
     assert _pick_job_url([]) == ""
     # Jobs without web_url never compete.
     assert _pick_job_url([{"id": 3, "status": "failed", "web_url": ""}]) == ""
-    # Cancelled jobs (either spelling) rank in the failure tier, above
-    # skipped/manual leftovers.
+    # Issue #283: cancelled jobs (either spelling) are not failures; they only
+    # win over skipped/manual leftovers.
     assert _pick_job_url([
         {"id": 1, "status": "skipped", "web_url": "https://x/j/1"},
         {"id": 2, "status": "canceled", "web_url": "https://x/j/2"},
@@ -751,6 +751,11 @@ def test_pick_job_url_prefers_running_over_success():
     assert _pick_job_url([
         {"id": 1, "status": "skipped", "web_url": "https://x/j/1"},
         {"id": 2, "status": "cancelled", "web_url": "https://x/j/2"},
+    ]) == "https://x/j/2"
+    # A real failure still wins over a cancelled job.
+    assert _pick_job_url([
+        {"id": 1, "status": "canceled", "web_url": "https://x/j/1"},
+        {"id": 2, "status": "failed", "web_url": "https://x/j/2"},
     ]) == "https://x/j/2"
 
 def test_fetch_pr_review_details_gh(monkeypatch):
@@ -1681,3 +1686,80 @@ def test_pick_job_url_respects_retries_and_ci_ignore():
          "allow_failure": False, "web_url": "https://git.example.com/g/p/-/jobs/40"},
     ]
     assert refs_ci._pick_job_url(jobs, ["flaky:*"]) == "https://git.example.com/g/p/-/jobs/30"
+
+
+def test_issue283_glab_cancelled_pipeline_is_not_failure(monkeypatch):
+    """Issue #283: a cancelled GitLab pipeline/job is `cancelled`, never `failure`."""
+    from workagent import refs_ci
+
+    assert refs_ci._glab_state("canceled") == "cancelled"
+    assert refs_ci._glab_state("cancelled") == "cancelled"
+    assert refs_ci._glab_state("failed") == "failure"
+
+    def fake(*a, **k):
+        api = a[2]
+        if api.endswith("/pipelines"):
+            return json.dumps([
+                {"id": 83555, "status": "canceled", "sha": "abc",
+                 "source": "push", "web_url": "https://git.x/p/83555"},
+            ])
+        if api.endswith("/merge_requests/7"):
+            return json.dumps({"sha": "abc"})
+        if "/pipelines/83555/jobs" in api:
+            return json.dumps([
+                {"id": 500, "name": "test", "stage": "check", "status": "canceled",
+                 "allow_failure": False, "web_url": "https://git.x/j/500"},
+            ])
+        return "[]"
+
+    monkeypatch.setattr(refs, "run_cmd", fake)
+    state, url, checks = refs.fetch_ci_details(
+        "glab", "https://git.x/g/r/-/merge_requests/7", "/repo")
+    assert state == "cancelled"
+    assert url == "https://git.x/j/500"
+    assert {c["conclusion"] for c in checks} == {"cancelled"}
+
+
+def test_issue283_gh_cancelled_check_is_not_failure(monkeypatch):
+    """Issue #283: `CANCELLED` check runs on GitHub map to `cancelled`."""
+    monkeypatch.setattr(refs, "run_cmd", lambda *a, **k: json.dumps({
+        "statusCheckRollup": [
+            {"name": "pytest", "status": "COMPLETED", "conclusion": "CANCELLED",
+             "detailsUrl": "https://github.com/o/r/actions/runs/1"},
+        ]
+    }))
+    assert refs.fetch_ci_details(
+        "gh", "https://github.com/o/r/pull/9", "/repo")[0] == "cancelled"
+    assert refs.fetch_ci_status(
+        "gh", "https://github.com/o/r/pull/9", "/repo") == "cancelled"
+
+    # A real failure still beats a cancelled sibling.
+    monkeypatch.setattr(refs, "run_cmd", lambda *a, **k: json.dumps({
+        "statusCheckRollup": [
+            {"name": "pytest", "status": "COMPLETED", "conclusion": "CANCELLED",
+             "detailsUrl": "https://github.com/o/r/actions/runs/1"},
+            {"name": "lint", "status": "COMPLETED", "conclusion": "FAILURE",
+             "detailsUrl": "https://github.com/o/r/actions/runs/2"},
+        ]
+    }))
+    assert refs.fetch_ci(
+        "gh", "https://github.com/o/r/pull/9", "/repo") == (
+            "failure", "https://github.com/o/r/actions/runs/2")
+
+
+def test_issue283_cancelled_job_does_not_escalate_running_pipeline(monkeypatch):
+    """Issue #283: a cancelled required job must not turn a running pipeline red."""
+    from workagent import refs_ci
+
+    pipe = {"status": "running", "id": 1, "sha": "abc"}
+    jobs = [{"id": 10, "name": "test", "status": "canceled", "allow_failure": False},
+            {"id": 11, "name": "lint", "status": "running", "allow_failure": False}]
+    assert refs_ci._glab_pipeline_effective_state(pipe, jobs, []) == "running"
+
+    # A genuinely failed required job still escalates immediately.
+    jobs = [{"id": 10, "name": "test", "status": "failed", "allow_failure": False}]
+    assert refs_ci._glab_pipeline_effective_state(pipe, jobs, []) == "failure"
+
+    # A cancelled pipeline is terminal and stays cancelled.
+    assert refs_ci._glab_pipeline_effective_state(
+        {"status": "canceled", "id": 1}, jobs, []) == "cancelled"

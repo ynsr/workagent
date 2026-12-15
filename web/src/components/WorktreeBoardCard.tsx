@@ -1,6 +1,7 @@
 import { Link, useInRouterContext } from "react-router-dom"
 import {
   AlertCircle,
+  BanIcon,
   CheckCircle2,
   Clock,
   FolderOpen,
@@ -58,6 +59,13 @@ function ciBadge(ci?: string): { icon: typeof CheckCircle2; label: string; class
       icon: Loader2,
       label: "running",
       className: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
+    }
+  }
+  if (ci === "cancelled") {
+    return {
+      icon: BanIcon,
+      label: "cancelled",
+      className: "border-border bg-muted/50 text-muted-foreground",
     }
   }
   return {

@@ -166,19 +166,27 @@ def _ci_sha_status(tool: str, path: str, sha: str) -> tuple[str, str]:
                 rows = kept
         states = {str(r.get("status", "")).lower() for r in rows}
         # Failed-first (#116): prefer a failing status' URL over rows[0]
-        # (a later success must not shadow the real failure).
+        # (a later success must not shadow the real failure). Cancelled rows
+        # only link after a real failure.
         url = ""
-        for r in rows:
-            if str((r or {}).get("status", "")).lower() in ("failed", "canceled"):
-                url = str((r or {}).get("target_url", "") or "")
-                if url:
-                    break
+        for want in ({"failed"}, {"canceled", "cancelled"}):
+            for r in rows:
+                if str((r or {}).get("status", "")).lower() in want:
+                    url = str((r or {}).get("target_url", "") or "")
+                    if url:
+                        break
+            if url:
+                break
         if not url:
             url = str((rows[0] or {}).get("target_url", "") or "")
         if states <= {"success"}:
             return "success", url
-        if states & {"failed", "canceled"}:
+        if states & {"failed"}:
             return "failure", url
+        # Issue #283: a cancelled status is terminal but not a failure; the
+        # gate reports it distinctly instead of blaming the code.
+        if states & {"canceled", "cancelled"} and states <= {"success", "canceled", "cancelled", "skipped"}:
+            return "cancelled", url
         return "running", url
     if tool == "gh":
         out = subprocess.run(["gh", "api", f"repos/{proj}/commits/{sha}/check-runs"],
@@ -201,19 +209,26 @@ def _ci_sha_status(tool: str, path: str, sha: str) -> tuple[str, str]:
         conclusions = {str(r.get("conclusion", "") or "").lower() for r in runs}
         statuses = {str(r.get("status", "") or "").lower() for r in runs}
         # Failed-first (#116): prefer a failing check's URL over runs[0].
+        # Cancelled checks only link after a real failure.
         url = ""
-        for r in runs:
-            if str((r or {}).get("conclusion", "") or "").lower() in (
-                    "failure", "cancelled", "timed_out", "action_required"):
-                url = str((r or {}).get("html_url", "") or "")
-                if url:
-                    break
+        for want in ({"failure", "timed_out", "action_required", "startup_failure"},
+                     {"cancelled", "canceled"}):
+            for r in runs:
+                if str((r or {}).get("conclusion", "") or "").lower() in want:
+                    url = str((r or {}).get("html_url", "") or "")
+                    if url:
+                        break
+            if url:
+                break
         if not url:
             url = str((runs[0] or {}).get("html_url", "") or "")
         if conclusions and conclusions <= {"success"}:
             return "success", url
-        if conclusions & {"failure", "cancelled", "timed_out", "action_required"}:
+        if conclusions & {"failure", "timed_out", "action_required", "startup_failure"}:
             return "failure", url
+        # Issue #283: cancelled check runs are terminal but not failures.
+        if conclusions & {"cancelled", "canceled"}:
+            return "cancelled", url
         if statuses <= {"completed"}:
             return "failure", url
         return "running", url
@@ -224,14 +239,14 @@ def run_ci_gate(tool: str, path: str, sha: str, timeout_s: int) -> None:
     """Poll pinned-SHA CI until success/failure/timeout. Raises HarnessError."""
     deadline = _now() + timeout_s
     wait = 5.0
-    last: tuple[str, str] = ("running", "")
     while True:
         status, _url = _ci_sha_status(tool, path, sha)
-        last = (status, _url)
         if status == "success":
             return
         if status == "failure":
             _fail(f"CI failed for {sha}.", 1)
+        if status == "cancelled":
+            _fail(f"CI was cancelled for {sha}.", 1)
         if status == "not_started":
             _fail(f"no CI configured for {sha}.", 1)
         if _now() + wait > deadline:

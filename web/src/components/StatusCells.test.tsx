@@ -39,4 +39,9 @@ describe("CiBadge accessible labels", () => {
     render(<CiBadge ci="failure" ciUrl="https://example.com/jobs/1" />)
     expect(screen.getByText("CI: failure")).toHaveClass("sr-only")
   })
+
+  it("labels a cancelled pipeline as cancelled, not failed", () => {
+    render(<CiBadge ci="cancelled" ciUrl="https://example.com/jobs/1" />)
+    expect(screen.getByText("CI: cancelled")).toHaveClass("sr-only")
+  })
 })

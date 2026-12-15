@@ -252,7 +252,7 @@ function ReleaseRow({ name }: { name: string }) {
           <span className="font-medium">{data.repo}</span>
           <ReleasingDot repo={data.repo} />
           {data.ci && data.ci !== "not_started" ? (
-            <CiBadge ci={data.ci as "success" | "failure" | "running"} ciUrl={data.ci_url || undefined} />
+            <CiBadge ci={data.ci} ciUrl={data.ci_url || undefined} />
           ) : null}
         </div>
         <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">

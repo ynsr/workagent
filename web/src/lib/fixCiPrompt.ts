@@ -4,14 +4,14 @@ import { queryKeys } from "@/lib/queries"
 
 export const CI_LOG_TAIL_LINES = 50
 
+// Issue #283: cancelled/canceled runs are not failures — they never drive
+// the Fix CI prompt or count as failing checks.
 const FAILING_CONCLUSIONS = new Set([
   "failure",
   "failed",
   "timed_out",
   "action_required",
   "startup_failure",
-  "cancelled",
-  "canceled",
 ])
 
 /** Return true when a normalized PR check row represents a failure. */

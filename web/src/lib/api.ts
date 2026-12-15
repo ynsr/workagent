@@ -44,7 +44,7 @@ export interface WorktreeEntry {
   issue_url?: string
   commits?: string
   pr?: string
-  /** CI pipeline status: success | failure | running | not_started; absent when unknown. */
+  /** CI pipeline status: success | failure | running | cancelled | not_started; absent when unknown. */
   ci?: string
   /** Latest CI job page (e.g. GitLab `.../-/jobs/194493`, GitHub check details URL); absent when unknown. */
   ci_url?: string

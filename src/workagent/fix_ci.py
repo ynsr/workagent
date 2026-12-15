@@ -86,6 +86,10 @@ def poll_and_fetch_ci(key: str, entry: dict, *, ci_timeout_s: int,
             except Exception:
                 pass
             return _skip("ci-green", ci_url)
+        if status == "cancelled":
+            # Issue #283: cancelled/superseded pipelines say nothing about the
+            # code. Skip instead of inventing a failure to "fix".
+            return _skip("ci-cancelled", ci_url)
         if status == "failure":
             try:
                 checks = refs_ci.populate_failing_check_logs(

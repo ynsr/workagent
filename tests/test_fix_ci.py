@@ -238,3 +238,10 @@ def test_flow_fix_ci_skipped_then_cleanup_run_tests(isolated_config, tmp_path, m
     r = _invoke("flow", "run", "ci-clean", "jira:IPG-1", "--yes")
     assert r.exit_code == 0, r.output
     assert cleaned == ["jira:IPG-1"]
+
+
+def test_cancelled_ci_skips_without_failure(isolated_config, tmp_path):
+    """Issue #283: cancelled CI is skipped, never reported as a failure to fix."""
+    r = _poll(tmp_path, [("cancelled", "http://ci/1", [{"name": "test", "conclusion": "cancelled"}])])
+    assert (r["state"], r["reason"]) == ("skipped", "ci-cancelled")
+    assert r["ci_url"] == "http://ci/1"

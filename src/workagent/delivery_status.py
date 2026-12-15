@@ -170,6 +170,10 @@ def derive_delivery_status(
     if pr_state == "open":
         if ci == "running":
             status_text = "CI running"
+        elif ci == "cancelled":
+            # Issue #283: a cancelled/superseded pipeline is not a failure and
+            # needs no attention — it only ever reports the newest push's state.
+            status_text = "CI cancelled"
         elif behind > 0:
             noun = "commit" if behind == 1 else "commits"
             status_text = f"Behind base by {behind} {noun}"

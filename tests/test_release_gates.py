@@ -212,3 +212,54 @@ def test_ci_sha_status_gh_ignores_ci_ignore_patterns(monkeypatch, tmp_path):
     ]})
     st, url = g._ci_sha_status("gh", str(tmp_path / "repo"), "abc123")
     assert (st, url) == ("failure", "https://ci/trivy")
+
+
+def test_ci_gate_cancelled_aborts_distinctly(monkeypatch, capsys):
+    """Issue #283: a cancelled pinned-SHA pipeline is not reported as a failure."""
+    from workagent import release_gates as g
+    monkeypatch.setattr(g, "_ci_sha_status", lambda *a: ("cancelled", "http://ci/1"))
+    with pytest.raises(Exception):
+        g.run_ci_gate("glab", "/r", "abc", 60)
+    assert "CI was cancelled" in capsys.readouterr().err
+
+
+def test_ci_sha_status_glab_cancelled_is_not_failure(monkeypatch, tmp_path):
+    import json
+    import workagent.refs  # noqa: F401
+    from workagent import release_gates as g
+    statuses = json.dumps([{"status": "canceled", "target_url": "https://ci/cancelled"}])
+    real_run = g.subprocess.run
+
+    def fake_run(*a, **k):
+        argv = a[0] if a else k.get("args", [])
+        if "glab" in argv[:2] and "statuses" in " ".join(argv):
+            return type("R", (), {"stdout": statuses})()
+        return real_run(*a, **k)
+
+    (tmp_path / "repo").mkdir()
+    assert real_run(["git", "-C", str(tmp_path / "repo"), "init", "-q"]).returncode == 0
+    monkeypatch.setattr(g.subprocess, "run", fake_run)
+    assert g._ci_sha_status("glab", str(tmp_path / "repo"), "abc") == (
+        "cancelled", "https://ci/cancelled")
+
+
+def test_ci_sha_status_gh_cancelled_is_not_failure(monkeypatch, tmp_path):
+    import json
+    import workagent.refs  # noqa: F401
+    from workagent import release_gates as g
+    checks = json.dumps({"check_runs": [
+        {"conclusion": "cancelled", "status": "completed", "html_url": "https://ci/cancelled"},
+    ]})
+    real_run = g.subprocess.run
+
+    def fake_run(*a, **k):
+        argv = a[0] if a else k.get("args", [])
+        if argv[:2] == ["gh", "api"]:
+            return type("R", (), {"stdout": checks})()
+        return real_run(*a, **k)
+
+    (tmp_path / "repo").mkdir()
+    assert real_run(["git", "-C", str(tmp_path / "repo"), "init", "-q"]).returncode == 0
+    monkeypatch.setattr(g.subprocess, "run", fake_run)
+    assert g._ci_sha_status("gh", str(tmp_path / "repo"), "abc") == (
+        "cancelled", "https://ci/cancelled")

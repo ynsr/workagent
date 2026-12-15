@@ -12,8 +12,9 @@ from .swr import cache_swr as _cache_swr
 from .swr import cache_ttl as _cache_ttl
 
 _PR_STYLES = {"open": "bright_green", "merged": "bright_magenta", "closed": "bright_red"}
-_CI_SYMBOLS = {"success": "✓", "failure": "✗", "running": "●"}
-_CI_STYLES = {"success": "bright_green", "failure": "bright_red", "running": "cyan"}
+_CI_SYMBOLS = {"success": "✓", "failure": "✗", "running": "●", "cancelled": "⊘"}
+_CI_STYLES = {"success": "bright_green", "failure": "bright_red",
+              "running": "cyan", "cancelled": "yellow"}
 _DB_LOCK = threading.Lock()
 _DB_POS_TTL_S = 600.0
 _DB_NEG_TTL_S = 60.0

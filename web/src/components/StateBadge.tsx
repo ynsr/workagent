@@ -53,14 +53,21 @@ export function IssueStatusBadge({ status }: { status?: string | null }) {
 }
 
 
-type CiState = "success" | "failure" | "running" | "not_started"
+type CiState = "success" | "failure" | "running" | "cancelled" | "not_started"
 
-const CI_TONES: Record<CiState, StatusTone> = { success: "done", failure: "failed", running: "working", not_started: "idle" }
+const CI_TONES: Record<CiState, StatusTone> = {
+  success: "done",
+  failure: "failed",
+  running: "working",
+  cancelled: "idle",
+  not_started: "idle",
+}
 
 const CI_TOOLTIPS: Record<CiState, string> = {
   success: "CI: success",
   failure: "CI: failure",
   running: "CI: running",
+  cancelled: "CI: cancelled",
   not_started: "No CI status",
 }
 
@@ -72,8 +79,11 @@ const CI_TOOLTIPS: Record<CiState, string> = {
  * "No CI status" when the badge has no CI status at all.
  */
 export function CiBadge({ ci, ciUrl, prUrl }: { ci?: string | null; ciUrl?: string | null; prUrl?: string | null }) {
+  // Issue #283: `cancelled` is its own state, never shown as a failure.
   const state: CiState =
-    ci === "success" || ci === "failure" || ci === "running" ? ci : "not_started"
+    ci === "success" || ci === "failure" || ci === "running" || ci === "cancelled"
+      ? ci
+      : "not_started"
   const href = ciUrl || checksUrl(prUrl) || undefined
   const tip = href ? `${CI_TOOLTIPS[state]} — ${href}` : CI_TOOLTIPS[state]
   if (!href) {

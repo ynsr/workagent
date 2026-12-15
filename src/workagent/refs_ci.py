@@ -17,13 +17,18 @@ def run_cmd(*a, **k):
     from . import refs as _r
     return _r.run_cmd(*a, **k)
 
-_GH_FAILURE = {"FAILURE", "ACTION_REQUIRED", "TIMED_OUT", "STARTUP_FAILURE",
-               "CANCELLED"}
+_GH_FAILURE = {"FAILURE", "ACTION_REQUIRED", "TIMED_OUT", "STARTUP_FAILURE"}
 _GH_SUCCESS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 _GH_RUNNING = {"IN_PROGRESS", "QUEUED", "PENDING", "STARTING"}
-_CI_RANK = {"not_started": 0, "success": 1, "running": 2, "failure": 3}
+_GH_CANCELLED = {"CANCELLED", "CANCELED"}
+# Worst-state precedence. ``cancelled`` (issue #283) is a superseded run, not
+# a failure: it never outranks a real success/running/failure on the same SHA
+# and is only reported when nothing better happened.
+_CI_RANK = {"not_started": 0, "cancelled": 1, "success": 2, "running": 3,
+            "failure": 4}
 _GLAB_RUNNING = {"running", "pending", "created", "waiting_for_resource",
                  "preparing"}
+_GLAB_CANCELLED = {"canceled", "cancelled"}
 
 
 _SEC_JOB_PREFIXES = (
@@ -231,9 +236,10 @@ def _glab_pipeline_effective_state(
     A GitLab pipeline stays ``running`` while optional/later jobs (e.g.
     ``when: always`` security scans) finish even after a required job has
     already failed. Escalate ``running`` -> ``failure`` as soon as any
-    non-``allow_failure``, non-ignored latest job has failed/canceled.
-    Terminal pipeline states (``success``, ``failure``, ``not_started``)
-    are never overridden.
+    non-``allow_failure``, non-ignored latest job has failed. Cancelled jobs
+    never escalate (issue #283) — a cancelled/superseded run is not a
+    failure. Terminal pipeline states (``success``, ``failure``,
+    ``cancelled``, ``not_started``) are never overridden.
     """
     p_state = _glab_state((pipeline.get("status") or "").lower())
     if p_state != "running" or not jobs:
@@ -312,7 +318,7 @@ def _evaluate_glab_commit_pipelines(
                 "log_tail": "",
             })
     url = _pick_job_url(worst_jobs, ignore_patterns, dedupe=False) or (
-        "" if worst_state in ("failure", "running")
+        "" if worst_state in ("failure", "running", "cancelled")
         else _pick_job_url(all_jobs, ignore_patterns, dedupe=False)
     )
     if url:
@@ -354,6 +360,8 @@ def _ci_gh_details(pr_url: str, cwd: str | None) -> tuple[str, str, list[dict]]:
         status_raw = (check.get("status") or check.get("state") or "").upper()
         if concl_raw in _GH_FAILURE or status_raw in _GH_FAILURE:
             state = "failure"
+        elif concl_raw in _GH_CANCELLED or status_raw in _GH_CANCELLED:
+            state = "cancelled"
         elif concl_raw in _GH_SUCCESS or status_raw in _GH_SUCCESS:
             state = "success"
         elif concl_raw in _GH_RUNNING or status_raw in _GH_RUNNING:
@@ -661,11 +669,18 @@ def _ci_glab(pr_url: str, cwd: str | None) -> tuple[str, str]:
 
 
 def _glab_state(status: str) -> str:
-    """Map a GitLab pipeline/job status onto the CI cell vocabulary."""
+    """Map a GitLab pipeline/job status onto the CI cell vocabulary.
+
+    ``canceled``/``cancelled`` are their own ``cancelled`` state, not
+    ``failure`` (issue #283): an aborted/superseded run says nothing about
+    the code and must never surface as a failing CI job.
+    """
     if status in ("success", "passed"):
         return "success"
-    if status in ("failed", "canceled", "cancelled"):
+    if status in ("failed",):
         return "failure"
+    if status in _GLAB_CANCELLED:
+        return "cancelled"
     if status in _GLAB_RUNNING:
         return "running"
     return "not_started"
@@ -681,10 +696,10 @@ def _pick_job_url(
 
     Issue #116: picking max(job id) linked a successful job (e.g. .../203730)
     while the real failure (e.g. .../203729) sat earlier in the same
-    pipeline. Only jobs carrying a web_url compete. Cancelled jobs rank in
-    the failure tier (both ``canceled``/``cancelled`` spellings), so a
-    cancelled pipeline links the cancelled job, not an adjacent
-    skipped/manual one.
+    pipeline. Only jobs carrying a web_url compete. Cancelled jobs
+    (``canceled``/``cancelled``) rank below failures but still above
+    skipped/manual leftovers, so a cancelled pipeline links its cancelled
+    job rather than an adjacent no-op (issue #283).
     """
     candidates = (
         _glab_latest_effective_jobs(jobs, ignore_patterns)
@@ -705,6 +720,10 @@ def _pick_job_url(
         return str(max(running, key=lambda j: j.get("id", 0)).get("web_url"))
     if failed:
         return str(max(failed, key=lambda j: j.get("id", 0)).get("web_url"))
+    cancelled = [j for j in dicts
+                 if _glab_state(str(j.get("status") or "").lower()) == "cancelled"]
+    if cancelled:
+        return str(max(cancelled, key=lambda j: j.get("id", 0)).get("web_url"))
     return str(max(dicts, key=lambda j: j.get("id", 0)).get("web_url"))
 
 
@@ -737,6 +756,8 @@ def _gh_run_state(run: dict) -> str:
     status = (run.get("status") or "").upper()
     if concl in _GH_FAILURE or status == "FAILED":
         return "failure"
+    if concl in _GH_CANCELLED or status in _GH_CANCELLED:
+        return "cancelled"
     if concl in _GH_SUCCESS and status in ("COMPLETED", ""):
         return "success"
     if concl in _GH_RUNNING or status in ("IN_PROGRESS", "QUEUED", "PENDING"):
