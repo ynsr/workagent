@@ -6,9 +6,28 @@ import { ConfirmProvider } from "@/lib/confirm"
 import type { RunDetail as RunDetailData } from "@/lib/api"
 import { RunDetail } from "@/pages/RunDetail"
 
-const { mockCreateRun, mockRunData } = vi.hoisted(() => ({
+const {
+  mockCancelRun,
+  mockCreateRun,
+  mockRunData,
+  mockToastSuccess,
+  mockToastInfo,
+  mockToastError,
+} = vi.hoisted(() => ({
+  mockCancelRun: vi.fn(),
   mockCreateRun: vi.fn(),
   mockRunData: { current: null as RunDetailData | null },
+  mockToastSuccess: vi.fn(),
+  mockToastInfo: vi.fn(),
+  mockToastError: vi.fn(),
+}))
+
+vi.mock("sonner", () => ({
+  toast: {
+    success: mockToastSuccess,
+    info: mockToastInfo,
+    error: mockToastError,
+  },
 }))
 
 vi.mock("@/lib/api", async () => {
@@ -33,7 +52,7 @@ vi.mock("@/lib/queries", async () => {
       error: null,
       refetch: vi.fn(),
     }),
-    useCancelRun: () => ({ isPending: false, mutateAsync: vi.fn() }),
+    useCancelRun: () => ({ isPending: false, mutateAsync: mockCancelRun }),
   }
 })
 
@@ -48,10 +67,10 @@ vi.mock("@/hooks/useRunEvents", () => ({
   }),
 }))
 
-function renderRunDetail() {
+function renderRunDetail(runId = "run-183") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
-    <MemoryRouter initialEntries={["/runs/run-183"]}>
+    <MemoryRouter initialEntries={[`/runs/${runId}`]}>
       <QueryClientProvider client={client}>
         <ConfirmProvider>
           <Routes>
@@ -242,5 +261,56 @@ describe("RunDetail Gemini Web UX polish (issue #269)", () => {
     }
     renderRunDetail()
     expect(screen.queryByRole("link", { name: /Open in Gemini Web/i })).not.toBeInTheDocument()
+  })
+})
+
+describe("RunDetail Cancel (issue #285)", () => {
+  afterEach(() => cleanup())
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockRunData.current = {
+      id: "db-4023",
+      command: "start",
+      args: ["285"],
+      state: "running",
+      exit_code: null,
+      truncated: false,
+      created: 1_760_000_000,
+      target: "285",
+      session_file: "",
+      transcript_ready: false,
+      session_type: "start",
+      worktree: "/tmp/wt",
+      last_seq: 0,
+      lines: [],
+    }
+  })
+
+  it("reports a signalled cancel", async () => {
+    mockCancelRun.mockResolvedValue({ id: "db-4023", state: "cancelled" })
+    renderRunDetail("db-4023")
+
+    fireEvent.click(screen.getByRole("button", { name: /^Cancel$/i }))
+
+    await waitFor(() => {
+      expect(mockCancelRun).toHaveBeenCalledWith("db-4023")
+      expect(mockToastSuccess).toHaveBeenCalled()
+    })
+    expect(mockToastInfo).not.toHaveBeenCalled()
+  })
+
+  it("reports a stale row closed instead of a signal", async () => {
+    mockCancelRun.mockResolvedValue({ id: "db-4023", state: "failed" })
+    renderRunDetail("db-4023")
+
+    fireEvent.click(screen.getByRole("button", { name: /^Cancel$/i }))
+
+    await waitFor(() => {
+      expect(mockToastInfo).toHaveBeenCalledWith(
+        expect.stringContaining("no longer running"),
+      )
+    })
+    expect(mockToastSuccess).not.toHaveBeenCalled()
   })
 })

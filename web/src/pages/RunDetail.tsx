@@ -226,8 +226,13 @@ export function RunDetail() {
 
   async function handleCancel() {
     try {
-      await cancel.mutateAsync(runId)
-      toast.success("Cancellation signalled (SIGTERM to the process group)")
+      const res = await cancel.mutateAsync(runId)
+      if (res.state === "failed") {
+        // Nothing was running: the server closed the stuck row instead.
+        toast.info("Run was no longer running — closed it")
+      } else {
+        toast.success("Cancellation signalled (SIGTERM to the process group)")
+      }
     } catch (err) {
       const msg = errorText(err)
       if (msg.includes("409")) toast.info("Run already finished")

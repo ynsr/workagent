@@ -76,7 +76,11 @@ function CancelButton({ run }: { run: Run }) {
         e.preventDefault()
         cancel
           .mutateAsync(run.id)
-          .then(() => toast.success(`Cancelled ${shortId(run.id)}`))
+          .then((res) =>
+            res.state === "failed"
+              ? toast.info(`Closed ${shortId(run.id)}: it was no longer running`)
+              : toast.success(`Cancelled ${shortId(run.id)}`),
+          )
           .catch((err: unknown) => toast.error(errorText(err)))
       }}
       className="size-9 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"

@@ -600,11 +600,21 @@ Streams real-time SQLite `change_log` events (`worktrees`, `runs`, `flows`,
   `run_events`). Streams live for parent flows, individual flow steps,
   rehydrated post-restart runs, and standalone CLI flows, then emits
   `event: state` on completion.
-### `POST /api/runs/{id}/cancel` → `{"id": …, "state": "cancelled"}`
+### `POST /api/runs/{id}/cancel` → `{"id": …, "state": "cancelled"|"failed"}`
 409 when the run already finished. Server sends SIGTERM to the detached
 process group (persisted pgid in the per-run state dir), SIGKILL after 10 s.
 The cancel path is ticks-guarded: a stale pid file pointing at an unrelated
 live process is never killed — the run is marked `failed` instead.
+
+A `db-<id>` run missing from the registry falls back to its persisted runs
+row, so cancelling still works after a `serve` restart (issue #285). The
+row's `parent_run_id` chain is walked first: a flow step owns no process, so
+cancelling the step signals the flow run executing it, and the flow's own
+SIGTERM handler closes the step row. A `running` row with no live process
+behind it is closed instead of left stuck (`state: "failed"`); clients must
+handle a `failed` body rather than assume every 200 means a process died.
+Nothing else is signalled in that case: a harness lock on the worktree may
+belong to an unrelated CLI/terminal run.
 ### Detached runs (survive `serve` restarts)
 Every `POST /api/runs` child runs detached: `serve` spawns
 `workagent _run-supervised --run-dir <dir> <argv>`, which double-detaches

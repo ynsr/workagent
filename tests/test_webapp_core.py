@@ -194,6 +194,165 @@ def test_cancel_running_run(client, monkeypatch):
     r = client.post(f"/api/runs/{run.id}/cancel")
     assert r.status_code == 409
 
+def _sq_init(db) -> None:
+    from workagent import store_sqlite as sq
+    sq.init_db(db)
+
+
+def _seed_flow_rows(db, *, state: str = "running",
+                    exit_code: int | None = None) -> tuple[int, int]:
+    """Parent flow row + one running step row (issue #285 shape)."""
+    from workagent import store_sqlite as sq
+
+    parent = sq.insert_run(
+        db, "flow", ["run", "tpl", "ref"], exit_code,
+        metadata={"origin": "web-run", "web_run_id": "parentflow"},
+        state=state)
+    step = sq.insert_run(
+        db, "start", ["ref"], exit_code, parent_run_id=parent,
+        step_index=0, state=state if exit_code is not None else "running",
+        metadata={"origin": "flow-step"})
+    return parent, step
+
+
+def _seed_parent_pid(run_id: int, pid: int, ticks: int | None) -> None:
+    from workagent import run_store
+
+    d = run_store.new_run_dir(f"db-{run_id}")
+    run_store.write_meta(d, {"command": "flow", "args": ["run"],
+                             "target": "flow:tpl:ref", "created": 0.0,
+                             "db_run_id": run_id})
+    run_store.write_pid(d, pid, ticks)
+
+
+def test_cancel_persisted_flow_step_signals_parent_run(client, monkeypatch):
+    """A flow step (no process of its own) cancels through its parent flow run."""
+    import signal
+    import subprocess
+    from workagent import store, store_sqlite as sq
+
+    sent: list[tuple[int, int]] = []
+    monkeypatch.setattr("workagent.web_runs.os.killpg",
+                        lambda pid, sig: sent.append((pid, sig)))
+    monkeypatch.setattr("workagent.web_runs.CANCEL_GRACE", 0.0)
+
+    other = subprocess.Popen(["sleep", "30"])
+    try:
+        db = sq.db_path()
+        _sq_init(db)
+        parent, step = _seed_flow_rows(db)
+        _seed_parent_pid(parent, other.pid, store._proc_start_ticks(other.pid))
+
+        r = client.post(f"/api/runs/db-{step}/cancel")
+        assert r.status_code == 200, r.text
+        assert r.json() == {"id": f"db-{step}", "state": "cancelled"}
+        assert sent[0] == (other.pid, signal.SIGTERM)
+        # killpg is stubbed, so nothing really died: the rows stay running
+        # until their owner finalizes them (no force-close while live).
+        assert sq.get_run(db, step, include_deleted_worktrees=True)["state"] == "running"
+        assert sq.get_run(db, parent, include_deleted_worktrees=True)["state"] == "running"
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_cancel_persisted_step_with_live_registry_parent(client, monkeypatch):
+    """A registry-held parent flow run is cancelled in place."""
+    import signal
+
+    from workagent import store_sqlite as sq
+
+    sent: list[tuple[int, int]] = []
+    monkeypatch.setattr("workagent.web_runs.os.killpg",
+                        lambda pid, sig: sent.append((pid, sig)))
+    db = sq.db_path()
+    _sq_init(db)
+    parent, step = _seed_flow_rows(db)
+    live = client.app.state.registry.create("flow", ["run", "tpl", "ref"],
+                                            "flow:tpl:ref")
+    with live.lock:
+        live.proc = _FakeProc()
+        live.id = f"db-{parent}"
+        live.db_run_id = parent
+        client.app.state.registry.runs[live.id] = live
+    try:
+        r = client.post(f"/api/runs/db-{step}/cancel")
+        assert r.status_code == 200, r.text
+        assert r.json()["state"] == "cancelled"
+        assert live.state == "cancelled"
+        assert sent == [(999999, signal.SIGTERM)]
+    finally:
+        client.app.state.registry.runs.pop(live.id, None)
+
+
+def test_cancel_refuses_reused_parent_pid(client, monkeypatch):
+    """Stale pid file pointing at an unrelated live process: never kill it."""
+    import subprocess
+    from workagent import store_sqlite as sq
+
+    sent: list[tuple[int, int]] = []
+    monkeypatch.setattr("workagent.web_runs.os.killpg",
+                        lambda pid, sig: sent.append((pid, sig)))
+    other = subprocess.Popen(["sleep", "30"])
+    try:
+        db = sq.db_path()
+        _sq_init(db)
+        parent, step = _seed_flow_rows(db)
+        # Wrong ticks on purpose: the guard must refuse this pid.
+        _seed_parent_pid(parent, other.pid, 1)
+        r = client.post(f"/api/runs/db-{step}/cancel")
+        assert r.status_code == 200, r.text
+        assert r.json()["state"] == "failed"
+        assert sent == []
+        assert other.poll() is None
+        assert sq.get_run(db, step, include_deleted_worktrees=True)["state"] == "failed"
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_cancel_persisted_stale_running_row_closes_it(client):
+    """A `running` row with no live process is closed, never left stuck."""
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    _sq_init(db)
+    parent, step = _seed_flow_rows(db)
+
+    # A run the step spawned is just as stuck, so it closes with the chain.
+    spawned = sq.insert_run(db, "review", ["IPG-1"], None, parent_run_id=step,
+                            state="running")
+
+    r = client.post(f"/api/runs/db-{step}/cancel")
+    assert r.status_code == 200, r.text
+    assert r.json()["state"] == "failed"
+    step_row = sq.get_run(db, step, include_deleted_worktrees=True)
+    parent_row = sq.get_run(db, parent, include_deleted_worktrees=True)
+    spawned_row = sq.get_run(db, spawned, include_deleted_worktrees=True)
+    assert step_row["state"] == "failed" and step_row["exit_code"] is None
+    assert parent_row["state"] == "failed" and parent_row["exit_code"] is None
+    assert spawned_row["state"] == "failed" and spawned_row["exit_code"] is None
+    # The detail read reports the same state the cancel response did.
+    assert client.get(f"/api/runs/db-{step}").json()["state"] == "failed"
+
+
+def test_cancel_persisted_finished_row_conflicts(client):
+    """An already-finalized persisted run is a 409, exactly like a live one."""
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    _sq_init(db)
+    _parent, step = _seed_flow_rows(db, state="finished", exit_code=0)
+    r = client.post(f"/api/runs/db-{step}/cancel")
+    assert r.status_code == 409
+    assert r.json()["error"]["code"] == "conflict"
+
+
+def test_cancel_unknown_persisted_run_404(client):
+    r = client.post("/api/runs/db-99999999/cancel")
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "not_found"
+
 
 def test_409_on_concurrent_target(client, monkeypatch):
     _stub_spawn(monkeypatch)
