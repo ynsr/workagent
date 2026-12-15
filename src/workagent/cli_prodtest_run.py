@@ -83,13 +83,16 @@ def _prodtest_eligibility(links: dict) -> tuple[list[tuple[str, dict, str, Path 
     from . import prodtest_lock as _lock
     eligible: list[tuple[str, dict, str, Path | None]] = []
     skipped: list[dict] = []
+    seen_issues: set[str] = set()
     lock_base = str(store.config_dir())
     for key in sorted(links):
         entry = links.get(key) or {}
         if entry.get("active", 1) == 0:
+            seen_issues.add(str(entry.get("issue", "") or "") or key)
             skipped.append({"key": key, "status": "skipped:deactivated"})
             continue
         store_key = str(entry.get("issue", "") or "") or key
+        seen_issues.add(store_key)
         try:
             item = store.get_prodtest(store_key)
         except Exception:
@@ -114,7 +117,6 @@ def _prodtest_eligibility(links: dict) -> tuple[list[tuple[str, dict, str, Path 
         eligible.append((key, dict(entry), store_key, plan_file))
 
     # Also include worktree-less released prodtest_items with a known repo_key.
-    seen_issues = {sk for _k, _e, sk, _p in eligible}
     try:
         repos_map = store.load_repos() or {}
         for item in store.list_prodtests() or []:

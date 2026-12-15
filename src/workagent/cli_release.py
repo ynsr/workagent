@@ -573,7 +573,7 @@ def _prodtest_post_release(path: str, release_branch: str, pinned: str,
         try:
             plan = detected_by_issue.get(ref)
             if plan is not None:
-                _detect.record_detected_plan(plan)
+                _detect.record_detected_plan(plan, force_release=True)
             else:
                 _store.upsert_prodtest(ref, release_sha=pinned, released_at=released_at,
                                        repo_key=repo_key, status="pending_prodtest")

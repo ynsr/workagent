@@ -245,6 +245,7 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
             <Button
               variant="outline"
               size="sm"
+              disabled={createRun.isPending}
               onClick={() => void handleSync()}
               title="Detect and sync prodtest plans from worktrees, release branches, and open PRs/MRs (prodtest sync)"
             >

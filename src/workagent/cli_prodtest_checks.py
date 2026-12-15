@@ -90,8 +90,13 @@ def _run_locked(store_key: str, entry: dict, plan_file: Path | None, release_sha
         if plan_file is None and checkout is not None:
             stored_rel = str((item or {}).get("plan_path") or "").strip().replace("\\", "/").lstrip("/")
             cands = []
-            if stored_rel:
-                cands.append(checkout / stored_rel)
+            if stored_rel and stored_rel.startswith(".workagent/prodtest/plans/"):
+                cand_path = checkout / stored_rel
+                try:
+                    if cand_path.resolve().is_relative_to(checkout.resolve()):
+                        cands.append(cand_path)
+                except OSError:
+                    pass
             from .cli_prodtest import _plan_filename_for
             cands.append(checkout / ".workagent" / "prodtest" / "plans" / _plan_filename_for(store_key))
             for cand in cands:
