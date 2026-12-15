@@ -313,3 +313,21 @@ def test_ci_sha_status_ranks_cancelled_below_other_states(
     checks = [dict(r, html_url="https://ci/x") for r in payload]
     g, repo = _ci_sha_fake(monkeypatch, tmp_path, glab=rows, gh=checks)
     assert g._ci_sha_status(tool, repo, "abc")[0] == want
+
+
+def test_ci_sha_status_prefers_success_url_over_cancelled(monkeypatch, tmp_path):
+    """When success outranks cancelled, the returned URL points to the passing run."""
+    g, repo = _ci_sha_fake(
+        monkeypatch,
+        tmp_path,
+        glab=[
+            {"status": "canceled", "target_url": "https://ci/canceled"},
+            {"status": "success", "target_url": "https://ci/success"},
+        ],
+        gh=[
+            {"status": "completed", "conclusion": "cancelled", "html_url": "https://ci/canceled"},
+            {"status": "completed", "conclusion": "success", "html_url": "https://ci/success"},
+        ],
+    )
+    assert g._ci_sha_status("glab", repo, "abc") == ("success", "https://ci/success")
+    assert g._ci_sha_status("gh", repo, "abc") == ("success", "https://ci/success")

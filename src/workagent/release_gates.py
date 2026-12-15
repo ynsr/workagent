@@ -166,10 +166,10 @@ def _ci_sha_status(tool: str, path: str, sha: str) -> tuple[str, str]:
                 rows = kept
         states = {str(r.get("status", "")).lower() for r in rows}
         # Failed-first (#116): prefer a failing status' URL over rows[0]
-        # (a later success must not shadow the real failure). Cancelled rows
-        # only link after a real failure.
+        # (a later success must not shadow the real failure). Success outranks
+        # cancelled, so cancelled rows only link when no failure/success exists.
         url = ""
-        for want in ({"failed"}, {"canceled", "cancelled"}):
+        for want in ({"failed"}, {"success", "passed"}, {"canceled", "cancelled"}):
             for r in rows:
                 if str((r or {}).get("status", "")).lower() in want:
                     url = str((r or {}).get("target_url", "") or "")
@@ -212,9 +212,10 @@ def _ci_sha_status(tool: str, path: str, sha: str) -> tuple[str, str]:
         conclusions = {str(r.get("conclusion", "") or "").lower() for r in runs}
         statuses = {str(r.get("status", "") or "").upper() for r in runs}
         # Failed-first (#116): prefer a failing check's URL over runs[0].
-        # Cancelled checks only link after a real failure.
+        # Success outranks cancelled, so cancelled checks only link when no failure/success exists.
         url = ""
         for want in ({"failure", "timed_out", "action_required", "startup_failure"},
+                     {"success"},
                      {"cancelled", "canceled"}):
             for r in runs:
                 if str((r or {}).get("conclusion", "") or "").lower() in want:
