@@ -352,5 +352,5 @@ def run_merge_with_autosync(
             raise HarnessError(f"cleanup --auto-sync failed ({res.get('result')}); aborting.", exit_code=EXIT_GENERAL)
         head_after = _head(wt)
         fresh = _settle()
-        if cfg.run_tests and head_after != head_before:
-            _retest()
+        if cfg.run_tests and head_after != head_before and _retest():
+            fresh = _settle()

@@ -63,11 +63,59 @@ def test_cleanup_auto_fix_implies_run_tests_and_force_never_bypasses(isolated_co
         seen.append(cfg)
         return False
 
+    from workagent import cli_cleanup
     monkeypatch.setattr(cr, "run_tests_with_autofix", fake_run_tests_with_autofix)
-    monkeypatch.setattr(cli, "_cleanup_one", lambda *a, **kw: {"key": "K-2", "status": "cleaned", "removed": []})
+    monkeypatch.setattr(cli_cleanup, "_cleanup_one", lambda *a, **kw: {"key": "K-2", "status": "cleaned", "removed": []})
 
     res = runner.invoke(cli.app, ["cleanup", "K-2", "--auto-fix-tests", "--force", "--yes", "--json"])
     assert res.exit_code == 0, res.output
     assert len(seen) == 1
     assert seen[0].run_tests is True
     assert seen[0].auto_fix_tests is True
+
+
+def test_cleanup_integration_autofix_then_autosync_then_merge(isolated_config, monkeypatch, tmp_path: Path) -> None:
+    """End-to-end integration: failing test -> auto-fix commit -> re-test pass -> conflicted PR -> auto-sync -> merge -> soft-delete."""
+    import subprocess
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True, capture_output=True)
+    flag_file = repo / "ok.txt"
+    flag_file.write_text("bad\n")
+    subprocess.run(["git", "add", "ok.txt"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "checkout", "-b", "feat/int-294"], cwd=repo, check=True, capture_output=True)
+
+    pr_url = "https://github.com/o/r/pull/294"
+    store.record_link("INT-294", {"repo": str(repo), "worktree": str(repo), "branch": "feat/int-294", "pr_url": pr_url})
+    monkeypatch.setattr(store, "load_repos", lambda: {"repo": {"path": str(repo), "commands": {"pre-release": "grep -q fixed ok.txt"}}})
+
+    def fake_harness(_key, _entry, _cfg, _prompt):
+        flag_file.write_text("fixed\n")
+        subprocess.run(["git", "add", "ok.txt"], cwd=repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "fix test"], cwd=repo, check=True, capture_output=True)
+
+    monkeypatch.setattr(cr, "_default_harness_invoke", fake_harness)
+    monkeypatch.setattr(cr, "_git_unpushed", lambda _wt, _br: [])
+    monkeypatch.setattr(cli, "_status_cells", lambda *a, **kw: {"pr_data": {"state": "OPEN"}})
+    monkeypatch.setattr(
+        cli, "_resolve_branch_pr",
+        lambda *a, **kw: (pr_url, {"state": "OPEN", "mergeable": "CONFLICTING", "merge_state": "DIRTY"}, False),
+    )
+    from workagent import cli_sync as _cs
+    monkeypatch.setattr(_cs, "_sync_one", lambda *a, **kw: {"result": "rebased"})
+    monkeypatch.setattr(
+        cr, "wait_post_push_settle",
+        lambda **kw: {"state": "OPEN", "mergeable": "MERGEABLE", "merge_state": "CLEAN"},
+    )
+    merged_called = {"n": 0}
+    monkeypatch.setattr(cli, "_merge_pr", lambda *a, **kw: merged_called.__setitem__("n", merged_called["n"] + 1) or True)
+
+    res = runner.invoke(cli.app, ["cleanup", "INT-294", "--auto-sync", "--auto-fix-tests", "--yes", "--json"])
+    assert res.exit_code == 0, res.output
+    out = json.loads(res.stdout)
+    assert out["status"] == "cleaned"
+    assert merged_called["n"] == 1
+

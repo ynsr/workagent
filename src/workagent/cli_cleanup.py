@@ -463,15 +463,13 @@ def cleanup(
             _run_cleanup_tests(key, dict(entry), test_timeout)
     if create_prodtest:
         _ensure_prodtest_row(key, dict(entry))
-    from . import cli as _cli_mod
-    _cleanup_fn = getattr(_cli_mod, "_cleanup_one", _cleanup_one)
     if recovery_cfg is not None:
-        result = _cleanup_fn(key, dict(entry), force, True, False, json_output,
-                             squash=not no_squash, hard_delete=hard_delete,
-                             recovery=recovery_cfg)
+        result = _cleanup_one(key, dict(entry), force, True, False, json_output,
+                              squash=not no_squash, hard_delete=hard_delete,
+                              recovery=recovery_cfg)
     else:
-        result = _cleanup_fn(key, dict(entry), force, True, False, json_output,
-                             squash=not no_squash, hard_delete=hard_delete)
+        result = _cleanup_one(key, dict(entry), force, True, False, json_output,
+                              squash=not no_squash, hard_delete=hard_delete)
     _print_cleanup_report(result, json_output)
 
 
