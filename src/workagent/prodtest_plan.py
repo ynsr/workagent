@@ -17,7 +17,7 @@ class PlanPathError(ValueError):
     """Raised when a requested plan path is not a readable YAML file."""
 
 
-def _candidate_repo_dirs(entry: dict[str, Any]) -> list[str]:
+def _candidate_repo_dirs(entry: dict[str, Any], item: dict[str, Any] | None = None) -> list[str]:
     """Return unique existing repo checkout directories to search for plans."""
     from .cli_prodtest import _resolve_repo_dir
 
@@ -47,6 +47,9 @@ def _candidate_repo_dirs(entry: dict[str, Any]) -> list[str]:
     try:
         repos = store.load_repos() or {}
         if isinstance(repos, dict):
+            rk = str((item or {}).get("repo_key") or "").strip()
+            if rk and isinstance(repos.get(rk), dict):
+                _add(repos[rk].get("path"))
             for rec in repos.values():
                 if isinstance(rec, dict):
                     _add(rec.get("path"))
@@ -78,7 +81,7 @@ def _read_plan_bytes(
 
     if plan_path is None:
         filename = _plan_filename_for(key)
-        repo_dirs = _candidate_repo_dirs(entry)
+        repo_dirs = _candidate_repo_dirs(entry, item)
         for repo_dir in repo_dirs:
             cand = Path(repo_dir) / ".workagent" / "prodtest" / "plans" / filename
             if cand.is_file():
@@ -91,13 +94,26 @@ def _read_plan_bytes(
         with plan_path.open("rb") as fh:
             return str(plan_path), fh.read(max_bytes + 1)
 
+    plan_source = str(item.get("plan_source") or "").strip()
+    plan_ref = str(item.get("plan_ref") or "").strip()
+    rel_path = (
+        stored_path_str.replace("\\", "/").lstrip("/")
+        if stored_path_str and stored_path_str.replace("\\", "/").lstrip("/").startswith(".workagent/prodtest/plans/")
+        else f".workagent/prodtest/plans/{filename}"
+    )
+
+    git_refs: list[str] = []
     release_sha = str(item.get("release_sha") or "").strip()
     if release_sha and _RELEASE_SHA_RE.fullmatch(release_sha):
-        rel_path = f".workagent/prodtest/plans/{filename}"
+        git_refs.append(release_sha)
+    if plan_source == "git" and plan_ref and plan_ref not in git_refs and _RELEASE_SHA_RE.fullmatch(plan_ref):
+        git_refs.append(plan_ref)
+
+    for git_ref in git_refs:
         for repo_dir in repo_dirs:
             try:
                 proc = subprocess.run(
-                    ["git", "-C", repo_dir, "show", f"{release_sha}:{rel_path}"],
+                    ["git", "-C", repo_dir, "show", f"{git_ref}:{rel_path}"],
                     capture_output=True,
                     timeout=5,
                     check=False,
@@ -105,7 +121,14 @@ def _read_plan_bytes(
             except Exception:
                 continue
             if proc.returncode == 0 and proc.stdout:
-                return f"{release_sha[:12]}:{rel_path}", proc.stdout[: max_bytes + 1]
+                return f"{git_ref[:12]}:{rel_path}", proc.stdout[: max_bytes + 1]
+
+    if plan_source in ("pr", "mr") and plan_ref:
+        from . import prodtest_detect
+        repo_dir = repo_dirs[0] if repo_dirs else ""
+        remote_bytes = prodtest_detect.fetch_remote_plan_bytes(repo_dir, plan_source, plan_ref, rel_path)
+        if remote_bytes:
+            return f"{plan_source}:{rel_path}", remote_bytes[: max_bytes + 1]
 
     if stored_path_str:
         raise FileNotFoundError(f"plan file not found on disk: {stored_path_str}")
@@ -183,6 +206,9 @@ def read_prodtest_plan(
         "issue_key": key,
         "status": str(item.get("status") or ""),
         "plan_path": resolved_plan_path,
+        "plan_source": str(item.get("plan_source") or ""),
+        "plan_ref": str(item.get("plan_ref") or ""),
+        "repo_key": str(item.get("repo_key") or ""),
         "plan_revision": plan_revision,
         "plan_risk": _extract_plan_risk(item, parsed),
         "plan_diff_hash": _extract_plan_diff_hash(item, parsed),

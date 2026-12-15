@@ -143,3 +143,35 @@ def prodtest_cleanup(
                 columns=["issue", "status"],
                 title="Prodtest cleanup", empty="no passed prodtest items",
                 caption=f"{deleted} deleted, {failed} failed" if rows else None)
+
+
+@prodtest_app.command("sync")
+@_catch_harness_errors
+def prodtest_sync(
+    repo: str | None = typer.Option(None, "--repo", help="Limit sync to one registered repo name."),
+    local_only: bool = typer.Option(False, "--local-only", help="Scan local worktrees and git refs only (skip gh/glab API)."),
+    json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
+) -> None:
+    """Detect and sync prodtest plans from local worktrees, release branches, and open PRs/MRs."""
+    from . import prodtest_detect
+    repo_names = [repo] if repo else None
+    result = prodtest_detect.sync_prodtests(repo_names, local_only=local_only)
+    if json_output:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return
+    rows: list[dict] = []
+    for k in result.get("discovered", []):
+        rows.append({"issue": k, "outcome": "discovered"})
+    for k in result.get("updated", []):
+        rows.append({"issue": k, "outcome": "updated"})
+    for k in result.get("unchanged", []):
+        rows.append({"issue": k, "outcome": "unchanged"})
+    caption = (
+        f"{len(result.get('discovered', []))} discovered, "
+        f"{len(result.get('updated', []))} updated, "
+        f"{len(result.get('unchanged', []))} unchanged"
+    )
+    _print_rows(rows, json_output=False, csv_output=False,
+                columns=["issue", "outcome"],
+                title="Prodtest sync", empty="no prodtest plans detected",
+                caption=caption)

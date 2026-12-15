@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Detect and display production test plans from PRs, MRs, and releases in the Prodtests table, plan viewer, and prodtest actions [290]
 - Fix loading production test plans from worktrees, repos, or release commits when stored path is missing [281]
 - Stop reporting cancelled CI jobs and pipelines as failures [283]
 - Release keeps failing closed on a cancelled CI pipeline, while fix-ci skips it [283]

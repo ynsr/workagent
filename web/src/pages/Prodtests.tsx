@@ -46,6 +46,24 @@ export function planBasename(path: string): string {
   return parts[parts.length - 1] ?? path
 }
 
+/** Pure helper: concise source tag for a detected prodtest plan. */
+function planSourceLabel(row: Pick<ProdtestRow, "plan_source" | "plan_ref">): string {
+  const src = (row.plan_source ?? "").trim()
+  const ref = (row.plan_ref ?? "").trim()
+  if (src === "pr") {
+    const m = /\/pull\/(\d+)/.exec(ref)
+    return m ? `PR #${m[1]}` : "PR"
+  }
+  if (src === "mr") {
+    const m = /\/merge_requests\/(\d+)/.exec(ref)
+    return m ? `MR !${m[1]}` : "MR"
+  }
+  if (src === "git") {
+    return ref ? `git ${ref.slice(0, 7)}` : "git"
+  }
+  return src
+}
+
 /** Pure helper (unit-tested): case-insensitive substring match over issue/plan/worktree + exact status. */
 export function filterProdtests(rows: ProdtestRow[], f: ProdtestFilters): ProdtestRow[] {
   const q = f.q.trim().toLowerCase()
@@ -168,6 +186,21 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     }
   }
 
+  async function handleSync() {
+    try {
+      const { run_id } = await createRun.mutateAsync({
+        command: "prodtest",
+        args: ["sync"],
+      })
+      toast.success("Prodtest sync started", {
+        action: { label: "View", onClick: () => navigate(`/runs/${run_id}`) },
+      })
+      void refetch()
+    } catch (err) {
+      toast.error(errorText(err))
+    }
+  }
+
   async function handleCleanupPassed() {
     const passed = rows.filter((r) => r.status === "passed").length
     if (passed === 0) {
@@ -208,6 +241,15 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
             </Button>
             <Button variant="outline" size="sm" onClick={handleDownloadCsv}>
               <Download aria-hidden /> CSV
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={createRun.isPending}
+              onClick={() => void handleSync()}
+              title="Detect and sync prodtest plans from worktrees, release branches, and open PRs/MRs (prodtest sync)"
+            >
+              Sync
             </Button>
             <Button
               variant="outline"
@@ -301,11 +343,12 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
                             <Badge
                               variant="secondary"
                               className="max-w-[240px] truncate font-mono text-xs font-normal hover:bg-secondary/80"
-                              title={r.plan_path}
+                              title={r.plan_ref ? `${r.plan_path} (${r.plan_ref})` : r.plan_path}
                             >
                               {planBasename(r.plan_path)}
                               {r.plan_revision ? ` · rev${r.plan_revision}` : ""}
                               {r.plan_risk ? ` · ${r.plan_risk}` : ""}
+                              {planSourceLabel(r) ? ` · ${planSourceLabel(r)}` : ""}
                             </Badge>
                           </button>
                           <Button

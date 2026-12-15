@@ -168,6 +168,15 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         constraints="Preview with --dry-run; pass --yes non-interactively.",
         examples=("workagent prodtest cleanup --dry-run --json",),
     ),
+    "prodtest sync": HelpMeta(
+        summary="Detect and sync prodtest plans from worktrees, release branches, and open PRs/MRs.",
+        panel="Automation & Flows",
+        safety=("mutates-local",),
+        key_flags="--repo, --local-only, --json",
+        constraints="Pass --local-only to skip gh/glab API calls.",
+        examples=("workagent prodtest sync --json", "workagent prodtest sync --repo myrepo --local-only"),
+        output_shape="json={discovered,updated,unchanged,warnings}",
+    ),
     # ── flow ──────────────────────────────────────────────────────────
     "flow run": HelpMeta(
         summary="Run a flow template against an issue ref or worktree.",
