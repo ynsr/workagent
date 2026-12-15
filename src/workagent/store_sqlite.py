@@ -137,7 +137,9 @@ CREATE TABLE IF NOT EXISTS messages (
  CREATE TABLE IF NOT EXISTS prodtest_items (
    issue_key TEXT PRIMARY KEY NOT NULL, plan_path TEXT NOT NULL DEFAULT '',
    plan_revision INTEGER NOT NULL DEFAULT 0, plan_risk TEXT NOT NULL DEFAULT '',
-   plan_diff_hash TEXT NOT NULL DEFAULT '', release_sha TEXT NOT NULL DEFAULT '',
+   plan_diff_hash TEXT NOT NULL DEFAULT '', plan_source TEXT NOT NULL DEFAULT '',
+   plan_ref TEXT NOT NULL DEFAULT '', repo_key TEXT NOT NULL DEFAULT '',
+   release_sha TEXT NOT NULL DEFAULT '',
    released_at TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending',
    last_run_id TEXT NOT NULL DEFAULT '', worktree_ref TEXT NOT NULL DEFAULT '',
    run_results TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL);
@@ -410,6 +412,12 @@ def _migrate_prodtest_cols(conn) -> None:
         conn.execute("ALTER TABLE prodtest_items ADD COLUMN worktree_ref TEXT NOT NULL DEFAULT ''")
     if "run_results" not in cols:
         conn.execute("ALTER TABLE prodtest_items ADD COLUMN run_results TEXT NOT NULL DEFAULT '{}'")
+    if "plan_source" not in cols:
+        conn.execute("ALTER TABLE prodtest_items ADD COLUMN plan_source TEXT NOT NULL DEFAULT ''")
+    if "plan_ref" not in cols:
+        conn.execute("ALTER TABLE prodtest_items ADD COLUMN plan_ref TEXT NOT NULL DEFAULT ''")
+    if "repo_key" not in cols:
+        conn.execute("ALTER TABLE prodtest_items ADD COLUMN repo_key TEXT NOT NULL DEFAULT ''")
 
 
 CHANGE_LOG_MAX_ROWS = 5000
@@ -2441,7 +2449,7 @@ def _schema_current(path: Path) -> bool:
         if "prodtest_items" not in tables:
             return False
         pcols = {r[1] for r in conn.execute("PRAGMA table_info(prodtest_items)")}
-        if not {"worktree_ref", "run_results"} <= pcols:
+        if not {"worktree_ref", "run_results", "plan_source", "plan_ref", "repo_key"} <= pcols:
             return False
         mcols = {r[1] for r in conn.execute("PRAGMA table_info(messages)")} if "messages" in tables else set()
         if mcols and "worktrees" not in mcols:
@@ -3142,7 +3150,8 @@ PRODTEST_STATUSES = ("pending", "pending_prodtest", "running",
                      "passed", "failed", "blocked")
 
 _PRODTEST_COLS = ("plan_path", "plan_revision", "plan_risk",
-                  "plan_diff_hash", "release_sha", "released_at",
+                  "plan_diff_hash", "plan_source", "plan_ref", "repo_key",
+                  "release_sha", "released_at",
                   "status", "last_run_id", "worktree_ref", "run_results")
 
 

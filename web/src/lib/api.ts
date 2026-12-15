@@ -151,6 +151,9 @@ export interface ProdtestRow {
   issue_key: string
   status: string
   plan_path?: string
+  plan_source?: string
+  plan_ref?: string
+  repo_key?: string
   plan_revision?: number
   plan_risk?: string
   plan_diff_hash?: string
@@ -187,6 +190,9 @@ export interface ProdtestPlanResponse {
   issue_key: string
   status: string
   plan_path: string
+  plan_source?: string
+  plan_ref?: string
+  repo_key?: string
   plan_revision?: number | null
   plan_risk: string
   plan_diff_hash: string

@@ -545,15 +545,38 @@ def _run_locked(name: str, registry: dict, *, yes: bool, dry_run: bool,
 
 def _prodtest_post_release(path: str, release_branch: str, pinned: str,
                            subjects: list[str], released: list[str]) -> None:
-    """Record release SHA + pending_prodtest; warn on unresolved subjects."""
+    """Record release SHA + pending_prodtest and detect plans at *pinned*."""
     from datetime import datetime, timezone
+    from pathlib import Path as _Path
+    from . import prodtest_detect as _detect
     from . import store as _store
     released_at = datetime.now(timezone.utc).isoformat()
     released_set = set(released or [])
+    repo_key = _Path(path).name if path else ""
+    try:
+        for rname, rec in (_store.load_repos() or {}).items():
+            if isinstance(rec, dict) and str(rec.get("path") or "") == path:
+                repo_key = rname
+                break
+    except Exception:
+        pass
+    detected_by_issue: dict[str, _detect.DetectedPlan] = {}
+    try:
+        for plan in _detect.detect_in_git_ref(
+            path, pinned, repo_key=repo_key, release_sha=pinned, released_at=released_at
+        ):
+            detected_by_issue[plan.issue_key] = plan
+    except Exception as e:
+        eprint(f"warning: prodtest plan detection at {pinned[:12]} failed: {e}")
+
     for ref in released or []:
         try:
-            _store.upsert_prodtest(ref, release_sha=pinned, released_at=released_at,
-                                   status="pending_prodtest")
+            plan = detected_by_issue.get(ref)
+            if plan is not None:
+                _detect.record_detected_plan(plan)
+            else:
+                _store.upsert_prodtest(ref, release_sha=pinned, released_at=released_at,
+                                       repo_key=repo_key, status="pending_prodtest")
         except Exception as e:
             eprint(f"warning: prodtest state upsert failed for {ref}: {e}")
     for subject in subjects or []:

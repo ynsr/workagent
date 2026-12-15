@@ -99,9 +99,10 @@ SPECS: dict[str, dict[str, Any]] = {
     "prodtest": {"confirm": True, "force": False,
                  "confirm_subs": ("plan", "run", "delete", "cleanup"),
                  "key": lambda args: "prodtest:cleanup" if args[:1] == ["cleanup"]
+                 else ("prodtest:sync" if args[:1] == ["sync"]
                  else ("prodtest:run-all" if args[:1] == ["run"] and "--all" in args
                  else (f"prodtest:{_first_positional(args[1:], VAL_FLAGS['prodtest plan'])}" if args[:1] == ["plan"]
-                       else (f"prodtest:{_first_positional(args[1:], VAL_FLAGS['prodtest run'])}" if args[:1] == ["run"] else "config")))},
+                       else (f"prodtest:{_first_positional(args[1:], VAL_FLAGS['prodtest run'])}" if args[:1] == ["run"] else "config"))))},
     "adhoc": {"confirm": True, "force": False,
               "key": lambda args: f"adhoc:{_first_positional(args, VAL_FLAGS['adhoc'])}"},
     "fix-ci": {"confirm": True, "force": False,
@@ -186,6 +187,7 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
     "prodtest status": ("--json",),
     "prodtest delete": ("--json",),
     "prodtest cleanup": ("--json", "--yes", "--dry-run"),
+    "prodtest sync": ("--local-only", "--json"),
     "fix-ci": ("--launch", "-L", "--terminal", "--acp", "--dry-run", "--yes", "--json"),
     "adhoc": ("--launch", "--terminal", "--acp", "--follow-up", "--dry-run", "--yes", "--json", "--no-auto-register"),
     "orchestrate": ("--acp", "--launch", "--terminal", "--dry-run", "--yes", "--json"),
@@ -221,6 +223,7 @@ VAL_FLAGS: dict[str, tuple[str, ...]] = {
     "prodtest": (),
     "prodtest plan": ("--harness", "--run-mode", "--model", "--effort", "--session-file", "--env-file", "--extra-prompt"),
     "prodtest run": ("--fix-mode", "--run-dir", "--harness", "--run-mode", "--model", "--effort", "--session-file", "--env-file", "--extra-prompt"),
+    "prodtest sync": ("--repo",),
     "start": ("--repo", "--depth", "--base", "--harness", "--run-mode", "--model", "--effort", "--session-file", "--env-file", "--extra-prompt", "--related-repo"),
     "review": ("--repo", "--depth", "--harness", "--run-mode", "--model", "--effort", "--session-file", "--env-file", "--extra-prompt"),
     "sync": ("--session-file", "--env-file", "--extra-prompt", "--harness", "--run-mode", "--model", "--effort"),

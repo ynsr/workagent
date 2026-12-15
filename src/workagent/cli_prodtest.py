@@ -171,6 +171,16 @@ def _resolve_issue_context(ref: str) -> tuple[str, dict, dict | None, str | None
     repo_dir = str(entry2.get("repo", "") or "")
     if not repo_dir:
         try:
+            pt_item = store.get_prodtest(store_key)
+            rk = str((pt_item or {}).get("repo_key") or "").strip()
+            if rk:
+                rec = (store.load_repos() or {}).get(rk)
+                if isinstance(rec, dict) and rec.get("path"):
+                    repo_dir = str(rec["path"])
+        except Exception:
+            pass
+    if not repo_dir:
+        try:
             root = repos.repo_root()
             repo_dir = str(root) if root is not None else ""
         except Exception:

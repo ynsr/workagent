@@ -68,6 +68,21 @@ export function ProdtestPlanViewer({
               {data.plan_risk}
             </Badge>
           ) : null}
+          {data.plan_source ? (
+            <Badge variant="outline" title={data.plan_ref ? data.plan_ref : data.plan_source}>
+              {data.plan_source}
+            </Badge>
+          ) : null}
+          {data.plan_ref && /^https?:\/\//.test(data.plan_ref) ? (
+            <a
+              href={data.plan_ref}
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs text-primary underline-offset-2 hover:underline"
+            >
+              source
+            </a>
+          ) : null}
         </div>
         <div className="flex items-center gap-1.5">
           <div className="flex items-center gap-1" role="group" aria-label="Plan view mode">
