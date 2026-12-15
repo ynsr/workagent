@@ -17,6 +17,30 @@ from . import refs, repos, store
 from .errors import HarnessError, run_cmd
 
 
+def tracker_for_remote_url(url: str, tool: str | None = None) -> str:
+    """Derive a canonical host-scoped tracker id from a git remote URL.
+
+    GitHub remotes → ``github:OWNER/REPO``; GitLab remotes →
+    ``gitlab:<host>/<group>/<repo>``. ``""`` when unparseable or unrecognized.
+    """
+    from . import repos as _repos
+    if not url:
+        return ""
+    host = _repos._remote_host(url) or ""
+    if host == "github.com" or tool == "gh":
+        m = re.match(r"^(?:https?://github\.com/|ssh://(?:[^/@]+@)?github\.com[:/]|[^@]+@github\.com:)([^/]+/[^/]+?)(?:\.git)?/?$", url, re.IGNORECASE)
+        if m:
+            return f"github:{m.group(1)}"
+        return ""
+    if tool == "glab" or host in _repos._known_glab_hosts():
+        m = re.match(r"^(?:[a-z][a-z0-9+.-]*://(?:[^/@]+@)?([^/:?#]+)[:/]|[^/@]+@([^/:]+):)(.+?)(?:\.git)?/?$", url, re.IGNORECASE)
+        if m:
+            repo = re.sub(r"/-/.*$", "", m.group(3)).strip("/")
+            return f"gitlab:{host}/{repo}" if host and repo else ""
+        return ""
+    return ""
+
+
 def default_tracker_for_repo(path: str | Path, tool: str | None = None) -> str:
     """Best-effort tracker id from a local repo's origin remote.
 
@@ -29,20 +53,30 @@ def default_tracker_for_repo(path: str | Path, tool: str | None = None) -> str:
     url = _repos.remote_url(p)
     if not url:
         return ""
-    host = _repos._remote_host(url) or ""
     cli = tool or _repos._detect_host_cli(p)
-    if host == "github.com" or cli == "gh":
-        m = re.match(r"^(?:https?://github\.com/|ssh://(?:[^/@]+@)?github\.com[:/]|[^@]+@github\.com:)([^/]+/[^/]+?)(?:\.git)?/?$", url, re.IGNORECASE)
-        if m:
-            return f"github:{m.group(1)}"
-        return ""
-    if cli == "glab" or host in _repos._known_glab_hosts():
-        m = re.match(r"^(?:[a-z][a-z0-9+.-]*://(?:[^/@]+@)?([^/:?#]+)[:/]|[^/@]+@([^/:]+):)(.+?)(?:\.git)?/?$", url, re.IGNORECASE)
-        if m:
-            repo = re.sub(r"/-/.*$", "", m.group(3)).strip("/")
-            return f"gitlab:{host}/{repo}" if host and repo else ""
-        return ""
-    return ""
+    return tracker_for_remote_url(url, cli)
+
+
+def all_trackers_for_repo(path: str | Path, tool: str | None = None) -> list[str]:
+    """All derivable host-scoped tracker ids from a repo's configured remotes.
+
+    ``origin`` comes first when present; duplicates are removed preserving order.
+    """
+    from . import repos as _repos
+    p = Path(path).expanduser()
+    remotes = _repos.all_remote_urls(p)
+    if not remotes:
+        single = default_tracker_for_repo(p, tool=tool)
+        return [single] if single else []
+    cli = tool or _repos._detect_host_cli(p)
+    seen: set[str] = set()
+    out: list[str] = []
+    for url in remotes.values():
+        tid = tracker_for_remote_url(url, cli)
+        if tid and tid.lower() not in seen:
+            seen.add(tid.lower())
+            out.append(tid)
+    return out
 
 
 def normalize_id(raw: str) -> str:
@@ -81,28 +115,67 @@ def tracker_id(parsed: dict) -> str:
         return f"gitlab:{host}/{repo}" if host else f"gitlab:{repo}"
     return f"github:{repo}"
 
+def _github_fork_parent_tracker(origin_tid: str, repo: str) -> str:
+    """Best-effort upstream parent tracker for a GitHub fork via ``gh``.
+
+    Returns ``github:<owner>/<name>`` when ``origin_tid`` is a GitHub fork
+    whose parent can be queried; ``""`` on non-fork, error, or offline.
+    """
+    if not origin_tid.startswith("github:"):
+        return ""
+    gh_repo = origin_tid.removeprefix("github:")
+    if not gh_repo:
+        return ""
+    try:
+        out = run_cmd("gh", "repo", "view", gh_repo, "--json", "isFork,parent",
+                      cwd=repo or None, timeout=15)
+        data = json.loads(out or "{}")
+    except (HarnessError, json.JSONDecodeError, ValueError):
+        return ""
+    if not isinstance(data, dict) or not data.get("isFork"):
+        return ""
+    parent = data.get("parent") or {}
+    if not isinstance(parent, dict):
+        return ""
+    owner = ((parent.get("owner") or {}).get("login") or "").strip()
+    name = (parent.get("name") or "").strip()
+    return f"github:{owner}/{name}" if owner and name else ""
+
+
 def _guard_host_scoped_tracker(tid: str, repo: str) -> None:
     """Refuse to file a repo under a host-scoped tracker it cannot belong to.
 
     ``github:O/R`` and ``gitlab:host/group/repo`` name their remote; filing
-    a repo whose origin derives a *different* host-scoped tracker is a
+    a repo whose remotes derive a *different* host-scoped tracker is a
     wrong-repo write — raise exit 2 instead of recording it. ``jira:``
     prefix trackers are exempt by design: one Jira project spans many
     repos/hosts, so a GitHub checkout under ``jira:IPG`` can be legitimate.
     Repos without a derivable remote are left alone (the caller decides).
+
+    Fork support (#301): any configured local git remote (e.g. ``upstream``)
+    is accepted offline; for GitHub repos without an ``upstream`` remote, a
+    read-only ``gh repo view --json isFork,parent`` check allows the fork's
+    parent repository.
     """
     from .errors import HarnessError
     if not (tid.startswith(("github:", "gitlab:")) and repo):
         return
     try:
-        derived = default_tracker_for_repo(repo)
+        all_tids = all_trackers_for_repo(repo)
     except Exception:
         return
-    if not derived or derived == tid:
+    if not all_tids:
         return
+    if any(t.lower() == tid.lower() for t in all_tids):
+        return
+    derived = all_tids[0]
+    if tid.startswith("github:") and derived.startswith("github:"):
+        parent_tid = _github_fork_parent_tracker(derived, repo)
+        if parent_tid and parent_tid.lower() == tid.lower():
+            return
     raise HarnessError(
         f"tracker {tid} does not match repo remote ({derived}).\n"
-        f"  Pass --repo with a repo linked to {tid}, or record {derived} instead.",
+        f"  Pass --repo with a repo linked to {tid}, add an `upstream` git remote, or record {derived} instead.",
         exit_code=2,
     )
 
@@ -174,6 +247,35 @@ def _normalize_repo_url(url: str) -> str:
     if not host or not path:
         return ""
     return f"{host}{path}"
+
+
+def _repo_by_any_remote_url(host: str, repo_path: str) -> str:
+    """Rule 1c: registered repo path where *any* local git remote (e.g.
+    ``upstream``) normalizes to exactly (host, repo_path). Returns "" on
+    zero or 2+ matches (ambiguity defers to manual pick)."""
+    want = f"{(host or '').lower()}/{(repo_path or '').strip('/').lower()}"
+    if want == "/":
+        return ""
+    hits: list[str] = []
+    try:
+        reg = store.load_repos()
+    except Exception:
+        return ""
+    for _name, info in (reg or {}).items():
+        rp = str((info or {}).get("path", "") or "")
+        if not rp:
+            continue
+        p = Path(rp).expanduser()
+        if not p.is_dir():
+            continue
+        for url in repos.all_remote_urls(p).values():
+            norm = _normalize_repo_url(url)
+            if norm and norm == want:
+                hits.append(rp)
+                break
+    if len(hits) == 1:
+        return hits[0]
+    return ""
 
 
 def _repo_by_exact_url(host: str, repo_path: str) -> str:
@@ -253,7 +355,7 @@ def default_repo_for_ref(issue_ref: str) -> str:
                     if m2:
                         host, repo_path = "github.com", m2.group(1)
             if host and repo_path:
-                by_url = _repo_by_exact_url(host, repo_path)
+                by_url = _repo_by_exact_url(host, repo_path) or _repo_by_any_remote_url(host, repo_path)
                 if by_url:
                     return by_url
         want = refs.issue_key(parsed)

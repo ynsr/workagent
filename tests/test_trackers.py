@@ -585,3 +585,88 @@ def test_default_repo_for_mr_url_no_substring_match(isolated_config, monkeypatch
     monkeypatch.setattr(trackers.refs, "fetch_pr_info", lambda parsed, cwd=None: {})
     assert trackers.default_repo_for_ref("https://git.jibit.cloud/server/projectx-fork/-/merge_requests/1") == ""
 
+
+def test_guard_allows_upstream_remote_github_and_persists(isolated_config, tmp_path):
+    """Issue #301: upstream remote on a fork checkout passes guard and persists."""
+    import subprocess
+    from pathlib import Path
+    repo = tmp_path / "GemBridge"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/ynsr/GemBridge.git"], cwd=repo, check=True)
+    subprocess.run(["git", "remote", "add", "upstream", "https://github.com/mingzi206-gh/GemBridge.git"], cwd=repo, check=True)
+    # Exact and case-insensitive upstream match both pass
+    trackers._guard_host_scoped_tracker("github:mingzi206-gh/GemBridge", str(repo))
+    trackers._guard_host_scoped_tracker("github:MINGZI206-GH/gembridge", str(repo))
+    outcome = trackers.check_or_record("github:mingzi206-gh/GemBridge", str(repo), yes=True, persist=True)
+    assert outcome == "recorded"
+    assert str(repo.resolve()) in [str(Path(r).resolve()) for r in trackers.linked_repos("github:mingzi206-gh/GemBridge")]
+
+
+def test_guard_allows_github_fork_parent_without_upstream_remote(isolated_config, tmp_path, monkeypatch):
+    """Issue #301: fork clone without upstream remote falls back to gh repo view --json isFork,parent."""
+    import subprocess
+    repo = tmp_path / "GemBridge"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/ynsr/GemBridge.git"], cwd=repo, check=True)
+
+    def fake_run_cmd(*args, **kwargs):
+        if args[:3] == ("gh", "repo", "view"):
+            return '{"isFork": true, "parent": {"owner": {"login": "mingzi206-gh"}, "name": "GemBridge"}}'
+        raise AssertionError(f"unexpected run_cmd: {args}")
+
+    monkeypatch.setattr(trackers, "run_cmd", fake_run_cmd)
+    trackers._guard_host_scoped_tracker("github:mingzi206-gh/GemBridge", str(repo))
+
+
+def test_guard_rejects_unrelated_repo_even_with_fallback(isolated_config, tmp_path, monkeypatch):
+    """Unrelated repo (not a fork of tid) still raises exit 2."""
+    import subprocess
+    import pytest
+    from workagent.errors import HarnessError
+    repo = tmp_path / "GemBridge"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/ynsr/GemBridge.git"], cwd=repo, check=True)
+    monkeypatch.setattr(trackers, "run_cmd", lambda *a, **k: '{"isFork": false, "parent": null}')
+    with pytest.raises(HarnessError) as exc:
+        trackers._guard_host_scoped_tracker("github:other/unrelated", str(repo))
+    assert exc.value.exit_code == 2
+    assert "does not match repo remote" in str(exc.value)
+
+
+def test_default_repo_for_ref_rule_1c_matches_upstream_remote(isolated_config, tmp_path, monkeypatch):
+    """Rule 1c: first-time upstream PR paste resolves registered fork via its upstream remote."""
+    import subprocess
+    from workagent import store as _store
+    repo = tmp_path / "GemBridge"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/ynsr/GemBridge.git"], cwd=repo, check=True)
+    subprocess.run(["git", "remote", "add", "upstream", "https://github.com/mingzi206-gh/GemBridge.git"], cwd=repo, check=True)
+    monkeypatch.setattr(_store, "load_repos", lambda: {
+        "GemBridge": {"path": str(repo), "remote": "https://github.com/ynsr/GemBridge.git"},
+    })
+    monkeypatch.setattr(trackers.refs, "fetch_pr_info", lambda parsed, cwd=None: {})
+    assert trackers.default_repo_for_ref("https://github.com/mingzi206-gh/GemBridge/pull/49") == str(repo)
+
+
+def test_default_repo_for_ref_rule_1c_ambiguous_returns_empty(isolated_config, tmp_path, monkeypatch):
+    """Rule 1c returns '' when 2+ registered repos share the same upstream remote."""
+    import subprocess
+    from workagent import store as _store
+    r1, r2 = tmp_path / "g1", tmp_path / "g2"
+    for r in (r1, r2):
+        r.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=r, check=True)
+        subprocess.run(["git", "remote", "add", "origin", f"https://github.com/u/{r.name}.git"], cwd=r, check=True)
+        subprocess.run(["git", "remote", "add", "upstream", "https://github.com/mingzi206-gh/GemBridge.git"], cwd=r, check=True)
+    monkeypatch.setattr(_store, "load_repos", lambda: {
+        "g1": {"path": str(r1), "remote": "https://github.com/u/g1.git"},
+        "g2": {"path": str(r2), "remote": "https://github.com/u/g2.git"},
+    })
+    monkeypatch.setattr(trackers.refs, "fetch_pr_info", lambda parsed, cwd=None: {})
+    assert trackers.default_repo_for_ref("https://github.com/mingzi206-gh/GemBridge/pull/49") == ""
+
+

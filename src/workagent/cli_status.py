@@ -232,12 +232,35 @@ def _ci_usable(cached: dict) -> bool:
     return _age_freshness(str(cached.get("ci_checked_at", "") or ""), _ci_ttl(), _ci_swr()) != "expired"
 
 
-def _query_pr(repo: str, branch: str) -> tuple[dict | None, str | None]:
+def _is_cross_repo_pr(repo: str, pr_url: str) -> bool:
+    """True when *pr_url* targets a different repo than *repo*'s origin remote."""
+    if not repo or not pr_url:
+        return False
+    try:
+        parsed = refs.parse_ref(pr_url)
+    except HarnessError:
+        return False
+    if parsed.get("kind") not in ("pr", "mr"):
+        return False
+    from . import trackers as _trackers
+    pr_tid = _trackers.tracker_id(parsed)
+    origin_tid = _trackers.default_tracker_for_repo(repo)
+    return bool(pr_tid and origin_tid and pr_tid.lower() != origin_tid.lower())
+
+
+def _query_pr(repo: str, branch: str, pr_url: str = "") -> tuple[dict | None, str | None]:
     """(pr, tool) via the detected host CLI, falling back to the other one.
+
+    When *pr_url* targets a different repo than *repo*'s origin (e.g. a fork
+    checkout tracking an upstream PR — issue #301), queries *pr_url* directly
+    via ``refs.fetch_pr_by_url`` instead of ``gh pr list --head <branch>`` on
+    origin.
 
     Returns (None, None) when no host CLI is available; raises HarnessError
     when a CLI exists but every lookup fails (caller keeps cached data).
     """
+    if pr_url and _is_cross_repo_pr(repo, pr_url):
+        return refs.fetch_pr_by_url(pr_url, cwd=repo, timeout=refs.STATUS_TIMEOUT)
     tool = _patched("_repo_tool")(repo)
     if not tool or not branch:
         return None, None
@@ -255,6 +278,14 @@ def _query_pr(repo: str, branch: str) -> tuple[dict | None, str | None]:
         except HarnessError as e2:
             eprint(f"warning: {other} pr lookup failed for {branch}: {e2}")
             raise
+
+
+def _query_pr_for_entry(repo: str, branch: str, entry: dict) -> tuple[dict | None, str | None]:
+    """Call ``_query_pr`` while preserving legacy 2-arg monkeypatch compatibility."""
+    pr_url = str((entry or {}).get("pr_url", "") or "")
+    if pr_url:
+        return _query_pr(repo, branch, pr_url=pr_url)
+    return _query_pr(repo, branch)
 
 
 def _pr_cells(entry: dict, refresh_pr: bool = False, *, accelerate: bool = False) -> dict:
@@ -292,7 +323,7 @@ def _pr_cells(entry: dict, refresh_pr: bool = False, *, accelerate: bool = False
                 if freshness == "stale" and not entry.get("deleted_at"):
                     def _bg_pr_gone() -> None:
                         try:
-                            p, u = _query_pr(repo, branch)
+                            p, u = _query_pr_for_entry(repo, branch, entry)
                         except HarnessError:
                             return
                         if p is not None or u is not None:
@@ -317,7 +348,7 @@ def _pr_cells(entry: dict, refresh_pr: bool = False, *, accelerate: bool = False
                 if freshness == "stale":
                     def _bg_pr() -> None:
                         try:
-                            p, u = _query_pr(repo, branch)
+                            p, u = _query_pr_for_entry(repo, branch, entry)
                         except HarnessError:
                             return
                         if p is None and u is None and cached.get("pr"):
@@ -339,7 +370,7 @@ def _pr_cells(entry: dict, refresh_pr: bool = False, *, accelerate: bool = False
                     swr.serve_stale_or_refresh(cached, False, _bg_pr, f"pr:pr:{store.pr_cache_key(repo, branch)}")
                 return _seed_recorded_pr(cells, entry)
             try:
-                pr, used = _query_pr(repo, branch)
+                pr, used = _query_pr_for_entry(repo, branch, entry)
             except HarnessError:
                 return _seed_recorded_pr(cells, entry)
             if pr is None and used is None and cached and cached.get("pr"):
@@ -361,7 +392,7 @@ def _pr_cells(entry: dict, refresh_pr: bool = False, *, accelerate: bool = False
     if branch:
         query_failed = False
         try:
-            pr, used = _query_pr(repo, branch)
+            pr, used = _query_pr_for_entry(repo, branch, entry)
         except HarnessError:
             query_failed = True
             pr, used = (cached or {}).get("pr"), (cached or {}).get("tool")

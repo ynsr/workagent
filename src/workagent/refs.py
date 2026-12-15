@@ -313,21 +313,35 @@ def pr_url_for_number(repo: str, number: str) -> str:
         )
 
 def fetch_pr_info(parsed: dict, cwd: str | None = None) -> dict:
-    """Return {title, head_ref, issue_key} for a PR/MR ref (best effort).
+    """Return {title, head_ref, body, is_cross_repo, head_repo} for a PR/MR ref (best effort).
 
     ``cwd`` must be the repo dir so gh/glab resolve the right host/remote —
     without it glab fails with "Not a git repository" outside a checkout.
     """
     if parsed["tool"] == "gh":
-        out = run_cmd("gh", "pr", "view", parsed["url"], "--json", "title,headRefName,body",
-                      cwd=cwd)
+        out = run_cmd(
+            "gh", "pr", "view", parsed["url"], "--json",
+            "title,headRefName,body,isCrossRepository,headRepository,headRepositoryOwner",
+            cwd=cwd,
+        )
         try:
             data = json.loads(out or "{}")
         except json.JSONDecodeError:
             raise HarnessError(f"cannot parse gh output for {parsed['url']}")
+        head_repo_obj = data.get("headRepository") or {}
+        head_repo = ""
+        if isinstance(head_repo_obj, dict):
+            head_repo = str(head_repo_obj.get("nameWithOwner") or "").strip()
+            if not head_repo:
+                owner = str(((data.get("headRepositoryOwner") or {}).get("login") or "")).strip()
+                name = str(head_repo_obj.get("name") or "").strip()
+                if owner and name:
+                    head_repo = f"{owner}/{name}"
         return {"title": data.get("title", ""),
                 "head_ref": data.get("headRefName", ""),
-                "body": data.get("body", "") or ""}
+                "body": data.get("body", "") or "",
+                "is_cross_repo": bool(data.get("isCrossRepository")),
+                "head_repo": head_repo}
     out = run_cmd("glab", "mr", "view", parsed["url"], "-F", "json", cwd=cwd)
     try:
         data = json.loads(out or "{}")
@@ -335,7 +349,9 @@ def fetch_pr_info(parsed: dict, cwd: str | None = None) -> dict:
         raise HarnessError(f"cannot parse glab output for {parsed['url']}")
     return {"title": data.get("title", ""),
             "head_ref": data.get("source_branch", ""),
-            "body": data.get("description", "") or ""}
+            "body": data.get("description", "") or "",
+            "is_cross_repo": False,
+            "head_repo": ""}
 
 
 def require_head_ref(parsed: dict, repo_dir, ref: str) -> tuple[dict, str]:
@@ -526,6 +542,59 @@ def fetch_pr_list_for_branch(tool: str, branch: str, cwd: str | None = None,
              "created_at": m.get("created_at", ""), "url": m.get("web_url", ""),
              "target_branch": m.get("target_branch", "")} for m in data]
 
+
+
+def fetch_pr_by_url(pr_url: str, cwd: str | None = None,
+                    timeout: int | None = None) -> tuple[dict | None, str | None]:
+    """Fetch a single PR/MR by URL, normalized to the ``fetch_pr_list_for_branch`` shape.
+
+    Returns ``(pr_dict, tool)`` or ``(None, None)`` when *pr_url* is not a
+    GitHub PR or GitLab MR URL. Raises ``HarnessError`` on host CLI failure.
+    """
+    if _GITHUB_PR.match(pr_url or ""):
+        out = run_cmd(
+            "gh", "pr", "view", pr_url, "--json",
+            "number,state,title,author,createdAt,url,baseRefName",
+            cwd=cwd, timeout=timeout or 60,
+        )
+        try:
+            p = json.loads(out or "{}")
+        except json.JSONDecodeError:
+            raise HarnessError(f"cannot parse gh output for {pr_url}")
+        if not isinstance(p, dict) or p.get("number") is None:
+            return None, "gh"
+        state_map = {"OPEN": "open", "MERGED": "merged", "CLOSED": "closed"}
+        return {
+            "number": p["number"],
+            "state": state_map.get(str(p.get("state") or "").upper(), "open"),
+            "title": p.get("title", ""),
+            "author": (p.get("author") or {}).get("login", ""),
+            "created_at": p.get("createdAt", ""),
+            "url": p.get("url", "") or pr_url,
+            "target_branch": p.get("baseRefName", ""),
+        }, "gh"
+    if _GITLAB_MR.match(pr_url or ""):
+        out = run_cmd("glab", "mr", "view", pr_url, "-F", "json",
+                      cwd=cwd, timeout=timeout or 60)
+        try:
+            m = json.loads(out or "{}")
+        except json.JSONDecodeError:
+            raise HarnessError(f"cannot parse glab output for {pr_url}")
+        if not isinstance(m, dict) or m.get("iid") is None:
+            return None, "glab"
+        state_map = {"opened": "open", "merged": "merged", "closed": "closed"}
+        author = m.get("author") or {}
+        author_name = author.get("username", "") if isinstance(author, dict) else str(author or "")
+        return {
+            "number": m["iid"],
+            "state": state_map.get(str(m.get("state") or "").lower(), "open"),
+            "title": m.get("title", ""),
+            "author": author_name,
+            "created_at": m.get("created_at", ""),
+            "url": m.get("web_url", "") or pr_url,
+            "target_branch": m.get("target_branch", ""),
+        }, "glab"
+    return None, None
 
 
 def fetch_pr_merge_state(pr_url: str, cwd: str | None = None) -> dict:
