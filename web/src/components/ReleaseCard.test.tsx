@@ -228,3 +228,57 @@ describe("ReleaseCard manual Refresh", () => {
     expect(mockToastSuccess).not.toHaveBeenCalled()
   })
 })
+
+describe("ReleaseCard repoFilter", () => {
+  it("shows only the selected repo and refreshes only that repo", async () => {
+    const user = userEvent.setup()
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    mockRepos.value = [
+      { name: "alpha", path: "/repos/alpha", release_branch: "release" },
+      { name: "beta", path: "/repos/beta", release_branch: "release" },
+    ]
+    mockStatuses.value = {
+      alpha: { ...STATUS, repo: "alpha" },
+      beta: { ...STATUS, repo: "beta" },
+    }
+    mockReleaseStatus.mockResolvedValue({ ...STATUS, repo: "alpha" })
+
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={qc}>
+          <ConfirmProvider>
+            <ReleaseCard repoFilter="alpha" />
+          </ConfirmProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText("alpha")).toBeInTheDocument()
+    expect(screen.queryByText("beta")).toBeNull()
+
+    await user.click(screen.getByRole("button", { name: /Refresh/i }))
+    expect(mockReleaseStatus).toHaveBeenCalledTimes(1)
+    expect(mockReleaseStatus).toHaveBeenCalledWith("alpha", { force: true })
+  })
+
+  it("shows a repo-scoped empty state when selected repo has no release branch", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    mockRepos.value = [
+      { name: "alpha", path: "/repos/alpha", release_branch: "release" },
+      { name: "beta", path: "/repos/beta" },
+    ]
+
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={qc}>
+          <ConfirmProvider>
+            <ReleaseCard repoFilter="beta" />
+          </ConfirmProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText("No release branch")).toBeInTheDocument()
+    expect(screen.getByText("beta has no release branch configured.")).toBeInTheDocument()
+  })
+})
