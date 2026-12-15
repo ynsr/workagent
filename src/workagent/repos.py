@@ -83,6 +83,34 @@ def remote_url(path: Path) -> str | None:
     except HarnessError:
         return None
 
+
+def all_remote_urls(path: Path) -> dict[str, str]:
+    """All configured git remote fetch URLs for *path*, with ``origin`` first.
+
+    Returns ``{remote_name: url}``; empty dict when *path* is not a git repo
+    or has no remotes.
+    """
+    try:
+        out = run_cmd("git", "-C", str(path), "remote", "-v", check=False) or ""
+    except HarnessError:
+        return {}
+    remotes: dict[str, str] = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        name, url = parts[0], parts[1]
+        kind = parts[2] if len(parts) >= 3 else "(fetch)"
+        if kind == "(fetch)" and name not in remotes:
+            remotes[name] = url
+    if "origin" in remotes:
+        ordered = {"origin": remotes["origin"]}
+        for k, v in remotes.items():
+            if k != "origin":
+                ordered[k] = v
+        return ordered
+    return remotes
+
 def detect_prerelease_command(path: str | Path) -> str | None:
     """Auto-detect a pre-release gate command for *path*; None when unknown.
 

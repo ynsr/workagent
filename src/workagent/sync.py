@@ -560,6 +560,34 @@ def pull_branch(worktree: Path, branch: str) -> str:
     return "merged"
 
 
+def pull_pr_ref(worktree: Path, pr_number: str) -> str:
+    """Fetch ``refs/pull/<pr_number>/head`` from origin and integrate into HEAD.
+
+    Used when refreshing an existing Topology B (external contributor fork PR)
+    worktree whose branch does not exist on ``origin``. Returns ``"up-to-date"``,
+    ``"fast-forward"``, or ``"merged"``.
+    """
+    run_cmd("git", "-C", str(worktree), "fetch", "origin",
+            f"refs/pull/{pr_number}/head")
+    head = run_cmd("git", "-C", str(worktree), "rev-parse", "HEAD")
+    fetched = run_cmd("git", "-C", str(worktree), "rev-parse", "--verify",
+                      "-q", "FETCH_HEAD")
+    if not fetched or head == fetched:
+        return "up-to-date"
+    if _is_ancestor(worktree, "HEAD", "FETCH_HEAD"):
+        run_cmd("git", "-C", str(worktree), "merge", "--ff-only", "FETCH_HEAD")
+        return "fast-forward"
+    try:
+        run_cmd("git", "-C", str(worktree), "merge", "FETCH_HEAD")
+    except HarnessError:
+        conflicts = _conflicted_files(worktree)
+        if not conflicts:
+            raise
+        raise HarnessError(
+            f"conflicts pulling PR #{pr_number}: {', '.join(conflicts)}")
+    return "merged"
+
+
 def push(worktree: Path, branch: str) -> None:
     run_cmd("git", "-C", str(worktree), "push", "origin", branch)
 def _is_ancestor(worktree: Path, a: str, b: str) -> bool:

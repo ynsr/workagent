@@ -274,3 +274,20 @@ def test_pull_repo_preserves_non_origin_tracking_remote(tmp_path, isolated_confi
     assert kept == "upstream"
     assert "tracks remote" in capsys.readouterr().err
 
+
+def test_all_remote_urls_returns_origin_first(tmp_path):
+    repo = tmp_path / "fork"
+    repo.mkdir()
+    _git("init", "-q", cwd=repo)
+    _git("remote", "add", "upstream", "https://github.com/mingzi206-gh/GemBridge.git", cwd=repo)
+    _git("remote", "add", "origin", "https://github.com/ynsr/GemBridge.git", cwd=repo)
+    got = repos.all_remote_urls(repo)
+    assert list(got.keys()) == ["origin", "upstream"]
+    assert got["origin"] == "https://github.com/ynsr/GemBridge.git"
+    assert got["upstream"] == "https://github.com/mingzi206-gh/GemBridge.git"
+
+
+def test_all_remote_urls_missing_dir(tmp_path):
+    assert repos.all_remote_urls(tmp_path / "does-not-exist") == {}
+
+

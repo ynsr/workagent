@@ -498,8 +498,45 @@ def _run_then_fix(review_key: str, pr_url: str, harness_name: str,
     if proc.returncode != 0:
         _fail(f"then-fix child exited {proc.returncode}", proc.returncode)
 
+def _resolve_pr_checkout(
+    repo_dir: Path,
+    parsed: dict,
+    info: dict,
+    head_ref: str,
+) -> tuple[str, str | None, bool]:
+    """Resolve ``(local_branch, pr_number_for_fetch, set_upstream)`` for a PR/MR.
+
+    Topology B (external contributor fork PR on GitHub, where
+    ``is_cross_repo`` is True and ``head_repo`` differs from ``repo_dir``'s
+    ``origin`` remote): namespaces the local branch as ``pr/<N>--<head_ref>``,
+    fetches from ``refs/pull/<N>/head``, and leaves upstream unset so an
+    accidental ``git push`` never pushes a contributor's branch to ``origin``.
+
+    Topology A (contributor's own fork as ``origin``, PR on ``upstream``) and
+    same-repo PRs keep ``head_ref`` with normal ``origin`` tracking.
+    """
+    if not head_ref or parsed.get("tool") != "gh":
+        return head_ref, None, True
+    if not (info or {}).get("is_cross_repo"):
+        return head_ref, None, True
+    head_repo = str((info or {}).get("head_repo") or "").strip()
+    if not head_repo:
+        return head_ref, None, True
+    try:
+        origin_tid = trackers.default_tracker_for_repo(repo_dir)
+    except Exception:
+        origin_tid = ""
+    if origin_tid and f"github:{head_repo}".lower() != origin_tid.lower():
+        number = str(parsed.get("number") or "").strip()
+        if number:
+            return f"pr/{number}--{head_ref}", number, False
+    return head_ref, None, True
+
+
 def _ensure_branch_worktree(repo_dir: Path, head_ref: str, base_branch: str,
-                            pr_url: str, *, issue_url: str = "") -> tuple[str, str, str]:
+                            pr_url: str, *, issue_url: str = "",
+                            pr_number: str | None = None,
+                            set_upstream: bool = True) -> tuple[str, str, str]:
     """Reuse or create the worktree for a PR/MR source branch.
 
     Returns (key, worktree, branch): an already-recorded row for this
@@ -527,7 +564,13 @@ def _ensure_branch_worktree(repo_dir: Path, head_ref: str, base_branch: str,
             if pr_url:
                 store.invalidate_pr_cache_fields(branch, {"pr", "ci", "reviews"}, repo=str(repo_dir))
             return reuse, worktree, branch
-    wt = gitwt.start_worktree(repo_dir, branch=head_ref, base=base_branch)
+    if pr_number is not None or not set_upstream:
+        wt = gitwt.start_worktree(
+            repo_dir, branch=head_ref, base=base_branch,
+            pr_number=pr_number, set_upstream=set_upstream,
+        )
+    else:
+        wt = gitwt.start_worktree(repo_dir, branch=head_ref, base=base_branch)
     worktree = wt.get("worktree_path", "")
     branch = wt.get("branch") or head_ref
     links_now = store.load_links(include_inactive=True, include_deleted=True)
@@ -583,14 +626,17 @@ def auto_register_pr_worktree(
         eprint(f"note: linked tracker {tid} to repo {repo_dir}")
     base_branch = repos.default_branch(repo_dir)
     info, head_ref = refs.require_head_ref(parsed, repo_dir, ref)
+    local_branch, pr_num_fetch, set_up = _resolve_pr_checkout(
+        repo_dir, parsed, info, head_ref)
     if dry_run:
         return "", {"dry_run": True, "repo": str(repo_dir),
                     "pr_url": parsed["url"],
-                    "key": _preview_branch_key(repo_dir, head_ref),
-                    "branch": head_ref}
+                    "key": _preview_branch_key(repo_dir, local_branch),
+                    "branch": local_branch}
     issue_url = refs.derive_issue_url(head_ref, info, parsed)
     key, worktree, branch = _ensure_branch_worktree(
-        repo_dir, head_ref, base_branch, parsed["url"], issue_url=issue_url)
+        repo_dir, local_branch, base_branch, parsed["url"],
+        issue_url=issue_url, pr_number=pr_num_fetch, set_upstream=set_up)
     eprint(f"note: auto-registered worktree {key} ({worktree}) for {ref}")
     links = store.load_links(include_deleted=True)
     entry = links.get(key) or {
@@ -840,20 +886,24 @@ def review(
         except HarnessError as e:
             eprint(f"warning: {e}")
     head_ref = info.get("head_ref", "")
+    local_branch, pr_num_fetch, set_up = (
+        _resolve_pr_checkout(repo_dir, parsed, info, head_ref)
+        if head_ref else ("", None, True)
+    )
 
     if dry_run:
         _print_result({"dry_run": True, "repo": str(repo_dir), "pr_url": pr_url,
-                       "harness": harness_name, "head_ref": head_ref,
+                       "harness": harness_name, "head_ref": local_branch or head_ref,
                        "tracker": tid, "tracker_link": outcome}, json_output)
         _review_status(_review_issue_ref(ref) or ref or "", fix_comments,
                        dry_run=True, no_status=no_status)
         return
 
-    reuse_key = worktrees.resolve_worktree(head_ref or session_ref, store.load_links())
+    reuse_key = worktrees.resolve_worktree(local_branch or head_ref or session_ref, store.load_links())
     if isinstance(reuse_key, str):
         _reuse_entry = store.load_links().get(reuse_key, {})
         _reuse_branch = _reuse_entry.get("branch", "") or ""
-        if _reuse_branch and _reuse_branch != (head_ref or session_ref):
+        if _reuse_branch and _reuse_branch != (local_branch or head_ref or session_ref):
             # Fuzzy hit (bare-ticket substring) on another branch — e.g. IPG-1054
             # in ipg-commons vs projectx. Reusing it would review in the wrong
             # worktree and stamp the wrong row. Treat as no reuse (strict) and let
@@ -903,11 +953,14 @@ def review(
                 # the harness on half-merged state. Without --launch (preview) the pull is skipped:
                 # the command is printed without touching git.
                 try:
-                    pulled = sync_mod.pull_branch(Path(worktree), branch)
+                    if pr_num_fetch:
+                        pulled = sync_mod.pull_pr_ref(Path(worktree), pr_num_fetch)
+                    else:
+                        pulled = sync_mod.pull_branch(Path(worktree), branch)
                 except HarnessError as e:
                     _fail(f"{e}", EXIT_GENERAL)
                 if pulled != "up-to-date":
-                    eprint(f"{review_key}: pulled origin/{branch} ({pulled})")
+                    eprint(f"{review_key}: pulled {'PR #' + pr_num_fetch if pr_num_fetch else 'origin/' + branch} ({pulled})")
                 _guard_harness(review_key, worktree)
                 _mark_reviewed(review_key, worktree)
             _apply_fix_session(result, review_key, fix_comments, use_review_session, session_file)
@@ -939,8 +992,9 @@ def review(
               f"  Run `git fetch origin` in {repo_dir} and check `glab`/`gh` auth for that host.",
               EXIT_USAGE)
     review_key, worktree, branch = _ensure_branch_worktree(
-        repo_dir, head_ref, base_branch, pr_url,
-        issue_url=refs.derive_issue_url(head_ref, info, parsed))
+        repo_dir, local_branch or head_ref, base_branch, pr_url,
+        issue_url=refs.derive_issue_url(head_ref, info, parsed),
+        pr_number=pr_num_fetch, set_upstream=set_up)
 
     if fix_comments:
         prompt = backend.prompt_for_fix_comments(pr_url, worktree=worktree, branch=branch)

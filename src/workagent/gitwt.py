@@ -19,7 +19,9 @@ def require_git_wt() -> str:
 def start_worktree(repo: Path, branch: str | None = None, issue: str | None = None,
                    slug: str | None = None, link: str | None = None,
                    base: str | None = None, depth: int = 7,
-                   ensure_branch: bool = True) -> dict:
+                   ensure_branch: bool = True,
+                   pr_number: str | None = None,
+                   set_upstream: bool = True) -> dict:
     """Create a worktree via `git-wt start --json`. Never fails on existing state.
 
     If the branch/worktree already exists, falls back to `git-wt start --resume`
@@ -38,7 +40,7 @@ def start_worktree(repo: Path, branch: str | None = None, issue: str | None = No
     require_git_wt()
     _ = depth  # git-wt owns fetch depth today; kept for CLI compatibility
     if branch and ensure_branch:
-        _ensure_local_branch(repo, branch)
+        _ensure_local_branch(repo, branch, pr_number=pr_number)
     _fetch_base(repo, base)
     args = _start_args(repo, branch, issue, slug, link, base)
     try:
@@ -50,7 +52,8 @@ def start_worktree(repo: Path, branch: str | None = None, issue: str | None = No
         result = _resume_existing(repo, existing, base)
     else:
         _repair_path_mismatch(repo, result, base)
-    _ensure_upstream(result, base)
+    if set_upstream:
+        _ensure_upstream(result, base)
     return result
 
 def _fetch_base(repo: Path, base: str | None) -> None:
@@ -69,17 +72,32 @@ def _fetch_base(repo: Path, base: str | None) -> None:
         eprint(f"warning: cannot fetch origin/{base} — branching from last-known tip")
 
 
-def _ensure_local_branch(repo: Path, branch: str) -> None:
+def _ensure_local_branch(repo: Path, branch: str, pr_number: str | None = None) -> None:
     """Make sure ``--branch <branch>`` names a local branch git-wt can check out.
 
-    Fetches from origin first so a freshly-pushed PR/MR source branch is
-    visible even when the local remote-tracking mirror is stale; a
+    When *pr_number* is set (external contributor fork PR — Topology B),
+    fetches ``refs/pull/<pr_number>/head`` directly into ``refs/heads/<branch>``
+    without creating an ``origin/<branch>`` tracking branch.
+
+    Otherwise fetches from origin first so a freshly-pushed PR/MR source branch
+    is visible even when the local remote-tracking mirror is stale; a
     remote-only branch is then materialized as a local tracking branch.
     Missing everywhere → actionable error.
     """
     if run_cmd("git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}",
                cwd=repo, check=False) is not None:
         return
+    if pr_number:
+        run_cmd("git", "fetch", "origin",
+                f"+refs/pull/{pr_number}/head:refs/heads/{branch}",
+                cwd=repo, check=False)
+        if run_cmd("git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}",
+                   cwd=repo, check=False) is not None:
+            return
+        raise HarnessError(
+            f"PR #{pr_number} ref (refs/pull/{pr_number}/head) not found on origin "
+            f"(repo: {repo})"
+        )
     run_cmd("git", "fetch", "origin",
             f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
             cwd=repo, check=False)
