@@ -244,8 +244,8 @@ def _stamp_fixed_review(db, run: Run) -> None:
         _sq.set_run_metadata(db, int(review["id"]), {
             "review_comments_fixed_at": datetime.now(timezone.utc).isoformat(),
             "fixed_by_run_id": run.id})
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"workagent: _close_stuck_rows failed: {exc}", file=sys.stderr)
 
 
 def _reconcile_failed_flow_run(db: Path, parent_rid: int, exit_code: int | None) -> None:
@@ -934,8 +934,8 @@ def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[di
                     wt_ref=wt_ref,
                     step_index=step_idx,
                 )
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"workagent: _close_stuck_rows failed: {exc}", file=sys.stderr)
     out = list(by_db_id.values()) + live_list
     out.sort(
         key=lambda item: (
@@ -1137,8 +1137,8 @@ def _spawn(run: Run, registry: Registry) -> None:
     try:
         from .env import apply_env_file as _apply_env
         _apply_env()
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"workagent: _close_stuck_rows failed: {exc}", file=sys.stderr)
     try:
         spawn_env = None
         if run.db_run_id:
@@ -1182,8 +1182,8 @@ def _resolve_db_run_id(d: Path, meta: dict) -> int:
         row = _sq.find_web_run(db, d.name)
         if row is not None:
             return int(row.get("id") or 0)
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"workagent: _close_stuck_rows failed: {exc}", file=sys.stderr)
     return 0
 
 
@@ -1258,8 +1258,8 @@ def _finalize_rehydrated_run(d: Path, meta: dict, exit_code: int) -> None:
             run.cost_usd = float(usage["cost_usd"])
         if usage.get("model_id") and not run.model_id:
             run.model_id = str(usage["model_id"])
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"workagent: _close_stuck_rows failed: {exc}", file=sys.stderr)
     _mirror_run(run)
     _invalidate_run_pr_cache(run)
 
@@ -1308,8 +1308,8 @@ def rehydrate(registry: Registry) -> dict:
         db = _sq.db_path()
         if db.exists():
             _sq.reconcile_orphaned_web_runs(db, set(registry.runs.keys()))
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"workagent: _close_stuck_rows failed: {exc}", file=sys.stderr)
     return {"adopted": adopted, "closed": closed}
 
 
@@ -1400,15 +1400,18 @@ def _close_stuck_rows(chain: list[dict]) -> str:
             # The chain plus every descendant (flow steps and the runs they
             # spawned) is stuck: none of them owns a process now.
             ids = [int(c["id"]) for c in chain]
+            seen_ids = set(ids)
             with _sq.connect(db) as conn:
                 pending = list(ids)
                 while pending:
                     for (child,) in conn.execute(
                             "SELECT id FROM runs WHERE parent_run_id = ?",
                             (pending.pop(),)).fetchall():
-                        if int(child) not in ids:
-                            ids.append(int(child))
-                            pending.append(int(child))
+                        cid = int(child)
+                        if cid not in seen_ids:
+                            seen_ids.add(cid)
+                            ids.append(cid)
+                            pending.append(cid)
             for rid in ids:
                 cur = _sq.get_run(db, rid, include_deleted_worktrees=True)
                 if (cur is None or cur.get("exit_code") is not None
@@ -1416,8 +1419,8 @@ def _close_stuck_rows(chain: list[dict]) -> str:
                     continue
                 _sq.finish_run(db, rid, "failed")
             _reconcile_failed_flow_run(db, int(chain[-1]["id"]), None)
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"workagent: _close_stuck_rows failed: {exc}", file=sys.stderr)
     return "failed"
 
 
@@ -1453,7 +1456,8 @@ def cancel_persisted_run(row: dict, registry: Registry) -> str:
         if cid <= 0:
             continue
         key = f"db-{cid}"
-        live = registry.runs.get(key)
+        with registry.lock:
+            live = registry.runs.get(key)
         if live is not None:
             with live.lock:
                 if live.state != "running":

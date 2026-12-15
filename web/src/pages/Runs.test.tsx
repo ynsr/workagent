@@ -1,13 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { describe, expect, it, vi } from "vitest"
 import { RunResumeActions } from "@/components/RunActions"
 import { Runs } from "@/pages/Runs"
 import type { Run } from "@/lib/api"
 
-const { mutateAsync } = vi.hoisted(() => ({
+const { mutateAsync, toastInfo } = vi.hoisted(() => ({
   mutateAsync: vi.fn(() => Promise.resolve({ id: "db-1", state: "cancelled" })),
+  toastInfo: vi.fn(),
+}))
+
+vi.mock("sonner", () => ({
+  toast: { info: toastInfo, success: vi.fn(), error: vi.fn() },
 }))
 
 const RUNS: Run[] = [
@@ -158,5 +163,22 @@ describe("Runs transcript affordances", () => {
     const btn = screen.getByLabelText("Resume transcript of run empty-1 in terminal")
     expect((btn as HTMLButtonElement).disabled).toBe(true)
     expect(btn).toHaveAttribute("title", "Resume run empty-1 in terminal (nothing to resume yet)")
+  })
+
+  it("shows info toast when cancel closes a stuck run as failed", async () => {
+    const run0 = RUNS[0]!
+    const prev = run0.state
+    run0.state = "running"
+    mutateAsync.mockResolvedValueOnce({ id: "db-1", state: "failed" })
+    try {
+      renderRuns()
+      const cancelBtn = screen.getAllByTitle("Cancel run db-1")[0]!
+      fireEvent.click(cancelBtn)
+      await waitFor(() => {
+        expect(toastInfo).toHaveBeenCalledWith("Closed db-1: it was no longer running")
+      })
+    } finally {
+      run0.state = prev
+    }
   })
 })
