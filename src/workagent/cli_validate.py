@@ -346,8 +346,7 @@ def _always_judge() -> bool:
 
 
 def _judge_may_skip(token: str | None, mode: str, gates: dict,
-                    expect_changes: bool,
-                    session_type: str | None = None) -> bool:
+                    expect_changes: bool) -> bool:
     """Skip the LLM judge when the worker already emitted a terminal success token.
 
     Skip when ALL hold: gates pass, the worker self-attests a terminal
@@ -541,6 +540,17 @@ def validate_headless(*, worktree: str, branch: str, prompt: str,
         return (f"Continue the unfinished job. The previous run "
                 f"exited with code {code}. Stderr/output tail:\n"
                 f"{transcript[-2000:]}{_verdict_tail()}")
+
+    def _retry_incomplete(phase: str, parse: str, text: str) -> dict | None:
+        nonlocal current_prompt
+        done = _retry(phase, parse, text,
+                      ["harness reported INCOMPLETE_OR_FAILED_JOB"])
+        if done is not None:
+            return done
+        current_prompt = (
+            "Continue the unfinished job. You previously reported "
+            f"INCOMPLETE_OR_FAILED_JOB.{_verdict_tail()}")
+        return None
     def _classify_harness_result(
         h_name: str,
         rc: int,
@@ -730,28 +740,18 @@ def validate_headless(*, worktree: str, branch: str, prompt: str,
             continue
         if not needs_judgment or run_judge is None:
             if token == "INCOMPLETE_OR_FAILED_JOB":
-                done = _retry("gates", mode, transcript,
-                              ["harness reported INCOMPLETE_OR_FAILED_JOB"])
-                if done is not None:
+                if (done := _retry_incomplete("gates", mode, transcript)) is not None:
                     return done
-                current_prompt = (
-                    "Continue the unfinished job. You previously reported "
-                    f"INCOMPLETE_OR_FAILED_JOB.{_verdict_tail()}")
                 continue
             _decide("judge-skipped", token or "JOB_DONE", mode, transcript)
             return _finish(token or "JOB_DONE")
-        if _judge_may_skip(token, mode, gates, expect_changes, session_type):
+        if _judge_may_skip(token, mode, gates, expect_changes):
             _decide("judge-skipped", token, mode, transcript)
             return _finish(token)
         if (token == "INCOMPLETE_OR_FAILED_JOB" and mode == "exact"
                 and not _always_judge()):
-            done = _retry("judge-skipped", mode, transcript,
-                          ["harness reported INCOMPLETE_OR_FAILED_JOB"])
-            if done is not None:
+            if (done := _retry_incomplete("judge-skipped", mode, transcript)) is not None:
                 return done
-            current_prompt = (
-                "Continue the unfinished job. You previously reported "
-                f"INCOMPLETE_OR_FAILED_JOB.{_verdict_tail()}")
             continue
         try:
             checks = gates.get("checks", {}) or {}

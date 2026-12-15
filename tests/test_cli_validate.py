@@ -759,21 +759,19 @@ def test_git_status_error_fails_gates(monkeypatch):
     assert gate.get("error")
 
 
-def test_skip_bar_for_review_and_clean_sync():
-    """Issue #288: exact JOB_DONE with passing gates skips the judge for review, start, and fix_comments."""
+def test_skip_bar_for_review_and_clean_sync(monkeypatch):
+    """Issue #288: exact JOB_DONE with passing gates skips the judge regardless of expect_changes."""
     from workagent import cli_validate as cv
+    monkeypatch.delenv("WORKAGENT_ALWAYS_JUDGE", raising=False)
     delivered = {"passed": True, "checks": {
         "pushed": {"detail": "in sync"},
         "diff": {"detail": "pushed and clean; work delivered"}}}
-    assert cv._judge_may_skip("JOB_DONE", "exact", delivered, False,
-                              "review") is True
-    assert cv._judge_may_skip("JOB_DONE", "exact", delivered, True,
-                              "start") is True
+    assert cv._judge_may_skip("JOB_DONE", "exact", delivered, False) is True
+    assert cv._judge_may_skip("JOB_DONE", "exact", delivered, True) is True
     delivered_origin = {"passed": True, "checks": {
         "pushed": {"detail": "in sync with origin/feat/x"},
         "diff": {"detail": "pushed and clean; work delivered"}}}
-    assert cv._judge_may_skip("JOB_DONE", "exact", delivered_origin, True,
-                              "fix_comments") is True
+    assert cv._judge_may_skip("JOB_DONE", "exact", delivered_origin, True) is True
 
 
 def test_max_retries_defaults_and_precedence(monkeypatch, isolated_config):
