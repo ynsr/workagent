@@ -95,10 +95,23 @@ FIX_CI_FLAGS = (("ci_timeout", "--ci-timeout", "str"),
                 ("extra_prompt", "--extra-prompt", "str"))
 
 #: cleanup step config keys forwarded to the terminal/manual handoff.
+#: Keep `merge_only` at index 0 (`cli_flow_steps.py` slices `CLEANUP_FLAGS[1:]`).
 CLEANUP_FLAGS = (("merge_only", "--merge-only", "bool"),
                  ("run_tests", "--run-tests", "bool"),
                  ("test_timeout", "--test-timeout", "str"),
-                 ("force", "--force", "bool"))
+                 ("force", "--force", "bool"),
+                 ("auto_sync", "--auto-sync", "bool"),
+                 ("auto_fix_tests", "--auto-fix-tests", "bool"),
+                 ("max_sync_retries", "--max-sync-retries", "str"),
+                 ("max_fix_retries", "--max-fix-retries", "str"),
+                 ("ci_timeout", "--ci-timeout", "str"),
+                 ("harness", "--harness", "str"),
+                 ("model", "--model", "str"),
+                 ("effort", "--effort", "str"),
+                 ("acp", "--acp", "bool"),
+                 ("run_mode", "--run-mode", "str"),
+                 ("env_file", "--env-file", "str"),
+                 ("extra_prompt", "--extra-prompt", "str"))
 
 #: release-step config keys for the terminal/manual handoff.
 RELEASE_FLAGS = (("checks", "--checks", "str"),
