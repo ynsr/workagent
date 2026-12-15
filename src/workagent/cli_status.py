@@ -533,9 +533,10 @@ def _ci_cell(
                 store.replace_pr_checks(key, checks)
                 prior_source = prev_cached if prev_cached is not None else (cached or {})
                 prior_ci = prior_source.get("ci")
-                if ci != prior_ci and ci in ("failure", "success", "running"):
+                if ci != prior_ci and ci in ("failure", "success", "running", "cancelled"):
                     from . import store_timeline
-                    ev_type = {"failure": "ci_failed", "success": "ci_passed", "running": "ci_running"}[ci]
+                    ev_type = {"failure": "ci_failed", "success": "ci_passed",
+                               "running": "ci_running", "cancelled": "ci_cancelled"}[ci]
                     failed_names = store_timeline.failing_check_names(checks)
                     if ci == "failure" and failed_names:
                         summary = f"CI failed: {', '.join(failed_names[:3])}"
@@ -543,6 +544,8 @@ def _ci_cell(
                         summary = "CI failed"
                     elif ci == "success":
                         summary = "CI passed"
+                    elif ci == "cancelled":
+                        summary = "CI cancelled"
                     else:
                         summary = "CI running"
                     store.append_worktree_event(

@@ -2,6 +2,7 @@ import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import {
   AlertCircle,
+  BanIcon,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -27,6 +28,8 @@ function eventIcon(eventType: string) {
       return <CheckCircle2 className="size-3.5 shrink-0 text-emerald-500" aria-hidden="true" />
     case "ci_running":
       return <Clock className="size-3.5 shrink-0 text-amber-500" aria-hidden="true" />
+    case "ci_cancelled":
+      return <BanIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     case "review_comments_arrived":
       return <MessageSquare className="size-3.5 shrink-0 text-amber-500" aria-hidden="true" />
     case "review_comments_resolved":
@@ -58,6 +61,7 @@ const STATE_TRANSITION_EVENTS = new Set([
   "ci_passed",
   "ci_failed",
   "ci_running",
+  "ci_cancelled",
   "review_comments_arrived",
   "review_comments_resolved",
 ])

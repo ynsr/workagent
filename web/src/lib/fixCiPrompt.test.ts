@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { buildFixCiPrompt, tailLogLines } from "@/lib/fixCiPrompt"
+import { buildFixCiPrompt, isFailingCheck, tailLogLines } from "@/lib/fixCiPrompt"
 import type { PrCheckRow } from "@/lib/api"
 
 function makeCheck(overrides: Partial<PrCheckRow> = {}): PrCheckRow {
@@ -66,5 +66,14 @@ describe("buildFixCiPrompt", () => {
     ])
     expect(prompt).toContain("\n````\nsnippet:")
     expect(prompt.endsWith("\n````")).toBe(true)
+  })
+})
+
+describe("isFailingCheck", () => {
+  it("does not treat a cancelled check as failing (issue #283)", () => {
+    expect(isFailingCheck(makeCheck({ status: "canceled", conclusion: "cancelled" }))).toBe(false)
+    expect(isFailingCheck(makeCheck({ status: "completed", conclusion: "canceled" }))).toBe(false)
+    expect(isFailingCheck(makeCheck({ status: "completed", conclusion: "failure" }))).toBe(true)
+    expect(isFailingCheck(makeCheck({ status: "failed", conclusion: "" }))).toBe(true)
   })
 })

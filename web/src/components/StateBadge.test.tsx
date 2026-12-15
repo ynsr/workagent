@@ -13,9 +13,9 @@ describe("status glyphs (design/02 section 2.7)", () => {
   })
 
   it("gives every CI state a distinct accessible name", () => {
-    for (const ci of ["success", "failure", "running", null]) {
+    for (const ci of ["success", "failure", "running", "cancelled", null]) {
       const { container, unmount } = render(<CiBadge ci={ci} />)
-      expect(container.textContent).toMatch(/CI: (success|failure|running)|No CI status/)
+      expect(container.textContent).toMatch(/CI: (success|failure|running|cancelled)|No CI status/)
       unmount()
     }
   })

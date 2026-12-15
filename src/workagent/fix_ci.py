@@ -86,6 +86,21 @@ def poll_and_fetch_ci(key: str, entry: dict, *, ci_timeout_s: int,
             except Exception:
                 pass
             return _skip("ci-green", ci_url)
+        if status == "cancelled":
+            # Issue #283: cancelled/superseded pipelines say nothing about the
+            # code. Skip instead of inventing a failure to "fix" — but persist
+            # the state like the success branch so the badge/timeline stop
+            # showing the previous CI status (and its short-poll TTL).
+            if branch:
+                try:
+                    store.cache_ci_status(branch, "cancelled", ci_url=ci_url, repo=repo)
+                except Exception:
+                    pass
+            try:
+                store.replace_pr_checks(key, checks)
+            except Exception:
+                pass
+            return _skip("ci-cancelled", ci_url)
         if status == "failure":
             try:
                 checks = refs_ci.populate_failing_check_logs(

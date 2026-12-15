@@ -212,3 +212,122 @@ def test_ci_sha_status_gh_ignores_ci_ignore_patterns(monkeypatch, tmp_path):
     ]})
     st, url = g._ci_sha_status("gh", str(tmp_path / "repo"), "abc123")
     assert (st, url) == ("failure", "https://ci/trivy")
+
+
+def test_ci_gate_cancelled_aborts_distinctly(monkeypatch, capsys):
+    """Issue #283: a cancelled pinned-SHA pipeline is not reported as a failure."""
+    import typer
+    from workagent import release_gates as g
+    monkeypatch.setattr(g, "_ci_sha_status", lambda *a: ("cancelled", "http://ci/1"))
+    with pytest.raises(typer.Exit) as e:
+        g.run_ci_gate("glab", "/r", "abc", 60)
+    assert e.value.exit_code == 1
+    assert "CI was cancelled" in capsys.readouterr().err
+
+
+def test_ci_sha_status_glab_cancelled_is_not_failure(monkeypatch, tmp_path):
+    import json
+    import workagent.refs  # noqa: F401
+    from workagent import release_gates as g
+    statuses = json.dumps([{"status": "canceled", "target_url": "https://ci/cancelled"}])
+    real_run = g.subprocess.run
+
+    def fake_run(*a, **k):
+        argv = a[0] if a else k.get("args", [])
+        if "glab" in argv[:2] and "statuses" in " ".join(argv):
+            return type("R", (), {"stdout": statuses})()
+        return real_run(*a, **k)
+
+    (tmp_path / "repo").mkdir()
+    assert real_run(["git", "-C", str(tmp_path / "repo"), "init", "-q"]).returncode == 0
+    monkeypatch.setattr(g.subprocess, "run", fake_run)
+    assert g._ci_sha_status("glab", str(tmp_path / "repo"), "abc") == (
+        "cancelled", "https://ci/cancelled")
+
+
+def test_ci_sha_status_gh_cancelled_is_not_failure(monkeypatch, tmp_path):
+    import json
+    import workagent.refs  # noqa: F401
+    from workagent import release_gates as g
+    checks = json.dumps({"check_runs": [
+        {"conclusion": "cancelled", "status": "completed", "html_url": "https://ci/cancelled"},
+    ]})
+    real_run = g.subprocess.run
+
+    def fake_run(*a, **k):
+        argv = a[0] if a else k.get("args", [])
+        if argv[:2] == ["gh", "api"]:
+            return type("R", (), {"stdout": checks})()
+        return real_run(*a, **k)
+
+    (tmp_path / "repo").mkdir()
+    assert real_run(["git", "-C", str(tmp_path / "repo"), "init", "-q"]).returncode == 0
+    monkeypatch.setattr(g.subprocess, "run", fake_run)
+    assert g._ci_sha_status("gh", str(tmp_path / "repo"), "abc") == (
+        "cancelled", "https://ci/cancelled")
+
+
+def _ci_sha_fake(monkeypatch, tmp_path, *, glab=None, gh=None):
+    """Point _ci_sha_status at canned statuses/check-runs payloads."""
+    import json
+    import workagent.refs  # noqa: F401 -- prime refs before refs_ci (circular)
+    from workagent import release_gates as g
+    real_run = g.subprocess.run
+
+    def fake_run(*a, **k):
+        argv = a[0] if a else k.get("args", [])
+        if "glab" in argv[:2] and "statuses" in " ".join(argv):
+            return type("R", (), {"stdout": json.dumps(glab or [])})()
+        if argv[:2] == ["gh", "api"]:
+            return type("R", (), {"stdout": json.dumps({"check_runs": gh or []})})()
+        return real_run(*a, **k)
+
+    (tmp_path / "repo").mkdir(exist_ok=True)
+    assert real_run(["git", "-C", str(tmp_path / "repo"), "init", "-q"]).returncode == 0
+    monkeypatch.setattr(g.subprocess, "run", fake_run)
+    return g, str(tmp_path / "repo")
+
+
+@pytest.mark.parametrize("tool,payload,want", [
+    # A real success/running/failure always outranks a cancelled sibling (#283).
+    ("glab", [{"status": "success"}, {"status": "canceled"}], "success"),
+    ("glab", [{"status": "failed"}, {"status": "canceled"}], "failure"),
+    ("glab", [{"status": "running"}, {"status": "canceled"}], "running"),
+    # ``manual`` is a not_started leftover, so it cannot keep the gate polling.
+    ("glab", [{"status": "canceled"}, {"status": "manual"}], "cancelled"),
+    # ``created`` is a queued job that can still run (refs_ci._CI_RANK treats
+    # it as running), so a queued sibling outranks the cancelled row.
+    ("glab", [{"status": "canceled"}, {"status": "created"}], "running"),
+    ("gh", [{"status": "completed", "conclusion": "success"},
+            {"status": "completed", "conclusion": "cancelled"}], "success"),
+    ("gh", [{"status": "completed", "conclusion": "failure"},
+            {"status": "completed", "conclusion": "cancelled"}], "failure"),
+    ("gh", [{"status": "completed", "conclusion": "cancelled"},
+            {"status": "in_progress", "conclusion": ""}], "running"),
+])
+def test_ci_sha_status_ranks_cancelled_below_other_states(
+    monkeypatch, tmp_path, tool, payload, want
+):
+    """Issue #283: cancelled is a precedence tier, never an allowlist escape."""
+    rows = [dict(r, target_url="https://ci/x") for r in payload]
+    checks = [dict(r, html_url="https://ci/x") for r in payload]
+    g, repo = _ci_sha_fake(monkeypatch, tmp_path, glab=rows, gh=checks)
+    assert g._ci_sha_status(tool, repo, "abc")[0] == want
+
+
+def test_ci_sha_status_prefers_success_url_over_cancelled(monkeypatch, tmp_path):
+    """When success outranks cancelled, the returned URL points to the passing run."""
+    g, repo = _ci_sha_fake(
+        monkeypatch,
+        tmp_path,
+        glab=[
+            {"status": "canceled", "target_url": "https://ci/canceled"},
+            {"status": "success", "target_url": "https://ci/success"},
+        ],
+        gh=[
+            {"status": "completed", "conclusion": "cancelled", "html_url": "https://ci/canceled"},
+            {"status": "completed", "conclusion": "success", "html_url": "https://ci/success"},
+        ],
+    )
+    assert g._ci_sha_status("glab", repo, "abc") == ("success", "https://ci/success")
+    assert g._ci_sha_status("gh", repo, "abc") == ("success", "https://ci/success")

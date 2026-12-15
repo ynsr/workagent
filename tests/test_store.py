@@ -274,3 +274,15 @@ def test_record_link_eviction_purges_dependents(sqlite_store, tmp_path):
 def test_record_link_invalid_empty_entry_is_noop_safe(isolated_config):
     store.record_link("bare", {"branch": ""})
     assert "bare" in store.load_links(include_deleted=True)
+
+
+def test_issue283_cancelled_checks_are_not_failing():
+    from workagent import store_timeline
+
+    checks = [
+        {"name": "test", "status": "canceled", "conclusion": "cancelled"},
+        {"name": "lint", "status": "completed", "conclusion": "canceled"},
+        {"name": "unit", "status": "completed", "conclusion": "failure"},
+    ]
+    assert store_timeline.failing_check_names(checks) == ["unit"]
+    assert not store_timeline.is_failing_check(checks[0])

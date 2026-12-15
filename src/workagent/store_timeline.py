@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
+# A cancelled/superseded run is not a failure (issue #283): it must never
+# drive the Fix-CI prompt or count as a failing check.
 FAILING_CONCLUSIONS: frozenset[str] = frozenset(
     {
         "failure",
@@ -14,8 +16,6 @@ FAILING_CONCLUSIONS: frozenset[str] = frozenset(
         "timed_out",
         "action_required",
         "startup_failure",
-        "cancelled",
-        "canceled",
     }
 )
 
@@ -206,6 +206,7 @@ _STATE_TRANSITION_EVENTS = frozenset({
     "ci_passed",
     "ci_failed",
     "ci_running",
+    "ci_cancelled",
     "review_comments_arrived",
     "review_comments_resolved",
 })
