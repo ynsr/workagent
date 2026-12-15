@@ -186,3 +186,57 @@ def test_read_prodtest_plan_rejects_non_yaml_stored_path(
 
     with pytest.raises(prodtest_plan.PlanPathError):
         prodtest_plan.read_prodtest_plan("IPG-50")
+
+
+def test_read_prodtest_plan_expands_tilde_in_stored_path(
+    isolated_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    plan = tmp_path / "plans" / "IPG-77.yaml"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("issue: IPG-77\nrevision: 1\nsummary: Tilde path\ncases: []\n", encoding="utf-8")
+    store.upsert_prodtest("IPG-77", status="pending", plan_path="~/plans/IPG-77.yaml")
+
+    out = prodtest_plan.read_prodtest_plan("IPG-77")
+    assert out["plan_path"] == str(plan)
+    assert out["summary"] == "Tilde path"
+
+
+def test_read_prodtest_plan_skips_repo_scan_when_plan_found_directly(
+    isolated_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plan = tmp_path / "IPG-78.yaml"
+    plan.write_text("issue: IPG-78\nrevision: 1\nsummary: Direct hit\ncases: []\n", encoding="utf-8")
+    store.upsert_prodtest("IPG-78", status="pending", plan_path=str(plan))
+
+    called = False
+
+    def _boom(_entry):
+        nonlocal called
+        called = True
+        raise AssertionError("_candidate_repo_dirs should not run on direct hit")
+
+    monkeypatch.setattr(prodtest_plan, "_candidate_repo_dirs", _boom)
+    out = prodtest_plan.read_prodtest_plan("IPG-78")
+    assert out["summary"] == "Direct hit"
+    assert not called
+
+
+def test_read_prodtest_plan_ignores_invalid_release_sha(
+    isolated_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from workagent import store_sqlite as sq, store_trackers as st
+
+    repo = tmp_path / "gitrepo"
+    repo.mkdir()
+    db = sq.db_path()
+    sq.init_db(db)
+    st.register_repo_row_unlinked(db, "gitrepo", str(repo))
+    store.upsert_prodtest("IPG-79", status="pending_prodtest", plan_path="", release_sha="--help")
+
+    def _fail_run(*_args, **_kwargs):
+        raise AssertionError("subprocess.run must not be called for invalid release_sha")
+
+    monkeypatch.setattr(prodtest_plan.subprocess, "run", _fail_run)
+    with pytest.raises(FileNotFoundError):
+        prodtest_plan.read_prodtest_plan("IPG-79")

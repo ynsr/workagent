@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import subprocess
 from typing import Any
 
 from . import store
 
 DEFAULT_MAX_PLAN_BYTES = 512 * 1024
+_RELEASE_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 
 
 class PlanPathError(ValueError):
@@ -63,16 +65,20 @@ def _read_plan_bytes(
     from .cli_prodtest import _plan_filename_for, _resolve_plan_file
 
     stored_path_str = str(item.get("plan_path") or "").strip()
+    expanded_stored = ""
     if stored_path_str:
         stored_path = Path(stored_path_str).expanduser()
         if stored_path.suffix.lower() not in (".yaml", ".yml"):
             raise PlanPathError(f"plan_path is not a YAML file: {stored_path_str!r}")
+        expanded_stored = str(stored_path)
 
-    plan_path = _resolve_plan_file(entry, key, stored_path_str)
-    filename = _plan_filename_for(key)
-    repo_dirs = _candidate_repo_dirs(entry)
+    plan_path = _resolve_plan_file(entry, key, expanded_stored)
+    filename = ""
+    repo_dirs: list[str] = []
 
     if plan_path is None:
+        filename = _plan_filename_for(key)
+        repo_dirs = _candidate_repo_dirs(entry)
         for repo_dir in repo_dirs:
             cand = Path(repo_dir) / ".workagent" / "prodtest" / "plans" / filename
             if cand.is_file():
@@ -86,7 +92,7 @@ def _read_plan_bytes(
             return str(plan_path), fh.read(max_bytes + 1)
 
     release_sha = str(item.get("release_sha") or "").strip()
-    if release_sha:
+    if release_sha and _RELEASE_SHA_RE.fullmatch(release_sha):
         rel_path = f".workagent/prodtest/plans/{filename}"
         for repo_dir in repo_dirs:
             try:

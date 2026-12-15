@@ -819,7 +819,7 @@ def create_app(static_dir: Path, host: str, port: int,
         except prodtest_plan.PlanPathError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
-    @app.get("/api/prodtests/{ref}")
+    @app.get("/api/prodtests/{ref:path}")
     def prodtest_detail(ref: str) -> dict:
         """One prodtest item by issue key; 404 when unknown."""
         from .cli_prodtest import _prodtest_key_for_status

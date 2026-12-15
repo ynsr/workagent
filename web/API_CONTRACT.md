@@ -673,7 +673,7 @@ preset as before).
 
 Read-only endpoints (all GET, no confirm):
 
-- `GET /api/prodtests/{issue_key}/plan` — returns `{issue_key, status, plan_path, plan_revision, plan_risk, plan_diff_hash, release_sha, last_run_id, updated_at, truncated, yaml, parse_error, summary, preconditions, cases, metadata}`. `404` when the prodtest item or plan file is missing; `400` when `plan_path` is not a `.yaml`/`.yml` file.
+- `GET /api/prodtests/{issue_key:path}/plan` — returns `{issue_key, status, plan_path, plan_revision, plan_risk, plan_diff_hash, release_sha, last_run_id, updated_at, truncated, yaml, parse_error, summary, preconditions, cases, metadata}` (supports slash-containing refs such as `github:org/repo#12`). `404` when the prodtest item or plan file is missing; `400` when `plan_path` is not a `.yaml`/`.yml` file.
 
 ### Worktree Watcher Overrides (`GET` / `POST /api/worktrees/{ref}/watcher`)
 - `GET /api/worktrees/{ref}/watcher` → `{ key, auto_fix_ci, auto_fix_reviews, effective_auto_fix_ci, effective_auto_fix_reviews, last_nudge_signature }` (`auto_fix_*` is `true | false | null`, where `null` inherits from the repo).
