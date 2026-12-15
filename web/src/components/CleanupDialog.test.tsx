@@ -1,40 +1,64 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { cleanup, render, screen } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
 import { CleanupDialog } from "./CleanupDialog"
 
 afterEach(cleanup)
 
-describe("CleanupDialog --run-tests", () => {
-  it("shows --run-tests checkbox, updates outcome table, and forwards runTests on Remove worktree", async () => {
-    const user = userEvent.setup()
-    const onClose = vi.fn()
-    render(<CleanupDialog worktreeKey="jira:IPG-1" invalid={false} onClose={onClose} />)
+function renderDialog(props: Partial<Parameters<typeof CleanupDialog>[0]> = {}) {
+  const onClose = vi.fn()
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={qc}>
+      <CleanupDialog
+        worktreeKey="PROJ-42"
+        invalid={false}
+        sourceBranch="feat/proj-42"
+        onClose={onClose}
+        {...props}
+      />
+    </QueryClientProvider>,
+  )
+  return { onClose }
+}
 
-    const checkbox = screen.getByRole("checkbox", { name: /Run whole repo tests/i })
-    expect(screen.queryByText("Pre-cleanup tests")).not.toBeInTheDocument()
+describe("CleanupDialog redesign", () => {
+  it("renders 4 mode tabs for valid worktrees and hides recovery panel by default", () => {
+    renderDialog()
+    expect(screen.getByRole("tab", { name: "Remove" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "Merge PR" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "Deactivate" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "DB only" })).toBeInTheDocument()
+    expect(screen.queryByText("Limits & timeouts")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Remove worktree" })).toBeInTheDocument()
+  })
 
-    await user.click(checkbox)
-    expect(screen.getByText("Pre-cleanup tests")).toBeInTheDocument()
+  it("couples auto-fix-tests with run-tests and reveals recovery panel", () => {
+    const { onClose } = renderDialog()
+    const autoFix = screen.getByLabelText<HTMLInputElement>("Auto-fix test failures & retry")
+    const runTests = screen.getByLabelText<HTMLInputElement>("Run whole repo tests")
+    expect(runTests.checked).toBe(false)
 
-    await user.click(screen.getByRole("button", { name: "Remove worktree" }))
+    fireEvent.click(autoFix)
+    expect(runTests.checked).toBe(true)
+    expect(screen.getByText("Limits & timeouts")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove worktree" }))
     expect(onClose).toHaveBeenCalledWith(
-      expect.objectContaining({ force: false, hardDelete: false, createProdtest: false, runTests: true }),
+      expect.objectContaining({
+        runTests: true,
+        autoFixTests: true,
+        maxSyncRetries: 2,
+        maxFixRetries: 2,
+        runMode: "headless",
+      }),
     )
   })
 
-  it("forwards runTests on Merge PR only", async () => {
-    const user = userEvent.setup()
-    const onClose = vi.fn()
-    render(<CleanupDialog worktreeKey="jira:IPG-1" invalid={false} onClose={onClose} />)
-
-    await user.click(screen.getByRole("checkbox", { name: /Run whole repo tests/i }))
-    await user.click(screen.getByRole("button", { name: "Merge PR only" }))
-    expect(onClose).toHaveBeenCalledWith({ action: "mergeOnly", runTests: true })
-  })
-
-  it("hides --run-tests checkbox when worktree is invalid", () => {
-    render(<CleanupDialog worktreeKey="jira:IPG-1" invalid={true} onClose={vi.fn()} />)
-    expect(screen.queryByRole("checkbox", { name: /Run whole repo tests/i })).not.toBeInTheDocument()
+  it("skips tabs for invalid worktrees and uses direct destructive CTA", () => {
+    const { onClose } = renderDialog({ invalid: true })
+    expect(screen.queryByRole("tab", { name: "Remove" })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Delete invalid worktree" }))
+    expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ force: true }))
   })
 })

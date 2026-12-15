@@ -378,18 +378,46 @@ function StepConfigForm({
         </label>
       ) : null}
       {kind === "cleanup" ? (
-        <label className="flex items-center gap-2 text-sm sm:col-span-2">
-          <input
-            id={`${idPrefix}-run-tests`}
-            type="checkbox"
-            checked={config.run_tests === true}
-            onChange={(e) => patch("run_tests", e.target.checked || undefined)}
-            className="size-4 accent-current"
-          />
-          Run whole repo tests (--run-tests){hints?.run_tests === true ? " (template: on)" : ""}
-        </label>
+        <>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input
+              id={`${idPrefix}-run-tests`}
+              type="checkbox"
+              checked={config.run_tests === true || config.auto_fix_tests === true}
+              onChange={(e) => {
+                patch("run_tests", e.target.checked || undefined)
+                if (!e.target.checked) patch("auto_fix_tests", undefined)
+              }}
+              className="size-4 accent-current"
+            />
+            Run whole repo tests (--run-tests){hints?.run_tests === true ? " (template: on)" : ""}
+          </label>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input
+              id={`${idPrefix}-auto-fix-tests`}
+              type="checkbox"
+              checked={config.auto_fix_tests === true}
+              onChange={(e) => {
+                patch("auto_fix_tests", e.target.checked || undefined)
+                if (e.target.checked) patch("run_tests", true)
+              }}
+              className="size-4 accent-current"
+            />
+            Auto-fix test failures &amp; retry (--auto-fix-tests)
+          </label>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input
+              id={`${idPrefix}-auto-sync`}
+              type="checkbox"
+              checked={config.auto_sync === true}
+              onChange={(e) => patch("auto_sync", e.target.checked || undefined)}
+              className="size-4 accent-current"
+            />
+            Auto-sync &amp; retry (--auto-sync)
+          </label>
+        </>
       ) : null}
-      {kind === "cleanup" && (config.run_tests === true || hints?.run_tests === true) ? (
+      {kind === "cleanup" && (config.run_tests === true || config.auto_fix_tests === true || hints?.run_tests === true) ? (
         <div className="grid gap-1.5">
           <Label htmlFor={`${idPrefix}-test-timeout`}>Test timeout</Label>
           <Input
@@ -399,6 +427,41 @@ function StepConfigForm({
             onChange={(e) => patch("test_timeout", e.target.value.trim())}
           />
         </div>
+      ) : null}
+      {kind === "cleanup" && (config.auto_sync === true || config.auto_fix_tests === true) ? (
+        <>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${idPrefix}-ci-timeout`}>CI timeout</Label>
+            <Input
+              id={`${idPrefix}-ci-timeout`}
+              value={typeof config.ci_timeout === "string" ? config.ci_timeout : ""}
+              placeholder="15m"
+              onChange={(e) => patch("ci_timeout", e.target.value.trim())}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${idPrefix}-max-sync-retries`}>Max sync retries</Label>
+            <Input
+              id={`${idPrefix}-max-sync-retries`}
+              type="number"
+              min={1}
+              value={typeof config.max_sync_retries === "number" ? String(config.max_sync_retries) : ""}
+              placeholder="2"
+              onChange={(e) => patch("max_sync_retries", e.target.value ? Math.max(1, Number(e.target.value)) : undefined)}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${idPrefix}-max-fix-retries`}>Max fix retries</Label>
+            <Input
+              id={`${idPrefix}-max-fix-retries`}
+              type="number"
+              min={1}
+              value={typeof config.max_fix_retries === "number" ? String(config.max_fix_retries) : ""}
+              placeholder="2"
+              onChange={(e) => patch("max_fix_retries", e.target.value ? Math.max(1, Number(e.target.value)) : undefined)}
+            />
+          </div>
+        </>
       ) : null}
       {kind === "fix_ci" ? (
         <div className="grid gap-1.5">

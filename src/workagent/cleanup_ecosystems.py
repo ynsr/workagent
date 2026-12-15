@@ -35,6 +35,8 @@ class Ecosystem:
 class TestDiagnostics:
     """ANSI-stripped, bounded failure summary + deterministic signature."""
 
+    __test__ = False
+
     summary: str
     failed_tests: tuple[str, ...]
     signature: str
