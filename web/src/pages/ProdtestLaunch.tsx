@@ -85,6 +85,7 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
     const args = isRunAll ? ["run", "--all"] : [form.prodtestAction, refValue]
     if (form.harness.trim()) args.push("--harness", form.harness.trim())
     args.push(...runModeArgs(form.runMode))
+    if (form.runMode === "headless") args.push("--no-tty")
     args.push(...modelEffortArgs(form))
     if (form.extraPrompt.trim()) args.push(...extraPromptArgs(form))
     return args
