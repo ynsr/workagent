@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Adopt gemdelegate #7: 15m sliding progress watchdog, progress stream events, Chat mode, and thinking-level mapping [303]
 - Support registering, reviewing, and tracking PRs from forked repositories and multi-remote checkouts [301]
 - Pass --no-tty in web UI and append it server-side for headless prodtest, start, and review runs to prevent bubbletea TTY errors [297]
 - Expand the Dashboard repository filter to all page sections and redesign it as a prominent top scope bar with searchable overflow [284]

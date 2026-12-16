@@ -21,8 +21,10 @@ from .gmd_helpers import (
     DEFAULT_GMD_RETRIES,
     DEFAULT_GMD_TIMEOUT_S,
     LARGE_PROMPT_BYTES,
+    VALID_GMD_THINKING_LEVELS,
     cancel_task_best_effort as _cancel_task_best_effort,
     format_done_text as _format_done_text,
+    gmd_mode as _gmd_mode,
     gmd_profile as _gmd_profile,
     gmd_retries as _gmd_retries,
     gmd_timeout_s as _gmd_timeout_s,
@@ -77,18 +79,23 @@ class GmdHarness(Harness):
         return _gmd_retries()
 
     def model_effort_cli_args(self, model: str | None,
-                              effort: str | None) -> list[str]:
+                              effort: str | None,
+                              *,
+                              ui_mode: str = "task") -> list[str]:
         args: list[str] = []
         m = (model or "").strip()
         if m and m.lower() != NO_MODEL:
             args.extend(["--model", m])
         e = (effort or "").strip()
         if e and e.lower() != NO_EFFORT:
-            print(
-                f"warning: Gemini Web (gmd) does not support --effort {e!r}; ignoring",
-                file=sys.stderr,
-                flush=True,
-            )
+            if ui_mode == "chat" and e.lower() in VALID_GMD_THINKING_LEVELS:
+                args.extend(["--thinking-level", e.lower()])
+            else:
+                print(
+                    f"warning: Gemini Web (gmd) does not support --effort {e!r}; ignoring",
+                    file=sys.stderr,
+                    flush=True,
+                )
         return args
 
     def command_argv(self, prompt: str, no_tty: bool,
@@ -115,7 +122,23 @@ class GmdHarness(Harness):
         profile = _gmd_profile()
         if profile and not _has_flag(extras, "--profile"):
             argv.extend(["--profile", profile])
-        argv.extend(self.model_effort_cli_args(model, effort))
+        effective_mode = "task"
+        if _has_flag(extras, "--mode"):
+            for i, a in enumerate(extras):
+                if a == "--mode" and i + 1 < len(extras):
+                    effective_mode = extras[i + 1].strip().lower()
+                if a.startswith("--mode="):
+                    effective_mode = a.split("=", 1)[1].strip().lower()
+        else:
+            env_mode = _gmd_mode()
+            if env_mode:
+                effective_mode = env_mode
+                argv.extend(["--mode", env_mode])
+        me_args = self.model_effort_cli_args(model, effort, ui_mode=effective_mode)
+        if _has_flag(extras, "--thinking-level") and "--thinking-level" in me_args:
+            idx = me_args.index("--thinking-level")
+            me_args = me_args[:idx] + me_args[idx + 2:]
+        argv.extend(me_args)
         argv.extend(extras)
         if not _has_flag(extras, "--file"):
             argv.append(prompt)
@@ -181,15 +204,33 @@ class GmdHarness(Harness):
             deadline = time.monotonic() + eff_timeout if eff_timeout is not None else None
             timed_out = threading.Event()
             timer: threading.Timer | None = None
-            try:
-                if eff_timeout is not None and eff_timeout > 0:
-                    def _on_timeout() -> None:
-                        timed_out.set()
-                        _kill_process_group(proc)
+            last_timer_reset = 0.0
 
-                    timer = threading.Timer(eff_timeout, _on_timeout)
-                    timer.daemon = True
-                    timer.start()
+            def _reset_watchdog(*, force: bool = False) -> None:
+                nonlocal timer, deadline, last_timer_reset
+                if eff_timeout is None or eff_timeout <= 0 or timed_out.is_set():
+                    return
+                now = time.monotonic()
+                deadline = now + eff_timeout
+                min_interval = min(5.0, eff_timeout / 4.0)
+                if not force and last_timer_reset > 0.0 and (now - last_timer_reset) < min_interval:
+                    return
+                if timer is not None:
+                    timer.cancel()
+                last_timer_reset = now
+
+                def _on_timeout() -> None:
+                    if time.monotonic() < deadline:
+                        return
+                    timed_out.set()
+                    _kill_process_group(proc)
+
+                timer = threading.Timer(eff_timeout, _on_timeout)
+                timer.daemon = True
+                timer.start()
+
+            try:
+                _reset_watchdog(force=True)
 
                 prev_sigterm = None
                 sigterm_installed = False
@@ -227,10 +268,23 @@ class GmdHarness(Harness):
                                         if isinstance(tid, str) and tid.strip():
                                             task_id = tid.strip()
                                     elif ev_type == "delta":
+                                        _reset_watchdog()
                                         chunk = ev.get("text")
                                         if isinstance(chunk, str) and chunk:
                                             sys.stderr.write(chunk)
                                             sys.stderr.flush()
+                                    elif ev_type == "progress":
+                                        _reset_watchdog(force=True)
+                                        pct = ev.get("progress_percent")
+                                        summ = str(ev.get("status_summary") or "").strip()
+                                        eta = ev.get("estimated_remaining_seconds")
+                                        pct_part = f"{pct}%" if isinstance(pct, (int, float)) and not isinstance(pct, bool) else "n/a"
+                                        eta_part = f" eta={eta}s" if isinstance(eta, (int, float)) and not isinstance(eta, bool) else ""
+                                        print(
+                                            f"\n[gmd] progress={pct_part}{eta_part}: {summ}",
+                                            file=sys.stderr,
+                                            flush=True,
+                                        )
                                     elif ev_type == "done":
                                         chat_url = str(ev.get("chat_url") or "").strip()
                                         if chat_url and on_conversation_id is not None:
