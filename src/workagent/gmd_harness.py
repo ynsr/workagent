@@ -127,10 +127,8 @@ class GmdHarness(Harness):
             for i, a in enumerate(extras):
                 if a == "--mode" and i + 1 < len(extras):
                     effective_mode = extras[i + 1].strip().lower()
-                    break
                 if a.startswith("--mode="):
                     effective_mode = a.split("=", 1)[1].strip().lower()
-                    break
         else:
             env_mode = _gmd_mode()
             if env_mode:
@@ -222,6 +220,8 @@ class GmdHarness(Harness):
                 last_timer_reset = now
 
                 def _on_timeout() -> None:
+                    if time.monotonic() < deadline:
+                        return
                     timed_out.set()
                     _kill_process_group(proc)
 
@@ -279,7 +279,7 @@ class GmdHarness(Harness):
                                         summ = str(ev.get("status_summary") or "").strip()
                                         eta = ev.get("estimated_remaining_seconds")
                                         pct_part = f"{pct}%" if isinstance(pct, (int, float)) and not isinstance(pct, bool) else "n/a"
-                                        eta_part = f" eta={eta}s" if eta is not None else ""
+                                        eta_part = f" eta={eta}s" if isinstance(eta, (int, float)) and not isinstance(eta, bool) else ""
                                         print(
                                             f"\n[gmd] progress={pct_part}{eta_part}: {summ}",
                                             file=sys.stderr,
