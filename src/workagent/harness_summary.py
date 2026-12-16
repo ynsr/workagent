@@ -264,6 +264,13 @@ def last_assistant_text(transcript: str | Path, max_chars: int | None = 4000) ->
             if isinstance(chunk, str) and chunk:
                 stream_deltas.append(chunk)
             continue
+        elif gtype == "progress":
+            summ = str(data.get("status_summary") or "").strip()
+            pct = data.get("progress_percent")
+            if summ:
+                is_num = isinstance(pct, (int, float)) and not isinstance(pct, bool)
+                last = f"[{pct:.0f}%] {summ}" if is_num else summ
+            continue
         elif gtype == "done":
             summary = str(data.get("summary") or "").strip()
             body = str(data.get("response") or data.get("reply_excerpt") or "").strip()

@@ -8,10 +8,11 @@ import signal
 import subprocess
 from pathlib import Path
 
-DEFAULT_GMD_TIMEOUT_S = 1800
+DEFAULT_GMD_TIMEOUT_S = 900
 DEFAULT_GMD_RETRIES = 1
 LARGE_PROMPT_BYTES = 32_768
-CURATED_GMD_MODELS = ("Hydrogen", "Neon")
+CURATED_GMD_MODELS = ("Hydrogen", "Neon", "Auto")
+VALID_GMD_THINKING_LEVELS = ("low", "medium", "high")
 
 
 def gmd_timeout_s() -> int:
@@ -28,6 +29,11 @@ def gmd_timeout_s() -> int:
 
 def gmd_profile() -> str:
     return os.environ.get("WORKAGENT_GMD_PROFILE", "").strip()
+
+
+def gmd_mode() -> str:
+    raw = os.environ.get("WORKAGENT_GMD_MODE", "").strip().lower()
+    return raw if raw in ("task", "chat") else ""
 
 
 def gmd_retries() -> int:

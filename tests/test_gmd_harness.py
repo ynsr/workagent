@@ -347,9 +347,9 @@ def test_discover_options_and_fallback(monkeypatch):
     h = GmdHarness()
 
     fb = h.fallback_options()
-    assert [m["id"] for m in fb.models] == ["Hydrogen", "Neon"]
+    assert [m["id"] for m in fb.models] == ["Hydrogen", "Neon", "Auto"]
     assert fb.efforts == []
-    assert fb.model_efforts == {"Hydrogen": [], "Neon": []}
+    assert fb.model_efforts == {"Auto": [], "Hydrogen": [], "Neon": []}
     assert fb.current_model == "Hydrogen"
 
     def _fake_run(argv, **kw):
@@ -367,10 +367,10 @@ def test_discover_options_and_fallback(monkeypatch):
     monkeypatch.setattr(subprocess, "run", _fake_run)
     monkeypatch.delenv("WORKAGENT_GMD_PROFILE", raising=False)
     opts = h.discover_options()
-    assert [m["id"] for m in opts.models] == ["CustomModel", "Neon", "Hydrogen"]
+    assert [m["id"] for m in opts.models] == ["CustomModel", "Neon", "Hydrogen", "Auto"]
     assert opts.current_model == "CustomModel"
     assert opts.efforts == []
-    assert opts.model_efforts == {"CustomModel": [], "Neon": [], "Hydrogen": []}
+    assert opts.model_efforts == {"CustomModel": [], "Neon": [], "Hydrogen": [], "Auto": []}
 
 
 def test_discover_options_respects_probe_timeout_and_wraps_timeout_expired(monkeypatch):
@@ -541,7 +541,7 @@ def test_web_api_config_options_and_guards(tmp_path, monkeypatch, isolated_confi
     opt = r_opt.json()
     assert opt["supported"] is True
     assert opt["fallback"] is True
-    assert [m["id"] for m in opt["models"]] == ["Hydrogen", "Neon"]
+    assert [m["id"] for m in opt["models"]] == ["Hydrogen", "Neon", "Auto"]
     assert opt["efforts"] == []
 
     # 3. POST /api/runs rejects --acp / --run-mode acp for gmd synchronously with 400
@@ -592,16 +592,16 @@ def test_web_api_config_options_and_guards(tmp_path, monkeypatch, isolated_confi
     assert spawned[0][spawned[0].index("--run-mode") + 1] == "headless"
 
 
-def test_default_timeout_is_1800_and_strict_outcome_in_headless_argv(monkeypatch):
+def test_default_timeout_is_900_and_strict_outcome_in_headless_argv(monkeypatch):
     from workagent.gmd_helpers import DEFAULT_GMD_TIMEOUT_S
 
     monkeypatch.delenv("WORKAGENT_GMD_TIMEOUT_S", raising=False)
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gmd" if name == "gmd" else None)
-    assert DEFAULT_GMD_TIMEOUT_S == 1800
+    assert DEFAULT_GMD_TIMEOUT_S == 900
 
     h = GmdHarness()
     argv = h.command_argv("hello", no_tty=True)
-    assert "--timeout" in argv and argv[argv.index("--timeout") + 1] == "1800"
+    assert "--timeout" in argv and argv[argv.index("--timeout") + 1] == "900"
     assert "--strict-outcome" in argv
 
     tty_argv = h.command_argv("hello", no_tty=False)
@@ -716,3 +716,75 @@ def test_discover_options_falls_back_to_profile_list_on_exit_2(monkeypatch):
     opts = GmdHarness().discover_options()
     assert opts.current_model == "Pro"
     assert any(m["id"] == "Flash" for m in opts.models)
+
+
+def test_chat_mode_and_thinking_level_mapping(monkeypatch, capsys):
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gmd" if name == "gmd" else None)
+    h = GmdHarness()
+
+    # Env WORKAGENT_GMD_MODE=chat maps --effort high -> --thinking-level high
+    monkeypatch.setenv("WORKAGENT_GMD_MODE", "chat")
+    argv = h.command_argv("hello", no_tty=True, model="Neon", effort="high")
+    assert "--mode" in argv and argv[argv.index("--mode") + 1] == "chat"
+    assert "--thinking-level" in argv and argv[argv.index("--thinking-level") + 1] == "high"
+    assert capsys.readouterr().err == ""
+
+    # Task mode ignores --effort with warning
+    monkeypatch.delenv("WORKAGENT_GMD_MODE", raising=False)
+    argv_task = h.command_argv("hello", no_tty=True, model="Neon", effort="high")
+    assert "--thinking-level" not in argv_task
+    assert "does not support --effort" in capsys.readouterr().err
+
+    # Explicit --mode chat in extra_args also enables thinking-level mapping
+    argv_extra = h.command_argv("hello", no_tty=True, extra_args=["--mode", "chat"], effort="low")
+    assert "--thinking-level" in argv_extra and argv_extra[argv_extra.index("--thinking-level") + 1] == "low"
+
+
+def test_launch_handles_progress_event_and_resets_watchdog(monkeypatch, tmp_path, capsys):
+    import time as _time
+    from workagent import harness_summary as hs
+
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gmd" if name == "gmd" else None)
+    monkeypatch.setattr("workagent.gmd_harness._kill_process_group", lambda proc: None)
+
+    class _SlowProgressStream:
+        def __iter__(self):
+            yield json.dumps({"type": "start", "profile": "bs-90", "model": "Neon", "task_id": "t-prog"}) + "\n"
+            _time.sleep(0.08)
+            yield json.dumps({
+                "type": "progress",
+                "task_id": "t-prog",
+                "progress_percent": 50.0,
+                "status_summary": "Running tests",
+                "estimated_remaining_seconds": 60,
+            }) + "\n"
+            _time.sleep(0.08)
+            yield json.dumps({
+                "type": "done",
+                "status": "ok",
+                "outcome": "completed",
+                "summary": "All green",
+                "chat_url": "https://gemini.google.com/app/p1",
+            }) + "\n"
+
+    class _FakeProc:
+        pid = 22222
+        stdout = _SlowProgressStream()
+        stderr = io.StringIO("")
+        def wait(self, timeout=None): return 0
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeProc())
+    sf = tmp_path / "prog.jsonl"
+    # Total duration ~0.16s > timeout_s=0.12s, but progress event at 0.08s resets watchdog!
+    rc = GmdHarness().launch("hi", str(tmp_path), no_tty=True, timeout_s=0.12, session_file=str(sf))
+    assert rc == 0
+    err = capsys.readouterr().err
+    assert "[gmd] progress=50.0% eta=60s: Running tests" in err
+
+    # Verify harness_summary extracts progress when no done event exists yet
+    prog_only = tmp_path / "prog_only.jsonl"
+    prog_only.write_text(
+        json.dumps({"type": "progress", "progress_percent": 40.0, "status_summary": "Building"}) + "\n",
+        encoding="utf-8",
+    )
+    assert hs.last_assistant_text(prog_only) == "[40%] Building"
