@@ -670,9 +670,19 @@ def register_runs_routes(app, registry) -> None:
         return {"run_id": run.id}
 
     @app.get("/api/runs")
-    def list_runs() -> list[dict]:
+    def list_runs(
+        worktree: str | None = None,
+        include_deleted: bool = False,
+    ) -> list[dict]:
+        wt_filter = (worktree or "").strip() or None
+        show_deleted = bool(include_deleted or wt_filter)
         runs = sorted(registry.runs.values(), key=lambda r: r.created)
         live = [_summary(r) for r in runs]
+        if wt_filter:
+            live = [
+                r for r in live
+                if r.get("worktree_ref") == wt_filter or wt_filter in str(r.get("target") or "")
+            ]
         live_ids = {str(r["id"]) for r in live}
         live_db_ids = {r.db_run_id for r in runs if r.db_run_id}
         live_by_db_id = {f"db-{r.db_run_id}": r.id for r in runs if r.db_run_id}
@@ -680,7 +690,11 @@ def register_runs_routes(app, registry) -> None:
         try:
             from . import store_sqlite as _sq
             db = _sq.db_path()
-            for row in _sq.list_runs(db):
+            for row in _sq.list_runs(
+                db,
+                include_deleted_worktrees=show_deleted,
+                worktree_ref=wt_filter,
+            ):
                 if int(row["id"]) in live_db_ids or f"db-{row['id']}" in live_ids:
                     continue
                 summary = _persisted_summary(row)

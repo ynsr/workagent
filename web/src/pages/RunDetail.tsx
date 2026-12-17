@@ -1,8 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { ArrowLeft, Ban, Copy, ExternalLink, Redo, SquareTerminal } from "@/components/ui/icon"
+import {
+  ArrowLeft,
+  Ban,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  SquareTerminal,
+} from "@/components/ui/icon"
 import { PageHeader } from "@/components/PageHeader"
 import { RunStateBadge } from "@/components/StateBadge"
 import { ErrorState, errorText } from "@/components/StatusFeedback"
@@ -16,18 +24,44 @@ import {
 } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { mergeLines, useRunEvents } from "@/hooks/useRunEvents"
-import { api, type CreateRunInput, type RunDetail as RunDetailData, type RunLine } from "@/lib/api"
+import {
+  api,
+  type CreateRunInput,
+  type FlowStep,
+  type FlowTemplateRow,
+  type RunDetail as RunDetailData,
+  type RunLine,
+} from "@/lib/api"
 import { hasAcpStructuredEvents } from "@/lib/harness"
 import { useConfirm } from "@/lib/confirm"
 import { queryKeys, useCancelRun, useCreateRun, useRun } from "@/lib/queries"
-import { copyToClipboard, formatCostUsd, formatDurationMs, formatTokens, relativeTime, shellJoin, shortId } from "@/lib/format"
-import { annotateValidationLines, buildRerunArgs, commandAction, commandLabel, logLineClassName, needsConfirm, runKind } from "@/lib/runs"
+import {
+  copyToClipboard,
+  formatCostUsd,
+  formatDurationMs,
+  formatTokens,
+  relativeTime,
+  shellJoin,
+  shortId,
+} from "@/lib/format"
+import {
+  annotateValidationLines,
+  buildRerunArgs,
+  commandAction,
+  commandLabel,
+  logLineClassName,
+  needsConfirm,
+  runKind,
+  type ParsedFlowRunArgs,
+} from "@/lib/runs"
+import { getVerbose } from "@/lib/settings"
+import { FlowWizard } from "@/components/FlowWizard"
 import { RunResumeActions } from "@/components/RunActions"
+import { RunRerunMenu } from "@/components/RunRerunMenu"
 import { AcpTranscript } from "@/components/AcpTranscript"
 import { SpawnedWorkersCard } from "@/components/SpawnedWorkersCard"
 import { GmdSummaryCard } from "@/components/GmdSummaryCard"
 import { QuestionCard } from "@/components/QuestionCard"
-import { Badge } from "@/components/ui/badge"
 
 function LogViewer({
   lines,
@@ -107,72 +141,6 @@ function LogViewer({
     </div>
   )
 }
-/** Copy the full cd-prefixed harness command parsed from the log, plus a
- * "Start in terminal" button executing that same command (mirrors the
- * "Resume in terminal" button: same enabled/disabled state, backend
- * re-parses the run log so the tooltip stays the exact command). */
-function RunHarnessCommandAction({ runId, lines }: { runId: string; lines: RunLine[] }) {
-  const startTerminal = useMutation({ mutationFn: (id: string) => api.startTerminal(id) })
-  const cmd = useMemo(() => {
-    // The CLI preview embeds the prompt as one shlex-quoted argv element;
-    // prompts contain newlines, so run.append's splitlines() breaks the
-    // logged command across lines. Rejoin continuation lines (indented or
-    // quote-unbalanced) until quotes balance. Scan from the end: the last
-    // harness command is the runnable one — earlier matches may be stale
-    // previews while intermediate output (e.g. "working...") follows.
-    let start = -1
-    for (let i = lines.length - 1; i >= 0; i--) {
-      if (/harness command:\s*\S/.test(lines[i]?.text ?? "")) {
-        start = i
-        break
-      }
-    }
-    if (start < 0) return ""
-    const first = (lines[start]?.text ?? "").replace(/^.*harness command:\s*/, "")
-    let cmd = first.trimEnd()
-    const unbalanced = (s: string) => (s.match(/'/g) ?? []).length % 2 === 1
-    for (let i = start + 1; i < lines.length && unbalanced(cmd); i++) {
-      cmd += `\n${lines[i]?.text ?? ""}`
-    }
-    return cmd.trim()
-  }, [lines])
-  const hasCmd = Boolean(cmd)
-  const start = () => {
-    void startTerminal
-      .mutateAsync(runId)
-      .then(() => toast.success("Terminal opened on the harness command"))
-      .catch((err: unknown) => toast.error(errorText(err)))
-  }
-  const copy = () => {
-    void copyToClipboard(cmd)
-      .then(() => toast.success("Harness command copied"))
-      .catch((err: unknown) => toast.error(errorText(err)))
-  }
-  return (
-    <div className="inline-flex items-stretch" role="group" aria-label="Harness command">
-      <Button
-        variant="outline"
-        size="sm"
-        title={cmd || "Start in terminal (nothing to start yet)"}
-        disabled={!hasCmd || startTerminal.isPending}
-        onClick={start}
-        className="rounded-r-none"
-      >
-        <SquareTerminal aria-hidden /> Start in terminal
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        title={cmd || "Copy harness command (nothing to copy yet)"}
-        disabled={!hasCmd}
-        onClick={copy}
-        className="rounded-l-none border-l-0"
-      >
-        <Copy aria-hidden /> Copy
-      </Button>
-    </div>
-  )
-}
 export function RunDetail() {
   const { runId = "" } = useParams()
   const navigate = useNavigate()
@@ -196,9 +164,19 @@ export function RunDetail() {
   const hasAcp = useMemo(() => hasAcpStructuredEvents(lines), [lines])
   const [viewMode, setViewMode] = useState<"structured" | "raw">("structured")
   const [finishedAt, setFinishedAt] = useState<number | null>(null)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [wizardSeed, setWizardSeed] = useState<{
+    template: FlowTemplateRow
+    refs: string[]
+    steps?: FlowStep[]
+    harness?: string
+    model?: string
+    effort?: string
+  } | null>(null)
   const wasRunningRef = useRef(false)
   useEffect(() => {
     setFinishedAt(null)
+    setDetailsOpen(false)
     wasRunningRef.current = false
   }, [runId])
   // A terminal SSE event updates the cached run so lists stay in sync.
@@ -276,6 +254,24 @@ export function RunDetail() {
     }
   }
 
+  async function handleOpenFlowWizard(parsed: ParsedFlowRunArgs) {
+    try {
+      const template = await api.flowTemplateDetail(parsed.templateLabel)
+      setWizardSeed({
+        template,
+        refs: [parsed.targetRef],
+        steps: parsed.steps,
+        harness: parsed.harness,
+        model: parsed.model,
+        effort: parsed.effort,
+      })
+    } catch (err) {
+      toast.error(
+        `Could not load flow template "${parsed.templateLabel}": ${errorText(err)}`,
+      )
+    }
+  }
+
   if (runQ.isPending) {
     return (
       <div>
@@ -308,120 +304,222 @@ export function RunDetail() {
   const terminal = state !== null && state !== "running"
   const safeChatUrl =
     run.chat_url && /^https?:\/\//i.test(run.chat_url) ? run.chat_url : null
+  const kindLabel = runKind(run.command, run.args, run.session_type)
+  const durationLabel = formatDurationMs(run.duration_ms)
+  const subtitleParts = [
+    run.target || null,
+    `started ${relativeTime(run.created)}`,
+    durationLabel || null,
+  ].filter(Boolean)
+  const fullCommand = `workagent ${shellJoin([run.command, ...run.args])}`
+  const hasTokensOrCost =
+    run.input_tokens != null || run.output_tokens != null || run.cost_usd != null
+  const tokenCostSummary = [
+    run.input_tokens != null || run.output_tokens != null
+      ? `${formatTokens((run.input_tokens ?? 0) + (run.output_tokens ?? 0))} tok`
+      : "",
+    formatCostUsd(run.cost_usd),
+  ]
+    .filter(Boolean)
+    .join(" · ")
+  const tokenBreakdownTitle = [
+    run.input_tokens != null ? `in: ${run.input_tokens.toLocaleString()}` : "",
+    run.output_tokens != null ? `out: ${run.output_tokens.toLocaleString()}` : "",
+    run.cached_tokens != null ? `cached: ${run.cached_tokens.toLocaleString()}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ")
+  const modelEffortLabel = run.model_id
+    ? `${run.model_id}${run.effort ? ` (${run.effort})` : ""}`
+    : (run.effort ?? "")
 
   return (
     <div>
-      <PageHeader
-        title={`Run ${shortId(runId)}`}
-        description={`${runKind(run.command, run.args, run.session_type)} · started ${relativeTime(run.created)} · target ${run.target}`}
-        actions={
-          <>
-            <Button variant="ghost" size="sm" asChild>
-              <Link to={`/runs?tab=runs&target=${encodeURIComponent(run.target)}`}>
-                <ArrowLeft aria-hidden /> Same worktree runs
-              </Link>
-            </Button>
-            <Button variant="ghost" size="sm" asChild>
-              <Link to="/runs?tab=runs">
-                <ArrowLeft aria-hidden /> All runs
-              </Link>
-            </Button>
-            {safeChatUrl ? (
-              <Button variant="outline" size="sm" asChild>
-                <a href={safeChatUrl} target="_blank" rel="noopener noreferrer">
-                  <ExternalLink aria-hidden /> Open in Gemini Web
-                </a>
-              </Button>
-            ) : null}
-            {run.session_file ? (
-              <RunResumeActions
-                runId={run.id}
-                worktree={run.worktree}
-                sessionFile={run.session_file}
-                transcriptReady={run.transcript_ready}
-                harnessName={run.harness_name}
-                resumeCommand={run.resume_command}
-                variant="outline"
-              />
-            ) : null}
-            <RunHarnessCommandAction runId={run.id} lines={lines} />
-            {isRunning ? (
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => void handleCancel()}
-                disabled={cancel.isPending}
-              >
-                <Ban aria-hidden /> Cancel
-              </Button>
-            ) : null}
-            {isNeedsInput ? (
-              <Button size="sm" onClick={() => void handleRerun()}>
-                <Redo aria-hidden /> Re-run
-              </Button>
-            ) : null}
-          </>
-        }
-      />
+      {run.parent_run_id || run.worktree_ref ? (
+        <nav
+          aria-label="Run context"
+          className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
+        >
+          {run.parent_run_id ? (
+            <Link
+              to={`/runs/${run.parent_run_id}`}
+              className="inline-flex items-center gap-1 transition-colors hover:text-foreground"
+            >
+              <ArrowLeft className="size-3.5" aria-hidden />
+              <span>
+                Parent run <span className="font-mono">{shortId(run.parent_run_id)}</span>
+              </span>
+            </Link>
+          ) : null}
+          {run.parent_run_id && run.worktree_ref ? (
+            <span aria-hidden className="text-border">
+              ·
+            </span>
+          ) : null}
+          {run.worktree_ref ? (
+            <Link
+              to={`/worktrees/${encodeURIComponent(run.worktree_ref)}`}
+              className="inline-flex items-center gap-1 transition-colors hover:text-foreground"
+            >
+              <span>Workspace:</span>
+              <span className="font-mono text-foreground/80">{run.worktree_ref}</span>
+            </Link>
+          ) : null}
+        </nav>
+      ) : null}
 
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        {state ? <RunStateBadge state={state} /> : null}
-        <Badge>{runKind(run.command, run.args, run.session_type)}</Badge>
-        {formatDurationMs(run.duration_ms) ? (
-          <Badge variant="secondary" className="font-mono">
-            {formatDurationMs(run.duration_ms)}
-          </Badge>
-        ) : null}
-        {run.model_id ? (
-          <Badge variant="outline" className="font-mono">
-            {run.model_id}
-            {run.effort ? ` (${run.effort})` : ""}
-          </Badge>
-        ) : run.effort ? (
-          <Badge variant="outline" className="font-mono">
-            {run.effort}
-          </Badge>
-        ) : null}
-        {run.input_tokens != null || run.output_tokens != null || run.cost_usd != null ? (
-          <Badge
-            variant="secondary"
-            className="font-mono"
-            title={[
-              run.input_tokens != null ? `in: ${run.input_tokens.toLocaleString()}` : "",
-              run.output_tokens != null ? `out: ${run.output_tokens.toLocaleString()}` : "",
-              run.cached_tokens != null ? `cached: ${run.cached_tokens.toLocaleString()}` : "",
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          >
-            {[
-              run.input_tokens != null || run.output_tokens != null
-                ? `${formatTokens((run.input_tokens ?? 0) + (run.output_tokens ?? 0))} tok`
-                : "",
-              formatCostUsd(run.cost_usd),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </Badge>
-        ) : null}
-        <span className="text-sm text-muted-foreground">
-          exit code: <span className="font-mono">{exitCode ?? "—"}</span>
-        </span>
-        <span className="font-mono text-[13px] text-muted-foreground">
-          workagent {shellJoin([run.command, ...run.args])}
-        </span>
-        {run.session_file ? (
-          <span
-            className="max-w-full truncate font-mono text-[13px] text-muted-foreground"
-            title={run.session_file}
-          >
-            transcript: {run.session_file}
+      <div className="mb-3 flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {state ? <RunStateBadge state={state} /> : null}
+            <h1 className="text-[22px] font-semibold tracking-tight">
+              {kindLabel} · <span className="font-mono font-medium">{shortId(runId)}</span>
+            </h1>
+          </div>
+          <p className="mt-1 truncate text-sm text-muted-foreground" title={subtitleParts.join(" · ")}>
+            {subtitleParts.join(" · ")}
+          </p>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {safeChatUrl ? (
+            <Button variant="outline" size="sm" asChild>
+              <a href={safeChatUrl} target="_blank" rel="noopener noreferrer">
+                <ExternalLink aria-hidden /> Open in Gemini Web
+              </a>
+            </Button>
+          ) : null}
+          {run.session_file ? (
+            <RunResumeActions
+              runId={run.id}
+              worktree={run.worktree}
+              sessionFile={run.session_file}
+              transcriptReady={run.transcript_ready}
+              harnessName={run.harness_name}
+              resumeCommand={run.resume_command}
+              variant="outline"
+            />
+          ) : null}
+          {isRunning ? (
+            <Button
+              variant="destructive"
+              size="sm"
+              onClick={() => void handleCancel()}
+              disabled={cancel.isPending}
+            >
+              <Ban aria-hidden /> Cancel
+            </Button>
+          ) : null}
+          <RunRerunMenu
+            run={run}
+            lines={lines}
+            isRunning={isRunning}
+            onRerun={handleRerun}
+            onOpenFlowWizard={(parsed) => void handleOpenFlowWizard(parsed)}
+            rerunDisabled={createRun.isPending}
+          />
+        </div>
+      </div>
+
+      <div className="mb-4 space-y-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span>
+            exit code:{" "}
+            <span
+              className={
+                exitCode != null && exitCode !== 0
+                  ? "font-mono font-medium text-destructive"
+                  : "font-mono text-foreground/80"
+              }
+            >
+              {exitCode ?? "—"}
+            </span>
           </span>
-        ) : null}
-        {run.truncated ? (
-          <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-300">
-            earliest output truncated (showing latest lines)
-          </span>
+          {modelEffortLabel ? (
+            <>
+              <span aria-hidden className="text-border">·</span>
+              <span className="font-mono text-foreground/80">{modelEffortLabel}</span>
+            </>
+          ) : null}
+          {hasTokensOrCost && tokenCostSummary ? (
+            <>
+              <span aria-hidden className="text-border">·</span>
+              <span className="font-mono text-foreground/80" title={tokenBreakdownTitle}>
+                {tokenCostSummary}
+              </span>
+            </>
+          ) : null}
+          {run.truncated ? (
+            <>
+              <span aria-hidden className="text-border">·</span>
+              <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-amber-700 dark:text-amber-300">
+                earliest output truncated (showing latest lines)
+              </span>
+            </>
+          ) : null}
+          <span aria-hidden className="text-border">·</span>
+          <button
+            type="button"
+            aria-expanded={detailsOpen}
+            onClick={() => setDetailsOpen((prev) => !prev)}
+            className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {detailsOpen ? (
+              <ChevronDown className="size-3.5" aria-hidden />
+            ) : (
+              <ChevronRight className="size-3.5" aria-hidden />
+            )}
+            <span>Command &amp; details</span>
+          </button>
+        </div>
+
+        {detailsOpen ? (
+          <div className="space-y-1.5 rounded-lg border bg-muted/30 px-3 py-2.5 text-xs">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <span className="mr-2 text-muted-foreground">Command:</span>
+                <code className="break-all font-mono text-foreground">{fullCommand}</code>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                aria-label="Copy command"
+                title="Copy command"
+                onClick={() =>
+                  void copyToClipboard(fullCommand)
+                    .then(() => toast.success("Command copied"))
+                    .catch((err: unknown) => toast.error(errorText(err)))
+                }
+              >
+                <Copy className="size-3.5" aria-hidden />
+              </Button>
+            </div>
+            {run.session_file ? (
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="mr-2 text-muted-foreground">Transcript:</span>
+                  <code className="break-all font-mono text-foreground">{run.session_file}</code>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+                  aria-label="Copy transcript path"
+                  title="Copy transcript path"
+                  onClick={() =>
+                    void copyToClipboard(run.session_file)
+                      .then(() => toast.success("Transcript path copied"))
+                      .catch((err: unknown) => toast.error(errorText(err)))
+                  }
+                >
+                  <Copy className="size-3.5" aria-hidden />
+                </Button>
+              </div>
+            ) : null}
+          </div>
         ) : null}
       </div>
 
@@ -492,11 +590,25 @@ export function RunDetail() {
         </div>
       )}
 
-      <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-        <SquareTerminal className="size-3.5" aria-hidden />
-        Log via SSE (/api/runs/{runId}/events) — reconnects resume with
-        Last-Event-ID; ANSI is stripped server-side.
-      </p>
+      {getVerbose() ? (
+        <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <SquareTerminal className="size-3.5" aria-hidden />
+          Log via SSE (/api/runs/{runId}/events) — reconnects resume with
+          Last-Event-ID; ANSI is stripped server-side.
+        </p>
+      ) : null}
+
+      {wizardSeed ? (
+        <FlowWizard
+          template={wizardSeed.template}
+          refs={wizardSeed.refs}
+          initialSteps={wizardSeed.steps}
+          initialHarness={wizardSeed.harness}
+          initialModel={wizardSeed.model}
+          initialEffort={wizardSeed.effort}
+          onClose={() => setWizardSeed(null)}
+        />
+      ) : null}
     </div>
   )
 }
