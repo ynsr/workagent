@@ -473,6 +473,8 @@ export interface Run {
    * existed. The Runs label prefers it over the command. */
   session_type: string | null
   worktree: string
+  /** Linked worktree key (`worktrees.ref_key`), or null when unlinked/multi-worktree. */
+  worktree_ref?: string | null
   /** AI harness name that produced this run (e.g. "agy" | "omp"). */
   harness_name?: string
   /** Shell resume command computed by the server when transcript is ready. */
@@ -753,8 +755,13 @@ export const api = {
   flowTemplateDetail: (label: string) =>
     request<FlowTemplateRow>(`/api/flow-templates/${encodeURIComponent(label)}`),
   /** GET /api/flows?worktree= — flow runs, optionally scoped to one worktree. */
-  flows: (worktree?: string) =>
-    request<{ flows: FlowRow[] }>(`/api/flows${qs({ worktree })}`),
+  flows: (worktree?: string, opts?: { includeDeleted?: boolean }) =>
+    request<{ flows: FlowRow[] }>(
+      `/api/flows${qs({
+        worktree,
+        include_deleted: opts?.includeDeleted ? "true" : undefined,
+      })}`,
+    ),
   /** GET /api/messages — registered chat messages (Messages page source). */
   messages: (thread?: string) =>
     request<{ messages: MessageRow[] }>(`/api/messages${qs({ thread })}`),
@@ -815,7 +822,13 @@ export const api = {
   reviewSession: (ref: string) =>
     request<{ ref: string; run_id: number | null; file_path: string | null }>(`/api/review-session${qs({ ref })}`),
 
-  runs: () => request<Run[]>("/api/runs"),
+  runs: (opts?: { worktree?: string; includeDeleted?: boolean }) =>
+    request<Run[]>(
+      `/api/runs${qs({
+        worktree: opts?.worktree,
+        include_deleted: opts?.includeDeleted ? "true" : undefined,
+      })}`,
+    ),
   run: (id: string) => request<RunDetail>(`/api/runs/${encodeURIComponent(id)}`),
 
   /** POST /api/runs — 202 `{run_id}`; 409 `{code:"conflict"}` on target collision. */

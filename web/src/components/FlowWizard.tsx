@@ -23,23 +23,33 @@ export function FlowWizard({
   template,
   refs,
   onClose,
+  initialSteps,
+  initialHarness,
+  initialModel,
+  initialEffort,
 }: {
   template: FlowTemplateRow
   refs: string[]
   onClose: () => void
+  initialSteps?: FlowStep[]
+  initialHarness?: string
+  initialModel?: string
+  initialEffort?: string
 }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const createRun = useCreateRun()
   const { data: actionsData } = useActions()
   const { data: reposData } = useRepos()
-  const [working, setWorking] = useState<FlowStep[]>(() => structuredClone(template.steps ?? []))
-  const [harness, setHarness] = useState(() => template.default_harness ?? "")
-  const [model, setModel] = useState(() => template.default_model ?? "")
-  const [effort, setEffort] = useState(() => template.default_effort ?? "")
+  const [working, setWorking] = useState<FlowStep[]>(() =>
+    structuredClone(initialSteps ?? template.steps ?? []),
+  )
+  const [harness, setHarness] = useState(() => initialHarness ?? template.default_harness ?? "")
+  const [model, setModel] = useState(() => initialModel ?? template.default_model ?? "")
+  const [effort, setEffort] = useState(() => initialEffort ?? template.default_effort ?? "")
   const [fresh, setFresh] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [repoTouched, setRepoTouched] = useState(false)
+  const [repoTouched, setRepoTouched] = useState(() => Boolean(initialSteps))
   const [detectedRawRepo, setDetectedRawRepo] = useState<string | null>(null)
   const knownActions = (actionsData?.actions ?? []).map((a) => ({ label: a.label, name: a.name }))
   const { data: cfg } = useConfig()

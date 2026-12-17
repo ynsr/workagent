@@ -944,3 +944,53 @@ def test_api_prodtest_plan_resolves_worktree_and_slash_refs(client, tmp_path):
     assert body["issue_key"] == "github:org/repo#12"
     assert body["plan_risk"] == "low"
     assert body["summary"] == "Slash ref plan"
+
+
+def test_api_runs_hides_deleted_by_default_and_shows_when_filtered_by_worktree(client):
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    with sq.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO repos (key_ref, path, name) VALUES ('r1', '/tmp/r1', 'r1')"
+        )
+        conn.execute(
+            "INSERT INTO worktrees (ref_key, path, branch, repo_key, added_at, deleted_at) "
+            "VALUES ('wt-live', '/tmp/wt-live', 'feat/live', 'r1', '2026-12-17T00:00:00Z', ''),"
+            "       ('wt-del', '/tmp/wt-del', 'feat/del', 'r1', '2026-12-17T00:00:00Z', '2026-12-17T01:00:00Z')"
+        )
+    live_rid = sq.insert_run(db, "start", ["wt-live"], 0, worktree_ref="wt-live")
+    del_rid = sq.insert_run(db, "start", ["wt-del"], 0, worktree_ref="wt-del")
+
+    unfiltered = client.get("/api/runs").json()
+    ids_unfiltered = {r["id"] for r in unfiltered}
+    assert f"db-{live_rid}" in ids_unfiltered
+    assert f"db-{del_rid}" not in ids_unfiltered
+
+    filtered = client.get("/api/runs?worktree=wt-del").json()
+    ids_filtered = {r["id"] for r in filtered}
+    assert ids_filtered == {f"db-{del_rid}"}
+    assert filtered[0]["worktree_ref"] == "wt-del"
+
+
+def test_api_flows_shows_deleted_worktree_when_filtered(client):
+    from workagent import store, store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    with sq.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO repos (key_ref, path, name) VALUES ('r1', '/tmp/r1', 'r1')"
+        )
+        conn.execute(
+            "INSERT INTO worktrees (ref_key, path, branch, repo_key, added_at, deleted_at) "
+            "VALUES ('wt-del', '/tmp/wt-del', 'feat/del', 'r1', '2026-12-17T00:00:00Z', '2026-12-17T01:00:00Z')"
+        )
+    fl = store.create_flow(template_label="t1", worktree_ref="wt-del")
+
+    unfiltered = client.get("/api/flows").json()["flows"]
+    assert all(f["id"] != fl["id"] for f in unfiltered)
+
+    filtered = client.get("/api/flows?worktree=wt-del").json()["flows"]
+    assert [f["id"] for f in filtered] == [fl["id"]]

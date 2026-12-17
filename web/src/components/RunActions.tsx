@@ -2,8 +2,9 @@ import { useState, type ReactNode } from "react"
 import { useNavigate } from "react-router-dom"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { Copy, SquareTerminal } from "@/components/ui/icon"
+import { ChevronDown, Copy, SquareTerminal } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { errorText } from "@/components/StatusFeedback"
 import { copyToClipboard, resumeCommand } from "@/lib/format"
 import { queryKeys, useCreateRun, useResumeRun } from "@/lib/queries"
@@ -51,6 +52,7 @@ export function RunResumeActions({
   variant?: "icon" | "outline"
 }) {
   const resumeRun = useResumeRun()
+  const [menuOpen, setMenuOpen] = useState(false)
   const label = `run ${runId}`
   // The backend owns transcript creation/readiness and builds the exact
   // `resume_command`; fall back to the harness-aware shell command when absent.
@@ -69,34 +71,76 @@ export function RunResumeActions({
   }
   const copy = (e: React.MouseEvent) => {
     if (icon) e.preventDefault()
+    setMenuOpen(false)
     void copyToClipboard(cmd)
       .then(() => toast.success("Resume command copied"))
       .catch((err: unknown) => toast.error(errorText(err)))
   }
+  if (icon) {
+    return (
+      <div className="inline-flex items-stretch" role="group" aria-label={`Resume transcript of ${label}`}>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={`Resume transcript of ${label} in terminal`}
+          title={cmd || `Resume ${label} in terminal (nothing to resume yet)`}
+          disabled={!canResume}
+          onClick={resume}
+          className="size-9 rounded-r-none text-muted-foreground hover:text-foreground"
+        >
+          <SquareTerminal aria-hidden />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={`Copy resume command for ${label}`}
+          title={canCopy ? cmd : `No transcript on disk for ${label} yet`}
+          disabled={!canCopy}
+          onClick={copy}
+          className="size-9 rounded-l-none border-l-0 text-muted-foreground hover:text-foreground"
+        >
+          <Copy aria-hidden />
+        </Button>
+      </div>
+    )
+  }
   return (
     <div className="inline-flex items-stretch" role="group" aria-label={`Resume transcript of ${label}`}>
       <Button
-        variant={icon ? "ghost" : "outline"}
-        size={icon ? "icon" : "sm"}
+        variant="outline"
+        size="sm"
         aria-label={`Resume transcript of ${label} in terminal`}
         title={cmd || `Resume ${label} in terminal (nothing to resume yet)`}
         disabled={!canResume}
         onClick={resume}
-        className={icon ? "size-9 rounded-r-none text-muted-foreground hover:text-foreground" : "rounded-r-none"}
+        className="rounded-r-none"
       >
-        <SquareTerminal aria-hidden /> {icon ? null : "Resume in terminal"}
+        <SquareTerminal aria-hidden /> Resume
       </Button>
-      <Button
-        variant={icon ? "ghost" : "outline"}
-        size={icon ? "icon" : "sm"}
-        aria-label={`Copy resume command for ${label}`}
-        title={canCopy ? cmd : `No transcript on disk for ${label} yet`}
-        disabled={!canCopy}
-        onClick={copy}
-        className={icon ? "size-9 rounded-l-none border-l-0 text-muted-foreground hover:text-foreground" : "rounded-l-none border-l-0"}
-      >
-        <Copy aria-hidden /> {icon ? null : "Copy"}
-      </Button>
+      <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={`More resume options for ${label}`}
+            className="rounded-l-none border-l-0 px-2"
+          >
+            <ChevronDown className="size-3.5" aria-hidden />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-56 p-1">
+          <button
+            type="button"
+            disabled={!canCopy}
+            title={canCopy ? cmd : `No transcript on disk for ${label} yet`}
+            onClick={copy}
+            className="flex w-full items-center gap-2 rounded-sm px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50"
+          >
+            <Copy className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span>Copy resume command</span>
+          </button>
+        </PopoverContent>
+      </Popover>
     </div>
   )
 }

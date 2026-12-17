@@ -19,7 +19,8 @@ export const queryKeys = {
   action: (label: string) => ["actions", "detail", label] as const,
   flowTemplates: ["flow-templates"] as const,
   flowTemplate: (label: string) => ["flow-templates", "detail", label] as const,
-  flows: (worktree?: string) => ["flows", worktree ?? ""] as const,
+  flows: (worktree?: string, includeDeleted?: boolean) =>
+    includeDeleted ? (["flows", worktree ?? "", true] as const) : (["flows", worktree ?? ""] as const),
   schedules: ["schedules"] as const,
   links: ["links"] as const,
   doctor: ["doctor"] as const,
@@ -229,11 +230,13 @@ export function useFlowTemplate(label: string | null) {
 
 /** Flow runs, optionally scoped to one worktree (SWR: cached rows render
  * instantly, background refetch only swaps in fresh data — never blank). */
-export function useFlows(worktree?: string) {
+export function useFlows(worktree?: string, opts?: { includeDeleted?: boolean }) {
   const sseConnected = useServerEventsConnected()
+  const includeDeleted = Boolean(opts?.includeDeleted)
   return useQuery({
-    queryKey: queryKeys.flows(worktree),
-    queryFn: () => api.flows(worktree || undefined),
+    queryKey: queryKeys.flows(worktree, includeDeleted),
+    queryFn: () =>
+      api.flows(worktree || undefined, includeDeleted ? { includeDeleted: true } : undefined),
     staleTime: SWR_DAY_MS,
     gcTime: SWR_DAY_MS,
     refetchInterval: sseConnected ? SSE_FALLBACK_POLL_MS : 15_000,
@@ -325,11 +328,17 @@ export function useReleaseStatuses(names: string[]) {
   })
 }
 
-export function useRuns() {
+export function useRuns(opts?: { worktree?: string; includeDeleted?: boolean }) {
   const sseConnected = useServerEventsConnected()
+  const worktree = opts?.worktree?.trim() || undefined
+  const includeDeleted = Boolean(opts?.includeDeleted)
   return useQuery({
-    queryKey: queryKeys.runs,
-    queryFn: api.runs,
+    queryKey:
+      worktree || includeDeleted
+        ? ([...queryKeys.runs, worktree ?? "", includeDeleted] as const)
+        : queryKeys.runs,
+    queryFn: () =>
+      api.runs(worktree || includeDeleted ? { worktree, includeDeleted } : undefined),
     refetchInterval: sseConnected ? SSE_FALLBACK_POLL_MS : 10_000,
     refetchIntervalInBackground: false,
   })

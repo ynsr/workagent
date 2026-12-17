@@ -585,6 +585,13 @@ def flow_run(
                         if _db.exists():
                             with _sq.connect(_db) as _conn:
                                 _conn.execute("UPDATE runs SET flow_id = ? WHERE id = ?", (fid, _v))
+                                if key:
+                                    _conn.execute(
+                                        "UPDATE runs SET worktree_ref = ? "
+                                        "WHERE id = ? AND (worktree_ref IS NULL OR worktree_ref = '') "
+                                        "AND EXISTS (SELECT 1 FROM worktrees WHERE ref_key = ?)",
+                                        (key, _v, key),
+                                    )
                     except Exception:
                         pass
             except ValueError:
