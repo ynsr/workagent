@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { queryKeys } from "./queries"
-import { annotateValidationLines, buildRerunArgs, commandAction, hasChainChangeError, logLineClassName, needsConfirm, runKind } from "./runs"
+import { annotateValidationLines, buildRerunArgs, commandAction, extractHarnessCommand, hasChainChangeError, logLineClassName, needsConfirm, parseFlowRunArgs, parseWorkagentCommand, runKind } from "./runs"
 
 describe("needsConfirm (backend _needs_confirm mirror)", () => {
   it("gates flow run / template delete, not template add", () => {
@@ -157,5 +157,76 @@ describe("logLineClassName (issue #197)", () => {
     expect(logLineClassName(annotated[1]!.line, { inValidation: true })).toContain("border-amber-400")
     expect(logLineClassName(annotated[2]!.line, { inValidation: true })).toContain("bg-amber-500/[0.06]")
     expect(logLineClassName(annotated[0]!.line, { inValidation: false })).not.toContain("amber")
+  })
+})
+
+describe("extractHarnessCommand", () => {
+  it("extracts the last harness command including multiline quoted continuations", () => {
+    const cmd = extractHarnessCommand([
+      { seq: 1, text: "harness command: omp -p 'old'" },
+      { seq: 2, text: "working..." },
+      { seq: 3, text: "harness command: cd '/tmp/wt' && omp -p 'line 1" },
+      { seq: 4, text: "line 2'" },
+      { seq: 5, text: "done" },
+    ])
+    expect(cmd).toBe("cd '/tmp/wt' && omp -p 'line 1\nline 2'")
+  })
+
+  it("returns empty string when no harness command line exists", () => {
+    expect(extractHarnessCommand([{ seq: 1, text: "hello" }])).toBe("")
+  })
+})
+
+describe("parseWorkagentCommand", () => {
+  it("parses workagent-prefixed and bare commands with quotes", () => {
+    expect(
+      parseWorkagentCommand(`workagent flow run ship_it 'github:ynsr/workagent#314' --steps '[{"kind":"review"}]'`),
+    ).toEqual({
+      command: "flow",
+      args: ["run", "ship_it", "github:ynsr/workagent#314", "--steps", '[{"kind":"review"}]'],
+    })
+    expect(parseWorkagentCommand(`-v start "jira:IPG-1" --yes`)).toEqual({
+      command: "start",
+      args: ["jira:IPG-1", "--yes"],
+    })
+  })
+
+  it("rejects empty, unknown, and unterminated-quote commands", () => {
+    expect(parseWorkagentCommand("   ")).toEqual({ error: "Command cannot be empty" })
+    expect(parseWorkagentCommand("workagent nope foo")).toEqual({ error: 'Unknown command "nope"' })
+    expect(parseWorkagentCommand(`workagent start 'unclosed`)).toEqual({
+      error: "Unterminated quote in command",
+    })
+  })
+})
+
+describe("parseFlowRunArgs", () => {
+  it("extracts template, target, steps, harness, model, and effort", () => {
+    const parsed = parseFlowRunArgs([
+      "run",
+      "ship_it",
+      "github:ynsr/workagent#314",
+      "--harness",
+      "omp",
+      "--model=claude-sonnet",
+      "--effort",
+      "high",
+      "--steps",
+      '[{"kind":"review"}]',
+      "--yes",
+    ])
+    expect(parsed).toEqual({
+      templateLabel: "ship_it",
+      targetRef: "github:ynsr/workagent#314",
+      harness: "omp",
+      model: "claude-sonnet",
+      effort: "high",
+      steps: [{ kind: "review" }],
+    })
+  })
+
+  it("reports invalid --steps JSON cleanly", () => {
+    const parsed = parseFlowRunArgs(["run", "ship_it", "wt-1", "--steps", "{bad"])
+    expect(parsed.error).toMatch(/Invalid --steps JSON/i)
   })
 })

@@ -314,3 +314,45 @@ describe("RunDetail Cancel (issue #285)", () => {
     expect(mockToastSuccess).not.toHaveBeenCalled()
   })
 })
+
+describe("RunDetail redesigned header, breadcrumbs, and details (issue #314)", () => {
+  afterEach(() => cleanup())
+
+  it("renders parent-run and workspace breadcrumbs and omits redundant nav links", () => {
+    mockRunData.current = {
+      id: "db-500",
+      command: "review",
+      args: ["jira:IPG-9"],
+      state: "succeeded",
+      exit_code: 0,
+      truncated: false,
+      created: 1_760_000_000,
+      target: "review:jira:IPG-9",
+      session_file: "/tmp/transcript.jsonl",
+      transcript_ready: true,
+      session_type: "review",
+      worktree: "/tmp/wt",
+      worktree_ref: "jira:IPG-9",
+      parent_run_id: "db-400",
+      last_seq: 1,
+      lines: [{ seq: 1, text: "done" }],
+    }
+    renderRunDetail("db-500")
+
+    expect(screen.getByRole("link", { name: /Parent run/i })).toHaveAttribute("href", "/runs/db-400")
+    expect(screen.getByRole("link", { name: /Workspace:/i })).toHaveAttribute(
+      "href",
+      "/worktrees/jira%3AIPG-9",
+    )
+    expect(screen.queryByText(/Same worktree runs/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/All runs/i)).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /^Re-run$/i })).toBeInTheDocument()
+    expect(screen.queryByText(/Log via SSE/i)).not.toBeInTheDocument()
+
+    // Command & details collapsed by default, expands on click
+    expect(screen.queryByText(/workagent review jira:IPG-9/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: /Command & details/i }))
+    expect(screen.getByText(/workagent review jira:IPG-9/)).toBeInTheDocument()
+    expect(screen.getByText("/tmp/transcript.jsonl")).toBeInTheDocument()
+  })
+})

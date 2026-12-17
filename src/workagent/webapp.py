@@ -860,11 +860,19 @@ def create_app(static_dir: Path, host: str, port: int,
         return row
 
     @app.get("/api/flows")
-    def flows_list(worktree: str = "") -> dict:
+    def flows_list(worktree: str = "", include_deleted: bool = False) -> dict:
         """Flow runs, optionally scoped to one worktree. Always 200."""
         from . import store_flows as _sf
         from . import store_sqlite as _sq
-        flows = _sf.enrich_flows_with_runs(_sq.db_path(), store.list_flows(worktree=worktree))
+        wt_filter = (worktree or "").strip()
+        show_deleted = bool(include_deleted or wt_filter)
+        flows = _sf.enrich_flows_with_runs(
+            _sq.db_path(),
+            store.list_flows(
+                worktree=wt_filter,
+                include_deleted_worktrees=show_deleted,
+            ),
+        )
         flows.sort(
             key=lambda f: (
                 str(f.get("latest_run_at") or f.get("modified_at") or f.get("created_at") or ""),
