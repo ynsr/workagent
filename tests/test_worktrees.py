@@ -85,3 +85,28 @@ def test_pick_worktree_rejects_empty_ref():
     with pytest.raises(typer.Exit) as exc:
         worktrees.pick_worktree("", list(LINKS), LINKS)
     assert exc.value.exit_code == 2
+
+
+def test_resolve_github_issue_url_does_not_match_jira_substring():
+    """Issue #312: bare issue number '11' from a GitHub URL must never match Jira keys."""
+    links = {
+        "jira:IPG-1146@projectx": {"branch": "feat/IPG-1146--a", "worktree": "/tmp/wt-1146", "repo": "/r/projectx"},
+        "jira:IPG-1155@projectx": {"branch": "feat/IPG-1155--b", "worktree": "/tmp/wt-1155", "repo": "/r/projectx"},
+        "jira:IPG-1157@projectx": {"branch": "feat/IPG-1157--c", "worktree": "/tmp/wt-1157", "repo": "/r/projectx"},
+    }
+    url = "https://github.com/ynsr/gemdelegate/issues/11"
+    assert worktrees.resolve_worktree(url, links) is None
+    assert worktrees.resolve_worktree("ynsr/gemdelegate#11", links) is None
+    # Single Jira substring match must also never silently hijack the GitHub ref
+    single = {"jira:IPG-1146@projectx": links["jira:IPG-1146@projectx"]}
+    assert worktrees.resolve_worktree(url, single) is None
+
+
+def test_resolve_github_issue_url_matches_exact_canonical_key():
+    """Issue #312: exact canonical GitHub key wins without colliding with Jira substrings."""
+    links = {
+        "jira:IPG-1146@projectx": {"branch": "feat/IPG-1146--a", "worktree": "/tmp/wt-1146", "repo": "/r/projectx"},
+        "github:ynsr/gemdelegate#11": {"branch": "feat/11--fix", "worktree": "/tmp/wt-11", "repo": "/r/gemdelegate"},
+    }
+    url = "https://github.com/ynsr/gemdelegate/issues/11"
+    assert worktrees.resolve_worktree(url, links) == "github:ynsr/gemdelegate#11"

@@ -1,8 +1,8 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { ChainEditor, startRepoState, validateChain } from "@/components/ChainEditor"
+import { ChainEditor, nextStartConfigForRepo, startRepoState, validateChain } from "@/components/ChainEditor"
 import { HarnessPicker } from "@/components/HarnessPicker"
 import { modelEffortArgs } from "@/lib/harness"
 import { buildFlowTemplateDefaultsArgs } from "@/lib/messageRunConfig"
@@ -12,8 +12,8 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { Button } from "@/components/ui/button"
 import { QuietReveal } from "@/components/ui/motion"
 import { errorText } from "@/components/StatusFeedback"
-import { queryKeys, useActions, useConfig, useCreateRun } from "@/lib/queries"
-import type { FlowStep, FlowTemplateRow } from "@/lib/api"
+import { queryKeys, useActions, useConfig, useCreateRun, useRepos } from "@/lib/queries"
+import { api, type FlowStep, type FlowTemplateRow } from "@/lib/api"
 
 
 /** Launch wizard modal: read-only chain + per-step override editors, confirm
@@ -32,16 +32,60 @@ export function FlowWizard({
   const navigate = useNavigate()
   const createRun = useCreateRun()
   const { data: actionsData } = useActions()
+  const { data: reposData } = useRepos()
   const [working, setWorking] = useState<FlowStep[]>(() => structuredClone(template.steps ?? []))
   const [harness, setHarness] = useState(() => template.default_harness ?? "")
   const [model, setModel] = useState(() => template.default_model ?? "")
   const [effort, setEffort] = useState(() => template.default_effort ?? "")
   const [fresh, setFresh] = useState(false)
   const [saving, setSaving] = useState(false)
+  const repoTouched = useRef(false)
   const knownActions = (actionsData?.actions ?? []).map((a) => ({ label: a.label, name: a.name }))
   const { data: cfg } = useConfig()
   const chainErrors = validateChain(working, { flowDefaults: { harness, model, effort }, cfg })
   const sorted = [...refs].sort()
+  const singleRef = sorted.length === 1 ? (sorted[0] ?? "") : ""
+  const hasStartStep = working.some((s) => s.kind === "start")
+
+  // Auto-detect the repository for a single target ref (issue #312): overrides
+  // a missing or template-default repo on start steps unless the user edited it.
+  useEffect(() => {
+    if (!singleRef || !hasStartStep || repoTouched.current) return
+    let live = true
+    api
+      .defaultRepo(singleRef)
+      .then((res) => {
+        if (!live || repoTouched.current) return
+        const raw = (res?.repo ?? "").trim()
+        if (!raw) return
+        const byPath = (reposData ?? []).find((r) => r.path === raw)
+        const resolved = byPath?.name ?? raw
+        setWorking((prev) => {
+          let changed = false
+          const next = prev.map((step) => {
+            if (step.kind !== "start") return step
+            const stepCfg = step.config ?? {}
+            const cur = typeof stepCfg.repo === "string" ? stepCfg.repo.trim() : ""
+            if (cur === resolved || cur === raw) return step
+            changed = true
+            const rel = Array.isArray(stepCfg.related_repo)
+              ? stepCfg.related_repo.map(String)
+              : typeof stepCfg.related_repo === "string" && stepCfg.related_repo.trim()
+                ? stepCfg.related_repo.split(",").map((p) => p.trim()).filter(Boolean)
+                : []
+            return {
+              ...step,
+              config: nextStartConfigForRepo(stepCfg, resolved, rel, []),
+            }
+          })
+          return changed ? next : prev
+        })
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [singleRef, hasStartStep, reposData])
   const repoState = startRepoState(working)
   const repoMissing = repoState === "missing"
   const runDisabled = sorted.length === 0 || repoMissing || chainErrors.length > 0
@@ -145,7 +189,16 @@ export function FlowWizard({
       setSaving(false)
     }
   }
+  function handleWorkingChange(next: FlowStep[]) {
+    const prevRepos = working.filter((s) => s.kind === "start").map((s) => s.config?.repo)
+    const nextRepos = next.filter((s) => s.kind === "start").map((s) => s.config?.repo)
+    if (JSON.stringify(prevRepos) !== JSON.stringify(nextRepos)) {
+      repoTouched.current = true
+    }
+    setWorking(next)
+  }
   function handleReset() {
+    repoTouched.current = true
     setWorking(structuredClone(template.steps ?? []))
     setHarness(template.default_harness ?? "")
     setModel(template.default_model ?? "")
@@ -252,7 +305,7 @@ export function FlowWizard({
         <ChainEditor
           mode="edit"
           steps={working}
-          onChange={setWorking}
+          onChange={handleWorkingChange}
           knownActions={knownActions}
           showExecutionMode={sorted.length > 1}
           flowDefaults={{ harness, model, effort }}

@@ -236,17 +236,38 @@ def _normalize_repo_url(url: str) -> str:
     trailing slashes, and `.git`. ``/-/<kind>/<n>`` tails are stripped by
     the caller via parse_ref — here only normalization, never guessing."""
     from urllib.parse import urlparse
-    try:
-        p = urlparse((url or "").strip())
-    except Exception:
+    s = (url or "").strip()
+    if not s:
         return ""
-    host = (p.hostname or "").lower()
-    path = (p.path or "").rstrip("/").lower()
+    m = re.match(r"^[^/@\s]+@([^/:\s]+):(.+)$", s)
+    if m:
+        host = m.group(1).lower()
+        path = "/" + m.group(2).lstrip("/").rstrip("/").lower()
+    else:
+        try:
+            p = urlparse(s)
+        except Exception:
+            return ""
+        host = (p.hostname or "").lower()
+        path = (p.path or "").rstrip("/").lower()
     if path.endswith(".git"):
         path = path[:-4]
-    if not host or not path:
+    if not host or not path or path == "/":
         return ""
     return f"{host}{path}"
+
+
+def _host_and_repo_for_tid(tid: str) -> tuple[str, str]:
+    """Extract ``(host, repo_path)`` from a host-scoped tracker id."""
+    if tid.startswith("github:"):
+        repo_path = tid.removeprefix("github:").strip("/")
+        return ("github.com", repo_path) if repo_path else ("", "")
+    if tid.startswith("gitlab:"):
+        rest = tid.removeprefix("gitlab:").strip("/")
+        if "/" in rest:
+            host, repo_path = rest.split("/", 1)
+            return (host, repo_path) if host and repo_path else ("", "")
+    return "", ""
 
 
 def _repo_by_any_remote_url(host: str, repo_path: str) -> str:
@@ -337,13 +358,14 @@ def default_repo_for_ref(issue_ref: str) -> str:
                     repo = str((links.get(resolved_head) or {}).get("repo", ""))
                     if repo:
                         return repo
-            # Rule 1b: PR/MR URL → exactly one registered repo remote.
-            # Pure (host, path) equality against stored remotes — never
-            # substring matching. Zero or 2+ hits fall through; the MR
-            # head fetch above stays the preferred signal when it hits.
+        # Rule 1b/1c: host-scoped GitHub/GitLab issue or PR/MR ref → exactly
+        # one registered repo remote (origin or any local remote like upstream).
+        # Pure (host, path) equality — never substring matching.
+        tid = tracker_id(parsed)
+        host, repo_path = _host_and_repo_for_tid(tid)
+        if not (host and repo_path) and parsed.get("kind") in ("pr", "mr"):
             url = str(parsed.get("url", "") or "")
             tool = str(parsed.get("tool", "") or "")
-            host, repo_path = "", ""
             if tool == "gh" and parsed.get("repo"):
                 host, repo_path = "github.com", str(parsed["repo"])
             else:
@@ -354,10 +376,10 @@ def default_repo_for_ref(issue_ref: str) -> str:
                     m2 = refs._GITHUB_PR.match(url)
                     if m2:
                         host, repo_path = "github.com", m2.group(1)
-            if host and repo_path:
-                by_url = _repo_by_exact_url(host, repo_path) or _repo_by_any_remote_url(host, repo_path)
-                if by_url:
-                    return by_url
+        if host and repo_path:
+            by_url = _repo_by_exact_url(host, repo_path) or _repo_by_any_remote_url(host, repo_path)
+            if by_url:
+                return by_url
         want = refs.issue_key(parsed)
     except Exception:
         return ""
@@ -391,10 +413,7 @@ def repos_for_ref(issue_ref: str) -> tuple[str, list[str]]:
     if tid:
         cands = list(linked_repos(tid))
     if default and default not in cands:
-        links = store.load_links()
-        resolved = _worktrees.resolve_worktree(issue_ref, links)
-        if isinstance(resolved, str) or issue_ref in links:
-            cands = [default, *cands]
+        cands = [default, *cands]
     return default, cands
 
 def resolve_for_tracker(tid: str, explicit: str | None, cwd: Path,
@@ -417,6 +436,12 @@ def resolve_for_tracker(tid: str, explicit: str | None, cwd: Path,
         return Path(known[0]).expanduser(), "ok"
     if len(known) > 1:
         return _pick_linked(tid, known, cwd, depth=depth, yes=yes, persist=persist)
+    host, repo_path = _host_and_repo_for_tid(tid)
+    if host and repo_path:
+        matched = _repo_by_exact_url(host, repo_path) or _repo_by_any_remote_url(host, repo_path)
+        if matched:
+            repo_path_obj = Path(matched).expanduser()
+            return repo_path_obj, check_or_record(tid, str(repo_path_obj), yes=True, persist=persist)
     if yes or not _is_tty():
         from .errors import HarnessError
         raise HarnessError(
