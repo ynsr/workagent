@@ -246,6 +246,9 @@ describe("FlowWizard start step constraints", () => {
     try {
       const { unmount } = renderWizard(TEMPLATE, ["https://github.com/ynsr/gemdelegate/issues/11"])
       await waitFor(() => expect(spy).toHaveBeenCalledWith("https://github.com/ynsr/gemdelegate/issues/11"))
+      // Auto-detected repo should not mark the template dirty (Save/Reset stay disabled)
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled()
+      expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled()
       await userEvent.click(screen.getByRole("button", { name: "Run flow" }))
       await waitFor(() => expect(mutateAsync).toHaveBeenCalled())
       const [payload] = mutateAsync.mock.calls.at(-1) as unknown as [{ args: string[] }]
@@ -253,6 +256,7 @@ describe("FlowWizard start step constraints", () => {
       expect(at).toBeGreaterThan(-1)
       const steps = JSON.parse(payload.args[at + 1] ?? "[]") as { kind: string; config: Record<string, unknown> }[]
       expect(steps[0]?.config?.repo).toBe("gemdelegate")
+      expect(spy).toHaveBeenCalledTimes(1)
       unmount()
     } finally {
       spy.mockRestore()

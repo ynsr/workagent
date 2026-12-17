@@ -329,10 +329,11 @@ def default_repo_for_ref(issue_ref: str) -> str:
     Rule 0: the ref is a linked worktree (key, branch name, or path —
     the Launch Review/Sync case) → that worktree's repo. Rule 1: the
     issue is already linked to a live worktree → that worktree's repo.
-    Rule 1b: a PR/MR URL whose (host, repo path) exactly matches one
-    registered repo remote → that repo (no substring guessing; ambiguity
-    defers to manual pick). Rule 2: the ref's tracker has exactly one
-    linked repo → that repo. Otherwise ``""``.
+    Rule 1b/1c: a host-scoped GitHub/GitLab issue or PR/MR ref whose
+    (host, repo path) exactly matches one registered repo remote (origin
+    or any local remote like ``upstream``) → that repo (no substring
+    guessing; ambiguity defers to manual pick). Rule 2: the ref's tracker
+    has exactly one linked repo → that repo. Otherwise ``""``.
     """
     from . import worktrees as _worktrees
     links = store.load_links()
@@ -387,7 +388,6 @@ def default_repo_for_ref(issue_ref: str) -> str:
         repo = str(((links.get(key)) or {}).get("repo", ""))
         if repo:
             return repo
-    tid = tracker_id(parsed)
     if not tid:
         return ""
     known = linked_repos(tid)
@@ -403,7 +403,6 @@ def repos_for_ref(issue_ref: str) -> tuple[str, list[str]]:
     is the tracker's linked-repo list (Rule 0/Rule 1 single repo folded
     in when outside it) so a picker can offer every viable `--repo`.
     """
-    from . import worktrees as _worktrees
     default = default_repo_for_ref(issue_ref)
     cands: list[str] = []
     try:
@@ -425,8 +424,10 @@ def resolve_for_tracker(tid: str, explicit: str | None, cwd: Path,
     2. Exactly one repo linked to *tid* → use it (silent auto-select).
     3. Several linked → usage error naming the candidates (explicit
        ``--repo`` required, even under ``--yes``/non-TTY).
-    4. None linked → ask for an explicit repo (name/path/URL) with no
-       CWD default; ``--yes``/non-TTY aborts with a usage error.
+    4. None linked → for host-scoped GitHub/GitLab trackers, auto-detect
+       and record a uniquely matching on-disk registered repo remote;
+       otherwise ask for an explicit repo (name/path/URL) with no CWD
+       default (``--yes``/non-TTY aborts with a usage error).
     """
     if explicit:
         repo = repos.resolve_repo(explicit, cwd, depth=depth)
@@ -438,10 +439,12 @@ def resolve_for_tracker(tid: str, explicit: str | None, cwd: Path,
         return _pick_linked(tid, known, cwd, depth=depth, yes=yes, persist=persist)
     host, repo_path = _host_and_repo_for_tid(tid)
     if host and repo_path:
-        matched = _repo_by_exact_url(host, repo_path) or _repo_by_any_remote_url(host, repo_path)
-        if matched:
-            repo_path_obj = Path(matched).expanduser()
-            return repo_path_obj, check_or_record(tid, str(repo_path_obj), yes=True, persist=persist)
+        for cand in (_repo_by_exact_url(host, repo_path), _repo_by_any_remote_url(host, repo_path)):
+            if not cand:
+                continue
+            repo_path_obj = Path(cand).expanduser()
+            if repo_path_obj.is_dir():
+                return repo_path_obj, check_or_record(tid, str(repo_path_obj), yes=True, persist=persist)
     if yes or not _is_tty():
         from .errors import HarnessError
         raise HarnessError(

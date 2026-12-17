@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
@@ -39,64 +39,73 @@ export function FlowWizard({
   const [effort, setEffort] = useState(() => template.default_effort ?? "")
   const [fresh, setFresh] = useState(false)
   const [saving, setSaving] = useState(false)
-  const repoTouched = useRef(false)
+  const [repoTouched, setRepoTouched] = useState(false)
+  const [detectedRawRepo, setDetectedRawRepo] = useState<string | null>(null)
   const knownActions = (actionsData?.actions ?? []).map((a) => ({ label: a.label, name: a.name }))
   const { data: cfg } = useConfig()
-  const chainErrors = validateChain(working, { flowDefaults: { harness, model, effort }, cfg })
   const sorted = [...refs].sort()
   const singleRef = sorted.length === 1 ? (sorted[0] ?? "") : ""
   const hasStartStep = working.some((s) => s.kind === "start")
 
-  // Auto-detect the repository for a single target ref (issue #312): overrides
-  // a missing or template-default repo on start steps unless the user edited it.
+  // Auto-detect the repository for a single target ref (issue #312): fetch once
+  // per ref and derive the effective repo against reposData without mutating
+  // `working` (keeps template Save/Reset clean unless the user edits steps).
   useEffect(() => {
-    if (!singleRef || !hasStartStep || repoTouched.current) return
+    if (!singleRef || !hasStartStep) {
+      setDetectedRawRepo(null)
+      return
+    }
     let live = true
     api
       .defaultRepo(singleRef)
       .then((res) => {
-        if (!live || repoTouched.current) return
+        if (!live) return
         const raw = (res?.repo ?? "").trim()
-        if (!raw) return
-        const byPath = (reposData ?? []).find((r) => r.path === raw)
-        const resolved = byPath?.name ?? raw
-        setWorking((prev) => {
-          let changed = false
-          const next = prev.map((step) => {
-            if (step.kind !== "start") return step
-            const stepCfg = step.config ?? {}
-            const cur = typeof stepCfg.repo === "string" ? stepCfg.repo.trim() : ""
-            if (cur === resolved || cur === raw) return step
-            changed = true
-            const rel = Array.isArray(stepCfg.related_repo)
-              ? stepCfg.related_repo.map(String)
-              : typeof stepCfg.related_repo === "string" && stepCfg.related_repo.trim()
-                ? stepCfg.related_repo.split(",").map((p) => p.trim()).filter(Boolean)
-                : []
-            return {
-              ...step,
-              config: nextStartConfigForRepo(stepCfg, resolved, rel, []),
-            }
-          })
-          return changed ? next : prev
-        })
+        setDetectedRawRepo(raw || null)
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (live) setDetectedRawRepo(null)
+      })
     return () => {
       live = false
     }
-  }, [singleRef, hasStartStep, reposData])
-  const repoState = startRepoState(working)
+  }, [singleRef, hasStartStep])
+
+  const detectedRepo = detectedRawRepo
+    ? ((reposData ?? []).find((r) => r.path === detectedRawRepo)?.name ?? detectedRawRepo)
+    : ""
+  const autoApplyRepo = Boolean(detectedRepo && !repoTouched)
+  const effectiveWorking = autoApplyRepo
+    ? working.map((step) => {
+        if (step.kind !== "start") return step
+        const stepCfg = step.config ?? {}
+        const cur = typeof stepCfg.repo === "string" ? stepCfg.repo.trim() : ""
+        if (cur === detectedRepo) return step
+        const rel = Array.isArray(stepCfg.related_repo)
+          ? stepCfg.related_repo.map(String)
+          : typeof stepCfg.related_repo === "string" && stepCfg.related_repo.trim()
+            ? stepCfg.related_repo.split(",").map((p) => p.trim()).filter(Boolean)
+            : []
+        return {
+          ...step,
+          config: nextStartConfigForRepo(stepCfg, detectedRepo, rel, []),
+        }
+      })
+    : working
+
+  const chainErrors = validateChain(effectiveWorking, { flowDefaults: { harness, model, effort }, cfg })
+  const repoState = startRepoState(effectiveWorking)
   const repoMissing = repoState === "missing"
   const runDisabled = sorted.length === 0 || repoMissing || chainErrors.length > 0
   const stepsDirty = JSON.stringify(working) !== JSON.stringify(template.steps ?? [])
+  const launchStepsDirty = JSON.stringify(effectiveWorking) !== JSON.stringify(template.steps ?? [])
   const harnessDirty =
     harness !== (template.default_harness ?? "") ||
     model !== (template.default_model ?? "") ||
     effort !== (template.default_effort ?? "")
   const dirty = stepsDirty || harnessDirty
   const harnessArgs = [...(harness ? ["--harness", harness] : []), ...modelEffortArgs({ model, effort })]
-  const stepArgs = stepsDirty ? ["--steps", JSON.stringify(working)] : []
+  const stepArgs = launchStepsDirty ? ["--steps", JSON.stringify(effectiveWorking)] : []
   const freshArgs = fresh ? ["--fresh"] : []
   async function persistTemplateDefaults() {
     if (!harnessDirty) return
@@ -112,7 +121,7 @@ export function FlowWizard({
     }
   }
   function handleConfirm() {
-    const parallel = chainRunsParallel(working)
+    const parallel = chainRunsParallel(effectiveWorking)
     const label = template.label
     onClose()
     void (async () => {
@@ -190,15 +199,33 @@ export function FlowWizard({
     }
   }
   function handleWorkingChange(next: FlowStep[]) {
-    const prevRepos = working.filter((s) => s.kind === "start").map((s) => s.config?.repo)
+    const effRepos = effectiveWorking.filter((s) => s.kind === "start").map((s) => s.config?.repo)
     const nextRepos = next.filter((s) => s.kind === "start").map((s) => s.config?.repo)
-    if (JSON.stringify(prevRepos) !== JSON.stringify(nextRepos)) {
-      repoTouched.current = true
+    if (JSON.stringify(effRepos) !== JSON.stringify(nextRepos)) {
+      setRepoTouched(true)
+      setWorking(next)
+      return
+    }
+    if (autoApplyRepo) {
+      let startIdx = 0
+      const origStarts = working.filter((s) => s.kind === "start")
+      const restored = next.map((step) => {
+        if (step.kind !== "start") return step
+        const orig = origStarts[startIdx++]
+        if (!orig) return step
+        const origCfg = orig.config ?? {}
+        const nextCfg = { ...(step.config ?? {}) }
+        if ("repo" in origCfg) nextCfg.repo = origCfg.repo
+        else delete nextCfg.repo
+        return { ...step, config: nextCfg }
+      })
+      setWorking(restored)
+      return
     }
     setWorking(next)
   }
   function handleReset() {
-    repoTouched.current = true
+    setRepoTouched(true)
     setWorking(structuredClone(template.steps ?? []))
     setHarness(template.default_harness ?? "")
     setModel(template.default_model ?? "")
@@ -265,7 +292,7 @@ export function FlowWizard({
       {sorted.length > 1 ? (
         <p className="mb-2 text-[13px] text-muted-foreground" role="status" data-component="WizardFanOutSummary">
           {(() => {
-            const s = summarizeExecution(working)
+            const s = summarizeExecution(effectiveWorking)
             const parts: string[] = []
             if (s.parallel > 0) parts.push(`${s.parallel} parallel`)
             if (s.sequential > 0) parts.push(`${s.sequential} sequential`)
@@ -304,7 +331,7 @@ export function FlowWizard({
         </Accordion>
         <ChainEditor
           mode="edit"
-          steps={working}
+          steps={effectiveWorking}
           onChange={handleWorkingChange}
           knownActions={knownActions}
           showExecutionMode={sorted.length > 1}

@@ -1847,6 +1847,31 @@ def test_flow_start_step_overrides_mismatched_template_repo_for_github_issue(iso
     )
     assert calls and calls[0][1].get("repo") == str(wa)
 
+    # Matching related_repo entries are pruned when repo is overridden
+    calls.clear()
+    st.run_start_step(
+        "https://github.com/ynsr/workagent/issues/312",
+        "",
+        {"launch": True, "repo": "projectx", "related_repo": ["workagent", "projectx"]},
+        False,
+        lambda *a, **k: {},
+        lambda *a, **k: {},
+    )
+    assert calls and calls[0][1].get("repo") == str(wa)
+    assert calls[0][1].get("related_repo") == ["projectx"]
+
+    calls.clear()
+    st.run_start_step(
+        "https://github.com/ynsr/workagent/issues/312",
+        "",
+        {"launch": True, "repo": "projectx", "related_repo": ["workagent"]},
+        False,
+        lambda *a, **k: {},
+        lambda *a, **k: {},
+    )
+    assert calls and calls[0][1].get("repo") == str(wa)
+    assert "related_repo" not in calls[0][1]
+
     # Jira issue keeps the template repo untouched
     calls.clear()
     st.run_start_step(

@@ -117,9 +117,34 @@ def _resolve_start_step_repo(target: str, config: dict) -> dict:
         _trackers._guard_host_scoped_tracker(tid, detected)
     except _HE:
         return config
+    updated = {**config, "repo": detected}
+    raw_related = config.get("related_repo")
+    if raw_related:
+        items = (
+            [str(x).strip() for x in raw_related if str(x).strip()]
+            if isinstance(raw_related, (list, tuple))
+            else [p.strip() for p in str(raw_related).split(",") if p.strip()]
+        )
+        det_resolved = str(Path(detected).expanduser().resolve())
+        det_name = Path(detected).name.lower()
+        kept: list[str] = []
+        for item in items:
+            if item.lower() == det_name or item == detected:
+                continue
+            try:
+                item_path = str(_repos.resolve_repo(item, Path.cwd()).expanduser().resolve())
+            except _HE:
+                item_path = str(Path(item).expanduser().resolve()) if "/" in item else ""
+            if item_path and item_path == det_resolved:
+                continue
+            kept.append(item)
+        if kept:
+            updated["related_repo"] = kept
+        else:
+            updated.pop("related_repo", None)
     eprint(f"note: ignoring mismatched start-step repo {raw_repo!r} for {tid}; "
            f"using detected repo {detected}")
-    return {**config, "repo": detected}
+    return updated
 
 
 def run_start_step(ref: str, key: str, config: dict,

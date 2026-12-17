@@ -718,3 +718,17 @@ def test_resolve_for_tracker_auto_detects_registered_repo(isolated_config, tmp_p
     assert outcome == "recorded"
 
 
+def test_resolve_for_tracker_skips_missing_registered_repo_dir(isolated_config, tmp_path, monkeypatch):
+    """Stale registered repo path that no longer exists on disk is not auto-selected."""
+    import pytest
+    from workagent import store as _store
+    from workagent.errors import HarnessError
+    missing = tmp_path / "deleted-repo"
+    monkeypatch.setattr(_store, "load_repos", lambda: {
+        "gemdelegate": {"path": str(missing), "remote": "git@github.com:ynsr/gemdelegate.git"},
+    })
+    with pytest.raises(HarnessError) as exc:
+        trackers.resolve_for_tracker("github:ynsr/gemdelegate", None, tmp_path, yes=True)
+    assert exc.value.exit_code == 2
+
+
