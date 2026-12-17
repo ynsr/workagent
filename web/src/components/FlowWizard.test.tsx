@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom"
 import { describe, expect, it, vi } from "vitest"
 import { FlowWizard } from "@/components/FlowWizard"
 import * as flowExecution from "@/lib/flowExecution"
-import type { FlowTemplateRow } from "@/lib/api"
+import { api, type FlowTemplateRow } from "@/lib/api"
 
 const { mutateAsync } = vi.hoisted(() => ({ mutateAsync: vi.fn(async () => ({ run_id: "run-1" })) }))
 vi.mock("@/lib/queries", () => ({
@@ -24,7 +24,12 @@ vi.mock("@/lib/queries", () => ({
     },
   }),
   useCreateRun: () => ({ mutateAsync }),
-  useRepos: () => ({ data: [] }),
+  useRepos: () => ({
+    data: [
+      { name: "proj", path: "/repos/proj" },
+      { name: "gemdelegate", path: "/repos/gemdelegate" },
+    ],
+  }),
 }))
 
 const TEMPLATE = {
@@ -228,5 +233,53 @@ describe("FlowWizard start step constraints", () => {
     expect(fdOpt).toHaveAttribute("aria-selected", "true")
     expect(fdOpt).toHaveTextContent("omp · m1 · high")
     unmount()
+  })
+
+  it("auto-detects and overrides a mismatched template repo from /api/default-repo", async () => {
+    mutateAsync.mockClear()
+    cleanup()
+    const spy = vi.spyOn(api, "defaultRepo").mockResolvedValue({
+      ref: "https://github.com/ynsr/gemdelegate/issues/11",
+      repo: "/repos/gemdelegate",
+      repos: ["/repos/gemdelegate"],
+    })
+    try {
+      const { unmount } = renderWizard(TEMPLATE, ["https://github.com/ynsr/gemdelegate/issues/11"])
+      await waitFor(() => expect(spy).toHaveBeenCalledWith("https://github.com/ynsr/gemdelegate/issues/11"))
+      // Auto-detected repo should not mark the template dirty (Save/Reset stay disabled)
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled()
+      expect(screen.getByRole("button", { name: "Reset" })).toBeDisabled()
+      await userEvent.click(screen.getByRole("button", { name: "Run flow" }))
+      await waitFor(() => expect(mutateAsync).toHaveBeenCalled())
+      const [payload] = mutateAsync.mock.calls.at(-1) as unknown as [{ args: string[] }]
+      const at = payload.args.indexOf("--steps")
+      expect(at).toBeGreaterThan(-1)
+      const steps = JSON.parse(payload.args[at + 1] ?? "[]") as { kind: string; config: Record<string, unknown> }[]
+      expect(steps[0]?.config?.repo).toBe("gemdelegate")
+      expect(spy).toHaveBeenCalledTimes(1)
+      unmount()
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it("enables Run flow when template start step omits repo and defaultRepo resolves one", async () => {
+    cleanup()
+    const spy = vi.spyOn(api, "defaultRepo").mockResolvedValue({
+      ref: "https://github.com/ynsr/gemdelegate/issues/11",
+      repo: "/repos/gemdelegate",
+      repos: ["/repos/gemdelegate"],
+    })
+    try {
+      const tpl = {
+        ...TEMPLATE,
+        steps: [{ kind: "start", config: {} }],
+      } as unknown as FlowTemplateRow
+      const { unmount } = renderWizard(tpl, ["https://github.com/ynsr/gemdelegate/issues/11"])
+      await waitFor(() => expect(screen.getByRole("button", { name: "Run flow" })).toBeEnabled())
+      unmount()
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

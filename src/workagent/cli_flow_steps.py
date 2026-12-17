@@ -78,11 +78,81 @@ def _start_target(ref: str, key: str) -> str:
     return fallback
 
 
+def _resolve_start_step_repo(target: str, config: dict) -> dict:
+    """Override a mismatched start-step repo when the ref's repo is detectable.
+
+    Flow templates often carry a default ``repo`` for multi-repo Jira trackers.
+    When launched on a host-scoped GitHub/GitLab ref whose own repo is uniquely
+    known, use that detected repo instead of failing the tracker guard (#312).
+    """
+    raw_repo = str(config.get("repo", "") or "").strip()
+    if not raw_repo:
+        return config
+    from pathlib import Path
+    from . import refs as _refs
+    from . import repos as _repos
+    from . import trackers as _trackers
+    from .cli_core import eprint
+    from .errors import HarnessError as _HE
+    try:
+        parsed = _refs.parse_ref(target)
+    except _HE:
+        return config
+    tid = _trackers.tracker_id(parsed)
+    if not tid.startswith(("github:", "gitlab:")):
+        return config
+    try:
+        repo_dir = _repos.resolve_repo(raw_repo, Path.cwd())
+    except _HE:
+        return config
+    try:
+        _trackers._guard_host_scoped_tracker(tid, str(repo_dir))
+        return config
+    except _HE:
+        pass
+    detected = _trackers.default_repo_for_ref(target)
+    if not detected:
+        return config
+    try:
+        _trackers._guard_host_scoped_tracker(tid, detected)
+    except _HE:
+        return config
+    updated = {**config, "repo": detected}
+    raw_related = config.get("related_repo")
+    if raw_related:
+        items = (
+            [str(x).strip() for x in raw_related if str(x).strip()]
+            if isinstance(raw_related, (list, tuple))
+            else [p.strip() for p in str(raw_related).split(",") if p.strip()]
+        )
+        det_resolved = str(Path(detected).expanduser().resolve())
+        det_name = Path(detected).name.lower()
+        kept: list[str] = []
+        for item in items:
+            if item.lower() == det_name or item == detected:
+                continue
+            try:
+                item_path = str(_repos.resolve_repo(item, Path.cwd()).expanduser().resolve())
+            except _HE:
+                item_path = str(Path(item).expanduser().resolve()) if "/" in item else ""
+            if item_path and item_path == det_resolved:
+                continue
+            kept.append(item)
+        if kept:
+            updated["related_repo"] = kept
+        else:
+            updated.pop("related_repo", None)
+    eprint(f"note: ignoring mismatched start-step repo {raw_repo!r} for {tid}; "
+           f"using detected repo {detected}")
+    return updated
+
+
 def run_start_step(ref: str, key: str, config: dict,
                    json_output: bool, spawn, manual) -> dict:
     """Start step: adopt the worktree when it exists, else start the ref."""
     from . import cli_start as _mod
     target = _start_target(ref, key)
+    config = _resolve_start_step_repo(target, config)
     extra = flag_argv(config, *START_FLAGS)
     if bool(config.get("terminal", False)):
         from . import store as _store

@@ -670,3 +670,65 @@ def test_default_repo_for_ref_rule_1c_ambiguous_returns_empty(isolated_config, t
     assert trackers.default_repo_for_ref("https://github.com/mingzi206-gh/GemBridge/pull/49") == ""
 
 
+def test_default_repo_for_issue_url_matches_registered_repo_https_and_ssh(isolated_config, monkeypatch):
+    """Issue #312: GitHub/GitLab issue URLs and shorthands resolve registered repos (HTTPS + SSH)."""
+    from workagent import store as _store
+    monkeypatch.setattr(_store, "load_repos", lambda: {
+        "gemdelegate": {"path": "/r/gemdelegate", "remote": "git@github.com:ynsr/gemdelegate.git"},
+        "workagent": {"path": "/r/workagent", "remote": "https://github.com/ynsr/workagent.git"},
+        "projectx": {"path": "/r/projectx", "remote": "git@git.jibit.cloud:server/projectx.git"},
+    })
+    assert trackers.default_repo_for_ref("https://github.com/ynsr/gemdelegate/issues/11") == "/r/gemdelegate"
+    assert trackers.default_repo_for_ref("ynsr/gemdelegate#11") == "/r/gemdelegate"
+    assert trackers.default_repo_for_ref("https://github.com/ynsr/workagent/issues/312") == "/r/workagent"
+    assert trackers.default_repo_for_ref("https://git.jibit.cloud/server/projectx/-/issues/42") == "/r/projectx"
+    default, cands = trackers.repos_for_ref("https://github.com/ynsr/gemdelegate/issues/11")
+    assert default == "/r/gemdelegate"
+    assert "/r/gemdelegate" in cands
+
+
+def test_default_repo_for_issue_url_ignores_unrelated_jira_worktrees(isolated_config, tmp_path, monkeypatch):
+    """Issue #312: unrelated Jira worktrees containing '11' never hijack GitHub issue #11."""
+    from workagent import store as _store
+    wt = tmp_path / "wt-1146"
+    wt.mkdir()
+    store.record_link("jira:IPG-1146@projectx", {
+        "branch": "feat/IPG-1146--foo", "worktree": str(wt), "repo": "/r/projectx",
+    })
+    monkeypatch.setattr(_store, "load_repos", lambda: {
+        "gemdelegate": {"path": "/r/gemdelegate", "remote": "https://github.com/ynsr/gemdelegate.git"},
+        "projectx": {"path": "/r/projectx", "remote": "https://git.jibit.cloud/server/projectx.git"},
+    })
+    assert trackers.default_repo_for_ref("https://github.com/ynsr/gemdelegate/issues/11") == "/r/gemdelegate"
+
+
+def test_resolve_for_tracker_auto_detects_registered_repo(isolated_config, tmp_path, monkeypatch):
+    """Issue #312: host-scoped tracker with no explicit link auto-detects registered repo."""
+    import subprocess
+    from workagent import store as _store
+    repo = tmp_path / "gemdelegate"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "remote", "add", "origin", "git@github.com:ynsr/gemdelegate.git"], cwd=repo, check=True)
+    monkeypatch.setattr(_store, "load_repos", lambda: {
+        "gemdelegate": {"path": str(repo), "remote": "git@github.com:ynsr/gemdelegate.git"},
+    })
+    got, outcome = trackers.resolve_for_tracker("github:ynsr/gemdelegate", None, tmp_path, yes=True)
+    assert got == repo
+    assert outcome == "recorded"
+
+
+def test_resolve_for_tracker_skips_missing_registered_repo_dir(isolated_config, tmp_path, monkeypatch):
+    """Stale registered repo path that no longer exists on disk is not auto-selected."""
+    import pytest
+    from workagent import store as _store
+    from workagent.errors import HarnessError
+    missing = tmp_path / "deleted-repo"
+    monkeypatch.setattr(_store, "load_repos", lambda: {
+        "gemdelegate": {"path": str(missing), "remote": "git@github.com:ynsr/gemdelegate.git"},
+    })
+    with pytest.raises(HarnessError) as exc:
+        trackers.resolve_for_tracker("github:ynsr/gemdelegate", None, tmp_path, yes=True)
+    assert exc.value.exit_code == 2
+
+

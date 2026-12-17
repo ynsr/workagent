@@ -1812,3 +1812,86 @@ def test_enrich_flows_with_runs_attaches_step_run_ids_and_latest_run(tmp_path, i
     assert enriched[0]["latest_run_at"]
     assert enriched[1]["step_run_ids"] == {"1": f"db-{r2}"}
     assert enriched[1]["latest_run_id"] == f"db-{r2}"
+
+
+def test_flow_start_step_overrides_mismatched_template_repo_for_github_issue(isolated_config, tmp_path, monkeypatch):
+    """Issue #312: start step auto-corrects a mismatched template repo (projectx -> workagent)."""
+    import subprocess
+    import workagent.cli_flow_steps as st
+    import workagent.cli_start as s
+    from workagent import store as _store
+
+    proj = tmp_path / "projectx"
+    wa = tmp_path / "workagent"
+    for p, url in (
+        (proj, "https://git.jibit.cloud/server/projectx.git"),
+        (wa, "https://github.com/ynsr/workagent.git"),
+    ):
+        p.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=p, check=True)
+        subprocess.run(["git", "remote", "add", "origin", url], cwd=p, check=True)
+    monkeypatch.setattr("workagent.repos._known_glab_hosts", lambda: {"git.jibit.cloud"})
+    monkeypatch.setattr(_store, "load_repos", lambda: {
+        "projectx": {"path": str(proj), "remote": "https://git.jibit.cloud/server/projectx.git"},
+        "workagent": {"path": str(wa), "remote": "https://github.com/ynsr/workagent.git"},
+    })
+    calls = []
+    monkeypatch.setattr(s.start, "__wrapped__", lambda *a, **k: calls.append((a, k)) or None)
+    st.run_start_step(
+        "https://github.com/ynsr/workagent/issues/312",
+        "",
+        {"launch": True, "repo": "projectx"},
+        False,
+        lambda *a, **k: {},
+        lambda *a, **k: {},
+    )
+    assert calls and calls[0][1].get("repo") == str(wa)
+
+    # Matching related_repo entries are pruned when repo is overridden
+    calls.clear()
+    st.run_start_step(
+        "https://github.com/ynsr/workagent/issues/312",
+        "",
+        {"launch": True, "repo": "projectx", "related_repo": ["workagent", "projectx"]},
+        False,
+        lambda *a, **k: {},
+        lambda *a, **k: {},
+    )
+    assert calls and calls[0][1].get("repo") == str(wa)
+    assert calls[0][1].get("related_repo") == ["projectx"]
+
+    calls.clear()
+    st.run_start_step(
+        "https://github.com/ynsr/workagent/issues/312",
+        "",
+        {"launch": True, "repo": "projectx", "related_repo": ["workagent"]},
+        False,
+        lambda *a, **k: {},
+        lambda *a, **k: {},
+    )
+    assert calls and calls[0][1].get("repo") == str(wa)
+    assert "related_repo" not in calls[0][1]
+
+    # Jira issue keeps the template repo untouched
+    calls.clear()
+    st.run_start_step(
+        "IPG-932",
+        "",
+        {"launch": True, "repo": "projectx"},
+        False,
+        lambda *a, **k: {},
+        lambda *a, **k: {},
+    )
+    assert calls and calls[0][1].get("repo") == "projectx"
+
+    # Unknown host-scoped repo with no matching registered repo keeps config so start reports the error
+    calls.clear()
+    st.run_start_step(
+        "https://github.com/unknown/nonexistent/issues/1",
+        "",
+        {"launch": True, "repo": "projectx"},
+        False,
+        lambda *a, **k: {},
+        lambda *a, **k: {},
+    )
+    assert calls and calls[0][1].get("repo") == "projectx"

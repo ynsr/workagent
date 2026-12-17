@@ -71,6 +71,8 @@ def resolve_worktree(ref: str, links: dict) -> str | list[str] | None:
             # (bare "69" matching "IPG-1069", "69" in branch slugs, ...)
             # must not dilute it into an ambiguous list (flow #71, #188).
             return url_hits[0]
+        if len(url_hits) > 1:
+            return sorted(url_hits)
         norm_ref = refs.normalize_pr_url(ref) if ref.startswith("http") else ""
         pr_hits = [k for k, v in links.items()
                    if isinstance(v, dict) and v.get("worktree")
@@ -99,6 +101,12 @@ def resolve_worktree(ref: str, links: dict) -> str | list[str] | None:
                 exact = kin[0]
             elif kin:
                 return sorted(kin)
+        if parsed.get("repo"):
+            # Host-scoped GitHub/GitLab refs carry a bare numeric issue/PR
+            # number (e.g. "11"). Falling through to substring matching on
+            # that bare number collides with unrelated worktrees across other
+            # trackers/repos (e.g. jira:IPG-1146@projectx; issue #312).
+            return exact
         needle = parsed.get("number", "") or ref
     for k, v in links.items():
         if needle and needle == (v.get("branch", "") or ""):
