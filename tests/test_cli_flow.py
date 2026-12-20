@@ -1974,3 +1974,14 @@ def test_finish_step_run_preserves_waiting_user_response_and_existing_failure(is
     fail_row = sq.get_run(db, fail_rid, include_deleted_worktrees=True)
     assert fail_row["state"] == "failed"
     assert fail_row["exit_code"] == 1
+
+    # Inner finish without an explicit exit_code (None) is still overridden on outer failure.
+    assert "release" in sq.SESSION_TYPES
+    rel_rid = sq.insert_run(db, "release", ["github:o/r#3"], None, state="running", session_type="release")
+    sq.finish_run(db, rel_rid, "finished")
+    cfr._finish_step_run(rel_rid, 1, ["outer release failure"])
+    rel_row = sq.get_run(db, rel_rid, include_deleted_worktrees=True)
+    assert rel_row["session_type"] == "release"
+    assert rel_row["state"] == "failed"
+    assert rel_row["exit_code"] == 1
+    assert "outer release failure" in (rel_row.get("output") or "")

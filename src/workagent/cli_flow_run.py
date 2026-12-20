@@ -267,7 +267,7 @@ def _finish_step_run(rid: int, exit_code: int, tail: list[str] | None = None,
             inner_zero_then_failed = (
                 target_state == "failed"
                 and existing.get("state") == "finished"
-                and existing.get("exit_code") == 0
+                and existing.get("exit_code") in (0, None)
             )
             if not inner_zero_then_failed:
                 return

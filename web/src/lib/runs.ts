@@ -103,6 +103,8 @@ const SESSION_TYPE_LABELS: Record<string, string> = {
   prodtest_plan: "Prodtest plan",
   prodtest_run: "Prodtest run",
   fix_ci: "Fix CI",
+  cleanup: "Cleanup",
+  release: "Release",
 }
 
 /** Kind label for a run's transcript. The stored `session_type` wins: a

@@ -47,6 +47,8 @@ describe("runKind (runs own transcripts)", () => {
     expect(runKind("prodtest", ["run", "jira:X"], "prodtest_run")).toBe("Prodtest run")
     expect(runKind("action", ["run", "lint", "jira:X"], "custom_action")).toBe("Custom action")
     expect(runKind("flow", ["run", "ship", "jira:X"], "flow")).toBe("Flow")
+    expect(runKind("cleanup", ["jira:X"], "cleanup")).toBe("Cleanup")
+    expect(runKind("release", ["jira:X"], "release")).toBe("Release")
   })
 
   it("falls back to the command for pre-migration rows (null session_type)", () => {
