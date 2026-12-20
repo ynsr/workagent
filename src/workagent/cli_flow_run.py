@@ -247,8 +247,12 @@ def _finish_step_run(rid: int, exit_code: int, tail: list[str] | None = None,
     Non-zero exits normally mean failure, but a pause (exit 2) is a
     resumable hand-off to a human, not a failed step: callers pass
     ``state`` to record it as finished with that exit code. If the row
-    was already finalized by `_run_harness()` (e.g. WAITING_USER_RESPONSE
-    setting state='finished', exit_code=2), do not clobber it.
+    was already finalized by `_run_harness()` with `WAITING_USER_RESPONSE`
+    (state='finished', exit_code=2) or an existing failure, do not clobber
+    it. If an inner harness finished with exit_code=0 but the outer step
+    subsequently failed (e.g. cleanup auto-fix/auto-sync succeeded and a
+    later check or cancel failed the step), flip the row to failed and
+    append the failure detail (#326).
     """
     if not rid:
         return
@@ -257,13 +261,19 @@ def _finish_step_run(rid: int, exit_code: int, tail: list[str] | None = None,
         db = _sq.db_path()
         if not db.exists():
             return
+        target_state = state or ("finished" if exit_code == 0 else "failed")
         existing = _sq.get_run(db, rid, include_deleted_worktrees=True)
         if existing is not None and existing.get("state") != "running":
-            return
+            inner_zero_then_failed = (
+                target_state == "failed"
+                and existing.get("state") == "finished"
+                and existing.get("exit_code") == 0
+            )
+            if not inner_zero_then_failed:
+                return
         if tail:
             _sq.update_run(db, rid, output=tail, append=True)
-        _sq.finish_run(db, rid, state or ("finished" if exit_code == 0 else "failed"),
-                       exit_code=exit_code)
+        _sq.finish_run(db, rid, target_state, exit_code=exit_code)
     except Exception:
         pass
 

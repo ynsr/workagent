@@ -1895,3 +1895,82 @@ def test_flow_start_step_overrides_mismatched_template_repo_for_github_issue(iso
         lambda *a, **k: {},
     )
     assert calls and calls[0][1].get("repo") == "projectx"
+
+
+def test_cleanup_step_failure_overrides_inner_harness_zero_exit(isolated_config, monkeypatch):
+    """If an inner harness (e.g. auto-fix-tests/auto-sync) finalized the step run
+    with state='finished', exit_code=0, a subsequent step failure must flip the
+    step run row to failed and append the error detail (#326).
+    """
+    from typer.testing import CliRunner
+    import workagent.cli  # noqa: F401
+    import workagent.cli_flow as cli_mod
+    from workagent import store_sqlite as sq
+    from workagent.errors import HarnessError
+
+    db = sq.db_path()
+    sq.init_db(db)
+    tpl = {
+        "label": "c_fail",
+        "name": "C Fail",
+        "steps": [{"kind": "cleanup", "config": {"run_tests": True, "auto_fix_tests": True}}],
+    }
+    monkeypatch.setattr("workagent.store.get_template", lambda l: tpl)
+    monkeypatch.setattr("workagent.store.get_action", lambda l: {"label": l})
+    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [])
+    from workagent import store
+    store.record_link("github:o/r#324", {"repo": "/tmp/r", "branch": "feat/324", "worktree": "/tmp/wt-324"})
+    monkeypatch.setattr(
+        cli_mod,
+        "_resolve_ref",
+        lambda *a, **k: ("github:o/r#324", {"repo": "/tmp/r", "branch": "feat/324", "worktree": "/tmp/wt-324"}, {"kind": "issue"}),
+    )
+
+    captured_rid: list[int] = []
+
+    def _fake_cleanup_step(*a, **k):
+        from workagent.cli_harness import _ADOPT_RUN_ID
+        rid = _ADOPT_RUN_ID.get()
+        assert rid
+        captured_rid.append(rid)
+        # Simulate inner auto-fix-tests / auto-sync harness succeeding and closing the row.
+        sq.finish_run(db, rid, "finished", exit_code=0)
+        # Then post-harness check / retry / merge fails.
+        raise HarnessError("tests still failing after auto-fix", exit_code=1)
+
+    monkeypatch.setattr(cli_mod, "_run_cleanup_step", _fake_cleanup_step)
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, ["flow", "run", "c_fail", "github:o/r#324", "--yes"])
+    assert res.exit_code == 1
+    assert len(captured_rid) == 1
+
+    row = sq.get_run(db, captured_rid[0], include_deleted_worktrees=True)
+    assert row is not None
+    assert row["command"] == "cleanup"
+    assert row["session_type"] == "cleanup"
+    assert row["state"] == "failed"
+    assert row["exit_code"] == 1
+    assert "tests still failing after auto-fix" in (row.get("output") or "")
+
+
+def test_finish_step_run_preserves_waiting_user_response_and_existing_failure(isolated_config):
+    """_finish_step_run must not clobber exit_code=2 (WAITING_USER_RESPONSE) or an existing failure (#326)."""
+    from workagent import cli_flow_run as cfr
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+
+    wait_rid = sq.insert_run(db, "cleanup", ["github:o/r#1"], None, state="running", session_type="cleanup")
+    sq.finish_run(db, wait_rid, "finished", exit_code=2)
+    cfr._finish_step_run(wait_rid, 2, ["waiting for human"])
+    wait_row = sq.get_run(db, wait_rid, include_deleted_worktrees=True)
+    assert wait_row["state"] == "finished"
+    assert wait_row["exit_code"] == 2
+
+    fail_rid = sq.insert_run(db, "cleanup", ["github:o/r#2"], None, state="running", session_type="cleanup")
+    sq.finish_run(db, fail_rid, "failed", exit_code=1)
+    cfr._finish_step_run(fail_rid, 143, ["aborted later"])
+    fail_row = sq.get_run(db, fail_rid, include_deleted_worktrees=True)
+    assert fail_row["state"] == "failed"
+    assert fail_row["exit_code"] == 1
