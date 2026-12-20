@@ -23,6 +23,7 @@ from .gmd_helpers import (
     LARGE_PROMPT_BYTES,
     VALID_GMD_THINKING_LEVELS,
     cancel_task_best_effort as _cancel_task_best_effort,
+    explicit_gmd_timeout_s as _explicit_gmd_timeout_s,
     format_done_text as _format_done_text,
     gmd_mode as _gmd_mode,
     gmd_profile as _gmd_profile,
@@ -33,6 +34,7 @@ from .gmd_helpers import (
     parse_stderr_error as _parse_stderr_error,
     read_last_gmd_events as _read_last_gmd_events,
     resolve_chat_url,
+    resolve_unfinished_task_id,
 )
 
 
@@ -117,8 +119,9 @@ class GmdHarness(Harness):
             argv.extend(["--stream", "--json"])
             if not _has_flag(extras, "--strict-outcome"):
                 argv.append("--strict-outcome")
-        if not _has_flag(extras, "--timeout"):
-            argv.extend(["--timeout", str(_gmd_timeout_s())])
+        explicit_timeout = _explicit_gmd_timeout_s()
+        if explicit_timeout is not None and not _has_flag(extras, "--timeout"):
+            argv.extend(["--timeout", str(explicit_timeout)])
         profile = _gmd_profile()
         if profile and not _has_flag(extras, "--profile"):
             argv.extend(["--profile", profile])
@@ -267,6 +270,14 @@ class GmdHarness(Harness):
                                         tid = ev.get("task_id")
                                         if isinstance(tid, str) and tid.strip():
                                             task_id = tid.strip()
+                                    elif ev_type == "session":
+                                        _reset_watchdog()
+                                        chat_url = str(ev.get("chat_url") or "").strip()
+                                        if chat_url and on_conversation_id is not None:
+                                            try:
+                                                on_conversation_id(chat_url)
+                                            except Exception:
+                                                pass
                                     elif ev_type == "delta":
                                         _reset_watchdog()
                                         chunk = ev.get("text")
@@ -347,7 +358,13 @@ class GmdHarness(Harness):
 
     def session_file_flag(self, path: str, metadata: dict | None = None) -> list[str]:
         chat_url = resolve_chat_url(path, metadata)
-        return ["--chat-url", chat_url, "--continue"] if chat_url else []
+        if not chat_url:
+            return []
+        flags = ["--chat-url", chat_url, "--continue"]
+        unfinished_tid = resolve_unfinished_task_id(path)
+        if unfinished_tid:
+            flags.extend(["--resume-task-id", unfinished_tid])
+        return flags
 
     def resume_argv(self, session_file: str, metadata: dict | None = None,
                     model: str | None = None,

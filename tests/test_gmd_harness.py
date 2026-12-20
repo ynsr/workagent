@@ -592,20 +592,71 @@ def test_web_api_config_options_and_guards(tmp_path, monkeypatch, isolated_confi
     assert spawned[0][spawned[0].index("--run-mode") + 1] == "headless"
 
 
-def test_default_timeout_is_900_and_strict_outcome_in_headless_argv(monkeypatch):
+def test_default_timeout_is_7200_and_omitted_from_default_argv(monkeypatch):
     from workagent.gmd_helpers import DEFAULT_GMD_TIMEOUT_S
 
     monkeypatch.delenv("WORKAGENT_GMD_TIMEOUT_S", raising=False)
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gmd" if name == "gmd" else None)
-    assert DEFAULT_GMD_TIMEOUT_S == 900
+    assert DEFAULT_GMD_TIMEOUT_S == 7200
 
     h = GmdHarness()
     argv = h.command_argv("hello", no_tty=True)
-    assert "--timeout" in argv and argv[argv.index("--timeout") + 1] == "900"
+    assert "--timeout" not in argv
     assert "--strict-outcome" in argv
 
     tty_argv = h.command_argv("hello", no_tty=False)
+    assert "--timeout" not in tty_argv
     assert "--strict-outcome" not in tty_argv
+
+    monkeypatch.setenv("WORKAGENT_GMD_TIMEOUT_S", "1800")
+    explicit_argv = h.command_argv("hello", no_tty=True)
+    assert "--timeout" in explicit_argv and explicit_argv[explicit_argv.index("--timeout") + 1] == "1800"
+
+
+def test_session_event_persists_chat_url_and_unfinished_task_id_on_crash(monkeypatch, tmp_path):
+    from workagent.gmd_helpers import resolve_chat_url, resolve_unfinished_task_id
+
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gmd" if name == "gmd" else None)
+    chat_url = "https://gemini.google.com/app/early-session-123"
+    session_file = tmp_path / "run.jsonl"
+
+    class _CrashAfterSession:
+        def __iter__(self):
+            yield json.dumps({"type": "start", "profile": "work", "model": "Neon", "task_id": "t-unfinished"}) + "\n"
+            yield json.dumps({"type": "session", "chat_url": chat_url, "observed_at": "2026-12-20T00:00:00Z"}) + "\n"
+
+    class _FakeProc:
+        pid = 54321
+        stdout = _CrashAfterSession()
+        stderr = io.StringIO('{"error": {"code": "INTERNAL_ERROR", "message": "Target page closed"}}\n')
+
+        def wait(self, timeout=None):
+            return 1
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeProc())
+
+    observed_urls: list[str] = []
+    h = GmdHarness()
+    rc = h.launch(
+        "review PR",
+        workdir=str(tmp_path),
+        no_tty=True,
+        session_file=str(session_file),
+        on_conversation_id=observed_urls.append,
+    )
+    assert rc == 1
+    assert observed_urls == [chat_url]
+    assert resolve_chat_url(str(session_file)) == chat_url
+    assert resolve_unfinished_task_id(str(session_file)) == "t-unfinished"
+    assert h.session_file_flag(str(session_file)) == [
+        "--chat-url", chat_url, "--continue", "--resume-task-id", "t-unfinished",
+    ]
+
+    # Once a done event is appended, resolve_unfinished_task_id clears and --resume-task-id is omitted
+    with session_file.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"type": "done", "chat_url": chat_url, "status": "ok", "outcome": "completed"}) + "\n")
+    assert resolve_unfinished_task_id(str(session_file)) == ""
+    assert h.session_file_flag(str(session_file)) == ["--chat-url", chat_url, "--continue"]
 
 
 def test_chat_url_continuation_passes_continue_flag(monkeypatch):
