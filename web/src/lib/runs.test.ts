@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { queryKeys } from "./queries"
-import { annotateValidationLines, buildRerunArgs, commandAction, hasChainChangeError, logLineClassName, needsConfirm, runKind } from "./runs"
+import { annotateValidationLines, buildRerunArgs, commandAction, commandLabel, hasChainChangeError, logLineClassName, needsConfirm, runKind } from "./runs"
 
 describe("needsConfirm (backend _needs_confirm mirror)", () => {
   it("gates flow run / template delete, not template add", () => {
@@ -47,6 +47,8 @@ describe("runKind (runs own transcripts)", () => {
     expect(runKind("prodtest", ["run", "jira:X"], "prodtest_run")).toBe("Prodtest run")
     expect(runKind("action", ["run", "lint", "jira:X"], "custom_action")).toBe("Custom action")
     expect(runKind("flow", ["run", "ship", "jira:X"], "flow")).toBe("Flow")
+    expect(runKind("cleanup", ["jira:X"], "cleanup")).toBe("Cleanup")
+    expect(runKind("release", ["jira:X"], "release")).toBe("Release")
   })
 
   it("falls back to the command for pre-migration rows (null session_type)", () => {
@@ -75,6 +77,13 @@ describe("runKind (runs own transcripts)", () => {
     expect(runKind("cleanup", ["jira:X"], "constructor")).toBe("cleanup")
     expect(runKind("cleanup", ["jira:X"], "toString")).toBe("cleanup")
     expect(runKind("cleanup", ["jira:X"], "__proto__")).toBe("cleanup")
+  })
+})
+
+describe("commandLabel", () => {
+  it("capitalizes cleanup and release", () => {
+    expect(commandLabel("cleanup")).toBe("Cleanup")
+    expect(commandLabel("release")).toBe("Release")
   })
 })
 
