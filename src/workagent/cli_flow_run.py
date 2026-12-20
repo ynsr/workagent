@@ -958,6 +958,11 @@ def flow_show(
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
 ) -> None:
     """Show one flow run (steps + per-step results + repo snapshot)."""
+    try:
+        from . import store_sqlite as _sq
+        _sq.reconcile_stale_flows(_sq.db_path())
+    except Exception:
+        pass
     flow = store.get_flow(flow_id)
     if flow is None:
         _fail(f"unknown flow id: {flow_id!r}", EXIT_USAGE)

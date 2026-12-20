@@ -2283,8 +2283,40 @@ def reconcile_stale_flows(
             finish_run(path, rid, "failed", exit_code=-1)
             reconcile_failed_flow_run(path, rid, -1)
 
+        # Pass 1b: dead web-run runs (when active_web_ids is known) before Pass 2
+        # so their still-running flow-step children are also reconciled.
+        if active_web_ids is not None:
+            dead_web_rids: list[tuple[int, int | None]] = []
+            with connect(path) as conn:
+                conn.row_factory = sqlite3.Row
+                web_rows = conn.execute(
+                    "SELECT id, flow_id, metadata FROM runs "
+                    "WHERE state = 'running' AND metadata LIKE '%\"web-run\"%'"
+                ).fetchall()
+                for row in web_rows:
+                    try:
+                        meta = json.loads(row["metadata"] or "{}")
+                    except Exception:
+                        meta = {}
+                    if not isinstance(meta, dict) or meta.get("origin") != "web-run":
+                        continue
+                    rid = int(row["id"])
+                    wid = str(meta.get("web_run_id") or "")
+                    if f"db-{rid}" in active_web_ids or (wid and wid in active_web_ids):
+                        continue
+                    if _is_live_web_run_dir(f"db-{rid}") or (
+                        wid and wid != f"db-{rid}" and _is_live_web_run_dir(wid)
+                    ):
+                        continue
+                    dead_web_rids.append((rid, int(row["flow_id"]) if row["flow_id"] is not None else None))
+            for rid, fid in dead_web_rids:
+                finish_run(path, rid, "failed", exit_code=-1)
+                reconcile_failed_flow_run(path, rid, -1)
+                if fid is not None and fid not in reconciled_flows:
+                    reconciled_flows.append(fid)
+
         # Pass 2: orphaned flow-step runs whose parent run is already terminal/missing.
-        orphaned_steps: list[tuple[int, int]] = []
+        orphaned_steps: list[tuple[int, int, int | None]] = []
         with connect(path) as conn:
             conn.row_factory = sqlite3.Row
             step_rows = conn.execute(
@@ -2309,9 +2341,12 @@ def reconcile_stale_flows(
                 if pstate is None or str(pstate) != "running":
                     pcode = row["parent_exit_code"]
                     ec = int(pcode) if (pcode is not None and int(pcode) not in (0, 2)) else -1
-                    orphaned_steps.append((int(row["id"]), ec))
-        for cid, ec in orphaned_steps:
+                    orphaned_steps.append((int(row["id"]), ec, int(row["flow_id"]) if row["flow_id"] is not None else None))
+        for cid, ec, fid in orphaned_steps:
             finish_run(path, cid, "failed", exit_code=ec)
+            reconcile_failed_flow_run(path, cid, ec)
+            if fid is not None and fid not in reconciled_flows:
+                reconciled_flows.append(fid)
 
         # Pass 3: flows rows stuck in status='running' with no live backing run.
         with connect(path) as conn:
