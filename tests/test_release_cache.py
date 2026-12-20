@@ -334,3 +334,96 @@ def test_default_branch_change_clears_stale_ci_json(isolated_config):
     assert entry["default_branch"] == "trunk"
     assert entry["ci_json"] == ""
     assert entry["ci_fetched_at"] == ""
+
+
+def test_partial_branch_ci_soft_fail_preserves_cached_failure_and_skips_cache_write(
+    isolated_config, monkeypatch, tmp_path
+):
+    db = sq.db_path()
+    sq.init_db(db)
+    orig_ci_json = (
+        '{"ci":"failure","ci_url":"https://ci/dev-fail",'
+        '"default_ci":"failure","default_ci_url":"https://ci/dev-fail",'
+        '"release_ci":"success","release_ci_url":"https://ci/main-1"}'
+    )
+    orig_ts = "2026-01-01T00:00:00+00:00"
+    sq.set_release_diff_cache(
+        db,
+        "demo",
+        2,
+        default_branch="develop",
+        release_branch="main",
+        ci_json=orig_ci_json,
+        ci_fetched_at=orig_ts,
+    )
+    monkeypatch.setattr(
+        store,
+        "load_repos",
+        lambda: {"demo": {"path": str(tmp_path), "default_branch": "develop", "release_branch": "main"}},
+    )
+    monkeypatch.setattr(repos_release, "release_diff_count", lambda *a, **kw: 2)
+    monkeypatch.setattr(repos_release, "_behind_count", lambda *a, **kw: 0)
+
+    def _partial_fail(tool, remote, branch, cwd):
+        if branch == "develop":
+            return (None, "")
+        if branch == "main":
+            return ("success", "https://ci/main-2")
+        raise AssertionError(f"unexpected branch: {branch}")
+
+    monkeypatch.setattr(refs_ci, "fetch_branch_ci", _partial_fail)
+
+    res = repos_release.release_status("demo", force=True)
+    assert res["ci"] == "failure"
+    assert res["ci_url"] == "https://ci/dev-fail"
+    assert res["default_ci"] == "failure"
+    assert res["default_ci_url"] == "https://ci/dev-fail"
+    assert res["release_ci"] == "success"
+    assert res["release_ci_url"] == "https://ci/main-2"
+
+    # Partial soft-failure must not overwrite the cached CI or refresh its timestamp.
+    entry = sq.get_release_diff_cache_entry(db, "demo")
+    assert entry is not None
+    assert entry["ci_json"] == orig_ci_json
+    assert entry["ci_fetched_at"] == orig_ts
+
+
+def test_release_status_branch_not_started_uses_short_ttl_even_when_other_branch_green(
+    isolated_config, monkeypatch, tmp_path
+):
+    from datetime import datetime, timedelta, timezone
+
+    db = sq.db_path()
+    sq.init_db(db)
+    fresh_diff_ts = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()
+    sq.set_release_diff_cache(
+        db,
+        "demo",
+        2,
+        default_branch="develop",
+        release_branch="main",
+        ci_json=(
+            '{"ci":"success","ci_url":"https://ci/main-ok",'
+            '"default_ci":"not_started","default_ci_url":"",'
+            '"release_ci":"success","release_ci_url":"https://ci/main-ok"}'
+        ),
+        ci_fetched_at=fresh_diff_ts,
+    )
+    with sq.connect(db) as conn:
+        conn.execute("UPDATE release_diff_cache SET fetched_at = ? WHERE repo_key = ?", (fresh_diff_ts, "demo"))
+    bg_calls: list[str] = []
+    monkeypatch.setattr(swr, "_background", lambda key, refresh: bg_calls.append(key))
+    monkeypatch.setattr(
+        store,
+        "load_repos",
+        lambda: {"demo": {"path": str(tmp_path), "default_branch": "develop", "release_branch": "main"}},
+    )
+    monkeypatch.setattr(repos_release, "_behind_count", lambda *a, **kw: 0)
+    swr.set_background_enabled(True)
+    try:
+        res = repos_release.release_status("demo", background=True)
+        assert res["ci"] == "success"
+        assert res["default_ci"] == "not_started"
+        assert bg_calls == ["release-ci:demo"]
+    finally:
+        swr.set_background_enabled(False)

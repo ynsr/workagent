@@ -5,6 +5,7 @@ limit. Public surface is re-exported by repos.py for compatibility.
 """
 
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -446,6 +447,17 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
     # Branch CI with SWR over release_diff_cache.ci_json / ci_fetched_at
     ci_fetched_live: tuple[str, str] | None = None
 
+    cached_ci_json = cached_entry.get("ci_json", "") if branches_match else ""
+    cached_ci_ts = cached_entry.get("ci_fetched_at", "") if branches_match else ""
+    cached_ci_data: dict | None = None
+    if cached_ci_json:
+        try:
+            parsed = _json.loads(cached_ci_json)
+            if isinstance(parsed, dict):
+                cached_ci_data = parsed
+        except Exception:
+            cached_ci_data = None
+
     def _safe_branch_ci(branch: str) -> tuple[str | None, str]:
         from . import refs_ci as _ci
         tool = str(info.get("tool", "") or "")
@@ -457,25 +469,46 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
             _logging.getLogger(__name__).warning("Branch CI lookup failed for %s/%s: %s", repo_name, branch, exc)
             return None, ""
 
-    def _fetch_branch_ci_live() -> dict | None:
-        d_ci, d_url = _safe_branch_ci(default)
-        r_ci, r_url = _safe_branch_ci(release)
-        ci, ci_url = _combine_branch_ci(d_ci, d_url, r_ci, r_url)
+    def _fetch_branch_ci_live() -> tuple[dict | None, bool]:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            d_fut = pool.submit(_safe_branch_ci, default)
+            r_fut = pool.submit(_safe_branch_ci, release)
+            d_ci, d_url = d_fut.result()
+            r_ci, r_url = r_fut.result()
+        if d_ci is None and r_ci is None:
+            return None, False
+        is_complete = d_ci is not None and r_ci is not None
+        eff_d_ci, eff_d_url = d_ci, d_url
+        eff_r_ci, eff_r_url = r_ci, r_url
+        if eff_d_ci is None and cached_ci_data is not None:
+            prev_d = str(cached_ci_data.get("default_ci") or "")
+            if prev_d:
+                eff_d_ci = prev_d
+                eff_d_url = str(cached_ci_data.get("default_ci_url") or "")
+        if eff_r_ci is None and cached_ci_data is not None:
+            prev_r = str(cached_ci_data.get("release_ci") or "")
+            if prev_r:
+                eff_r_ci = prev_r
+                eff_r_url = str(cached_ci_data.get("release_ci_url") or "")
+        ci, ci_url = _combine_branch_ci(eff_d_ci, eff_d_url, eff_r_ci, eff_r_url)
         if ci is None:
-            return None
-        return {
-            "ci": ci,
-            "ci_url": ci_url,
-            "default_ci": d_ci or "",
-            "default_ci_url": d_url,
-            "release_ci": r_ci or "",
-            "release_ci_url": r_url,
-        }
+            return None, False
+        return (
+            {
+                "ci": ci,
+                "ci_url": ci_url,
+                "default_ci": eff_d_ci or "",
+                "default_ci_url": eff_d_url,
+                "release_ci": eff_r_ci or "",
+                "release_ci_url": eff_r_url,
+            },
+            is_complete,
+        )
 
     def _refresh_ci_bg() -> None:
         try:
-            ci_data = _fetch_branch_ci_live()
-            if ci_data is not None and db is not None:
+            ci_data, is_complete = _fetch_branch_ci_live()
+            if ci_data is not None and is_complete and db is not None:
                 _sq.set_release_branch_ci_cache(
                     db,
                     repo_name,
@@ -485,17 +518,6 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
                 )
         except Exception as exc:
             _logging.getLogger(__name__).warning("Background release CI refresh failed for %s: %s", repo_name, exc)
-
-    cached_ci_json = cached_entry.get("ci_json", "") if branches_match else ""
-    cached_ci_ts = cached_entry.get("ci_fetched_at", "") if branches_match else ""
-    cached_ci_data: dict | None = None
-    if cached_ci_json:
-        try:
-            parsed = _json.loads(cached_ci_json)
-            if isinstance(parsed, dict):
-                cached_ci_data = parsed
-        except Exception:
-            cached_ci_data = None
 
     ci_served = False
     if not force and cached_ci_data is not None and cached_ci_ts:
@@ -508,7 +530,8 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
             )
             ci_fresh_ttl = (
                 _ci_running_ttl()
-                if ci_val.lower() in ("running", "not_started") or "running" in branch_states
+                if ci_val.lower() in ("running", "not_started")
+                or any(s in ("running", "not_started") for s in branch_states)
                 else _ci_ttl()
             )
             if ci_age < ci_fresh_ttl:
@@ -526,20 +549,21 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
 
     if not ci_served:
         try:
-            ci_data = _fetch_branch_ci_live()
+            ci_data, is_complete = _fetch_branch_ci_live()
             if ci_data is not None:
                 _apply_ci_data(base, ci_data)
-                now_ci_ts = datetime.now(timezone.utc).isoformat()
-                ci_payload = _json.dumps(ci_data)
-                ci_fetched_live = (ci_payload, now_ci_ts)
-                if db is not None and branches_match:
-                    try:
-                        _sq.set_release_branch_ci_cache(
-                            db, repo_name, ci_payload, now_ci_ts,
-                            default_branch=default, release_branch=release,
-                        )
-                    except Exception:
-                        pass
+                if is_complete:
+                    now_ci_ts = datetime.now(timezone.utc).isoformat()
+                    ci_payload = _json.dumps(ci_data)
+                    ci_fetched_live = (ci_payload, now_ci_ts)
+                    if db is not None and branches_match:
+                        try:
+                            _sq.set_release_branch_ci_cache(
+                                db, repo_name, ci_payload, now_ci_ts,
+                                default_branch=default, release_branch=release,
+                            )
+                        except Exception:
+                            pass
             elif cached_ci_data is not None:
                 _apply_ci_data(base, cached_ci_data)
         except Exception:
