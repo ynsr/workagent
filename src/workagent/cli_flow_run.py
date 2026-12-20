@@ -525,7 +525,15 @@ def flow_run(
         _prev_sigterm = None
 
     current = int(flow.get("current_step") or 0)
-    results = list(flow.get("step_results") or [])
+    raw_results = list(flow.get("step_results") or [])
+    # Drop stale failed/paused attempt entries (and hook failures) from prior
+    # interrupted runs so step_results stays 1:1 with effective_steps across
+    # retries and resumes (#328).
+    results = [
+        r for r in raw_results
+        if r.get("status") not in ("failed", "paused")
+        and r.get("kind") not in ("pre_execution", "post_execution")
+    ][:current]
     try:
         if skip_steps:
             wanted: set[int] = set()
@@ -547,8 +555,6 @@ def flow_run(
                     _fail(f"--skip-steps {i} is beyond the resume cursor (step {current}) — "
                           f"only the resume step can be marked done", EXIT_USAGE)
                 kind = merged_steps[i]["kind"]
-                if results and results[-1].get("kind") == kind and results[-1].get("status") == "paused":
-                    results.pop()  # replace the stale paused entry for this step
                 results.append({"kind": kind, "status": "skipped",
                                 "detail": "marked done on resume (--skip-steps)"})
                 current = i + 1
@@ -570,7 +576,11 @@ def flow_run(
                         _futil.backfill_terminal_transcripts(fid, key, ref)
                     except Exception:
                         pass
-        store.update_flow(fid, status="running")
+        if skip_steps or results != raw_results:
+            store.update_flow(fid, status="running", current_step=current,
+                              step_results=results)
+        else:
+            store.update_flow(fid, status="running")
         _flow_started = True
         _raw_run_id = (_os.environ.get("WORKAGENT_RUN_ID")
                        or _os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()

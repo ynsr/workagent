@@ -37,30 +37,79 @@ function stepLabel(kind: string, actionLabel?: string): string {
   return KIND_LABELS[kind] ?? kind
 }
 
+const HOOK_KINDS = new Set(["pre_execution", "post_execution"])
+const COMPLETED_STATUSES = new Set(["ok", "done", "skipped"])
+
 function deriveSteps(flow: FlowRow): StepItem[] {
   const effective = flow.effective_steps ?? []
-  const results = flow.step_results ?? []
-  const count = Math.max(effective.length, results.length)
-  if (count === 0) {
-    return [{ label: `Step ${flow.current_step}`, status: flow.status === "done" ? "ok" : flow.status === "failed" ? "failed" : flow.status === "paused" ? "paused" : "pending" }]
+  const rawResults = flow.step_results ?? []
+  if (effective.length === 0 && rawResults.length === 0) {
+    return [{
+      label: `Step ${flow.current_step}`,
+      status: flow.status === "done"
+        ? "ok"
+        : flow.status === "failed"
+          ? "failed"
+          : flow.status === "paused"
+            ? "paused"
+            : flow.status === "running"
+              ? "running"
+              : "pending",
+    }]
   }
+  if (effective.length === 0) {
+    return rawResults.map((res, i) => {
+      const kind = res.kind ?? `step-${i}`
+      const label = stepLabel(kind)
+      let status: StepStatus = "pending"
+      if (res.status === "ok" || res.status === "done") status = "ok"
+      else if (res.status === "failed") status = "failed"
+      else if (res.status === "paused") status = "paused"
+      else if (res.status === "skipped") status = "skipped"
+      else if (res.status === "running") status = "running"
+      const runId = flow.step_run_ids?.[String(i)] ?? res.run_id ?? undefined
+      return { label, status, runId }
+    })
+  }
+
+  // Align completed step_results (ok/done/skipped) strictly to steps before
+  // current_step and derive current_step from flow.status so retried steps
+  // with stale failed/paused entries never shift or duplicate steps (#328).
+  const stepResults = rawResults.filter((r) => !HOOK_KINDS.has(r.kind))
+  const completedResults = stepResults.filter((r) => COMPLETED_STATUSES.has(r.status))
+  const curStep = Math.max(0, flow.current_step)
+
   const items: StepItem[] = []
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < effective.length; i++) {
     const eff = effective[i]
-    const res = results[i]
-    const kind = eff?.kind ?? res?.kind ?? `step-${i}`
+    const kind = eff?.kind ?? `step-${i}`
     const label = stepLabel(kind, eff?.action_label)
     let status: StepStatus = "pending"
-    if (res?.status === "ok") status = "ok"
-    else if (res?.status === "failed") status = "failed"
-    else if (res?.status === "paused") status = "paused"
-    else if (res?.status === "skipped") status = "skipped"
-    else if (res?.status === "running") status = "running"
-    else if (i < flow.current_step) status = "ok"
-    else if (i === flow.current_step && flow.status === "running") status = "running"
-    else if (i === flow.current_step && flow.status === "paused") status = "paused"
-    else if (i === flow.current_step && flow.status === "failed") status = "failed"
-    const runId = flow.step_run_ids?.[String(i)] ?? res?.run_id ?? undefined
+    let fallbackRunId: string | undefined
+
+    if (i < curStep) {
+      const res = completedResults[i]
+      status = res?.status === "skipped" ? "skipped" : "ok"
+      fallbackRunId = res?.run_id ?? undefined
+    } else if (i === curStep) {
+      if (flow.status === "running") {
+        status = "running"
+      } else if (flow.status === "paused") {
+        status = "paused"
+        const lastPaused = [...stepResults].reverse().find((r) => r.status === "paused" && r.kind === kind)
+        fallbackRunId = lastPaused?.run_id ?? undefined
+      } else if (flow.status === "failed") {
+        status = "failed"
+        const lastFailed = [...stepResults].reverse().find((r) => r.status === "failed" && r.kind === kind)
+        fallbackRunId = lastFailed?.run_id ?? undefined
+      } else if (flow.status === "done") {
+        const res = completedResults[i]
+        status = res?.status === "skipped" ? "skipped" : "ok"
+        fallbackRunId = res?.run_id ?? undefined
+      }
+    }
+
+    const runId = flow.step_run_ids?.[String(i)] ?? fallbackRunId
     items.push({ label, status, runId })
   }
   return items

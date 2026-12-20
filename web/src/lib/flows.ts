@@ -1,6 +1,13 @@
 import type { FlowRow } from "@/lib/api"
 
-/** Return the most recently updated/created flow run for a worktree, regardless of status. */
+function flowTimestamp(f: FlowRow): string {
+  for (const ts of [f.latest_run_at, f.modified_at, f.created_at]) {
+    if (ts) return ts
+  }
+  return ""
+}
+
+/** Return the most relevant flow run for a worktree, prioritizing any active (running) flow. */
 export function latestFlowForWorktree(
   flows: FlowRow[] | undefined,
   key: string,
@@ -13,8 +20,14 @@ export function latestFlowForWorktree(
       best = f
       continue
     }
-    const fTs = f.modified_at || f.created_at || ""
-    const bestTs = best.modified_at || best.created_at || ""
+    const fRunning = f.status === "running"
+    const bestRunning = best.status === "running"
+    if (fRunning !== bestRunning) {
+      if (fRunning) best = f
+      continue
+    }
+    const fTs = flowTimestamp(f)
+    const bestTs = flowTimestamp(best)
     if (fTs > bestTs || (fTs === bestTs && f.id > best.id)) {
       best = f
     }
