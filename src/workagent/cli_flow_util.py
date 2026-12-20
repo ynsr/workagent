@@ -148,6 +148,36 @@ def flag_argv(config: dict, *specs: tuple[str, str, str]) -> list[str]:
             argv += [flag, str(val)]
     return argv
 
+
+def resolve_repo_str(raw: str) -> str:
+    """Resolve a repo name or path to a canonical path string (raw on error)."""
+    val = (raw or "").strip()
+    if not val:
+        return ""
+    from pathlib import Path
+    from . import repos as _repos
+    from .errors import HarnessError as _HarnessError
+    try:
+        return str(_repos.resolve_repo(val, Path.cwd()))
+    except _HarnessError:
+        return val
+
+
+def entry_matches_repo(entry: dict, want_repo_raw: str,
+                       want_repo: str | None = None) -> bool:
+    """True when link *entry*'s repo matches *want_repo_raw* (name or path)."""
+    if not want_repo_raw:
+        return True
+    rec_raw = str((entry or {}).get("repo", "") or "").strip()
+    if not rec_raw:
+        return False
+    if rec_raw == want_repo_raw:
+        return True
+    from .cli_start import _same_repo_path
+    target = resolve_repo_str(want_repo_raw) if want_repo is None else want_repo
+    rec = resolve_repo_str(rec_raw)
+    return _same_repo_path(rec, target) or rec == want_repo_raw
+
 def normalize_config(config: object) -> dict:
     """Translate UI-only keys to real runner keys (idempotent).
 

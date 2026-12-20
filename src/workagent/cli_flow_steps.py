@@ -178,27 +178,17 @@ def run_start_step(ref: str, key: str, config: dict,
     # github:o/r#69] and the review step died "ambiguous ref" under
     # --yes). Canonical key first, else whatever resolve_worktree finds;
     # only live rows (not soft-deleted, with a worktree) count.
+    from . import cli_flow_util as _futil
     from . import refs as _refs
-    from . import repos as _repos
     from . import store as _store
     from . import worktrees as _wt
-    from .cli_start import _same_repo_path
     from .errors import HarnessError as _HarnessError
     new_key = key or ""
     want_repo_raw = str(config.get("repo", "") or "").strip()
-    want_repo = ""
-    if want_repo_raw:
-        try:
-            from pathlib import Path as _Path
-            want_repo = str(_repos.resolve_repo(want_repo_raw, _Path.cwd()))
-        except _HarnessError:
-            want_repo = want_repo_raw
+    want_repo = _futil.resolve_repo_str(want_repo_raw) if want_repo_raw else ""
 
     def _matches_repo(entry: dict) -> bool:
-        if not want_repo:
-            return True
-        rec_repo = str(entry.get("repo", "") or "")
-        return _same_repo_path(rec_repo, want_repo) or rec_repo == want_repo_raw
+        return _futil.entry_matches_repo(entry, want_repo_raw, want_repo)
 
     try:
         links = _store.load_links()
@@ -228,6 +218,10 @@ def run_start_step(ref: str, key: str, config: dict,
                                  and _matches_repo(links.get(k) or {})]
                     if len(repo_hits) == 1:
                         new_key = repo_hits[0]
+        if want_repo and new_key:
+            rec = links.get(new_key)
+            if rec is not None and not _matches_repo(rec):
+                new_key = ""
     except _HarnessError:
         pass
     return {"key": new_key or ref, "ref": ref, "status": "started"}

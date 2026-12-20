@@ -412,24 +412,20 @@ def flow_run(
         eprint(f"run flow {tpl['label']} on {ref}? [y/N] ", end="")
         if (_sys.stdin.readline() or "").strip().lower() not in ("y", "yes"):
             _fail("aborted", EXIT_USAGE)
-    key, entry, parsed = _resolve_ref(ref)
-    if key and merged_steps:
-        first_start = next((s for s in merged_steps if s["kind"] == "start"), None)
-        start_repo_raw = str(((first_start or {}).get("config") or {}).get("repo", "") or "").strip()
-        entry_repo = str((entry or {}).get("repo", "") or "").strip()
-        if start_repo_raw and entry_repo and not (parsed and parsed.get("repo")):
-            from . import repos as _repos
-            from .cli_start import _same_repo_path
-            try:
-                want_repo = str(_repos.resolve_repo(start_repo_raw, Path.cwd()))
-            except HarnessError:
-                want_repo = start_repo_raw
-            if not _same_repo_path(entry_repo, want_repo) and entry_repo != start_repo_raw:
-                # ref matched an existing worktree in a different repo (e.g.
-                # Jira issue IPG-1163 already linked to projectx while launching
-                # a start step with --repo ap-ipg). Clear it so flow_run and its
-                # run rows don't hijack the unrelated repo's worktree (#324).
-                key, entry = "", {}
+    first_start = next((s for s in merged_steps if s["kind"] == "start"), None)
+    start_repo_raw = str(((first_start or {}).get("config") or {}).get("repo", "") or "").strip()
+    try:
+        key, entry, parsed = (_resolve_ref(ref, target_repo=start_repo_raw)
+                              if start_repo_raw else _resolve_ref(ref))
+    except TypeError:
+        key, entry, parsed = _resolve_ref(ref)
+    if key and start_repo_raw and not (parsed and parsed.get("repo")):
+        if not _futil.entry_matches_repo(entry or {}, start_repo_raw):
+            # ref matched an existing worktree in a different repo (e.g.
+            # Jira issue IPG-1163 already linked to projectx while launching
+            # a start step with --repo ap-ipg). Clear it so flow_run and its
+            # run rows don't hijack the unrelated repo's worktree (#324).
+            key, entry = "", {}
     if not key and parsed is not None and parsed.get("kind") in ("pr", "mr"):
         if no_auto_register:
             _fail(f"no linked state for {ref}", EXIT_USAGE)
