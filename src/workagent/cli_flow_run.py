@@ -555,8 +555,6 @@ def flow_run(
                     _fail(f"--skip-steps {i} is beyond the resume cursor (step {current}) — "
                           f"only the resume step can be marked done", EXIT_USAGE)
                 kind = merged_steps[i]["kind"]
-                if results and results[-1].get("kind") == kind and results[-1].get("status") == "paused":
-                    results.pop()  # replace the stale paused entry for this step
                 results.append({"kind": kind, "status": "skipped",
                                 "detail": "marked done on resume (--skip-steps)"})
                 current = i + 1
