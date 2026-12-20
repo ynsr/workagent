@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -118,4 +119,53 @@ def test_cleanup_integration_autofix_then_autosync_then_merge(isolated_config, m
     out = json.loads(res.stdout)
     assert out["status"] == "cleaned"
     assert merged_called["n"] == 1
+
+
+def test_cleanup_integration_autofix_env_fix_without_head_change(isolated_config, monkeypatch, tmp_path: Path) -> None:
+    """End-to-end: failing test fixed by clearing external cache (HEAD unchanged) -> re-test passes -> merge without settle."""
+    import subprocess
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=repo, check=True, capture_output=True)
+    (repo / "README.md").write_text("ok\n")
+    subprocess.run(["git", "add", "README.md"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "checkout", "-b", "feat/int-337"], cwd=repo, check=True, capture_output=True)
+
+    cache_marker = tmp_path / "stale.lastUpdated"
+    cache_marker.write_text("stale\n")
+
+    pr_url = "https://github.com/o/r/pull/337"
+    store.record_link("INT-337", {"repo": str(repo), "worktree": str(repo), "branch": "feat/int-337", "pr_url": pr_url})
+    monkeypatch.setattr(
+        store, "load_repos",
+        lambda: {"repo": {"path": str(repo), "commands": {"pre-release": f"test ! -f {shlex.quote(str(cache_marker))}"}}},
+    )
+
+    def fake_harness(_key, _entry, _cfg, _prompt):
+        cache_marker.unlink()
+
+    monkeypatch.setattr(cr, "_default_harness_invoke", fake_harness)
+    monkeypatch.setattr(cr, "_git_unpushed", lambda _wt, _br: [])
+    monkeypatch.setattr(cli, "_status_cells", lambda *a, **kw: {"pr_data": {"state": "OPEN"}})
+    monkeypatch.setattr(
+        cli, "_resolve_branch_pr",
+        lambda *a, **kw: (pr_url, {"state": "OPEN", "mergeable": "MERGEABLE", "merge_state": "CLEAN"}, False),
+    )
+    settle_called = {"n": 0}
+    monkeypatch.setattr(
+        cr, "wait_post_push_settle",
+        lambda **kw: settle_called.__setitem__("n", settle_called["n"] + 1) or {"state": "OPEN", "mergeable": "MERGEABLE", "merge_state": "CLEAN"},
+    )
+    merged_called = {"n": 0}
+    monkeypatch.setattr(cli, "_merge_pr", lambda *a, **kw: merged_called.__setitem__("n", merged_called["n"] + 1) or True)
+
+    res = runner.invoke(cli.app, ["cleanup", "INT-337", "--auto-fix-tests", "--yes", "--json"])
+    assert res.exit_code == 0, res.output
+    out = json.loads(res.stdout)
+    assert out["status"] == "cleaned"
+    assert merged_called["n"] == 1
+    assert settle_called["n"] == 0
 
