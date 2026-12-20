@@ -327,6 +327,50 @@ def pull_repo(repo_name: str) -> dict:
             "switched_from": switched_from, "output": out.strip()}
 
 
+_CI_PRIORITY = {
+    "failure": 5,
+    "running": 4,
+    "cancelled": 3,
+    "success": 2,
+    "not_started": 1,
+    "": 0,
+}
+
+
+def _combine_branch_ci(
+    default_ci: str | None,
+    default_url: str,
+    release_ci: str | None,
+    release_url: str,
+) -> tuple[str | None, str]:
+    """Pick aggregate (ci, ci_url) across default and release branches.
+
+    Failure always surfaces over non-failure; ties prefer default_branch
+    (the branch being released). Returns (None, "") only when both soft-fail.
+    """
+    if default_ci is None and release_ci is None:
+        return None, ""
+    d_val = (default_ci or "").strip()
+    r_val = (release_ci or "").strip()
+    if default_ci is None:
+        return r_val, release_url
+    if release_ci is None:
+        return d_val, default_url
+    if _CI_PRIORITY.get(r_val.lower(), 0) > _CI_PRIORITY.get(d_val.lower(), 0):
+        return r_val, release_url
+    return d_val, default_url
+
+
+def _apply_ci_data(base: dict, data: dict) -> None:
+    """Populate aggregate + per-branch CI fields on *base* from a cached/live dict."""
+    base["ci"] = str(data.get("ci") or data.get("status") or "")
+    base["ci_url"] = str(data.get("ci_url") or "")
+    base["default_ci"] = str(data.get("default_ci") or "")
+    base["default_ci_url"] = str(data.get("default_ci_url") or "")
+    base["release_ci"] = str(data.get("release_ci") or "")
+    base["release_ci_url"] = str(data.get("release_ci_url") or "")
+
+
 def release_status(repo_name: str, force: bool = False, background: bool = False) -> dict:
     """Read-only releasability for *repo_name* (SWR over release_diff_cache).
 
@@ -349,7 +393,8 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
         base_dir = ""
     base = {"repo": repo_name, "path": "", "default_branch": "", "release_branch": "",
             "diff_count": 0, "behind": 0, "releasable": False, "reason": "", "stale": False,
-            "ci": "", "ci_url": "", "fetched_at": None, "releasing": False,
+            "ci": "", "ci_url": "", "default_ci": "", "default_ci_url": "",
+            "release_ci": "", "release_ci_url": "", "fetched_at": None, "releasing": False,
             "dirty": False, "dirty_files": [], "has_remote_diff": True}
     if base_dir:
         try:
@@ -400,21 +445,41 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
 
     # Branch CI with SWR over release_diff_cache.ci_json / ci_fetched_at
     ci_fetched_live: tuple[str, str] | None = None
-    def _fetch_branch_ci_live() -> tuple[str | None, str]:
+
+    def _safe_branch_ci(branch: str) -> tuple[str | None, str]:
         from . import refs_ci as _ci
         tool = str(info.get("tool", "") or "")
         remote = str(info.get("remote", "") or "")
-        ci, ci_url = _ci.fetch_branch_ci(tool, remote, release, str(info.get("path", "")))
-        return ci, ci_url or ""
+        try:
+            ci, ci_url = _ci.fetch_branch_ci(tool, remote, branch, str(info.get("path", "")))
+            return ci, ci_url or ""
+        except Exception as exc:
+            _logging.getLogger(__name__).warning("Branch CI lookup failed for %s/%s: %s", repo_name, branch, exc)
+            return None, ""
+
+    def _fetch_branch_ci_live() -> dict | None:
+        d_ci, d_url = _safe_branch_ci(default)
+        r_ci, r_url = _safe_branch_ci(release)
+        ci, ci_url = _combine_branch_ci(d_ci, d_url, r_ci, r_url)
+        if ci is None:
+            return None
+        return {
+            "ci": ci,
+            "ci_url": ci_url,
+            "default_ci": d_ci or "",
+            "default_ci_url": d_url,
+            "release_ci": r_ci or "",
+            "release_ci_url": r_url,
+        }
 
     def _refresh_ci_bg() -> None:
         try:
-            ci, ci_url = _fetch_branch_ci_live()
-            if ci is not None and db is not None:
+            ci_data = _fetch_branch_ci_live()
+            if ci_data is not None and db is not None:
                 _sq.set_release_branch_ci_cache(
                     db,
                     repo_name,
-                    _json.dumps({"ci": ci, "ci_url": ci_url}),
+                    _json.dumps(ci_data),
                     default_branch=default,
                     release_branch=release,
                 )
@@ -437,14 +502,20 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
         try:
             ci_age = (datetime.now(timezone.utc) - datetime.fromisoformat(cached_ci_ts)).total_seconds()
             ci_val = str(cached_ci_data.get("ci") or cached_ci_data.get("status") or "")
-            ci_fresh_ttl = _ci_running_ttl() if ci_val.lower() in ("running", "not_started") else _ci_ttl()
+            branch_states = (
+                str(cached_ci_data.get("default_ci") or "").lower(),
+                str(cached_ci_data.get("release_ci") or "").lower(),
+            )
+            ci_fresh_ttl = (
+                _ci_running_ttl()
+                if ci_val.lower() in ("running", "not_started") or "running" in branch_states
+                else _ci_ttl()
+            )
             if ci_age < ci_fresh_ttl:
-                base["ci"] = ci_val
-                base["ci_url"] = str(cached_ci_data.get("ci_url") or "")
+                _apply_ci_data(base, cached_ci_data)
                 ci_served = True
             elif ci_age < _ci_swr():
-                base["ci"] = ci_val
-                base["ci_url"] = str(cached_ci_data.get("ci_url") or "")
+                _apply_ci_data(base, cached_ci_data)
                 _swr.serve_stale_or_refresh(
                     cached_ci_data, False, _refresh_ci_bg, f"release-ci:{repo_name}",
                     allow_background=background,
@@ -455,11 +526,11 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
 
     if not ci_served:
         try:
-            ci, ci_url = _fetch_branch_ci_live()
-            if ci is not None:
-                base["ci"], base["ci_url"] = ci, ci_url
+            ci_data = _fetch_branch_ci_live()
+            if ci_data is not None:
+                _apply_ci_data(base, ci_data)
                 now_ci_ts = datetime.now(timezone.utc).isoformat()
-                ci_payload = _json.dumps({"ci": ci, "ci_url": ci_url})
+                ci_payload = _json.dumps(ci_data)
                 ci_fetched_live = (ci_payload, now_ci_ts)
                 if db is not None and branches_match:
                     try:
@@ -470,12 +541,10 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
                     except Exception:
                         pass
             elif cached_ci_data is not None:
-                base["ci"] = str(cached_ci_data.get("ci") or cached_ci_data.get("status") or "")
-                base["ci_url"] = str(cached_ci_data.get("ci_url") or "")
+                _apply_ci_data(base, cached_ci_data)
         except Exception:
             if cached_ci_data is not None:
-                base["ci"] = str(cached_ci_data.get("ci") or cached_ci_data.get("status") or "")
-                base["ci_url"] = str(cached_ci_data.get("ci_url") or "")
+                _apply_ci_data(base, cached_ci_data)
 
     def _live() -> int:
         return release_diff_count(Path(str(info["path"])).expanduser(), default, release)

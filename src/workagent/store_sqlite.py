@@ -3466,8 +3466,10 @@ def set_release_diff_cache(
                 " count=excluded.count, fetched_at=excluded.fetched_at,"
                 " default_branch=excluded.default_branch, release_branch=excluded.release_branch,"
                 " ci_json=CASE WHEN release_diff_cache.release_branch != excluded.release_branch"
+                " OR release_diff_cache.default_branch != excluded.default_branch"
                 " THEN '' ELSE release_diff_cache.ci_json END,"
                 " ci_fetched_at=CASE WHEN release_diff_cache.release_branch != excluded.release_branch"
+                " OR release_diff_cache.default_branch != excluded.default_branch"
                 " THEN '' ELSE release_diff_cache.ci_fetched_at END",
                 (repo_key, int(count), now_iso, default_branch, release_branch),
             )

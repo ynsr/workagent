@@ -226,3 +226,111 @@ def test_release_status_not_started_ci_becomes_stale_after_short_ttl(isolated_co
         assert bg_calls == ["release-ci:demo"]
     finally:
         swr.set_background_enabled(False)
+
+
+def test_release_status_surfaces_failed_default_branch_ci_over_green_release_branch(
+    isolated_config, monkeypatch, tmp_path
+):
+    db = sq.db_path()
+    sq.init_db(db)
+    monkeypatch.setattr(
+        store,
+        "load_repos",
+        lambda: {
+            "ap-ipg": {
+                "path": str(tmp_path),
+                "tool": "glab",
+                "remote": "https://git.jibit.cloud/server/ap-ipg.git",
+                "default_branch": "develop",
+                "release_branch": "main",
+            }
+        },
+    )
+    monkeypatch.setattr(repos_release, "release_diff_count", lambda *a, **kw: 13)
+    monkeypatch.setattr(repos_release, "_behind_count", lambda *a, **kw: 0)
+
+    def _fake_branch_ci(tool, remote, branch, cwd):
+        if branch == "develop":
+            return ("failure", "https://git.jibit.cloud/server/ap-ipg/-/jobs/213765")
+        if branch == "main":
+            return ("success", "https://git.jibit.cloud/server/ap-ipg/-/jobs/168766")
+        raise AssertionError(f"unexpected branch: {branch}")
+
+    monkeypatch.setattr(refs_ci, "fetch_branch_ci", _fake_branch_ci)
+
+    res = repos_release.release_status("ap-ipg", force=True)
+    assert res["ci"] == "failure"
+    assert res["ci_url"] == "https://git.jibit.cloud/server/ap-ipg/-/jobs/213765"
+    assert res["default_ci"] == "failure"
+    assert res["default_ci_url"] == "https://git.jibit.cloud/server/ap-ipg/-/jobs/213765"
+    assert res["release_ci"] == "success"
+    assert res["release_ci_url"] == "https://git.jibit.cloud/server/ap-ipg/-/jobs/168766"
+
+    # Subsequent fresh read serves the persisted per-branch CI fields from SQLite.
+    monkeypatch.setattr(
+        refs_ci, "fetch_branch_ci",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should use fresh cache")),
+    )
+    cached = repos_release.release_status("ap-ipg", background=False)
+    assert cached["ci"] == "failure"
+    assert cached["ci_url"] == "https://git.jibit.cloud/server/ap-ipg/-/jobs/213765"
+    assert cached["default_ci"] == "failure"
+    assert cached["release_ci"] == "success"
+
+
+def test_release_status_surfaces_failed_release_branch_ci_over_green_default_branch(
+    isolated_config, monkeypatch, tmp_path
+):
+    db = sq.db_path()
+    sq.init_db(db)
+    monkeypatch.setattr(
+        store,
+        "load_repos",
+        lambda: {
+            "sepehr-ipg": {
+                "path": str(tmp_path),
+                "tool": "glab",
+                "remote": "https://git.jibit.cloud/server/sepehr-ipg.git",
+                "default_branch": "develop",
+                "release_branch": "master",
+            }
+        },
+    )
+    monkeypatch.setattr(repos_release, "release_diff_count", lambda *a, **kw: 3)
+    monkeypatch.setattr(repos_release, "_behind_count", lambda *a, **kw: 0)
+
+    def _fake_branch_ci(tool, remote, branch, cwd):
+        if branch == "develop":
+            return ("success", "https://git.jibit.cloud/server/sepehr-ipg/-/jobs/300001")
+        if branch == "master":
+            return ("failure", "https://git.jibit.cloud/server/sepehr-ipg/-/jobs/204155")
+        raise AssertionError(f"unexpected branch: {branch}")
+
+    monkeypatch.setattr(refs_ci, "fetch_branch_ci", _fake_branch_ci)
+
+    res = repos_release.release_status("sepehr-ipg", force=True)
+    assert res["ci"] == "failure"
+    assert res["ci_url"] == "https://git.jibit.cloud/server/sepehr-ipg/-/jobs/204155"
+    assert res["default_ci"] == "success"
+    assert res["release_ci"] == "failure"
+    assert res["release_ci_url"] == "https://git.jibit.cloud/server/sepehr-ipg/-/jobs/204155"
+
+
+def test_default_branch_change_clears_stale_ci_json(isolated_config):
+    db = sq.db_path()
+    sq.init_db(db)
+    sq.set_release_diff_cache(
+        db,
+        "demo",
+        2,
+        default_branch="develop",
+        release_branch="main",
+        ci_json='{"ci":"failure","ci_url":"https://ci/old"}',
+        ci_fetched_at="2099-01-01T00:00:00+00:00",
+    )
+    sq.set_release_diff_cache(db, "demo", 1, default_branch="trunk", release_branch="main")
+    entry = sq.get_release_diff_cache_entry(db, "demo")
+    assert entry is not None
+    assert entry["default_branch"] == "trunk"
+    assert entry["ci_json"] == ""
+    assert entry["ci_fetched_at"] == ""

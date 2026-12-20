@@ -209,6 +209,25 @@ function ReleaseRow({ name }: { name: string }) {
   }
   const dirtyFiles = data.dirty_files ?? []
   const isDirty = Boolean(data.dirty || dirtyFiles.length > 0)
+  const isBehind = (data.behind ?? 0) > 0
+  const defaultCiFailed = data.default_ci === "failure"
+  const releaseCiFailed = data.release_ci === "failure"
+  const ciFailed = defaultCiFailed || releaseCiFailed || data.ci === "failure"
+  const ciFailDetail = defaultCiFailed && releaseCiFailed
+    ? `${data.default_branch} and ${data.release_branch} CI are failing`
+    : defaultCiFailed
+      ? `${data.default_branch} CI is failing`
+      : releaseCiFailed
+        ? `${data.release_branch} CI is failing`
+        : "branch CI is failing"
+  const fixLabel = isBehind ? "Fix default" : "Fix CI"
+  const fixTitle = isBehind && ciFailed
+    ? `Default is ${data.behind} behind ${data.release_branch} and ${ciFailDetail}`
+    : isBehind
+      ? `Default is ${data.behind} behind ${data.release_branch}`
+      : defaultCiFailed || releaseCiFailed
+        ? ciFailDetail
+        : "Branch CI is failing"
   const dirtyTooltip = dirtyFiles.length > 0
     ? `Cannot pull: uncommitted changes in ${data.repo} (${dirtyFiles.slice(0, 5).join(", ")}${dirtyFiles.length > 5 ? `, +${dirtyFiles.length - 5} more` : ""})`
     : `Cannot pull: local repo ${data.repo} has uncommitted changes`
@@ -289,22 +308,16 @@ function ReleaseRow({ name }: { name: string }) {
             </Button>
           </span>
         ) : null}
-        {(data.behind ?? 0) > 0 || data.ci === "failure" ? (
+        {isBehind || ciFailed ? (
           <Button
             variant="ghost"
             size="sm"
-            aria-label={`Fix default branch for ${data.repo}`}
-            title={
-              (data.behind ?? 0) > 0 && data.ci === "failure"
-                ? `Default is ${data.behind} behind ${data.release_branch} and CI is failing`
-                : (data.behind ?? 0) > 0
-                  ? `Default is ${data.behind} behind ${data.release_branch}`
-                  : "Default-branch CI is failing"
-            }
+            aria-label={isBehind ? `Fix default branch for ${data.repo}` : `Fix CI for ${data.repo}`}
+            title={fixTitle}
             onClick={() => setFixOpen(true)}
             className="text-muted-foreground hover:bg-primary/10 hover:text-primary"
           >
-            <Wrench aria-hidden /> Fix default
+            <Wrench aria-hidden /> {fixLabel}
           </Button>
         ) : null}
         <ReleaseButton repo={data.repo} />
@@ -324,13 +337,14 @@ const FIX_ACTION_OPTIONS: readonly { value: FixAction; label: string; hint: stri
 /** Fix-default dialog: rebase default onto release and/or fix failing branch CI via the harness. */
 export function FixDefaultDialog({ status, onClose }: { status: ReleaseStatus; onClose: () => void }) {
   const runConfirmed = useConfirmedRun()
-  const [action, setAction] = useState<FixAction>("both")
+  const [action, setAction] = useState<FixAction>((status.behind ?? 0) > 0 ? "both" : "ci")
   const [runMode, setRunMode] = useState<RunMode>("preview")
   const [harness, setHarness] = useState("")
   const [model, setModel] = useState("")
   const [effort, setEffort] = useState("")
   const [extra, setExtra] = useState("")
   const touchesRebase = action !== "ci"
+  const actionLabel = touchesRebase ? "Fix default" : "Fix CI"
   async function handleFix() {
     // fix-default takes --run-mode (preview|headless|acp|terminal), not the
     // --launch/--terminal/--acp pair start/review use (all rejected here).
@@ -349,14 +363,14 @@ export function FixDefaultDialog({ status, onClose }: { status: ReleaseStatus; o
     onClose()
     await runConfirmed({
       action: "release",
-      title: `Fix default for ${status.repo}`,
+      title: `${actionLabel} for ${status.repo}`,
       description: touchesRebase
         ? `Rebases ${status.default_branch} onto ${status.release_branch} (force-push — rewrites origin/${status.default_branch}) and/or fixes failing branch CI via the harness.`
         : `Fixes the failing branch CI (default and/or release) via the harness.`,
       warning: touchesRebase
         ? `Rebasing rewrites origin/${status.default_branch} and requires a force-push.`
         : undefined,
-      confirmLabel: "Fix default",
+      confirmLabel: actionLabel,
       details: [
         { label: "Repo", value: status.repo, mono: true },
         { label: "Default", value: status.default_branch, mono: true },
@@ -374,7 +388,7 @@ export function FixDefaultDialog({ status, onClose }: { status: ReleaseStatus; o
   }
   return (
     <ActionDialog
-      title={`Fix default for ${status.repo}`}
+      title={`${actionLabel} for ${status.repo}`}
       description={
         touchesRebase
           ? `Rebase ${status.default_branch} onto ${status.release_branch} (force-push — rewrites the default branch) and/or fix failing branch CI.`
@@ -383,7 +397,7 @@ export function FixDefaultDialog({ status, onClose }: { status: ReleaseStatus; o
       onClose={onClose}
       footer={
         <Button type="button" onClick={() => void handleFix()}>
-          <Wrench aria-hidden /> Fix default
+          <Wrench aria-hidden /> {actionLabel}
         </Button>
       }
     >

@@ -282,3 +282,89 @@ describe("ReleaseCard repoFilter", () => {
     expect(screen.getByText("beta has no release branch configured.")).toBeInTheDocument()
   })
 })
+
+describe("ReleaseRow Fix CI button", () => {
+  it("shows Fix CI button for failed default branch CI when behind is 0 and defaults dialog to --action ci", async () => {
+    const user = userEvent.setup()
+    mockRepos.value = [{ name: "ap-ipg", path: "/repos/ap-ipg", release_branch: "main" }]
+    mockStatuses.value = {
+      "ap-ipg": {
+        ...STATUS,
+        repo: "ap-ipg",
+        default_branch: "develop",
+        release_branch: "main",
+        diff_count: 13,
+        behind: 0,
+        ci: "failure",
+        ci_url: "https://git.jibit.cloud/server/ap-ipg/-/jobs/213765",
+        default_ci: "failure",
+        default_ci_url: "https://git.jibit.cloud/server/ap-ipg/-/jobs/213765",
+        release_ci: "success",
+        release_ci_url: "https://git.jibit.cloud/server/ap-ipg/-/jobs/168766",
+      },
+    }
+    renderCard()
+
+    const fixBtn = screen.getByRole("button", { name: "Fix CI for ap-ipg" })
+    expect(fixBtn).toHaveTextContent("Fix CI")
+    expect(fixBtn.getAttribute("title")).toBe("develop CI is failing")
+    expect(screen.getByRole("link", { name: /213765/ })).toHaveAttribute(
+      "href",
+      "https://git.jibit.cloud/server/ap-ipg/-/jobs/213765",
+    )
+
+    await user.click(fixBtn)
+    expect(screen.getByRole("radio", { name: "CI" })).toHaveAttribute("aria-checked", "true")
+    await user.click(screen.getByRole("button", { name: "Fix CI" }))
+    await user.click(screen.getByRole("button", { name: "Fix CI" }))
+
+    expect(mutateAsync).toHaveBeenCalledWith({
+      command: "release",
+      args: ["fix-default", "ap-ipg", "--action", "ci", "--run-mode", "preview"],
+      confirm: true,
+    })
+  })
+
+  it("shows Fix CI button when release branch CI fails and hides it when both branches are green", () => {
+    mockRepos.value = [{ name: "sepehr-ipg", path: "/repos/sepehr-ipg", release_branch: "master" }]
+    mockStatuses.value = {
+      "sepehr-ipg": {
+        ...STATUS,
+        repo: "sepehr-ipg",
+        default_branch: "develop",
+        release_branch: "master",
+        behind: 0,
+        ci: "failure",
+        default_ci: "success",
+        release_ci: "failure",
+      },
+    }
+    const { rerender } = renderCard()
+
+    const fixBtn = screen.getByRole("button", { name: "Fix CI for sepehr-ipg" })
+    expect(fixBtn.getAttribute("title")).toBe("master CI is failing")
+
+    mockStatuses.value = {
+      "sepehr-ipg": {
+        ...STATUS,
+        repo: "sepehr-ipg",
+        default_branch: "develop",
+        release_branch: "master",
+        behind: 0,
+        ci: "success",
+        default_ci: "success",
+        release_ci: "success",
+      },
+    }
+    rerender(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <ConfirmProvider>
+            <ReleaseCard />
+          </ConfirmProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    expect(screen.queryByRole("button", { name: /Fix (CI|default)/ })).toBeNull()
+  })
+})

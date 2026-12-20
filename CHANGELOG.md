@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Check both default and release branch CI in release status and show Fix CI in Release table when branch CI fails [332]
 - Reconcile stale failed flow runs and orphaned flow step runs on supervisor exit, server rehydrate, and flow listing [330]
 - Fix WorktreeDetails flow stepper showing mixed or duplicated steps on retried flows and prioritize active running flows [328]
 - Redesign the Run detail page UI, link parent runs to worktrees, and add worktree filtering to Runs and Flows [314]
