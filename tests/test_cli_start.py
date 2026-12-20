@@ -943,3 +943,81 @@ def test_start_register_only_skips_harness(tmp_path, monkeypatch, isolated_confi
     links = store.load_links()
     assert "github:o/r#99" in links
 
+
+def test_start_reuses_mr_registered_worktree_by_branch_key(isolated_config, tmp_path, monkeypatch):
+    """Issue #322: `start` accepts a branch-keyed ref registered via MR."""
+    repo_dir = tmp_path / "projectx"
+    repo_dir.mkdir()
+    worktree = tmp_path / "wt-ipg-1163"
+    worktree.mkdir()
+    key = "IPG-1163--branchless-rollback-docs@projectx"
+    store.record_link(key, {
+        "pr_url": "https://gitlab.example.com/group/projectx/-/merge_requests/42",
+        "worktree": str(worktree),
+        "branch": "IPG-1163--branchless-rollback-docs",
+        "repo": str(repo_dir),
+    })
+    monkeypatch.setattr(cli.gitwt, "start_worktree",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("must reuse, not start")))
+    monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
+
+    r = runner.invoke(cli.app, ["start", key, "--repo", str(repo_dir), "--launch", "--json"])
+    assert r.exit_code == 0, r.output
+    out = json.loads(r.stdout)
+    assert out["reused"] is True
+    assert out["key"] == key
+    assert out["worktree_path"] == str(worktree)
+    assert out["branch"] == "IPG-1163--branchless-rollback-docs"
+
+
+def test_start_reuses_branch_key_dry_run_without_issue_or_pr(isolated_config, tmp_path, monkeypatch):
+    """Issue #322: branch-keyed worktree with no issue_url/pr_url supports --dry-run."""
+    repo_dir = tmp_path / "projectx"
+    repo_dir.mkdir()
+    worktree = tmp_path / "wt-local"
+    worktree.mkdir()
+    key = "feat/local-branch@projectx"
+    store.record_link(key, {
+        "worktree": str(worktree),
+        "branch": "feat/local-branch",
+        "repo": str(repo_dir),
+    })
+    monkeypatch.setattr(cli.gitwt, "start_worktree",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("must reuse, not start")))
+
+    r = runner.invoke(cli.app, ["start", key, "--dry-run", "--json"])
+    assert r.exit_code == 0, r.output
+    out = json.loads(r.stdout)
+    assert out["dry_run"] is True
+    assert out["reused"] is True
+    assert out["key"] == key
+    assert out["tracker"] == ""
+
+
+def test_start_branch_key_repo_mismatch_exits_2(isolated_config, tmp_path, monkeypatch):
+    """Issue #322: conflicting --repo on a branch-keyed worktree exits 2."""
+    repo_a = tmp_path / "projectx"
+    repo_a.mkdir()
+    repo_b = tmp_path / "other"
+    repo_b.mkdir()
+    worktree = tmp_path / "wt-ipg-1163"
+    worktree.mkdir()
+    key = "IPG-1163--branchless-rollback-docs@projectx"
+    store.record_link(key, {
+        "pr_url": "https://gitlab.example.com/group/projectx/-/merge_requests/42",
+        "worktree": str(worktree),
+        "branch": "IPG-1163--branchless-rollback-docs",
+        "repo": str(repo_a),
+    })
+    r = runner.invoke(cli.app, ["start", key, "--repo", str(repo_b), "--dry-run", "--json"])
+    assert r.exit_code == 2
+    assert "disagrees" in r.output
+
+
+def test_start_unparseable_unknown_ref_still_exits_2(isolated_config):
+    """Non-existent unparseable ref still fails with cannot parse issue/PR ref."""
+    r = runner.invoke(cli.app, ["start", "nonexistent--branch@projectx", "--dry-run"])
+    assert r.exit_code == 2
+    assert "cannot parse issue/PR ref" in r.output
+
+
