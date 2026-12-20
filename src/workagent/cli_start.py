@@ -86,6 +86,37 @@ def _same_repo_path(a: str, b: str) -> bool:
     except OSError:
         return str(a) == str(b)
 
+
+def _exact_live_worktree_keys(ref: str, links: dict) -> list[str]:
+    """Exact link-key, branch, or normalized-path hits whose worktree exists on disk."""
+    needle = (ref or "").strip()
+    if not needle:
+        return []
+
+    def _is_live(entry: object) -> bool:
+        if not isinstance(entry, dict):
+            return False
+        wt = str(entry.get("worktree", "") or "")
+        return bool(wt) and Path(wt).is_dir()
+
+    if needle in links and _is_live(links.get(needle)):
+        return [needle]
+    branch_hits = sorted(
+        k for k, v in links.items()
+        if _is_live(v) and needle == str(v.get("branch", "") or "")
+    )
+    if branch_hits:
+        return branch_hits
+    want = worktrees._norm_path(needle)
+    if want:
+        path_hits = sorted(
+            k for k, v in links.items()
+            if _is_live(v) and want == worktrees._norm_path(str(v.get("worktree", "") or ""))
+        )
+        if path_hits:
+            return path_hits
+    return []
+
 _COMP = _init_completions()
 _complete_repos = _COMP["repos"]
 _complete_branches = _COMP["branches"]
@@ -140,19 +171,22 @@ def start(
     key = ""
     existing: dict = {}
     if parsed is None:
-        resolved = worktrees.resolve_worktree(ref, links)
-        if resolved is None:
-            raise parse_err  # type: ignore[misc]
+        live_hits = _exact_live_worktree_keys(ref, links)
+        if not live_hits:
+            if parse_err is not None:
+                raise parse_err
+            raise HarnessError(f"cannot parse issue/PR ref: {ref}", exit_code=EXIT_USAGE)
+        resolved: str | list[str] = live_hits[0] if len(live_hits) == 1 else live_hits
         key = worktrees.pick_worktree(ref, resolved, links)
         existing = links.get(key, {})
-        if not (existing.get("worktree") and Path(str(existing["worktree"])).is_dir()):
-            raise parse_err  # type: ignore[misc]
         fallback_ref = str(existing.get("issue_url", "") or existing.get("issue", "") or existing.get("pr_url", "") or "")
         if fallback_ref:
             try:
                 parsed = refs.parse_ref(fallback_ref)
             except HarnessError:
                 parsed = None
+        if parsed is not None and parsed["kind"] in ("pr", "mr") and related_repo:
+            _fail("--related-repo is not supported in PR/MR mode (start from the issue instead)", EXIT_USAGE)
     else:
         pr_mode = parsed["kind"] in ("pr", "mr")
         if pr_mode and related_repo:
@@ -206,7 +240,7 @@ def start(
             _fail(f"--repo {repo} disagrees with the linked worktree repo"
                   f" {existing.get('repo', '')} for {key}", EXIT_USAGE)
         eprint(f"note: reusing linked worktree {existing['worktree']} for {key}")
-        _reuse_ref = str(existing.get("issue_url", "") or existing.get("issue", "") or existing.get("pr_url", "") or "")
+        _reuse_ref = str(existing.get("issue_url", "") or existing.get("issue", "") or "")
         if dry_run:
             _print_result({"dry_run": True, "repo": str(existing.get("repo", "")),
                            "worktree": str(existing.get("worktree", "")),

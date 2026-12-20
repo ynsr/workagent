@@ -994,7 +994,7 @@ def test_start_reuses_branch_key_dry_run_without_issue_or_pr(isolated_config, tm
     assert out["tracker"] == ""
 
 
-def test_start_branch_key_repo_mismatch_exits_2(isolated_config, tmp_path, monkeypatch):
+def test_start_branch_key_repo_mismatch_exits_2(isolated_config, tmp_path):
     """Issue #322: conflicting --repo on a branch-keyed worktree exits 2."""
     repo_a = tmp_path / "projectx"
     repo_a.mkdir()
@@ -1019,5 +1019,139 @@ def test_start_unparseable_unknown_ref_still_exits_2(isolated_config):
     r = runner.invoke(cli.app, ["start", "nonexistent--branch@projectx", "--dry-run"])
     assert r.exit_code == 2
     assert "cannot parse issue/PR ref" in r.output
+
+
+def test_start_unparseable_prefix_collision_with_populated_links_exits_2(isolated_config, tmp_path):
+    """Unparseable ref sharing a `--` prefix must not fuzzy-match an existing worktree."""
+    repo_dir = tmp_path / "projectx"
+    repo_dir.mkdir()
+    worktree = tmp_path / "wt-ipg-1163"
+    worktree.mkdir()
+    store.record_link("IPG-1163--branchless-rollback-docs@projectx", {
+        "pr_url": "https://gitlab.example.com/group/projectx/-/merge_requests/42",
+        "worktree": str(worktree),
+        "branch": "IPG-1163--branchless-rollback-docs",
+        "repo": str(repo_dir),
+    })
+    r = runner.invoke(cli.app, ["start", "IPG-1163--wrong-branch@projectx", "--dry-run"])
+    assert r.exit_code == 2
+    assert "cannot parse issue/PR ref" in r.output
+
+
+def test_start_branch_key_missing_worktree_dir_exits_2(isolated_config, tmp_path):
+    """Branch-keyed link whose worktree directory no longer exists still exits 2."""
+    repo_dir = tmp_path / "projectx"
+    repo_dir.mkdir()
+    missing_wt = tmp_path / "wt-missing"
+    key = "IPG-1163--branchless-rollback-docs@projectx"
+    store.record_link(key, {
+        "pr_url": "https://gitlab.example.com/group/projectx/-/merge_requests/42",
+        "worktree": str(missing_wt),
+        "branch": "IPG-1163--branchless-rollback-docs",
+        "repo": str(repo_dir),
+    })
+    r = runner.invoke(cli.app, ["start", key, "--dry-run"])
+    assert r.exit_code == 2
+    assert "cannot parse issue/PR ref" in r.output
+
+
+def test_start_branch_match_ignores_dead_worktree(isolated_config, tmp_path):
+    """When two links share a branch and only one exists on disk, reuse the live one."""
+    repo_a = tmp_path / "proj-a"
+    repo_a.mkdir()
+    repo_b = tmp_path / "proj-b"
+    repo_b.mkdir()
+    live_wt = tmp_path / "wt-live"
+    live_wt.mkdir()
+    dead_wt = tmp_path / "wt-dead"
+    branch = "feat/shared-branch"
+    store.record_link(f"{branch}@proj-a", {
+        "worktree": str(dead_wt),
+        "branch": branch,
+        "repo": str(repo_a),
+    })
+    store.record_link(f"{branch}@proj-b", {
+        "worktree": str(live_wt),
+        "branch": branch,
+        "repo": str(repo_b),
+    })
+    r = runner.invoke(cli.app, ["start", branch, "--dry-run", "--json"])
+    assert r.exit_code == 0, r.output
+    out = json.loads(r.stdout)
+    assert out["reused"] is True
+    assert out["key"] == f"{branch}@proj-b"
+    assert out["worktree"] == str(live_wt)
+
+
+def test_start_branch_match_ambiguous_non_tty_exits_2(isolated_config, tmp_path):
+    """Two live worktrees with the exact same branch name fail as ambiguous in non-TTY."""
+    repo_a = tmp_path / "proj-a"
+    repo_a.mkdir()
+    repo_b = tmp_path / "proj-b"
+    repo_b.mkdir()
+    wt_a = tmp_path / "wt-a"
+    wt_a.mkdir()
+    wt_b = tmp_path / "wt-b"
+    wt_b.mkdir()
+    branch = "feat/shared-branch"
+    store.record_link(f"{branch}@proj-a", {
+        "worktree": str(wt_a),
+        "branch": branch,
+        "repo": str(repo_a),
+    })
+    store.record_link(f"{branch}@proj-b", {
+        "worktree": str(wt_b),
+        "branch": branch,
+        "repo": str(repo_b),
+    })
+    r = runner.invoke(cli.app, ["start", branch, "--dry-run"])
+    assert r.exit_code == 2
+    assert "ambiguous ref" in r.output
+
+
+def test_start_branch_key_terminal_mode(isolated_config, tmp_path, monkeypatch):
+    """Issue #322: `start <branch>@<repo> --terminal` reuses MR-registered worktree."""
+    repo_dir = tmp_path / "projectx"
+    repo_dir.mkdir()
+    worktree = tmp_path / "wt-ipg-1163"
+    worktree.mkdir()
+    key = "IPG-1163--branchless-rollback-docs@projectx"
+    store.record_link(key, {
+        "pr_url": "https://gitlab.example.com/group/projectx/-/merge_requests/42",
+        "worktree": str(worktree),
+        "branch": "IPG-1163--branchless-rollback-docs",
+        "repo": str(repo_dir),
+    })
+    monkeypatch.setattr(cli.gitwt, "start_worktree",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("must reuse, not start")))
+    captured: dict = {}
+
+    def _fake_launch(*args, **kwargs):
+        captured["kwargs"] = kwargs
+
+    monkeypatch.setattr("workagent.cli_start._launch_in_worktree", _fake_launch)
+    r = runner.invoke(cli.app, ["start", key, "--terminal", "--json"])
+    assert r.exit_code == 0, r.output
+    assert captured["kwargs"]["terminal"] is True
+
+
+def test_start_branch_key_pr_related_repo_exits_2(isolated_config, tmp_path):
+    """`--related-repo` is rejected when reusing a PR/MR-registered branch-keyed worktree."""
+    repo_dir = tmp_path / "projectx"
+    repo_dir.mkdir()
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    worktree = tmp_path / "wt-ipg-1163"
+    worktree.mkdir()
+    key = "IPG-1163--branchless-rollback-docs@projectx"
+    store.record_link(key, {
+        "pr_url": "https://gitlab.example.com/group/projectx/-/merge_requests/42",
+        "worktree": str(worktree),
+        "branch": "IPG-1163--branchless-rollback-docs",
+        "repo": str(repo_dir),
+    })
+    r = runner.invoke(cli.app, ["start", key, "--related-repo", str(other_dir), "--dry-run"])
+    assert r.exit_code == 2
+    assert "--related-repo is not supported in PR/MR mode" in r.output
 
 
