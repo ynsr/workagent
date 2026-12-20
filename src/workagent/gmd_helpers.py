@@ -8,14 +8,15 @@ import signal
 import subprocess
 from pathlib import Path
 
-DEFAULT_GMD_TIMEOUT_S = 900
+DEFAULT_GMD_TIMEOUT_S = 7200
 DEFAULT_GMD_RETRIES = 1
 LARGE_PROMPT_BYTES = 32_768
 CURATED_GMD_MODELS = ("Hydrogen", "Neon", "Auto")
 VALID_GMD_THINKING_LEVELS = ("low", "medium", "high")
 
 
-def gmd_timeout_s() -> int:
+def explicit_gmd_timeout_s() -> int | None:
+    """Return explicit `WORKAGENT_GMD_TIMEOUT_S` override if set and > 0, else None."""
     raw = os.environ.get("WORKAGENT_GMD_TIMEOUT_S", "").strip()
     if raw:
         try:
@@ -24,7 +25,12 @@ def gmd_timeout_s() -> int:
                 return val
         except ValueError:
             pass
-    return DEFAULT_GMD_TIMEOUT_S
+    return None
+
+
+def gmd_timeout_s() -> int:
+    explicit = explicit_gmd_timeout_s()
+    return explicit if explicit is not None else DEFAULT_GMD_TIMEOUT_S
 
 
 def gmd_profile() -> str:
@@ -135,7 +141,7 @@ def resolve_chat_url(path: str | None = None, metadata: dict | None = None) -> s
                     data = json.loads(raw)
                 except (ValueError, TypeError):
                     continue
-                if isinstance(data, dict) and data.get("type") == "done":
+                if isinstance(data, dict) and data.get("type") in ("done", "session"):
                     url = data.get("chat_url")
                     if is_http_url(url):
                         return str(url).strip()
@@ -156,6 +162,39 @@ def resolve_chat_url(path: str | None = None, metadata: dict | None = None) -> s
         except Exception:
             pass
     return ""
+
+
+def resolve_unfinished_task_id(path: str | None) -> str:
+    """Return the latest unfinished MCP task_id from a gmd `.jsonl` transcript.
+
+    Returns the latest `task_id` from a `start` or `task` event only when no
+    subsequent `done` event exists; otherwise returns `""`.
+    """
+    if not path:
+        return ""
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    latest_tid = ""
+    for raw in lines:
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        t = data.get("type")
+        if t in ("start", "task"):
+            tid = data.get("task_id")
+            if isinstance(tid, str) and tid.strip():
+                latest_tid = tid.strip()
+        elif t == "done":
+            latest_tid = ""
+    return latest_tid
 
 
 def extract_gmd_run_details(

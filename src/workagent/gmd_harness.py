@@ -23,16 +23,19 @@ from .gmd_helpers import (
     LARGE_PROMPT_BYTES,
     VALID_GMD_THINKING_LEVELS,
     cancel_task_best_effort as _cancel_task_best_effort,
+    explicit_gmd_timeout_s as _explicit_gmd_timeout_s,
     format_done_text as _format_done_text,
     gmd_mode as _gmd_mode,
     gmd_profile as _gmd_profile,
     gmd_retries as _gmd_retries,
     gmd_timeout_s as _gmd_timeout_s,
     has_flag as _has_flag,
+    is_http_url as _is_http_url,
     kill_process_group as _kill_process_group,
     parse_stderr_error as _parse_stderr_error,
     read_last_gmd_events as _read_last_gmd_events,
     resolve_chat_url,
+    resolve_unfinished_task_id,
 )
 
 
@@ -105,20 +108,71 @@ class GmdHarness(Harness):
         binary = resolve_gmd_binary()
         dedup_extras: list[str] = []
         seen_continue = False
-        for arg in list(extra_args or []):
+        seen_chat_url = False
+        seen_resume_task_id = False
+        raw_extras = list(extra_args or [])
+        i = 0
+        while i < len(raw_extras):
+            arg = raw_extras[i]
             if arg == "--continue":
                 if seen_continue:
+                    i += 1
                     continue
                 seen_continue = True
+                dedup_extras.append(arg)
+                i += 1
+                continue
+            if arg == "--chat-url":
+                if seen_chat_url:
+                    i += 2 if i + 1 < len(raw_extras) else 1
+                    continue
+                seen_chat_url = True
+                dedup_extras.append(arg)
+                if i + 1 < len(raw_extras):
+                    dedup_extras.append(raw_extras[i + 1])
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if arg.startswith("--chat-url="):
+                if seen_chat_url:
+                    i += 1
+                    continue
+                seen_chat_url = True
+                dedup_extras.append(arg)
+                i += 1
+                continue
+            if arg == "--resume-task-id":
+                if seen_resume_task_id:
+                    i += 2 if i + 1 < len(raw_extras) else 1
+                    continue
+                seen_resume_task_id = True
+                dedup_extras.append(arg)
+                if i + 1 < len(raw_extras):
+                    dedup_extras.append(raw_extras[i + 1])
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if arg.startswith("--resume-task-id="):
+                if seen_resume_task_id:
+                    i += 1
+                    continue
+                seen_resume_task_id = True
+                dedup_extras.append(arg)
+                i += 1
+                continue
             dedup_extras.append(arg)
+            i += 1
         extras = dedup_extras
         argv = [binary, "ask"]
         if no_tty:
             argv.extend(["--stream", "--json"])
             if not _has_flag(extras, "--strict-outcome"):
                 argv.append("--strict-outcome")
-        if not _has_flag(extras, "--timeout"):
-            argv.extend(["--timeout", str(_gmd_timeout_s())])
+        explicit_timeout = _explicit_gmd_timeout_s()
+        if explicit_timeout is not None and not _has_flag(extras, "--timeout"):
+            argv.extend(["--timeout", str(explicit_timeout)])
         profile = _gmd_profile()
         if profile and not _has_flag(extras, "--profile"):
             argv.extend(["--profile", profile])
@@ -201,6 +255,7 @@ class GmdHarness(Harness):
                 sf_handle = sf_path.open("a", encoding="utf-8")
 
             task_id = ""
+            last_session_url = ""
             deadline = time.monotonic() + eff_timeout if eff_timeout is not None else None
             timed_out = threading.Event()
             timer: threading.Timer | None = None
@@ -267,6 +322,17 @@ class GmdHarness(Harness):
                                         tid = ev.get("task_id")
                                         if isinstance(tid, str) and tid.strip():
                                             task_id = tid.strip()
+                                    elif ev_type == "session":
+                                        _reset_watchdog()
+                                        chat_url = str(ev.get("chat_url") or "").strip()
+                                        if _is_http_url(chat_url) and chat_url != last_session_url:
+                                            last_session_url = chat_url
+                                            print(f"[gmd] chat_url={chat_url}", file=sys.stderr, flush=True)
+                                            if on_conversation_id is not None:
+                                                try:
+                                                    on_conversation_id(chat_url)
+                                                except Exception:
+                                                    pass
                                     elif ev_type == "delta":
                                         _reset_watchdog()
                                         chunk = ev.get("text")
@@ -347,7 +413,13 @@ class GmdHarness(Harness):
 
     def session_file_flag(self, path: str, metadata: dict | None = None) -> list[str]:
         chat_url = resolve_chat_url(path, metadata)
-        return ["--chat-url", chat_url, "--continue"] if chat_url else []
+        if not chat_url:
+            return []
+        flags = ["--chat-url", chat_url, "--continue"]
+        unfinished_tid = resolve_unfinished_task_id(path)
+        if unfinished_tid:
+            flags.extend(["--resume-task-id", unfinished_tid])
+        return flags
 
     def resume_argv(self, session_file: str, metadata: dict | None = None,
                     model: str | None = None,
