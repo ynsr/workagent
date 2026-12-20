@@ -28,6 +28,8 @@ def _finalize_db_run(db_path: Path, run_id: int, exit_code: int) -> None:
         from . import store_sqlite as _sq
         state = "finished" if exit_code in (0, 2) else "failed"
         _sq.finish_run(db_path, run_id, state, exit_code=exit_code)
+        if state == "failed":
+            _sq.reconcile_failed_flow_run(db_path, run_id, exit_code)
     except Exception:
         pass
 

@@ -153,3 +153,358 @@ def test_web_mirror_run_reconciles_orphaned_running_flow_on_kill(isolated_config
     assert updated_child is not None
     assert updated_child["state"] == "failed"
     assert updated_child["exit_code"] == -15
+
+
+def test_supervisor_finalize_db_run_reconciles_flow_and_descendants(isolated_config):
+    """Supervisor exit on a failed flow reconciles running child/grandchild runs and flow (#330)."""
+    from workagent.run_supervised import _finalize_db_run
+
+    db = sq.db_path()
+    sq.init_db(db)
+    flow = sf.create_flow(db, template_label="t330", worktree_ref="wt-330")
+    sf.update_flow(db, flow["id"], status="running")
+
+    parent_rid = sq.insert_run(
+        db, "flow", ["run", "t330", "wt-330"], None,
+        state="running", initiator_command="flow", session_type="flow",
+        flow_id=flow["id"],
+    )
+    step_rid = sq.insert_run(
+        db, "start", ["wt-330"], None,
+        state="running", initiator_command="start", session_type="start",
+        flow_id=flow["id"], parent_run_id=parent_rid, step_index=0,
+        metadata={"origin": "flow-step"},
+    )
+    grandchild_rid = sq.insert_run(
+        db, "start", ["wt-330"], None,
+        state="running", initiator_command="start", session_type="start",
+        flow_id=flow["id"], parent_run_id=step_rid,
+    )
+
+    _finalize_db_run(db, parent_rid, -9)
+
+    assert sq.get_run(db, parent_rid, include_deleted_worktrees=True)["state"] == "failed"
+    assert sq.get_run(db, step_rid, include_deleted_worktrees=True)["state"] == "failed"
+    assert sq.get_run(db, step_rid, include_deleted_worktrees=True)["exit_code"] == -9
+    assert sq.get_run(db, grandchild_rid, include_deleted_worktrees=True)["state"] == "failed"
+    assert sf.get_flow(db, flow["id"], include_deleted_worktrees=True)["status"] == "failed"
+
+
+def test_finalize_rehydrated_run_reconciles_already_failed_parent_flow(isolated_config):
+    """If supervisor already marked parent failed, rehydrate still reconciles running flow/steps (#330)."""
+    from workagent import run_store, web_runs
+    from workagent.web_runs import Registry
+
+    db = sq.db_path()
+    sq.init_db(db)
+    flow = sf.create_flow(db, template_label="t330", worktree_ref="wt-330")
+    sf.update_flow(db, flow["id"], status="running")
+
+    parent_rid = sq.insert_run(
+        db, "flow", ["run", "t330", "wt-330"], 1,
+        state="failed", initiator_command="flow", session_type="flow",
+        flow_id=flow["id"],
+        metadata={"origin": "web-run", "web_run_id": "rehyd330"},
+    )
+    step_rid = sq.insert_run(
+        db, "review", ["wt-330"], None,
+        state="running", initiator_command="review", session_type="review",
+        flow_id=flow["id"], parent_run_id=parent_rid, step_index=0,
+        metadata={"origin": "flow-step"},
+    )
+    d = run_store.new_run_dir("rehyd330")
+    run_store.write_meta(d, {
+        "command": "flow", "args": ["run", "t330", "wt-330"],
+        "target": "flow:t330:wt-330", "created": 100.0,
+        "db_run_id": parent_rid,
+    })
+    run_store.write_exit(d, 1)
+
+    web_runs.rehydrate(Registry())
+
+    assert sq.get_run(db, step_rid, include_deleted_worktrees=True)["state"] == "failed"
+    assert sf.get_flow(db, flow["id"], include_deleted_worktrees=True)["status"] == "failed"
+
+
+def test_rehydrate_reconciles_orphaned_web_flow_run_and_steps(isolated_config):
+    """Orphaned web flow run (run_dir gone) reconciles parent, child step, and flow (#330)."""
+    from workagent import web_runs
+    from workagent.web_runs import Registry
+
+    db = sq.db_path()
+    sq.init_db(db)
+    flow = sf.create_flow(db, template_label="t330", worktree_ref="wt-330")
+    sf.update_flow(db, flow["id"], status="running")
+
+    parent_rid = sq.insert_run(
+        db, "flow", ["run", "t330", "wt-330"], None,
+        state="running", initiator_command="flow", session_type="flow",
+        flow_id=flow["id"],
+        metadata={"origin": "web-run", "web_run_id": "gone330"},
+    )
+    step_rid = sq.insert_run(
+        db, "cleanup", ["wt-330"], None,
+        state="running", initiator_command="cleanup", session_type="cleanup",
+        flow_id=flow["id"], parent_run_id=parent_rid, step_index=1,
+        metadata={"origin": "flow-step"},
+    )
+
+    web_runs.rehydrate(Registry())
+
+    assert sq.get_run(db, parent_rid, include_deleted_worktrees=True)["state"] == "failed"
+    assert sq.get_run(db, step_rid, include_deleted_worktrees=True)["state"] == "failed"
+    assert sf.get_flow(db, flow["id"], include_deleted_worktrees=True)["status"] == "failed"
+
+
+def test_reconcile_stale_flows_heals_pre255_and_terminal_flows(isolated_config):
+    """Stale running flow whose linked runs are already terminal (including pre-#255 shape) becomes failed (#330)."""
+    db = sq.db_path()
+    sq.init_db(db)
+    flow = sf.create_flow(db, template_label="t330", worktree_ref="wt-330")
+    sf.update_flow(db, flow["id"], status="running")
+
+    # Pre-#255 shape: parent web-run lacks flow_id; child step has flow_id.
+    parent_rid = sq.insert_run(
+        db, "flow", ["run", "t330", "wt-330"], 1,
+        state="failed", initiator_command="flow", session_type="flow",
+        metadata={"origin": "web-run", "web_run_id": "old330"},
+    )
+    step_rid = sq.insert_run(
+        db, "sync", ["wt-330"], None,
+        state="running", initiator_command="sync", session_type="sync",
+        flow_id=flow["id"], parent_run_id=parent_rid, step_index=0,
+        metadata={"origin": "flow-step"},
+    )
+
+    reconciled = sq.reconcile_stale_flows(db, active_web_ids=set())
+
+    assert flow["id"] in reconciled
+    assert sq.get_run(db, step_rid, include_deleted_worktrees=True)["state"] == "failed"
+    assert sq.get_run(db, step_rid, include_deleted_worktrees=True)["exit_code"] == 1
+    assert sf.get_flow(db, flow["id"], include_deleted_worktrees=True)["status"] == "failed"
+
+
+def test_reconcile_stale_flows_handles_dead_vs_live_cli_flow(isolated_config):
+    """Dead cli-flow PID reconciles to failed; live cli-flow PID stays running (#330)."""
+    db = sq.db_path()
+    sq.init_db(db)
+
+    dead_flow = sf.create_flow(db, template_label="t330", worktree_ref="wt-dead")
+    sf.update_flow(db, dead_flow["id"], status="running")
+    dead_parent = sq.insert_run(
+        db, "flow", ["run", "t330", "wt-dead"], None,
+        state="running", initiator_command="flow", session_type="flow",
+        flow_id=dead_flow["id"],
+        metadata={"origin": "cli-flow", "flow_id": dead_flow["id"], "pid": 999999999, "pid_ticks": 1},
+    )
+    dead_step = sq.insert_run(
+        db, "start", ["wt-dead"], None,
+        state="running", initiator_command="start", session_type="start",
+        flow_id=dead_flow["id"], parent_run_id=dead_parent, step_index=0,
+        metadata={"origin": "flow-step"},
+    )
+
+    live_flow = sf.create_flow(db, template_label="t330", worktree_ref="wt-live")
+    sf.update_flow(db, live_flow["id"], status="running")
+    live_parent = sq.insert_run(
+        db, "flow", ["run", "t330", "wt-live"], None,
+        state="running", initiator_command="flow", session_type="flow",
+        flow_id=live_flow["id"],
+        metadata={
+            "origin": "cli-flow",
+            "flow_id": live_flow["id"],
+            "pid": os.getpid(),
+            "pid_ticks": store._proc_start_ticks(os.getpid()),
+        },
+    )
+
+    sq.reconcile_stale_flows(db, active_web_ids=set())
+
+    assert sq.get_run(db, dead_parent, include_deleted_worktrees=True)["state"] == "failed"
+    assert sq.get_run(db, dead_step, include_deleted_worktrees=True)["state"] == "failed"
+    assert sf.get_flow(db, dead_flow["id"], include_deleted_worktrees=True)["status"] == "failed"
+
+    assert sq.get_run(db, live_parent, include_deleted_worktrees=True)["state"] == "running"
+    assert sf.get_flow(db, live_flow["id"], include_deleted_worktrees=True)["status"] == "running"
+
+
+def test_reconcile_stale_flows_zero_run_grace_period(isolated_config):
+    """Zero-run running flows stay running within grace period and fail once stale (#330)."""
+    db = sq.db_path()
+    sq.init_db(db)
+
+    fresh_flow = sf.create_flow(db, template_label="t330", worktree_ref="wt-fresh")
+    sf.update_flow(db, fresh_flow["id"], status="running")
+
+    old_flow = sf.create_flow(db, template_label="t330", worktree_ref="wt-old")
+    sf.update_flow(db, old_flow["id"], status="running")
+    with sq.connect(db) as conn:
+        conn.execute(
+            "UPDATE flows SET modified_at = ? WHERE id = ?",
+            ("2020-01-01T00:00:00+00:00", old_flow["id"]),
+        )
+
+    reconciled = sq.reconcile_stale_flows(db, active_web_ids=set(), orphan_grace_seconds=60.0)
+
+    assert old_flow["id"] in reconciled
+    assert fresh_flow["id"] not in reconciled
+    assert sf.get_flow(db, old_flow["id"], include_deleted_worktrees=True)["status"] == "failed"
+    assert sf.get_flow(db, fresh_flow["id"], include_deleted_worktrees=True)["status"] == "running"
+
+
+def test_web_mirror_run_reconciles_message_flow_command(isolated_config):
+    """message flow run failing non-zero also reconciles its flow and step runs (#330)."""
+    db = sq.db_path()
+    sq.init_db(db)
+    flow = sf.create_flow(db, template_label="t330", worktree_ref="wt-msg")
+    sf.update_flow(db, flow["id"], status="running")
+
+    parent_rid = sq.insert_run(
+        db, "message", ["flow", "run", "t330", "wt-msg"], None,
+        state="running", initiator_command="message", session_type="flow",
+        flow_id=flow["id"],
+    )
+    child_rid = sq.insert_run(
+        db, "start", ["wt-msg"], None,
+        state="running", initiator_command="start", session_type="start",
+        flow_id=flow["id"], parent_run_id=parent_rid, step_index=0,
+        metadata={"origin": "flow-step"},
+    )
+
+    run = Run(
+        id=f"db-{parent_rid}",
+        command="message",
+        args=["flow", "run", "t330", "wt-msg"],
+        target="message:flow:t330",
+        db_run_id=parent_rid,
+    )
+    run.exit_code = 1
+    run.state = "failed"
+
+    _mirror_run(run)
+
+    assert sf.get_flow(db, flow["id"], include_deleted_worktrees=True)["status"] == "failed"
+    assert sq.get_run(db, child_rid, include_deleted_worktrees=True)["state"] == "failed"
+
+
+def test_api_flows_and_cli_flow_list_reconcile_stale_flows(isolated_config):
+    """GET /api/flows and `workagent flow list` heal stale running flows without a restart (#330)."""
+    from fastapi.testclient import TestClient
+    import workagent.cli  # noqa: F401
+    import workagent.cli_flow as cli_mod
+    from workagent.webapp import create_app
+
+    db = sq.db_path()
+    sq.init_db(db)
+
+    flow_api = sf.create_flow(db, template_label="t330", worktree_ref="wt-api")
+    sf.update_flow(db, flow_api["id"], status="running")
+    sq.insert_run(
+        db, "flow", ["run", "t330", "wt-api"], 1,
+        state="failed", initiator_command="flow", session_type="flow",
+        flow_id=flow_api["id"],
+    )
+
+    client = TestClient(
+        create_app(
+            isolated_config,
+            "127.0.0.1",
+            3344,
+            frozenset({"127.0.0.1", "localhost", "testserver"}),
+        ),
+        base_url="http://127.0.0.1:3344",
+    )
+    resp = client.get("/api/flows")
+    assert resp.status_code == 200
+    flows_body = resp.json()["flows"]
+    by_id = {f["id"]: f for f in flows_body}
+    assert by_id[flow_api["id"]]["status"] == "failed"
+
+    # Also verify GET /api/status reconciles a newly-stale flow.
+    flow_status = sf.create_flow(db, template_label="t330", worktree_ref="wt-status")
+    sf.update_flow(db, flow_status["id"], status="running")
+    sq.insert_run(
+        db, "flow", ["run", "t330", "wt-status"], 1,
+        state="failed", initiator_command="flow", session_type="flow",
+        flow_id=flow_status["id"],
+    )
+    status_resp = client.get("/api/status")
+    assert status_resp.status_code == 200
+    assert sf.get_flow(db, flow_status["id"], include_deleted_worktrees=True)["status"] == "failed"
+
+    # Also verify CLI `flow list` reconciles a newly-stale flow.
+    flow_cli = sf.create_flow(db, template_label="t330", worktree_ref="wt-cli")
+    sf.update_flow(db, flow_cli["id"], status="running")
+    sq.insert_run(
+        db, "flow", ["run", "t330", "wt-cli"], 1,
+        state="failed", initiator_command="flow", session_type="flow",
+        flow_id=flow_cli["id"],
+    )
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, ["flow", "list", "--json"])
+    assert res.exit_code == 0
+    assert sf.get_flow(db, flow_cli["id"], include_deleted_worktrees=True)["status"] == "failed"
+
+    # Also verify CLI `flow show` reconciles a newly-stale flow.
+    flow_show = sf.create_flow(db, template_label="t330", worktree_ref="wt-show")
+    sf.update_flow(db, flow_show["id"], status="running")
+    sq.insert_run(
+        db, "flow", ["run", "t330", "wt-show"], 1,
+        state="failed", initiator_command="flow", session_type="flow",
+        flow_id=flow_show["id"],
+    )
+    res_show = runner.invoke(cli_mod.app, ["flow", "show", str(flow_show["id"]), "--json"])
+    assert res_show.exit_code == 0
+    assert sf.get_flow(db, flow_show["id"], include_deleted_worktrees=True)["status"] == "failed"
+
+
+def test_reconcile_dead_web_run_with_running_step_and_orphaned_grandchild(isolated_config):
+    """Dead web-run with running flow-step and orphaned step with running grandchild both reconcile in one pass."""
+    db = sq.db_path()
+    sq.init_db(db)
+
+    # 1. Dead web-run parent + still-running flow-step child.
+    flow1 = sf.create_flow(db, template_label="t330", worktree_ref="wt-web-dead")
+    sf.update_flow(db, flow1["id"], status="running")
+    web_parent = sq.insert_run(
+        db, "flow", ["run", "t330", "wt-web-dead"], 1,
+        state="running", initiator_command="flow", session_type="flow",
+        flow_id=flow1["id"],
+        metadata={"origin": "web-run", "web_run_id": "web-dead-1"},
+    )
+    web_child = sq.insert_run(
+        db, "start", ["t330"], 1,
+        state="running", initiator_command="flow", session_type="start",
+        parent_run_id=web_parent, flow_id=flow1["id"], step_index=0,
+        metadata={"origin": "flow-step"},
+    )
+
+    # 2. Failed parent -> orphaned flow-step child -> still-running grandchild.
+    flow2 = sf.create_flow(db, template_label="t330", worktree_ref="wt-grandchild")
+    sf.update_flow(db, flow2["id"], status="running")
+    dead_parent = sq.insert_run(
+        db, "flow", ["run", "t330", "wt-grandchild"], 1,
+        state="failed", initiator_command="flow", session_type="flow",
+        flow_id=flow2["id"],
+    )
+    orphan_step = sq.insert_run(
+        db, "start", ["t330"], 1,
+        state="running", initiator_command="flow", session_type="start",
+        parent_run_id=dead_parent, flow_id=flow2["id"], step_index=0,
+        metadata={"origin": "flow-step"},
+    )
+    grandchild = sq.insert_run(
+        db, "review", ["t330"], 1,
+        state="running", initiator_command="flow", session_type="review",
+        parent_run_id=orphan_step, flow_id=flow2["id"], step_index=1,
+    )
+
+    reconciled = sq.reconcile_stale_flows(db, active_web_ids=set())
+    assert flow1["id"] in reconciled
+    assert flow2["id"] in reconciled
+    assert sq.get_run(db, web_parent, include_deleted_worktrees=True)["state"] == "failed"
+    assert sq.get_run(db, web_child, include_deleted_worktrees=True)["state"] == "failed"
+    assert sf.get_flow(db, flow1["id"], include_deleted_worktrees=True)["status"] == "failed"
+    assert sq.get_run(db, orphan_step, include_deleted_worktrees=True)["state"] == "failed"
+    assert sq.get_run(db, grandchild, include_deleted_worktrees=True)["state"] == "failed"
+    assert sf.get_flow(db, flow2["id"], include_deleted_worktrees=True)["status"] == "failed"

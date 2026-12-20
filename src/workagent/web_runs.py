@@ -248,33 +248,22 @@ def _stamp_fixed_review(db, run: Run) -> None:
         print(f"workagent: _close_stuck_rows failed: {exc}", file=sys.stderr)
 
 
+def active_web_run_ids(registry: Registry) -> set[str]:
+    """Return IDs of currently running in-memory web runs."""
+    with registry.lock:
+        return {
+            rid
+            for rid, run in registry.runs.items()
+            if getattr(run, "state", "") == "running"
+        }
+
+
 def _reconcile_failed_flow_run(db: Path, parent_rid: int, exit_code: int | None) -> None:
     """Best-effort: when a web-launched flow run exits non-zero (e.g. SIGKILL/SIGTERM),
     mark any still-running child step runs and linked running flows as failed."""
     try:
-        from . import store_flows as _sf, store_sqlite as _sq
-        if not db.exists():
-            return
-        flow_ids: set[int] = set()
-        with _sq.connect(db) as conn:
-            parent_row = conn.execute(
-                "SELECT flow_id FROM runs WHERE id = ?", (parent_rid,)
-            ).fetchone()
-            if parent_row and parent_row[0]:
-                flow_ids.add(int(parent_row[0]))
-            children = conn.execute(
-                "SELECT id, state, flow_id FROM runs WHERE parent_run_id = ?",
-                (parent_rid,),
-            ).fetchall()
-        for child_id, child_state, child_fid in children:
-            if child_fid:
-                flow_ids.add(int(child_fid))
-            if child_state == "running":
-                _sq.finish_run(db, int(child_id), "failed", exit_code=exit_code)
-        for fid in flow_ids:
-            flow = _sf.get_flow(db, fid, include_deleted_worktrees=True)
-            if flow is not None and flow.get("status") == "running":
-                _sf.update_flow(db, fid, status="failed")
+        from . import store_sqlite as _sq
+        _sq.reconcile_failed_flow_run(db, parent_rid, exit_code)
     except Exception as exc:
         print(f"[workagent-web] flow reconciliation error: {exc}", file=sys.stderr)
 
@@ -317,7 +306,7 @@ def _mirror_run(run: Run) -> None:
                 cost_usd=run.cost_usd,
             )
             _stamp_fixed_review(db, run)
-            if run.command == "flow" and run.exit_code not in (0, 2):
+            if run.exit_code not in (0, 2):
                 _reconcile_failed_flow_run(db, rid, run.exit_code)
         except Exception as e:
             print(f"[web] run mirror failed: {e}", file=sys.stderr, flush=True)
@@ -1226,7 +1215,12 @@ def _finalize_rehydrated_run(d: Path, meta: dict, exit_code: int) -> None:
         if not db.exists():
             return
         existing = _sq.get_run(db, rid, include_deleted_worktrees=True)
-        if existing is None or existing.get("state") != "running":
+        if existing is None:
+            return
+        if existing.get("state") != "running":
+            if exit_code not in (0, 2) or existing.get("state") == "failed":
+                ec = exit_code if exit_code not in (0, 2) else existing.get("exit_code")
+                _reconcile_failed_flow_run(db, rid, ec)
             return
     except Exception:
         return
@@ -1309,7 +1303,9 @@ def rehydrate(registry: Registry) -> dict:
         from . import store_sqlite as _sq
         db = _sq.db_path()
         if db.exists():
-            _sq.reconcile_orphaned_web_runs(db, set(registry.runs.keys()))
+            active_ids = active_web_run_ids(registry)
+            _sq.reconcile_orphaned_web_runs(db, active_ids)
+            _sq.reconcile_stale_flows(db, active_web_ids=active_ids)
     except Exception as exc:
         print(f"workagent: _close_stuck_rows failed: {exc}", file=sys.stderr)
     return {"adopted": adopted, "closed": closed}
