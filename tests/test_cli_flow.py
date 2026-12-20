@@ -1985,3 +1985,118 @@ def test_finish_step_run_preserves_waiting_user_response_and_existing_failure(is
     assert rel_row["state"] == "failed"
     assert rel_row["exit_code"] == 1
     assert "outer release failure" in (rel_row.get("output") or "")
+
+
+def test_start_step_picks_matching_repo_when_issue_has_multiple_worktrees(monkeypatch):
+    """Issue #324: start step must recover the key matching config['repo']
+    when the same Jira issue already has worktrees in other repos (instead of
+    falling back to the stale wrong key from an unrelated repo)."""
+    import workagent.cli_flow_steps as m
+    import workagent.cli_start as s
+
+    links = {
+        "IPG-1163--branchless-rollback-docs@projectx": {
+            "worktree": "/wt/projectx",
+            "branch": "IPG-1163--branchless-rollback-docs",
+            "repo": "/repos/projectx",
+            "issue_url": "https://tribe.jibit.cloud/browse/IPG-1163",
+        },
+        "jira:IPG-1163@ap-ipg": {
+            "worktree": "/wt/ap-ipg",
+            "branch": "IPG-1163--ci-cd",
+            "repo": "/repos/ap-ipg",
+            "issue_url": "https://tribe.jibit.cloud/browse/IPG-1163",
+        },
+        "jira:IPG-1163@behpardakht-ipg": {
+            "worktree": "/wt/behpardakht-ipg",
+            "branch": "IPG-1163--ci-cd",
+            "repo": "/repos/behpardakht-ipg",
+            "issue_url": "https://tribe.jibit.cloud/browse/IPG-1163",
+        },
+    }
+    repo_map = {
+        "ap-ipg": "/repos/ap-ipg",
+        "behpardakht-ipg": "/repos/behpardakht-ipg",
+        "projectx": "/repos/projectx",
+    }
+    monkeypatch.setattr(s.start, "__wrapped__", lambda *a, **k: None)
+    monkeypatch.setattr("workagent.store.load_links", lambda **k: dict(links))
+    monkeypatch.setattr("workagent.repos.resolve_repo", lambda r, cwd=None: repo_map[r])
+
+    out = m.run_start_step(
+        "IPG-1163",
+        "IPG-1163--branchless-rollback-docs@projectx",
+        {"launch": True, "repo": "ap-ipg"},
+        False,
+        lambda *a, **k: {},
+        lambda *a, **k: {},
+    )
+    assert out["key"] == "jira:IPG-1163@ap-ipg"
+    assert out["status"] == "started"
+
+
+def test_flow_run_ignores_mismatched_repo_worktree_before_start_step(tmp_path, monkeypatch):
+    """Issue #324: when launching a flow with a start step targeting --repo ap-ipg,
+    a pre-existing worktree for the same Jira issue in projectx must not be
+    reused as the flow's initial worktree_ref (or stamped onto run rows)."""
+    from typer.testing import CliRunner
+    from workagent import cli_flow as cf
+    from workagent import repos, store
+
+    runner = CliRunner()
+    ap_repo = tmp_path / "ap-ipg"
+    px_repo = tmp_path / "projectx"
+    ap_repo.mkdir()
+    px_repo.mkdir()
+    repos.register_repo("ap-ipg", ap_repo, tracker_key="jira:IPG")
+    repos.register_repo("projectx", px_repo, tracker_key="jira:IPG")
+    store.record_link(
+        "IPG-1163--branchless-rollback-docs@projectx",
+        {
+            "issue": "IPG-1163",
+            "worktree": str(px_repo),
+            "branch": "IPG-1163--branchless-rollback-docs",
+            "repo": str(px_repo),
+            "issue_url": "https://tribe.jibit.cloud/browse/IPG-1163",
+        },
+    )
+    store.create_template(
+        label="issue_start_review_test_324",
+        name="Issue Start Review Test 324",
+        steps=[
+            {"kind": "start", "execution_mode": "parallel", "config": {"repo": "ap-ipg"}},
+            {"kind": "review", "execution_mode": "parallel", "config": {}},
+        ],
+    )
+
+    seen: dict = {}
+
+    def fake_start(ref, key, cfg, json_out):
+        seen["start_key_in"] = key
+        ap_wt = tmp_path / "wt-ap-ipg"
+        ap_wt.mkdir()
+        store.record_link(
+            "jira:IPG-1163@ap-ipg",
+            {
+                "issue": "IPG-1163",
+                "worktree": str(ap_wt),
+                "branch": "IPG-1163--ci-cd",
+                "repo": str(ap_repo),
+                "issue_url": "https://tribe.jibit.cloud/browse/IPG-1163",
+            },
+        )
+        return {"key": "jira:IPG-1163@ap-ipg", "status": "started"}
+
+    def fake_review(key, cfg, fix, json_out):
+        seen["review_key"] = key
+        return {"key": key, "status": "reviewed"}
+
+    monkeypatch.setattr(cf, "_run_start_step", fake_start)
+    monkeypatch.setattr(cf, "_run_review_step", fake_review)
+
+    res = runner.invoke(cf.app, ["flow", "run", "issue_start_review_test_324", "IPG-1163", "--yes"])
+    assert res.exit_code == 0, res.output
+    assert seen["start_key_in"] == ""
+    assert seen["review_key"] == "jira:IPG-1163@ap-ipg"
+    flows = [f for f in store.list_flows() if f.get("template_label") == "issue_start_review_test_324"]
+    assert flows and flows[-1]["worktree_ref"] == "jira:IPG-1163@ap-ipg"
