@@ -679,10 +679,7 @@ def register_runs_routes(app, registry) -> None:
         runs = sorted(registry.runs.values(), key=lambda r: r.created)
         live = [_summary(r) for r in runs]
         if wt_filter:
-            live = [
-                r for r in live
-                if r.get("worktree_ref") == wt_filter or wt_filter in str(r.get("target") or "")
-            ]
+            live = [r for r in live if r.get("worktree_ref") == wt_filter]
         live_ids = {str(r["id"]) for r in live}
         live_db_ids = {r.db_run_id for r in runs if r.db_run_id}
         live_by_db_id = {f"db-{r.db_run_id}": r.id for r in runs if r.db_run_id}

@@ -55,11 +55,7 @@ function StepIcon({ status }: { status: string }) {
   return <Circle aria-hidden className="size-4 text-muted-foreground" />
 }
 
-const DELETED_SUFFIX = " (deleted)"
-
-function stripDeletedSuffix(label: string): string {
-  return label.endsWith(DELETED_SUFFIX) ? label.slice(0, -DELETED_SUFFIX.length) : label
-}
+import { useWorktreeFilterOptions, stripDeletedSuffix } from "@/hooks/useWorktreeFilterOptions"
 
 export function Flows() {
   const navigate = useNavigate()
@@ -119,33 +115,11 @@ export function Flows() {
     })
     return filtered
   }, [data, statusFilter])
-  const deletedWorktreeKeys = useMemo(() => {
-    const set = new Set<string>()
-    for (const [k, entry] of Object.entries(allWorktrees ?? {})) {
-      if (entry?.deleted_at) set.add(k)
-    }
-    return set
-  }, [allWorktrees])
-  const worktreeOptions = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const [k, entry] of Object.entries(allWorktrees ?? {})) {
-      map.set(k, entry?.deleted_at ? `${k}${DELETED_SUFFIX}` : k)
-    }
-    for (const f of allRows) {
-      if (f.worktree_ref && !map.has(f.worktree_ref)) {
-        map.set(f.worktree_ref, f.worktree_ref)
-      }
-    }
-    if (worktreeFilter && !map.has(worktreeFilter)) {
-      map.set(worktreeFilter, worktreeFilter)
-    }
-    return ["(all worktrees)", ...[...map.values()].sort()]
-  }, [allWorktrees, allRows, worktreeFilter])
-  const selectedWorktreeLabel = !worktreeFilter
-    ? "(all worktrees)"
-    : deletedWorktreeKeys.has(worktreeFilter)
-      ? `${worktreeFilter}${DELETED_SUFFIX}`
-      : worktreeFilter
+  const { worktreeOptions, selectedWorktreeLabel } = useWorktreeFilterOptions(
+    allWorktrees,
+    allRows,
+    worktreeFilter,
+  )
 
   function setParam(key: string, value: string) {
     const next = new URLSearchParams(params)

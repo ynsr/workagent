@@ -1568,6 +1568,7 @@ def insert_run(path: Path, command: str, args: list[str],
                 "WHERE id = ? "
                 "  AND (worktree_ref IS NULL OR worktree_ref = '') "
                 "  AND NOT (command = 'review' AND args LIKE '%\"--all\"%') "
+                "  AND command != 'orchestrate' "
                 "  AND EXISTS (SELECT 1 FROM worktrees WHERE ref_key = ?)",
                 (worktree_ref, eff_parent, worktree_ref),
             )

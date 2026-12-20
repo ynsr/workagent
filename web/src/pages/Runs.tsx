@@ -39,11 +39,7 @@ interface FlowKey {
   repo_snapshot?: { launch_ref?: string }
 }
 
-const DELETED_SUFFIX = " (deleted)"
-
-function stripDeletedSuffix(label: string): string {
-  return label.endsWith(DELETED_SUFFIX) ? label.slice(0, -DELETED_SUFFIX.length) : label
-}
+import { useWorktreeFilterOptions, stripDeletedSuffix } from "@/hooks/useWorktreeFilterOptions"
 
 /** Web run targets embed the raw launch ref (`flow:<tpl>:<raw-ref>`), while
  * older rows resolved the worktree ref — match the row's worktree_ref AND
@@ -252,33 +248,11 @@ export function Runs() {
       ),
     [runs, filter, flowRow, flowMissing, worktreeFilter, target, repoTabs.repoFilter, repos],
   )
-  const deletedWorktreeKeys = useMemo(() => {
-    const set = new Set<string>()
-    for (const [k, entry] of Object.entries(allWorktrees ?? {})) {
-      if (entry?.deleted_at) set.add(k)
-    }
-    return set
-  }, [allWorktrees])
-  const worktreeOptions = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const [k, entry] of Object.entries(allWorktrees ?? {})) {
-      map.set(k, entry?.deleted_at ? `${k}${DELETED_SUFFIX}` : k)
-    }
-    for (const r of runs ?? []) {
-      if (r.worktree_ref && !map.has(r.worktree_ref)) {
-        map.set(r.worktree_ref, r.worktree_ref)
-      }
-    }
-    if (worktreeFilter && !map.has(worktreeFilter)) {
-      map.set(worktreeFilter, worktreeFilter)
-    }
-    return ["(all worktrees)", ...[...map.values()].sort()]
-  }, [allWorktrees, runs, worktreeFilter])
-  const selectedWorktreeLabel = !worktreeFilter
-    ? "(all worktrees)"
-    : deletedWorktreeKeys.has(worktreeFilter)
-      ? `${worktreeFilter}${DELETED_SUFFIX}`
-      : worktreeFilter
+  const { worktreeOptions, selectedWorktreeLabel } = useWorktreeFilterOptions(
+    allWorktrees,
+    runs,
+    worktreeFilter,
+  )
   const flat = filter !== "all" || Boolean(target)
   const navigableRuns = useMemo(() => {
     if (flat) return filtered
