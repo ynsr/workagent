@@ -336,6 +336,10 @@ export interface ReleaseStatus {
   releasing?: boolean
   ci?: string
   ci_url?: string
+  default_ci?: string
+  default_ci_url?: string
+  release_ci?: string
+  release_ci_url?: string
   fetched_at?: string | null
   dirty?: boolean
   dirty_files?: string[]
