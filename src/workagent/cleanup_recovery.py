@@ -112,7 +112,7 @@ def build_fix_tests_prompt(
         "1. Diagnose the root cause and fix the code, tests, or dependencies.",
         "2. You are FORBIDDEN from deleting, skipping, xfailing, or weakening tests just to make the suite pass.",
         "3. Re-run the relevant tests locally to verify your fix.",
-        f"4. Leave `git status` clean, commit your fix, and push to `origin/{branch}` "
+        f"4. Leave `git status` clean; if you changed repo files, commit your fix and push to `origin/{branch}` "
         f"(verify `git log origin/{branch}..HEAD` is empty).",
         "",
         backend.VERDICT_SUFFIX,
@@ -227,11 +227,6 @@ def run_tests_with_autofix(
             )
             _harness(prompt)
             head_after = _head(wt)
-            if head_after == head_before:
-                raise HarnessError(
-                    f"cleanup --auto-fix-tests: no progress (HEAD unchanged at {head_after[:12]}); aborting.",
-                    exit_code=EXIT_GENERAL,
-                )
             if _dirty(wt):
                 raise HarnessError(
                     "cleanup --auto-fix-tests: harness left dirty worktree; aborting.",
@@ -242,6 +237,20 @@ def run_tests_with_autofix(
                     f"cleanup --auto-fix-tests: harness left unpushed commits on {branch}; aborting.",
                     exit_code=EXIT_GENERAL,
                 )
+            if head_after == head_before:
+                eprint(
+                    f"cleanup: HEAD unchanged after auto-fix ({head_after[:12]}); "
+                    "re-running tests to verify..."
+                )
+                try:
+                    _run()
+                    return head_changed
+                except CommandFailedError:
+                    raise HarnessError(
+                        f"cleanup --auto-fix-tests: no progress (HEAD unchanged at {head_after[:12]} "
+                        "and tests still failing); aborting.",
+                        exit_code=EXIT_GENERAL,
+                    )
             head_changed = True
 
 

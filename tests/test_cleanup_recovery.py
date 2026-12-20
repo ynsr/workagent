@@ -93,6 +93,58 @@ def test_run_tests_with_autofix_succeeds_after_one_fix(tmp_path: Path) -> None:
     assert calls == {"test": 2, "harness": 1}
 
 
+def test_run_tests_with_autofix_succeeds_without_head_change(tmp_path: Path) -> None:
+    """Environmental/cache fix (e.g. stale Maven .lastUpdated) leaves HEAD unchanged; re-run passes."""
+    calls = {"test": 0, "harness": 0}
+
+    def fake_run_tests():
+        calls["test"] += 1
+        if calls["test"] == 1:
+            raise CommandFailedError("failed", command="mvn verify", returncode=1, stdout="[ERROR] transfer failed", stderr="")
+
+    def fake_harness(prompt: str) -> None:
+        calls["harness"] += 1
+        assert "transfer failed" in prompt
+
+    changed = cr.run_tests_with_autofix(
+        key="K-1",
+        entry={"repo": str(tmp_path), "worktree": str(tmp_path), "branch": "feat/x"},
+        cfg=_cfg(),
+        run_tests_fn=fake_run_tests,
+        harness_fn=fake_harness,
+        dirty_fn=lambda _wt: [],
+        head_fn=lambda _wt: "sha1",
+        unpushed_fn=lambda _wt, _br: [],
+    )
+    assert changed is False
+    assert calls == {"test": 2, "harness": 1}
+
+
+def test_run_tests_with_autofix_dirty_worktree_with_unchanged_head_reports_dirty(tmp_path: Path) -> None:
+    """If harness edits files without committing (HEAD unchanged), fail closed as dirty without re-running tests."""
+    calls = {"test": 0}
+    dirty_seq = iter([[], ["M foo.py"]])
+
+    def fake_run_tests():
+        calls["test"] += 1
+        raise CommandFailedError("failed", command="pytest", returncode=1, stdout="FAILED a", stderr="")
+
+    with pytest.raises(HarnessError) as exc:
+        cr.run_tests_with_autofix(
+            key="K-1",
+            entry={"repo": str(tmp_path), "worktree": str(tmp_path), "branch": "feat/x"},
+            cfg=_cfg(),
+            run_tests_fn=fake_run_tests,
+            harness_fn=lambda _p: None,
+            dirty_fn=lambda _wt: next(dirty_seq),
+            head_fn=lambda _wt: "sha1",
+            unpushed_fn=lambda _wt, _br: [],
+        )
+    assert exc.value.exit_code == 1
+    assert "dirty" in str(exc.value).lower()
+    assert calls["test"] == 1
+
+
 def test_run_tests_with_autofix_guardrails(tmp_path: Path) -> None:
     entry = {"repo": str(tmp_path), "worktree": str(tmp_path), "branch": "feat/x"}
 
