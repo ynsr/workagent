@@ -245,12 +245,12 @@ def run_tests_with_autofix(
                 try:
                     _run()
                     return head_changed
-                except CommandFailedError:
+                except CommandFailedError as re_err:
                     raise HarnessError(
                         f"cleanup --auto-fix-tests: no progress (HEAD unchanged at {head_after[:12]} "
                         "and tests still failing); aborting.",
                         exit_code=EXIT_GENERAL,
-                    )
+                    ) from re_err
             head_changed = True
 
 

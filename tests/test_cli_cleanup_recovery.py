@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -140,7 +141,7 @@ def test_cleanup_integration_autofix_env_fix_without_head_change(isolated_config
     store.record_link("INT-337", {"repo": str(repo), "worktree": str(repo), "branch": "feat/int-337", "pr_url": pr_url})
     monkeypatch.setattr(
         store, "load_repos",
-        lambda: {"repo": {"path": str(repo), "commands": {"pre-release": f"test ! -f {cache_marker}"}}},
+        lambda: {"repo": {"path": str(repo), "commands": {"pre-release": f"test ! -f {shlex.quote(str(cache_marker))}"}}},
     )
 
     def fake_harness(_key, _entry, _cfg, _prompt):
