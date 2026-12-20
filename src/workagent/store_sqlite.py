@@ -1561,6 +1561,17 @@ def insert_run(path: Path, command: str, args: list[str],
         cur = conn.execute(
             f"INSERT INTO runs ({', '.join(names)})"
             f" VALUES ({', '.join(['?'] * len(names))})", vals)
+        eff_parent = vals[names.index("parent_run_id")]
+        if eff_parent is not None and worktree_ref:
+            conn.execute(
+                "UPDATE runs SET worktree_ref = ? "
+                "WHERE id = ? "
+                "  AND (worktree_ref IS NULL OR worktree_ref = '') "
+                "  AND NOT (command = 'review' AND args LIKE '%\"--all\"%') "
+                "  AND command != 'orchestrate' "
+                "  AND EXISTS (SELECT 1 FROM worktrees WHERE ref_key = ?)",
+                (worktree_ref, eff_parent, worktree_ref),
+            )
         return cur.lastrowid
 
 
@@ -2000,7 +2011,8 @@ _NOT_DELETED = ("(r.worktree_ref IS NULL OR w.ref_key IS NULL"
 
 def list_runs(path: Path, limit: int = 200,
               include_deleted_worktrees: bool = False,
-              include_output: bool = True) -> list[dict]:
+              include_output: bool = True,
+              worktree_ref: str | None = None) -> list[dict]:
     """Persisted runs, newest first (drives GET /api/runs)."""
     if not path.exists():
         return []
@@ -2016,10 +2028,18 @@ def list_runs(path: Path, limit: int = 200,
              " r.finished_at, r.duration_ms, r.model_id, r.effort,"
              " r.input_tokens, r.output_tokens, r.cached_tokens, r.cost_usd"
              " FROM runs r LEFT JOIN worktrees w ON w.ref_key = r.worktree_ref")
+        clauses: list[str] = []
+        params: list[object] = []
         if not include_deleted_worktrees:
-            q += " WHERE " + _NOT_DELETED
+            clauses.append(_NOT_DELETED)
+        if worktree_ref:
+            clauses.append("r.worktree_ref = ?")
+            params.append(worktree_ref)
+        if clauses:
+            q += " WHERE " + " AND ".join(clauses)
         q += " ORDER BY r.id DESC LIMIT ?"
-        return [_run_dict(r) for r in conn.execute(q, (limit,)).fetchall()]
+        params.append(limit)
+        return [_run_dict(r) for r in conn.execute(q, params).fetchall()]
 
 
 def runs_by_parent(path: Path, parent_run_id: int,
@@ -2479,6 +2499,43 @@ def _schema_current(path: Path) -> bool:
             pass
 
 
+def _migrate_backfill_parent_worktree_ref(conn) -> None:
+    """Idempotently backfill NULL worktree_ref on parent runs from flows or uniform children."""
+    conn.execute(
+        "UPDATE runs SET worktree_ref = ("
+        "  SELECT f.worktree_ref FROM flows f "
+        "  WHERE f.id = runs.flow_id AND f.worktree_ref != '' "
+        "    AND EXISTS (SELECT 1 FROM worktrees w WHERE w.ref_key = f.worktree_ref)"
+        ") "
+        "WHERE (worktree_ref IS NULL OR worktree_ref = '') "
+        "  AND flow_id IS NOT NULL "
+        "  AND EXISTS ("
+        "    SELECT 1 FROM flows f JOIN worktrees w ON w.ref_key = f.worktree_ref "
+        "    WHERE f.id = runs.flow_id AND f.worktree_ref != ''"
+        "  )"
+    )
+    conn.execute(
+        "UPDATE runs SET worktree_ref = ("
+        "  SELECT MIN(c.worktree_ref) FROM runs c "
+        "  WHERE c.parent_run_id = runs.id "
+        "    AND c.worktree_ref IS NOT NULL AND c.worktree_ref != ''"
+        ") "
+        "WHERE (worktree_ref IS NULL OR worktree_ref = '') "
+        "  AND NOT (command = 'review' AND args LIKE '%\"--all\"%') "
+        "  AND (SELECT COUNT(DISTINCT c.worktree_ref) FROM runs c "
+        "       WHERE c.parent_run_id = runs.id "
+        "         AND c.worktree_ref IS NOT NULL AND c.worktree_ref != '') = 1 "
+        "  AND EXISTS ("
+        "    SELECT 1 FROM worktrees w "
+        "    WHERE w.ref_key = ("
+        "      SELECT MIN(c.worktree_ref) FROM runs c "
+        "      WHERE c.parent_run_id = runs.id "
+        "        AND c.worktree_ref IS NOT NULL AND c.worktree_ref != ''"
+        "    )"
+        "  )"
+    )
+
+
 def init_db(path: Path, defer_backfill: bool = False) -> Path:
     """Create/migrate schema synchronously (DB migrations stay on the caller).
 
@@ -2545,6 +2602,7 @@ def init_db(path: Path, defer_backfill: bool = False) -> Path:
                 _migrate_release_diff_cache(conn)
                 _migrate_change_log(conn)
                 _migrate_run_events(conn)
+                _migrate_backfill_parent_worktree_ref(conn)
         except sqlite3.OperationalError as e:
             last = e
             if "locked" not in str(e).lower():

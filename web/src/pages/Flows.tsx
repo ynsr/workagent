@@ -34,7 +34,7 @@ import {
 import type { FlowRow } from "@/lib/api"
 import { defaultExecutionMode, effectiveExecutionMode } from "@/lib/flowExecution"
 import { exactDateTime, relativeDate, copyToClipboard } from "@/lib/format"
-import { useCreateRun, useFlows } from "@/lib/queries"
+import { useCreateRun, useFlows, useStatusDeleted } from "@/lib/queries"
 
 function StatusBadge({ status }: { status: string }) {
   const tone =
@@ -55,6 +55,8 @@ function StepIcon({ status }: { status: string }) {
   return <Circle aria-hidden className="size-4 text-muted-foreground" />
 }
 
+import { useWorktreeFilterOptions, stripDeletedSuffix } from "@/hooks/useWorktreeFilterOptions"
+
 export function Flows() {
   const navigate = useNavigate()
   const createRun = useCreateRun()
@@ -63,7 +65,9 @@ export function Flows() {
   const statusFilter = (params.get("status") ?? "").trim()
   const { data, isPending, isFetching, isError, error, refetch } = useFlows(
     worktreeFilter || undefined,
+    { includeDeleted: Boolean(worktreeFilter) },
   )
+  const { data: allWorktrees } = useStatusDeleted()
   const [detail, setDetail] = useState<FlowRow | null>(null)
   const [resuming, setResuming] = useState(false)
   const pausedCmd = (detail?.step_results ?? []).find((r) => r.status === "paused")?.detail ?? ""
@@ -111,9 +115,10 @@ export function Flows() {
     })
     return filtered
   }, [data, statusFilter])
-  const worktreeOptions = useMemo(
-    () => ["(all worktrees)", ...new Set(allRows.map((f) => f.worktree_ref).filter(Boolean))].sort(),
-    [allRows],
+  const { worktreeOptions, selectedWorktreeLabel } = useWorktreeFilterOptions(
+    allWorktrees,
+    allRows,
+    worktreeFilter,
   )
 
   function setParam(key: string, value: string) {
@@ -131,9 +136,11 @@ export function Flows() {
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="min-w-52 flex-1 sm:max-w-xs">
           <SearchableSelect
-            value={worktreeFilter || "(all worktrees)"}
+            value={selectedWorktreeLabel}
             options={worktreeOptions}
-            onChange={(v) => setParam("worktree", v === "(all worktrees)" ? "" : v)}
+            onChange={(v) =>
+              setParam("worktree", v === "(all worktrees)" ? "" : stripDeletedSuffix(v))
+            }
             placeholder="(all worktrees)"
           />
         </div>

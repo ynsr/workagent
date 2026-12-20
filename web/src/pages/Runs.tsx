@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/PageHeader"
 import { RunsTable, type RunsTableRow } from "@/components/RunsTable"
 import { RunResumeActions, useCopyFeedback } from "@/components/RunActions"
 import { RepoTabsRow } from "@/components/RepoTabs"
+import { SearchableSelect } from "@/components/SearchableSelect"
 import {
   EmptyState,
   ErrorState,
@@ -16,7 +17,7 @@ import {
 } from "@/components/StatusFeedback"
 import { Button } from "@/components/ui/button"
 import { type Run } from "@/lib/api"
-import { useCancelRun, useFlows, useRepos, useRuns } from "@/lib/queries"
+import { useCancelRun, useFlows, useRepos, useRuns, useStatusDeleted } from "@/lib/queries"
 import { repoKeyForPath, useRepoTabs } from "@/lib/useRepoTabs"
 import { formatCostUsd, formatDurationMs, formatTokens, shortId } from "@/lib/format"
 import { runKind } from "@/lib/runs"
@@ -38,10 +39,21 @@ interface FlowKey {
   repo_snapshot?: { launch_ref?: string }
 }
 
+import { useWorktreeFilterOptions, stripDeletedSuffix } from "@/hooks/useWorktreeFilterOptions"
+
 /** Web run targets embed the raw launch ref (`flow:<tpl>:<raw-ref>`), while
  * older rows resolved the worktree ref — match the row's worktree_ref AND
  * launch_ref. */
-function filterRuns(runs: Run[] | undefined, filter: Filter, flow: FlowKey | undefined, flowMissing: boolean, target: string, repoOf: (r: Run) => string, repo: string): Run[] {
+function filterRuns(
+  runs: Run[] | undefined,
+  filter: Filter,
+  flow: FlowKey | undefined,
+  flowMissing: boolean,
+  worktree: string,
+  target: string,
+  repoOf: (r: Run) => string,
+  repo: string,
+): Run[] {
   if (!runs) return []
   let out = runs
   if (filter !== "all") out = out.filter((r) => r.state === filter)
@@ -52,6 +64,9 @@ function filterRuns(runs: Run[] | undefined, filter: Filter, flow: FlowKey | und
     const keys = refs.map((r) => `flow:${flow.template_label}:${r}`.toLowerCase())
     out = out.filter((r) => keys.includes(r.target.toLowerCase()))
     return out.sort((a, b) => b.created - a.created)
+  }
+  if (worktree) {
+    out = out.filter((r) => r.worktree_ref === worktree)
   }
   if (target) {
     const t = target.toLowerCase()
@@ -200,9 +215,15 @@ function UsageSummaryBar({ runs }: { runs: Run[] }) {
 export function Runs() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
-  const { data: runs, isPending, isFetching, isError, error, refetch } = useRuns()
+  const worktreeFilter = (params.get("worktree") ?? "").trim()
+  const target = params.get("target") ?? ""
+  const { data: runs, isPending, isFetching, isError, error, refetch } = useRuns({
+    worktree: worktreeFilter || undefined,
+    includeDeleted: Boolean(worktreeFilter || target),
+  })
   const { data: repos } = useRepos()
   const { data: flowsData } = useFlows()
+  const { data: allWorktrees } = useStatusDeleted()
 
   const flowParam = (params.get("flow") ?? "").trim()
   // ?flow=<id> resolves through the flow row (worktree_ref + launch_ref);
@@ -210,11 +231,28 @@ export function Runs() {
   // never silently unfiltered (cached flows make the window one fetch).
   const flowRow = flowParam ? (flowsData?.flows ?? []).find((f) => String(f.id) === flowParam) : undefined
   const flowMissing = Boolean(flowParam && !flowRow)
-  const target = params.get("target") ?? ""
   const filter = (params.get("state") as Filter | null) ?? "all"
   const repoTabs = useRepoTabs((runs ?? []).map((r) => r.worktree || r.target), repos)
   const repoOf = (r: Run) => repoKeyForPath(r.worktree || r.target, repos ?? [])
-  const filtered = useMemo(() => filterRuns(runs, filter, flowRow, flowMissing, target, repoOf, repoTabs.repoFilter), [runs, filter, flowRow, flowMissing, target, repoTabs.repoFilter, repos])
+  const filtered = useMemo(
+    () =>
+      filterRuns(
+        runs,
+        filter,
+        flowRow,
+        flowMissing,
+        worktreeFilter,
+        target,
+        repoOf,
+        repoTabs.repoFilter,
+      ),
+    [runs, filter, flowRow, flowMissing, worktreeFilter, target, repoTabs.repoFilter, repos],
+  )
+  const { worktreeOptions, selectedWorktreeLabel } = useWorktreeFilterOptions(
+    allWorktrees,
+    runs,
+    worktreeFilter,
+  )
   const flat = filter !== "all" || Boolean(target)
   const navigableRuns = useMemo(() => {
     if (flat) return filtered
@@ -230,6 +268,14 @@ export function Runs() {
     const p = new URLSearchParams(params)
     if (next === "all") p.delete("state")
     else p.set("state", next)
+    setParams(p, { replace: true })
+  }
+
+  function setWorktree(next: string) {
+    const p = new URLSearchParams(params)
+    const cleaned = stripDeletedSuffix(next.trim())
+    if (!cleaned || cleaned === "(all worktrees)") p.delete("worktree")
+    else p.set("worktree", cleaned)
     setParams(p, { replace: true })
   }
 
@@ -280,6 +326,19 @@ export function Runs() {
             </button>
           ))}
         </div>
+        <div className="min-w-52 flex-1 sm:max-w-xs">
+          <SearchableSelect
+            value={selectedWorktreeLabel}
+            options={worktreeOptions}
+            onChange={setWorktree}
+            placeholder="(all worktrees)"
+          />
+        </div>
+        {worktreeFilter ? (
+          <Button variant="outline" size="sm" onClick={() => setWorktree("")}>
+            Clear worktree
+          </Button>
+        ) : null}
         {flowParam ? (
           <span className="inline-flex items-center gap-1.5 rounded-full border bg-muted px-3 text-sm">
             <span className="font-mono text-[13px]">flow #{flowParam}</span>

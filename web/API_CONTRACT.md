@@ -212,7 +212,8 @@ on unknown label. `action update OLD [--new-label NEW] ...` renames the label (f
 with target key `action:<label>:<ref>` — one run per worktree, fanned out
 by the Dashboard Actions dropdown; unlinked PR/MR refs auto-register a worktree unless `--no-auto-register` is passed.)
 
-### `GET /api/flow-templates` → `{"templates": [...]}`, `GET /api/flow-templates/{label}`, `GET /api/flows?worktree=`
+### `GET /api/flow-templates` → `{"templates": [...]}`, `GET /api/flow-templates/{label}`, `GET /api/flows?worktree=&include_deleted=`
+(When `worktree` is non-empty, `include_deleted` defaults to `true` so soft-deleted worktrees' flows remain inspectable when filtered; unfiltered requests hide soft-deleted worktrees unless `include_deleted=true`.)
 {"templates": [{"id": 1, "label": "full-review-cycle",
   "name": "Full review cycle",
   "steps": [{"kind": "start"}, {"kind": "review"}, {"kind": "cleanup"}],
@@ -464,14 +465,15 @@ separate `/prodtest-launch` page owns the plan/run form (empty ref + Run =
 tearing down the worktree; the run-time binding check (not cleanup) catches
 stale plans.
 
-### `GET /api/runs` → list
+### `GET /api/runs?worktree=&include_deleted=` → list
+(Optional `worktree=<ref_key>` filters by `runs.worktree_ref` and automatically includes soft-deleted worktrees; unfiltered requests hide soft-deleted worktrees unless `include_deleted=true`.)
 ```json
 [{"id": "abc123", "command": "sync", "args": ["IPG-932"],
   "state": "running", "exit_code": null, "truncated": false,
   "created": 1730000000.0, "target": "sync:jira:IPG-932",
   "session_file": "/home/x/.config/workagent/runs/agy/….jsonl",
   "transcript_ready": true,
-  "session_type": "sync", "worktree": "/home/x/wt",
+  "session_type": "sync", "worktree": "/home/x/wt", "worktree_ref": "jira:IPG-932",
   "harness_name": "agy",
   "resume_command": "cd /home/x/wt && agy-guard --conversation …",
   "last_seq": 42,

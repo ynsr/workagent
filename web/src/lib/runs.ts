@@ -1,4 +1,4 @@
-import type { RunLine } from "./api"
+import type { FlowStep, RunCommand, RunLine } from "./api"
 import type { OptOutAction } from "./settings"
 
 /** Mirror of backend `_needs_confirm` (web_args.py) minus the
@@ -274,4 +274,234 @@ export function logLineClassName(
     return `${base} text-rose-300`
   }
   return base
+}
+
+/** Extract the last `harness command: ...` from a run's log lines, rejoining
+ * continuation lines when a multi-line shlex-quoted prompt spans lines. */
+export function extractHarnessCommand(lines: readonly RunLine[]): string {
+  let start = -1
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/harness command:\s*\S/.test(lines[i]?.text ?? "")) {
+      start = i
+      break
+    }
+  }
+  if (start < 0) return ""
+  const first = (lines[start]?.text ?? "").replace(/^.*harness command:\s*/, "")
+  let cmd = first.trimEnd()
+  const unbalanced = (s: string) => (s.match(/'/g) ?? []).length % 2 === 1
+  for (let i = start + 1; i < lines.length && unbalanced(cmd); i++) {
+    cmd += `\n${lines[i]?.text ?? ""}`
+  }
+  return cmd.trim()
+}
+
+const ALLOWED_RUN_COMMANDS: ReadonlySet<RunCommand> = new Set<RunCommand>([
+  "start",
+  "review",
+  "cleanup",
+  "release",
+  "sync",
+  "open",
+  "register",
+  "repo",
+  "link",
+  "tracker",
+  "action",
+  "message",
+  "orchestrate",
+  "flow",
+  "prodtest",
+  "backup",
+  "adhoc",
+  "config",
+])
+
+/** Tokenize a POSIX-like shell command string into argv tokens. */
+function tokenizeShellCommand(input: string): { tokens: string[] } | { error: string } {
+  const tokens: string[] = []
+  let cur = ""
+  let inToken = false
+  let quote: "'" | '"' | null = null
+
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]!
+    if (quote === "'") {
+      if (ch === "'") {
+        quote = null
+      } else {
+        cur += ch
+      }
+      continue
+    }
+    if (quote === '"') {
+      if (ch === '"') {
+        quote = null
+      } else if (ch === "\\" && i + 1 < input.length) {
+        const next = input[i + 1]!
+        if (next === '"' || next === "\\" || next === "$" || next === "`" || next === "\n") {
+          cur += next
+          i++
+        } else {
+          cur += ch
+        }
+      } else {
+        cur += ch
+      }
+      continue
+    }
+    if (/\s/.test(ch)) {
+      if (inToken) {
+        tokens.push(cur)
+        cur = ""
+        inToken = false
+      }
+      continue
+    }
+    inToken = true
+    if (ch === "'" || ch === '"') {
+      quote = ch
+    } else if (ch === "\\" && i + 1 < input.length) {
+      cur += input[++i]!
+    } else {
+      cur += ch
+    }
+  }
+  if (quote !== null) {
+    return { error: "Unterminated quote in command" }
+  }
+  if (inToken) tokens.push(cur)
+  return { tokens }
+}
+
+/** Parse an editable `workagent <command> <args...>` string into validated
+ * `{ command, args }` for `POST /api/runs`. Strips optional leading
+ * `workagent` and `-v`/`--verbose` flags. */
+export function parseWorkagentCommand(
+  input: string,
+): { command: RunCommand; args: string[] } | { error: string } {
+  const tokenized = tokenizeShellCommand(input.trim())
+  if ("error" in tokenized) return tokenized
+  let tokens = tokenized.tokens
+  if (tokens[0] === "workagent") {
+    tokens = tokens.slice(1)
+  }
+  while (tokens[0] === "-v" || tokens[0] === "--verbose") {
+    tokens = tokens.slice(1)
+  }
+  if (tokens.length === 0) {
+    return { error: "Command cannot be empty" }
+  }
+  const cmd = tokens[0]!
+  if (!ALLOWED_RUN_COMMANDS.has(cmd as RunCommand)) {
+    return { error: `Unknown command "${cmd}"` }
+  }
+  return { command: cmd as RunCommand, args: tokens.slice(1) }
+}
+
+export interface ParsedFlowRunArgs {
+  templateLabel: string
+  targetRef: string
+  steps?: FlowStep[]
+  harness?: string
+  model?: string
+  effort?: string
+  error?: string
+}
+
+const FLOW_RUN_VALUE_FLAGS = new Set([
+  "--steps",
+  "--harness",
+  "--model",
+  "--effort",
+  "--skip-steps",
+  "--step-config",
+  "--repo",
+  "--branch",
+  "--base",
+  "--from-step",
+])
+
+/** Parse `flow run <template> <target> [--steps ...] [--harness ...] [--model ...] [--effort ...]`
+ * arguments so "Open in Flow Wizard" can pre-seed `FlowWizard`. */
+export function parseFlowRunArgs(rawArgs: readonly string[]): ParsedFlowRunArgs {
+  let i = 0
+  while (rawArgs[i] === "-v" || rawArgs[i] === "--verbose") i++
+  if (rawArgs[i] !== "run") {
+    return { templateLabel: "", targetRef: "", error: "Not a flow run command" }
+  }
+  i++
+
+  const positionals: string[] = []
+  let steps: FlowStep[] | undefined
+  let harness: string | undefined
+  let model: string | undefined
+  let effort: string | undefined
+
+  while (i < rawArgs.length) {
+    const tok = rawArgs[i]!
+    if (tok === "--") {
+      positionals.push(...rawArgs.slice(i + 1))
+      break
+    }
+    if (tok.startsWith("--")) {
+      const eqIdx = tok.indexOf("=")
+      const flag = eqIdx >= 0 ? tok.slice(0, eqIdx) : tok
+      const inlineVal = eqIdx >= 0 ? tok.slice(eqIdx + 1) : undefined
+      if (FLOW_RUN_VALUE_FLAGS.has(flag)) {
+        const val = inlineVal ?? rawArgs[++i]
+        if (val === undefined) {
+          return {
+            templateLabel: positionals[0] ?? "",
+            targetRef: positionals[1] ?? "",
+            error: `Missing value for ${flag}`,
+          }
+        }
+        if (flag === "--steps") {
+          try {
+            const parsed: unknown = JSON.parse(val)
+            if (!Array.isArray(parsed)) {
+              return {
+                templateLabel: positionals[0] ?? "",
+                targetRef: positionals[1] ?? "",
+                error: "Invalid --steps JSON: expected a JSON array",
+              }
+            }
+            steps = parsed as FlowStep[]
+          } catch {
+            return {
+              templateLabel: positionals[0] ?? "",
+              targetRef: positionals[1] ?? "",
+              error: "Invalid --steps JSON",
+            }
+          }
+        } else if (flag === "--harness") {
+          harness = val
+        } else if (flag === "--model") {
+          model = val
+        } else if (flag === "--effort") {
+          effort = val
+        }
+      }
+      i++
+      continue
+    }
+    if (tok.startsWith("-")) {
+      i++
+      continue
+    }
+    positionals.push(tok)
+    i++
+  }
+
+  const templateLabel = positionals[0] ?? ""
+  const targetRef = positionals[1] ?? ""
+  if (!templateLabel || !targetRef) {
+    return {
+      templateLabel,
+      targetRef,
+      error: "Flow run command requires a template label and target ref",
+    }
+  }
+  return { templateLabel, targetRef, steps, harness, model, effort }
 }

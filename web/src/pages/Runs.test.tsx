@@ -1,14 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import { describe, expect, it, vi } from "vitest"
 import { RunResumeActions } from "@/components/RunActions"
 import { Runs } from "@/pages/Runs"
 import type { Run } from "@/lib/api"
 
-const { mutateAsync, toastInfo } = vi.hoisted(() => ({
+const { mutateAsync, toastInfo, useRunsMock, statusDeletedData } = vi.hoisted(() => ({
   mutateAsync: vi.fn(() => Promise.resolve({ id: "db-1", state: "cancelled" })),
   toastInfo: vi.fn(),
+  useRunsMock: vi.fn(),
+  statusDeletedData: { current: {} as Record<string, { deleted_at?: string }> },
 }))
 
 vi.mock("sonner", () => ({
@@ -68,17 +70,21 @@ const RUNS: Run[] = [
 ]
 
 vi.mock("@/lib/queries", () => ({
-  useRuns: () => ({ data: RUNS, isPending: false, isFetching: false, isError: false, error: null, refetch: vi.fn() }),
+  useRuns: (opts?: unknown) => {
+    useRunsMock(opts)
+    return { data: RUNS, isPending: false, isFetching: false, isError: false, error: null, refetch: vi.fn() }
+  },
   useRepos: () => ({ data: [] }),
   useFlows: () => ({ data: { flows: [] } }),
+  useStatusDeleted: () => ({ data: statusDeletedData.current }),
   useCancelRun: () => ({ isPending: false, mutateAsync }),
   useResumeRun: () => ({ isPending: false, mutateAsync }),
 }))
 
-function renderRuns() {
+function renderRuns(initialEntry = "/runs") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[initialEntry]}>
       <QueryClientProvider client={client}>
         <Runs />
       </QueryClientProvider>
@@ -179,6 +185,31 @@ describe("Runs transcript affordances", () => {
       })
     } finally {
       run0.state = prev
+    }
+  })
+
+  it("passes worktree + includeDeleted to useRuns and filters by exact worktree_ref (issue #314)", () => {
+    const run0 = RUNS[0]!
+    const run1 = RUNS[1]!
+    run0.worktree_ref = "wt-del"
+    run1.worktree_ref = "wt-other"
+    statusDeletedData.current = {
+      "wt-del": { deleted_at: "2026-12-01T00:00:00Z" },
+      "wt-other": {},
+    }
+    try {
+      cleanup()
+      useRunsMock.mockClear()
+      renderRuns("/runs?worktree=wt-del")
+      expect(useRunsMock).toHaveBeenCalledWith({ worktree: "wt-del", includeDeleted: true })
+      expect(screen.getAllByText("Fix comments")).not.toHaveLength(0)
+      expect(screen.queryByText("Sync")).toBeNull()
+      expect(screen.getByText("wt-del (deleted)")).toBeInTheDocument()
+    } finally {
+      cleanup()
+      delete run0.worktree_ref
+      delete run1.worktree_ref
+      statusDeletedData.current = {}
     }
   })
 })

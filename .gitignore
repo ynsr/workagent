@@ -6,3 +6,4 @@ dist/
 .env
 .worktrees/
 .idea/
+web/node_modules

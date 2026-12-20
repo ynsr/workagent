@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Redesign the Run detail page UI, link parent runs to worktrees, and add worktree filtering to Runs and Flows [314]
 - Fix cleanup and release flow steps showing succeeded on the Run page when the step actually failed [326]
 - Prevent flow runs with an explicit start-step repo from hijacking another repo's worktree for the same Jira issue [324]
 - Allow starting tasks on worktrees registered via merge request or pull request using their branch-keyed ref [322]
