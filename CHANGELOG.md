@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Reconcile stale failed flow runs and orphaned flow step runs on supervisor exit, server rehydrate, and flow listing [330]
 - Fix WorktreeDetails flow stepper showing mixed or duplicated steps on retried flows and prioritize active running flows [328]
 - Redesign the Run detail page UI, link parent runs to worktrees, and add worktree filtering to Runs and Flows [314]
 - Fix cleanup and release flow steps showing succeeded on the Run page when the step actually failed [326]

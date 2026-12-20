@@ -429,7 +429,11 @@ def create_app(static_dir: Path, host: str, port: int,
             logger.warning("Failed to list runs for status enrichment: %s", exc)
         flows_by_key: dict[str, list[dict]] = {}
         try:
-            if store._sqlite_path() is not None:
+            db = store._sqlite_path()
+            if db is not None:
+                from . import store_sqlite as _sq
+                from .web_runs import active_web_run_ids as _active_web_ids
+                _sq.reconcile_stale_flows(db, active_web_ids=_active_web_ids(registry))
                 for fl in store.list_flows():
                     wref = str(fl.get("worktree_ref") or fl.get("worktree") or "").strip()
                     if not wref:
@@ -864,10 +868,13 @@ def create_app(static_dir: Path, host: str, port: int,
         """Flow runs, optionally scoped to one worktree. Always 200."""
         from . import store_flows as _sf
         from . import store_sqlite as _sq
+        from .web_runs import active_web_run_ids as _active_web_ids
         wt_filter = (worktree or "").strip()
         show_deleted = bool(include_deleted or wt_filter)
+        db = _sq.db_path()
+        _sq.reconcile_stale_flows(db, active_web_ids=_active_web_ids(registry))
         flows = _sf.enrich_flows_with_runs(
-            _sq.db_path(),
+            db,
             store.list_flows(
                 worktree=wt_filter,
                 include_deleted_worktrees=show_deleted,

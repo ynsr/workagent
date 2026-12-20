@@ -2082,16 +2082,85 @@ def find_web_run(path: Path, web_run_id: str) -> dict | None:
     return None
 
 
+def reconcile_failed_flow_run(path: Path, parent_rid: int, exit_code: int | None = None) -> None:
+    """Best-effort: when a flow run exits non-zero or is orphaned, mark any
+    still-running descendant runs and linked running flows as failed.
+
+    Walks ``parent_run_id`` links to arbitrary depth so grandchildren spawned
+    by flow steps are also closed. Never raises.
+    """
+    if not path.exists() or not parent_rid:
+        return
+    try:
+        from . import store_flows as _sf
+        flow_ids: set[int] = set()
+        descendants: list[tuple[int, str]] = []
+        seen_ids: set[int] = {int(parent_rid)}
+        with connect(path) as conn:
+            parent_row = conn.execute(
+                "SELECT flow_id FROM runs WHERE id = ?", (int(parent_rid),)
+            ).fetchone()
+            if parent_row and parent_row[0]:
+                flow_ids.add(int(parent_row[0]))
+            pending = [int(parent_rid)]
+            while pending:
+                cur_id = pending.pop()
+                rows = conn.execute(
+                    "SELECT id, state, flow_id FROM runs WHERE parent_run_id = ?",
+                    (cur_id,),
+                ).fetchall()
+                for child_id, child_state, child_fid in rows:
+                    cid = int(child_id)
+                    if child_fid:
+                        flow_ids.add(int(child_fid))
+                    if cid not in seen_ids:
+                        seen_ids.add(cid)
+                        descendants.append((cid, str(child_state or "")))
+                        pending.append(cid)
+        for cid, cstate in descendants:
+            if cstate == "running":
+                finish_run(path, cid, "failed", exit_code=exit_code)
+        for fid in flow_ids:
+            flow = _sf.get_flow(path, fid, include_deleted_worktrees=True)
+            if flow is not None and flow.get("status") == "running":
+                _sf.update_flow(path, fid, status="failed")
+    except Exception:
+        pass
+
+
+def _is_live_web_run_dir(run_key: str) -> bool:
+    """True when ``runs/_web/<run_key>`` still has a live, non-exited process."""
+    if not run_key:
+        return False
+    try:
+        from . import run_store as _rs, store as _store
+        d = _rs.runs_root() / run_key
+        if not d.is_dir():
+            return False
+        if _rs.read_exit(d) is not None:
+            return False
+        pid, ticks = _rs.read_pid(d)
+        if pid is None or not _store._pid_alive(pid):
+            return False
+        if ticks is not None and _store._proc_start_ticks(pid) not in (None, ticks):
+            return False
+        return True
+    except Exception:
+        return False
+
+
 def reconcile_orphaned_web_runs(path: Path, active_web_ids: set[str]) -> list[int]:
     """Finalize ``origin='web-run'`` rows left ``running`` after their run dir is gone.
 
     Infer ``finished`` (exit_code=0) when child runs exist, none are running,
     and the latest child with an exit code succeeded without any failed child;
-    otherwise mark ``failed`` (exit_code=-1). Never raises.
+    otherwise mark ``failed`` (exit_code=-1) and reconcile any still-running
+    descendant runs and linked running flows. Never raises.
     """
     if not path.exists():
         return []
     reconciled: list[int] = []
+    failed_rids: list[tuple[int, int]] = []
     try:
         now = datetime.now(timezone.utc)
         finished_iso = now.isoformat()
@@ -2109,10 +2178,11 @@ def reconcile_orphaned_web_runs(path: Path, active_web_ids: set[str]) -> list[in
                     meta = {}
                 if not isinstance(meta, dict) or meta.get("origin") != "web-run":
                     continue
+                rid = int(row["id"])
                 wid = str(meta.get("web_run_id") or "")
-                if wid and wid in active_web_ids:
+                if (wid and wid in active_web_ids) or f"db-{rid}" in active_web_ids:
                     continue
-                candidates.append((int(row["id"]), row["created_at"]))
+                candidates.append((rid, row["created_at"]))
             for rid, created_at in candidates:
                 children = conn.execute(
                     "SELECT exit_code, state FROM runs WHERE parent_run_id = ? ORDER BY id DESC",
@@ -2151,9 +2221,202 @@ def reconcile_orphaned_web_runs(path: Path, active_web_ids: set[str]) -> list[in
                         (exit_code, target_state, finished_iso, rid),
                     )
                 reconciled.append(rid)
+                if target_state == "failed":
+                    failed_rids.append((rid, exit_code))
+        for rid, ec in failed_rids:
+            reconcile_failed_flow_run(path, rid, ec)
     except Exception:
         return reconciled
     return reconciled
+
+
+def reconcile_stale_flows(
+    path: Path,
+    active_web_ids: set[str] | None = None,
+    *,
+    orphan_grace_seconds: float = 60.0,
+) -> list[int]:
+    """Reconcile stale flow runs and orphaned flow-step runs stuck in ``running``.
+
+    1. Dead ``cli-flow`` runs (recorded ``pid`` no longer alive or ticks
+       mismatched) are marked ``failed`` along with their descendants and flow.
+    2. Orphaned flow-step runs (``state='running'`` with ``parent_run_id``
+       whose parent run is missing or already terminal) are marked ``failed``.
+    3. ``flows`` rows still in ``status='running'`` with no live linked run
+       are marked ``failed`` (a zero-run flow is only reconciled once older
+       than *orphan_grace_seconds* so freshly-started flows are never touched).
+
+    Returns the list of reconciled flow IDs. Never raises.
+    """
+    if not path.exists():
+        return []
+    reconciled_flows: list[int] = []
+    try:
+        from . import store as _store, store_flows as _sf
+        now = datetime.now(timezone.utc)
+
+        # Pass 1: dead cli-flow runs with recorded pid/pid_ticks.
+        dead_cli_rids: list[int] = []
+        with connect(path) as conn:
+            conn.row_factory = sqlite3.Row
+            cli_rows = conn.execute(
+                "SELECT id, metadata FROM runs "
+                "WHERE state = 'running' AND metadata LIKE '%\"cli-flow\"%'"
+            ).fetchall()
+            for row in cli_rows:
+                try:
+                    meta = json.loads(row["metadata"] or "{}")
+                except Exception:
+                    meta = {}
+                if not isinstance(meta, dict) or meta.get("origin") != "cli-flow":
+                    continue
+                pid = meta.get("pid")
+                if not isinstance(pid, int) or pid <= 0:
+                    continue
+                ticks = meta.get("pid_ticks")
+                alive = _store._pid_alive(pid) and (
+                    ticks is None or _store._proc_start_ticks(pid) in (None, ticks)
+                )
+                if not alive:
+                    dead_cli_rids.append(int(row["id"]))
+        for rid in dead_cli_rids:
+            finish_run(path, rid, "failed", exit_code=-1)
+            reconcile_failed_flow_run(path, rid, -1)
+
+        # Pass 2: orphaned flow-step runs whose parent run is already terminal/missing.
+        orphaned_steps: list[tuple[int, int]] = []
+        with connect(path) as conn:
+            conn.row_factory = sqlite3.Row
+            step_rows = conn.execute(
+                "SELECT r.id, r.flow_id, r.metadata, p.state AS parent_state, "
+                "p.exit_code AS parent_exit_code "
+                "FROM runs r LEFT JOIN runs p ON p.id = r.parent_run_id "
+                "WHERE r.state = 'running' AND r.parent_run_id IS NOT NULL "
+                "AND (r.flow_id IS NOT NULL OR r.metadata LIKE '%\"flow-step\"%')"
+            ).fetchall()
+            for row in step_rows:
+                try:
+                    meta = json.loads(row["metadata"] or "{}")
+                except Exception:
+                    meta = {}
+                is_flow_step = (
+                    row["flow_id"] is not None
+                    or (isinstance(meta, dict) and meta.get("origin") == "flow-step")
+                )
+                if not is_flow_step:
+                    continue
+                pstate = row["parent_state"]
+                if pstate is None or str(pstate) != "running":
+                    pcode = row["parent_exit_code"]
+                    ec = int(pcode) if (pcode is not None and int(pcode) not in (0, 2)) else -1
+                    orphaned_steps.append((int(row["id"]), ec))
+        for cid, ec in orphaned_steps:
+            finish_run(path, cid, "failed", exit_code=ec)
+
+        # Pass 3: flows rows stuck in status='running' with no live backing run.
+        with connect(path) as conn:
+            conn.row_factory = sqlite3.Row
+            running_flows = conn.execute(
+                "SELECT id, modified_at, created_at, step_results "
+                "FROM flows WHERE status = 'running'"
+            ).fetchall()
+            flow_checks: list[tuple[int, str, list[dict]]] = []
+            for frow in running_flows:
+                fid = int(frow["id"])
+                ts = str(frow["modified_at"] or frow["created_at"] or "")
+                linked_by_id: dict[int, dict] = {}
+                for r in conn.execute(
+                    "SELECT id, state, exit_code, parent_run_id, metadata "
+                    "FROM runs WHERE flow_id = ?",
+                    (fid,),
+                ).fetchall():
+                    linked_by_id[int(r["id"])] = dict(r)
+                extra_ids: set[int] = set()
+                for r in linked_by_id.values():
+                    prid = r.get("parent_run_id")
+                    if prid is not None and int(prid) not in linked_by_id:
+                        extra_ids.add(int(prid))
+                try:
+                    sres = json.loads(frow["step_results"] or "[]")
+                except Exception:
+                    sres = []
+                if isinstance(sres, list):
+                    for sr in sres:
+                        if not isinstance(sr, dict):
+                            continue
+                        raw_rid = str(sr.get("run_id") or "")
+                        if raw_rid.startswith("db-"):
+                            try:
+                                parsed_id = int(raw_rid[3:])
+                                if parsed_id > 0 and parsed_id not in linked_by_id:
+                                    extra_ids.add(parsed_id)
+                            except ValueError:
+                                pass
+                if extra_ids:
+                    ph = ", ".join("?" for _ in extra_ids)
+                    for r in conn.execute(
+                        f"SELECT id, state, exit_code, parent_run_id, metadata "
+                        f"FROM runs WHERE id IN ({ph})",
+                        list(extra_ids),
+                    ).fetchall():
+                        linked_by_id[int(r["id"])] = dict(r)
+                flow_checks.append((fid, ts, list(linked_by_id.values())))
+
+        for fid, ts, linked in flow_checks:
+            has_live = False
+            orphaned_web_rids: list[int] = []
+            for r in linked:
+                rid = int(r["id"])
+                rstate = str(r.get("state") or "")
+                try:
+                    meta = json.loads(r.get("metadata") or "{}")
+                except Exception:
+                    meta = {}
+                if not isinstance(meta, dict):
+                    meta = {}
+                wid = str(meta.get("web_run_id") or "")
+                if active_web_ids is not None and (
+                    f"db-{rid}" in active_web_ids or (wid and wid in active_web_ids)
+                ):
+                    has_live = True
+                    break
+                if rstate == "running":
+                    if active_web_ids is not None and meta.get("origin") == "web-run":
+                        if _is_live_web_run_dir(f"db-{rid}") or (
+                            wid and wid != f"db-{rid}" and _is_live_web_run_dir(wid)
+                        ):
+                            has_live = True
+                            break
+                        orphaned_web_rids.append(rid)
+                    else:
+                        has_live = True
+                        break
+            if has_live:
+                continue
+            for rid in orphaned_web_rids:
+                finish_run(path, rid, "failed", exit_code=-1)
+                reconcile_failed_flow_run(path, rid, -1)
+            if linked:
+                cur_flow = _sf.get_flow(path, fid, include_deleted_worktrees=True)
+                if cur_flow is not None and cur_flow.get("status") == "running":
+                    _sf.update_flow(path, fid, status="failed")
+                reconciled_flows.append(fid)
+            else:
+                if not ts:
+                    continue
+                try:
+                    dt = datetime.fromisoformat(ts)
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    age_s = (now - dt).total_seconds()
+                except Exception:
+                    continue
+                if age_s >= orphan_grace_seconds:
+                    _sf.update_flow(path, fid, status="failed")
+                    reconciled_flows.append(fid)
+    except Exception:
+        return reconciled_flows
+    return reconciled_flows
 
 
 def update_run(path: Path, run_id: int, *,

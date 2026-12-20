@@ -618,7 +618,9 @@ def flow_run(
                         initiator_command="flow",
                         session_type="flow",
                         metadata={"origin": "cli-flow", "flow_id": fid,
-                                  "template": tpl["label"]},
+                                  "template": tpl["label"],
+                                  "pid": _os.getpid(),
+                                  "pid_ticks": store._proc_start_ticks(_os.getpid())},
                         state="running",
                         output=[f"$ workagent flow {shlex.join(_top_args)}".strip()],
                         flow_id=fid,
@@ -933,6 +935,11 @@ def flow_list(
     csv_output: bool = typer.Option(False, "--csv", help="Output as CSV (stdout; logs go to stderr)."),
 ) -> None:
     """List flow runs."""
+    try:
+        from . import store_sqlite as _sq
+        _sq.reconcile_stale_flows(_sq.db_path())
+    except Exception:
+        pass
     items = [{"id": f["id"], "template": f["template_label"],
               "worktree": f.get("worktree_ref", ""),
               "status": f["status"],
