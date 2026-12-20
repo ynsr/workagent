@@ -178,24 +178,50 @@ def run_start_step(ref: str, key: str, config: dict,
     # github:o/r#69] and the review step died "ambiguous ref" under
     # --yes). Canonical key first, else whatever resolve_worktree finds;
     # only live rows (not soft-deleted, with a worktree) count.
+    from . import cli_flow_util as _futil
     from . import refs as _refs
     from . import store as _store
     from . import worktrees as _wt
     from .errors import HarnessError as _HarnessError
     new_key = key or ""
+    want_repo_raw = str(config.get("repo", "") or "").strip()
+    want_repo = _futil.resolve_repo_str(want_repo_raw) if want_repo_raw else ""
+
+    def _matches_repo(entry: dict) -> bool:
+        return _futil.entry_matches_repo(entry, want_repo_raw, want_repo)
+
     try:
         links = _store.load_links()
         parsed = _refs.parse_ref(target)
         canon = _refs.issue_key(parsed)
         hit = links.get(canon, {}) or {}
-        if hit.get("worktree") and not hit.get("deleted_at"):
+        if hit.get("worktree") and not hit.get("deleted_at") and _matches_repo(hit):
             new_key = canon
         else:
-            resolved = _wt.resolve_worktree(target, links)
-            if (isinstance(resolved, str)
-                    and (links.get(resolved) or {}).get("worktree")
-                    and not (links.get(resolved) or {}).get("deleted_at")):
-                new_key = resolved
+            kin = [k for k in _refs.matching_issue_keys(canon, links)
+                   if (links.get(k) or {}).get("worktree")
+                   and not (links.get(k) or {}).get("deleted_at")
+                   and _matches_repo(links.get(k) or {})]
+            if len(kin) == 1:
+                new_key = kin[0]
+            else:
+                resolved = _wt.resolve_worktree(target, links)
+                if (isinstance(resolved, str)
+                        and (links.get(resolved) or {}).get("worktree")
+                        and not (links.get(resolved) or {}).get("deleted_at")
+                        and _matches_repo(links.get(resolved) or {})):
+                    new_key = resolved
+                elif isinstance(resolved, list) and want_repo:
+                    repo_hits = [k for k in resolved
+                                 if (links.get(k) or {}).get("worktree")
+                                 and not (links.get(k) or {}).get("deleted_at")
+                                 and _matches_repo(links.get(k) or {})]
+                    if len(repo_hits) == 1:
+                        new_key = repo_hits[0]
+        if want_repo and new_key:
+            rec = links.get(new_key)
+            if rec is not None and not _matches_repo(rec):
+                new_key = ""
     except _HarnessError:
         pass
     return {"key": new_key or ref, "ref": ref, "status": "started"}

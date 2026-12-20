@@ -277,11 +277,27 @@ def template_delete(
 
 # Seams dispatch each step to its runner in-process with merged flags.
 # Success → {"status"}; preview/terminal → {"preview": True} (runner skipped).
-def _resolve_ref(ref: str) -> tuple[str, dict, dict | None]:
-    """Resolve *ref* to (key, entry, parsed); exit 2 when unresolvable."""
+def _resolve_ref(ref: str, *, target_repo: str = "") -> tuple[str, dict, dict | None]:
+    """Resolve *ref* to (key, entry, parsed); exit 2 when unresolvable.
+
+    When *target_repo* is provided and *ref* is not host-scoped, filter
+    candidate links to *target_repo* before calling ``pick_worktree`` so
+    sibling-repo worktrees for the same Jira issue don't abort with
+    ``ambiguous ref`` (#324).
+    """
     # Deleted rows included: resume after a cleanup soft-delete must still
     # find its key (release runs post-cleanup by design).
     links = store.load_links(include_deleted=True)
+    if target_repo:
+        from . import refs as _refs
+        try:
+            _parsed = _refs.parse_ref(ref)
+        except HarnessError:
+            _parsed = None
+        if not (_parsed and _parsed.get("repo")):
+            want_repo = _futil.resolve_repo_str(target_repo)
+            links = {k: v for k, v in links.items()
+                     if _futil.entry_matches_repo(v, target_repo, want_repo)}
     try:
         return worktrees.resolve_any(ref, links)
     except worktrees.NoLinkedState as e:

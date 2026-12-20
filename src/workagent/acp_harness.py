@@ -106,22 +106,26 @@ class AcpClient:
                 start_new_session=True)
         except OSError as e:
             raise HarnessError(f"cannot spawn {' '.join(argv)}: {e}")
-        self._timeout = timeout_s
-        self._seq = 0
-        self._lock = threading.Lock()
-        self._pending: dict[Any, queue.Queue] = {}
-        self._notify_cb = on_notification
-        self._notify_queue: queue.Queue = queue.Queue()
-        self._stderr_lines: collections.deque[str] = collections.deque(maxlen=40)
-        self._stderr_lock = threading.Lock()
-        self._closed = False
-        self.pid = self._proc.pid
-        self._reader = threading.Thread(target=self._read_loop,
-                                        name="acp-reader", daemon=True)
-        self._reader.start()
-        self._stderr_reader = threading.Thread(target=self._stderr_loop,
-                                               name="acp-stderr", daemon=True)
-        self._stderr_reader.start()
+        try:
+            self._timeout = timeout_s
+            self._seq = 0
+            self._lock = threading.Lock()
+            self._pending: dict[Any, queue.Queue] = {}
+            self._notify_cb = on_notification
+            self._notify_queue: queue.Queue = queue.Queue()
+            self._stderr_lines: collections.deque[str] = collections.deque(maxlen=40)
+            self._stderr_lock = threading.Lock()
+            self._closed = False
+            self.pid = self._proc.pid
+            self._reader = threading.Thread(target=self._read_loop,
+                                            name="acp-reader", daemon=True)
+            self._reader.start()
+            self._stderr_reader = threading.Thread(target=self._stderr_loop,
+                                                   name="acp-stderr", daemon=True)
+            self._stderr_reader.start()
+        except BaseException:
+            self._kill()
+            raise
 
     def set_notification_handler(self, cb: Callable[[dict], None] | None) -> None:
         self._notify_cb = cb
@@ -650,15 +654,14 @@ class AcpHarness(Harness, abc.ABC):
                         pass
 
         self._answer_stop = False
-        client = self._open_client(env_file, workdir, timeout_s)
-        client.set_notification_handler(_handle)
-
         prev_sigterm = None
         installed_sigterm = False
         if threading.current_thread() is threading.main_thread():
             def _on_sigterm(_signum, _frame):
+                # Do not call client.close() inside the signal handler: it
+                # acquires self._lock and deadlocks if SIGTERM interrupted a
+                # frame holding that lock. Raising unwinds to finally below.
                 self._answer_stop = True
-                client.close()
                 raise SystemExit(143)
             try:
                 prev_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
@@ -666,11 +669,15 @@ class AcpHarness(Harness, abc.ABC):
             except (ValueError, OSError):
                 installed_sigterm = False
 
+        client: AcpClient | None = None
+
         def _with_stderr(msg: str) -> str:
-            tail = client.stderr_tail()
+            tail = client.stderr_tail() if client is not None else ""
             return f"{msg}\n{tail}" if tail else msg
 
         try:
+            client = self._open_client(env_file, workdir, timeout_s)
+            client.set_notification_handler(_handle)
             try:
                 init_res = client.request("initialize", {"protocolVersion": 1})
             except HarnessError as e:
@@ -744,7 +751,8 @@ class AcpHarness(Harness, abc.ABC):
             return 0
         finally:
             self._answer_stop = True
-            client.close()
+            if client is not None:
+                client.close()
             if installed_sigterm and prev_sigterm is not None:
                 try:
                     signal.signal(signal.SIGTERM, prev_sigterm)
