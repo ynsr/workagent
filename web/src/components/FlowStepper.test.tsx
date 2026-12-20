@@ -85,4 +85,64 @@ describe("FlowStepper", () => {
     render(<FlowStepper flow={flow} />)
     expect(screen.getByText("Fix CI")).toBeTruthy()
   })
+
+  it("ignores stale failed retry entries while a resumed flow is running (#328)", () => {
+    const flow = makeFlow({
+      status: "running",
+      current_step: 1,
+      effective_steps: [
+        { kind: "sync" },
+        { kind: "review" },
+        { kind: "fix_comments" },
+        { kind: "cleanup" },
+      ],
+      step_results: [
+        { kind: "sync", status: "failed", detail: "conflict" },
+        { kind: "sync", status: "ok", detail: "synced" },
+      ],
+    })
+    render(<FlowStepper flow={flow} compact />)
+    expect(screen.getAllByRole("listitem").filter((li) => !li.getAttribute("aria-hidden")).length).toBe(4)
+    expect(screen.getByText("(completed)")).toBeTruthy()
+    expect(screen.getByText("(running)")).toBeTruthy()
+    expect(screen.getAllByText("(pending)").length).toBe(2)
+    expect(screen.queryByText("(failed)")).toBeNull()
+  })
+
+  it("does not duplicate steps or show stale failure on historical retried completed flows (#328)", () => {
+    const flow = makeFlow({
+      status: "done",
+      current_step: 4,
+      effective_steps: [
+        { kind: "sync" },
+        { kind: "review" },
+        { kind: "fix_comments" },
+        { kind: "cleanup" },
+      ],
+      step_results: [
+        { kind: "sync", status: "failed", detail: "conflict" },
+        { kind: "sync", status: "ok", detail: "synced" },
+        { kind: "review", status: "ok", detail: "reviewed" },
+        { kind: "fix_comments", status: "ok", detail: "fixed" },
+        { kind: "cleanup", status: "ok", detail: "cleaned" },
+      ],
+    })
+    render(<FlowStepper flow={flow} compact />)
+    expect(screen.getAllByRole("listitem").filter((li) => !li.getAttribute("aria-hidden")).length).toBe(4)
+    expect(screen.getAllByText("(completed)").length).toBe(4)
+    expect(screen.queryByText("(failed)")).toBeNull()
+  })
+
+  it("shows current step as running even when a stale failed result exists for step 0 (#328)", () => {
+    const flow = makeFlow({
+      status: "running",
+      current_step: 0,
+      effective_steps: [{ kind: "sync" }, { kind: "review" }],
+      step_results: [{ kind: "sync", status: "failed", detail: "conflict" }],
+    })
+    render(<FlowStepper flow={flow} compact />)
+    expect(screen.getByText("(running)")).toBeTruthy()
+    expect(screen.getByText("(pending)")).toBeTruthy()
+    expect(screen.queryByText("(failed)")).toBeNull()
+  })
 })

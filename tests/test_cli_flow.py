@@ -2295,3 +2295,67 @@ def test_flow_run_filters_ambiguous_cross_repo_worktrees_before_pick(tmp_path, m
     assert res.exit_code == 0, res.output
     assert seen["start_key_in"] == ""
     assert seen["review_key"] == "jira:IPG-1163@ap-ipg"
+
+
+def test_resume_after_failed_step_clears_stale_step_results(monkeypatch):
+    """Issue #328: resuming a failed flow strips stale failed entries from
+    step_results immediately on status='running' and keeps step_results 1:1
+    with effective_steps instead of accumulating duplicate retry entries."""
+    from typer.testing import CliRunner
+    import workagent.cli  # noqa: F401
+    import workagent.cli_flow as cli_mod
+    import json as _json
+
+    tpl = {
+        "label": "review_fix",
+        "name": "Review Fix",
+        "steps": [
+            {"kind": "sync"},
+            {"kind": "review"},
+            {"kind": "fix_comments"},
+            {"kind": "cleanup"},
+        ],
+    }
+    monkeypatch.setattr("workagent.store.get_template", lambda l: tpl)
+    existing = {
+        "id": 378,
+        "template_label": "review_fix",
+        "worktree_ref": "wt-314",
+        "repo_snapshot": {"repo": "r", "default_branch": "main", "release_branch": ""},
+        "status": "failed",
+        "current_step": 0,
+        "effective_steps": tpl["steps"],
+        "step_results": [{"kind": "sync", "status": "failed", "detail": "conflict"}],
+    }
+    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [existing])
+    updates: list[dict] = []
+
+    def _update(fid, **fields):
+        snap = {k: (list(v) if isinstance(v, list) else v) for k, v in fields.items()}
+        updates.append({"fid": fid, **snap})
+        return {**existing, **snap}
+
+    monkeypatch.setattr("workagent.store.update_flow", _update)
+    monkeypatch.setattr("workagent.store.get_flow", lambda fid, **k: {**existing, **(updates[-1] if updates else {})})
+    monkeypatch.setattr(cli_mod, "_resolve_ref", lambda *a, **k: ("wt-314", {"worktree": "/tmp/wt", "repo": "r", "branch": "b", "active": 1}, None))
+    monkeypatch.setattr(cli_mod, "_run_sync_step", lambda *a, **k: {"status": "synced"})
+    monkeypatch.setattr(cli_mod, "_run_review_step", lambda *a, **k: {"status": "reviewed"})
+    monkeypatch.setattr(cli_mod, "_run_cleanup_step", lambda *a, **k: {"status": "cleaned"})
+    monkeypatch.setattr(cli_mod, "_tag_flow_run", lambda *a, **k: None)
+
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, ["flow", "run", "review_fix", "wt-314", "--yes", "--json"])
+    assert res.exit_code == 0, res.output
+    assert _json.loads(res.stdout) == {"flow": 378, "status": "done", "steps": 4}
+
+    running_updates = [u for u in updates if u.get("status") == "running"]
+    assert running_updates, "expected status='running' update on resume"
+    assert running_updates[0]["step_results"] == []
+
+    done = [u for u in updates if u.get("status") == "done"][-1]
+    assert [(r["kind"], r["status"]) for r in done["step_results"]] == [
+        ("sync", "ok"),
+        ("review", "ok"),
+        ("fix_comments", "ok"),
+        ("cleanup", "ok"),
+    ]
