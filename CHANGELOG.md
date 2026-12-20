@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Allow starting tasks on worktrees registered via merge request or pull request using their branch-keyed ref [322]
 - Fix flow runs failing to detect the target repository for GitHub/GitLab issues by scoping worktree ref matching, supporting issue/SSH remote repo detection, overriding mismatched template repos, and auto-detecting repo in FlowWizard [312]
 - Adopt gemdelegate #7: 15m sliding progress watchdog, progress stream events, Chat mode, and thinking-level mapping [303]
 - Support registering, reviewing, and tracking PRs from forked repositories and multi-remote checkouts [301]

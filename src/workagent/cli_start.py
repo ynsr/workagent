@@ -86,6 +86,37 @@ def _same_repo_path(a: str, b: str) -> bool:
     except OSError:
         return str(a) == str(b)
 
+
+def _exact_live_worktree_keys(ref: str, links: dict) -> list[str]:
+    """Exact link-key, branch, or normalized-path hits whose worktree exists on disk."""
+    needle = (ref or "").strip()
+    if not needle:
+        return []
+
+    def _is_live(entry: object) -> bool:
+        if not isinstance(entry, dict):
+            return False
+        wt = str(entry.get("worktree", "") or "")
+        return bool(wt) and Path(wt).is_dir()
+
+    if needle in links and _is_live(links.get(needle)):
+        return [needle]
+    branch_hits = sorted(
+        k for k, v in links.items()
+        if _is_live(v) and needle == str(v.get("branch", "") or "")
+    )
+    if branch_hits:
+        return branch_hits
+    want = worktrees._norm_path(needle)
+    if want:
+        path_hits = sorted(
+            k for k, v in links.items()
+            if _is_live(v) and want == worktrees._norm_path(str(v.get("worktree", "") or ""))
+        )
+        if path_hits:
+            return path_hits
+    return []
+
 _COMP = _init_completions()
 _complete_repos = _COMP["repos"]
 _complete_branches = _COMP["branches"]
@@ -130,51 +161,76 @@ def start(
     """
     if terminal and launch:
         _fail("--terminal cannot be used with --launch (pick one run mode)", EXIT_USAGE)
-    parsed = refs.parse_ref(ref)
-    pr_mode = parsed["kind"] in ("pr", "mr")
-    if pr_mode and related_repo:
-        _fail("--related-repo is not supported in PR/MR mode (start from the issue instead)", EXIT_USAGE)
-    if pr_mode:
-        return _start_from_pr(ref, parsed, repo, depth, harness, no_tty,
-                              launch, dry_run, yes, json_output,
-                              session_file, extra_prompt, terminal=terminal,
-                              env_file=env_file, acp=acp, run_mode=run_mode,
-                              model=model, effort=effort,
-                              register_only=register_only is True)
+    parsed: dict | None = None
+    parse_err: HarnessError | None = None
+    try:
+        parsed = refs.parse_ref(ref)
+    except HarnessError as e:
+        parse_err = e
     links = store.load_links()
-    bare = refs.issue_key(parsed)
-    if parsed["tool"] == "jira" and repo:
-        # Explicit --repo pins the worktree: suffix first so each repo gets
-        # its own row. Dual-resolve: a bare legacy row for the same issue
-        # in the SAME repo still reuses — else git-wt --resume returns the
-        # same branch and record_link crashes on UNIQUE(repo_key, branch).
-        explicit_path = repos.resolve_repo(repo, Path.cwd(), depth=depth)
-        key = refs.issue_key(parsed, explicit_path.name)
+    key = ""
+    existing: dict = {}
+    if parsed is None:
+        live_hits = _exact_live_worktree_keys(ref, links)
+        if not live_hits:
+            if parse_err is not None:
+                raise parse_err
+            raise HarnessError(f"cannot parse issue/PR ref: {ref}", exit_code=EXIT_USAGE)
+        resolved: str | list[str] = live_hits[0] if len(live_hits) == 1 else live_hits
+        key = worktrees.pick_worktree(ref, resolved, links)
         existing = links.get(key, {})
-        if not (existing.get("worktree")
-                and Path(str(existing.get("worktree", ""))).is_dir()):
+        fallback_ref = str(existing.get("issue_url", "") or existing.get("issue", "") or existing.get("pr_url", "") or "")
+        if fallback_ref:
+            try:
+                parsed = refs.parse_ref(fallback_ref)
+            except HarnessError:
+                parsed = None
+        if parsed is not None and parsed["kind"] in ("pr", "mr") and related_repo:
+            _fail("--related-repo is not supported in PR/MR mode (start from the issue instead)", EXIT_USAGE)
+    else:
+        pr_mode = parsed["kind"] in ("pr", "mr")
+        if pr_mode and related_repo:
+            _fail("--related-repo is not supported in PR/MR mode (start from the issue instead)", EXIT_USAGE)
+        if pr_mode:
+            return _start_from_pr(ref, parsed, repo, depth, harness, no_tty,
+                                  launch, dry_run, yes, json_output,
+                                  session_file, extra_prompt, terminal=terminal,
+                                  env_file=env_file, acp=acp, run_mode=run_mode,
+                                  model=model, effort=effort,
+                                  register_only=register_only is True)
+        bare = refs.issue_key(parsed)
+        if parsed["tool"] == "jira" and repo:
+            # Explicit --repo pins the worktree: suffix first so each repo gets
+            # its own row. Dual-resolve: a bare legacy row for the same issue
+            # in the SAME repo still reuses — else git-wt --resume returns the
+            # same branch and record_link crashes on UNIQUE(repo_key, branch).
+            explicit_path = repos.resolve_repo(repo, Path.cwd(), depth=depth)
+            key = refs.issue_key(parsed, explicit_path.name)
+            existing = links.get(key, {})
+            if not (existing.get("worktree")
+                    and Path(str(existing.get("worktree", ""))).is_dir()):
+                kin = [k for k in refs.matching_issue_keys(bare, links)
+                       if (links.get(k) or {}).get("worktree")
+                       and Path(str((links.get(k) or {}).get("worktree", ""))).is_dir()
+                       and _same_repo_path(str((links.get(k) or {}).get("repo", "")),
+                                           str(explicit_path))]
+                if len(kin) == 1:
+                    key = kin[0]
+                    existing = links.get(key, {})
+                elif len(kin) > 1:
+                    _fail(f"{bare} has {len(kin)} linked worktrees in {explicit_path}"
+                          f" ({', '.join(sorted(kin))}) — re-run with --repo <name|path> to pick one", EXIT_USAGE)
+        else:
+            key = bare
             kin = [k for k in refs.matching_issue_keys(bare, links)
                    if (links.get(k) or {}).get("worktree")
-                   and Path(str((links.get(k) or {}).get("worktree", ""))).is_dir()
-                   and _same_repo_path(str((links.get(k) or {}).get("repo", "")),
-                                       str(explicit_path))]
-            if len(kin) == 1:
+                   and Path(str((links.get(k) or {}).get("worktree", ""))).is_dir()]
+            existing = links.get(kin[0], {}) if len(kin) == 1 else {}
+            if len(kin) > 1:
+                _fail(f"{bare} has {len(kin)} linked worktrees ({', '.join(sorted(kin))})"
+                      f" — re-run with --repo <name|path> to pick one", EXIT_USAGE)
+            if kin:
                 key = kin[0]
-                existing = links.get(key, {})
-            elif len(kin) > 1:
-                _fail(f"{bare} has {len(kin)} linked worktrees in {explicit_path}"
-                      f" ({', '.join(sorted(kin))}) — re-run with --repo <name|path> to pick one", EXIT_USAGE)
-    else:
-        key = bare
-        kin = [k for k in refs.matching_issue_keys(bare, links)
-               if (links.get(k) or {}).get("worktree")
-               and Path(str((links.get(k) or {}).get("worktree", ""))).is_dir()]
-        existing = links.get(kin[0], {}) if len(kin) == 1 else {}
-        if len(kin) > 1:
-            _fail(f"{bare} has {len(kin)} linked worktrees ({', '.join(sorted(kin))})"
-                  f" — re-run with --repo <name|path> to pick one", EXIT_USAGE)
-        if kin:
-            key = kin[0]
     if existing.get("worktree") and Path(str(existing["worktree"])).is_dir():
         # Rule 1: the issue is already linked — reuse that worktree (never
         # create a second one, never touch the CWD). Its repo wins; an
@@ -184,21 +240,21 @@ def start(
             _fail(f"--repo {repo} disagrees with the linked worktree repo"
                   f" {existing.get('repo', '')} for {key}", EXIT_USAGE)
         eprint(f"note: reusing linked worktree {existing['worktree']} for {key}")
+        _reuse_ref = str(existing.get("issue_url", "") or existing.get("issue", "") or "")
         if dry_run:
             _print_result({"dry_run": True, "repo": str(existing.get("repo", "")),
                            "worktree": str(existing.get("worktree", "")),
                            "branch": str(existing.get("branch", "")),
                            "key": key, "reused": True,
-                           "tracker": trackers.tracker_id(parsed),
+                           "tracker": trackers.tracker_id(parsed) if parsed is not None else "",
                            "tracker_link": "reused"}, json_output)
-            if not no_status:
+            if not no_status and _reuse_ref:
                 from . import issue_status as _st
-                _st.set_issue_status(str(existing.get("issue_url", "") or ref), "in progress", dry_run=True)
+                _st.set_issue_status(_reuse_ref, "in progress", dry_run=True)
             return
-        if not no_status:
+        if not no_status and _reuse_ref:
             from . import issue_status as _st
-            _issue_ref = str(existing.get("issue_url", "") or existing.get("issue", "") or ref)
-            _st.set_issue_status(_issue_ref, "in progress", dry_run=False)
+            _st.set_issue_status(_reuse_ref, "in progress", dry_run=False)
         _backfill_active_flow_and_runs(key)
         if register_only is True:
             _print_result({"worktree_path": str(existing.get("worktree", "")),
@@ -207,12 +263,12 @@ def start(
                            "key": key, "reused": True, "command": "start",
                            "register_only": True}, json_output)
             return
-        _reuse_ref = str(existing.get("issue_url", "") or existing.get("issue", "") or ref)
         _launch_in_worktree(key, existing, harness, no_tty, launch,
                             session_file, json_output, extra_prompt,
                             terminal=terminal, env_file=env_file, plan=plan,
                             acp=acp, run_mode=run_mode, model=model, effort=effort)
-        _start_post_status(_reuse_ref, launch, terminal, no_status, no_review, acp=acp, run_mode=run_mode)
+        if _reuse_ref:
+            _start_post_status(_reuse_ref, launch, terminal, no_status, no_review, acp=acp, run_mode=run_mode)
         return
     r, detected_default, tid, outcome = trackers.resolve_repo_for_ref(
         parsed, repo, Path.cwd(), depth=depth,
