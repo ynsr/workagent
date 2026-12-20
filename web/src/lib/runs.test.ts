@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { queryKeys } from "./queries"
-import { annotateValidationLines, buildRerunArgs, commandAction, hasChainChangeError, logLineClassName, needsConfirm, runKind } from "./runs"
+import { annotateValidationLines, buildRerunArgs, commandAction, commandLabel, hasChainChangeError, logLineClassName, needsConfirm, runKind } from "./runs"
 
 describe("needsConfirm (backend _needs_confirm mirror)", () => {
   it("gates flow run / template delete, not template add", () => {
@@ -77,6 +77,13 @@ describe("runKind (runs own transcripts)", () => {
     expect(runKind("cleanup", ["jira:X"], "constructor")).toBe("cleanup")
     expect(runKind("cleanup", ["jira:X"], "toString")).toBe("cleanup")
     expect(runKind("cleanup", ["jira:X"], "__proto__")).toBe("cleanup")
+  })
+})
+
+describe("commandLabel", () => {
+  it("capitalizes cleanup and release", () => {
+    expect(commandLabel("cleanup")).toBe("Cleanup")
+    expect(commandLabel("release")).toBe("Release")
   })
 })
 

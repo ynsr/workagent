@@ -73,6 +73,8 @@ export function commandLabel(command: string): string {
       return "Review"
     case "cleanup":
       return "Cleanup"
+    case "release":
+      return "Release"
     case "sync":
       return "Sync"
     case "prodtest":
