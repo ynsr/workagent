@@ -557,7 +557,7 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
         form.runMode === "headless" ? "headless (--no-tty)" : form.runMode === "terminal" ? "terminal (--terminal)" : form.runMode === "acp" ? "acp (--acp)" : "tty preview (no --no-tty)",
         mode === "start" ? (form.startAction === "plan" ? "--plan (plan only, no implementation)" : "implement") : null,
         mode === "review" && form.reviewAction === "fix" ? "--fix-comments (fix open review comments)" : null,
-        mode === "review" && form.reviewAction === "review" && form.thenFixComments ? "--then-fix-comments (chain fix after review)" : null,
+        mode === "review" && form.reviewAction === "review" && form.thenFixComments ? "--then-fix-comments (append fix prompt after review)" : null,
         repoValue ? `--repo ${repoValue}` : "repo: pick a repo",
         `--depth ${form.depth.trim() || "7"}`,
         mode === "start" && form.base.trim() ? `--base ${form.base.trim()}` : "base: repo default",
@@ -700,7 +700,7 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
                 onChange={(v) => {
                   update("reviewAction", v)
                   update("fixComments", v === "fix")
-                  if (v === "review") update("thenFixComments", false)
+                  if (v === "review") update("thenFixComments", true)
                 }}
               />
             ) : null}
@@ -711,7 +711,7 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
                 onChange={(v) => update("thenFixComments", v)}
                 label="Then fix comments"
                 flag="--then-fix-comments"
-                description="After a successful review, chain a fix-comments run in the same session (headless runs it; preview/terminal print the follow-up)."
+                description="Append the fix-comments prompt after the review prompt so the agent fixes comments once the review is done."
               />
             ) : null}
             {mode === "review" && form.fixComments ? (

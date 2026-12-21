@@ -700,7 +700,7 @@ def review(
     force_all: bool = typer.Option(False, "--force-all", help="With --all: include already-reviewed and unresolved-comment worktrees too (still needs a PR/MR)."),
     post_comments: bool = typer.Option(False, "--post-comments", hidden=True, help="Append the auto-comment prompt segment (set by --all)."),
     fix_comments: bool = typer.Option(False, "--fix-comments", help="Fix open PR/MR review comments instead of reviewing: validate each finding, apply, resolve/close, commit and push."),
-    then_fix_comments: bool = typer.Option(False, "--then-fix-comments", help="After a successful review run (exit 0), chain a fix-comments run in the same harness session. Headless runs it automatically; preview/terminal print the follow-up command for manual use. (deprecated: use flows; ignored inside flow templates)"),
+    then_fix_comments: bool = typer.Option(False, "--then-fix-comments", help="Append the fix-comments instruction to the review prompt so the harness fixes comments after reviewing."),
     use_review_session: bool = typer.Option(False, "--use-review-session", help="With --fix-comments or --then-fix-comments: continue the latest review session instead of starting a fresh fix session."),
     session_file: Optional[str] = typer.Option(None, "--session-file", help="Transcript .jsonl path to resume or populate."),
     env_file: Optional[str] = typer.Option(None, "--env-file", help="Shell script sourced before terminal/headless harness commands (default: env_file in config.json, auto-created)."),
@@ -945,6 +945,8 @@ def review(
                     post_comments=bool(post_comments),
                     auto_fix=bool(fix),
                     prodtest_plan_changed=_mr_touches_prodtest_plan(pr_url, str(repo_dir)),
+                    then_fix_comments=bool(then_fix_comments),
+                    prodtest_warning=_prodtest_fix_warning(pr_url, str(repo_dir)) if then_fix_comments else "",
                     pr_title=_pr_title,
                 )
             prompt = append_extra_prompt(prompt, extra_prompt)
@@ -953,12 +955,6 @@ def review(
                       "harness": harness_name, "command": "review",
                       "fix_comments": fix_comments}
             eprint(f"worktree: {worktree}  branch: {branch}")
-            if then_fix_comments and not fix_comments and not no_tty and not terminal:
-                # Interactive (no --no-tty, no --terminal): _run_harness execs
-                # the harness and never returns, so the post-run _run_then_fix
-                # below is unreachable. Print the manual follow-up up front
-                # (same text as the post-run hint) so the run log carries it.
-                _print_then_fix_hint(pr_url, harness_name, use_review_session)
             if is_exec_mode(launch, acp, run_mode):
                 # Same staleness rule as sync: review a pulled tip, never a
                 # stale local. Fast-forward/merge origin/<branch> first; a
@@ -998,10 +994,6 @@ def review(
             _review_verdict_settle(_post_status, pr_url, str(repo_dir), no_status,
                                   fix_comments, launch, terminal,
                                   acp=acp, run_mode=run_mode)
-            _run_then_fix(review_key, pr_url, harness_name, use_review_session,
-                          env_file, extra_prompt, then_fix_comments,
-                          launch, terminal, acp=acp, run_mode=run_mode,
-                          model=model, effort=effort)
             return
     if not head_ref:
         _fail(f"could not determine the MR head branch for {pr_url}.\n"
@@ -1030,6 +1022,8 @@ def review(
             post_comments=bool(post_comments),
             auto_fix=bool(fix),
             prodtest_plan_changed=_mr_touches_prodtest_plan(pr_url, str(repo_dir)),
+            then_fix_comments=bool(then_fix_comments),
+            prodtest_warning=_prodtest_fix_warning(pr_url, str(repo_dir)) if then_fix_comments else "",
             pr_title=_pr_title,
         )
     prompt = append_extra_prompt(prompt, extra_prompt)
@@ -1038,8 +1032,6 @@ def review(
               "harness": harness_name, "command": "review",
               "fix_comments": fix_comments}
     eprint(f"worktree: {worktree}  branch: {branch}")
-    if then_fix_comments and not fix_comments and not no_tty and not terminal:
-        _print_then_fix_hint(pr_url, harness_name, use_review_session)
     if is_exec_mode(launch, acp, run_mode):
         _guard_harness(review_key, worktree)
         _mark_reviewed(review_key, worktree)
@@ -1062,9 +1054,5 @@ def review(
     _review_verdict_settle(_post_ref, pr_url, str(repo_dir), no_status,
                            fix_comments, launch, terminal,
                            acp=acp, run_mode=run_mode)
-    _run_then_fix(review_key, pr_url, harness_name, use_review_session,
-                  env_file, extra_prompt, then_fix_comments,
-                  launch, terminal, acp=acp, run_mode=run_mode,
-                  model=model, effort=effort)
 
 

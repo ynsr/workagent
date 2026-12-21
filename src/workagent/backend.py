@@ -432,6 +432,8 @@ def prompt_for_review(pr_url: str, worktree: str = "", branch: str = "", *,
                       post_comments: bool = False,
                       auto_fix: bool = False,
                       prodtest_plan_changed: bool = False,
+                      then_fix_comments: bool = False,
+                      prodtest_warning: str = "",
                       issue_ref: str = "",
                       issue_title: str = "",
                       pr_title: str = "") -> str:
@@ -452,6 +454,13 @@ def prompt_for_review(pr_url: str, worktree: str = "", branch: str = "", *,
     if opts:
         parts.append("\n".join(opts))
     prompt = "\n\n".join(parts)
+    if then_fix_comments:
+        fix_skill = _prompts.skill_ref("workagent-fix-comments", harness)
+        fix_parts: list[str] = [f"Use {fix_skill} on {pr_url}."]
+        if (prodtest_warning or "").strip():
+            fix_parts.append(prodtest_warning.strip())
+        fix_body = "\n\n".join(fix_parts)
+        prompt = f"{prompt}\n\nAfter review is done:\n\n{fix_body}"
     return _prompts.prepend_context_header(
         prompt,
         issue_ref=issue_ref,

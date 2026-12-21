@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
-import { ChainEditor, nextStartConfigForRepo, startRepoState, validateChain } from "@/components/ChainEditor"
+import { ChainEditor, defaultStepKindForInsert, nextStartConfigForRepo, startRepoState, validateChain } from "@/components/ChainEditor"
 import type { FlowStep, HarnessOptions } from "@/lib/api"
 import { summarizeExecution } from "@/lib/flowExecution"
 
@@ -403,6 +403,54 @@ describe("ChainEditor step harness", () => {
     expect(fdOpt).toHaveTextContent("agy · gemini-4-hydrogen · medium")
     await user.click(fdOpt)
     expect(steps[0]?.config).toEqual({ use_flow_default: true })
+  })
+})
+
+describe("ChainEditor then_fix_comments and insert-between", () => {
+  it("picks default step kind following start -> sync -> review -> fix_comments -> cleanup -> release", () => {
+    expect(defaultStepKindForInsert(undefined, "review")).toBe("sync")
+    expect(defaultStepKindForInsert("review", undefined)).toBe("fix_comments")
+    expect(defaultStepKindForInsert("start", "review")).toBe("sync")
+    expect(defaultStepKindForInsert("review", "cleanup")).toBe("fix_comments")
+    expect(defaultStepKindForInsert("fix_comments", "release")).toBe("cleanup")
+    expect(defaultStepKindForInsert("cleanup", undefined)).toBe("release")
+    expect(defaultStepKindForInsert("release", undefined)).toBe("cleanup")
+    expect(defaultStepKindForInsert(undefined, "start")).toBe("cleanup")
+    expect(defaultStepKindForInsert("review", "fix_comments")).toBe("cleanup")
+    expect(defaultStepKindForInsert("action", undefined)).toBe("cleanup")
+  })
+
+  it("enables Then fix comments by default on review steps and validates review...cleanup", async () => {
+    cleanup()
+    const user = userEvent.setup()
+    let steps: FlowStep[] = [{ kind: "review", config: {} }, { kind: "cleanup", config: {} }]
+    expect(validateChain(steps)).toEqual([])
+    expect(validateChain([{ kind: "review", config: { then_fix_comments: false } }, { kind: "cleanup", config: {} }])).toHaveLength(1)
+
+    const onChange = (next: FlowStep[]) => { steps = next }
+    const { container } = render(
+      <ChainEditor mode="edit" steps={steps} onChange={onChange} knownActions={[]} />,
+    )
+    const cb = within(container).getByRole("checkbox", { name: /Then fix comments/ })
+    expect(cb).toBeChecked()
+    await user.click(cb)
+    expect(steps[0]?.config?.then_fix_comments).toBe(false)
+  })
+
+  it("inserts a step above and between steps with smart defaults", async () => {
+    cleanup()
+    const user = userEvent.setup()
+    let steps: FlowStep[] = [{ kind: "review", config: {} }, { kind: "cleanup", config: {} }]
+    const onChange = (next: FlowStep[]) => { steps = next }
+    const { container } = render(
+      <ChainEditor mode="edit" steps={steps} onChange={onChange} knownActions={[]} />,
+    )
+    await user.click(within(container).getByRole("button", { name: "Add step before step 1" }))
+    expect(steps.map((s) => s.kind)).toEqual(["sync", "review", "cleanup"])
+
+    steps = [{ kind: "review", config: {} }, { kind: "cleanup", config: {} }]
+    await user.click(within(container).getByRole("button", { name: "Add step between 1 and 2" }))
+    expect(steps.map((s) => s.kind)).toEqual(["review", "fix_comments", "cleanup"])
   })
 })
 

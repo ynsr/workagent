@@ -38,7 +38,8 @@ describe("buildReviewArgs", () => {
     expect(args).toContain("--then-fix-comments")
   })
   it("sends --use-review-session only with fix action or then-fix chain", () => {
-    const plain = buildReviewArgs({ ...INITIAL, ref: "u", repo: "r", useReviewSession: true })
+    expect(INITIAL.thenFixComments).toBe(true)
+    const plain = buildReviewArgs({ ...INITIAL, ref: "u", repo: "r", thenFixComments: false, useReviewSession: true })
     expect(plain).not.toContain("--use-review-session")
     const chained = buildReviewArgs({ ...INITIAL, ref: "u", repo: "r", thenFixComments: true, useReviewSession: true })
     expect(chained).toContain("--then-fix-comments")

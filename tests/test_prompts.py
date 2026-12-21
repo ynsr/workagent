@@ -251,6 +251,19 @@ def test_all_prompt_builders_use_compact_skill_refs_for_gmd_and_others(tmp_path)
     assert "Post comments: true" in p_rev_agy and "Auto-fix: true" in p_rev_agy
     assert "Use @workagent-review on https://github.com/o/r/pull/1." in p_rev_gmd
 
+    # review with then_fix_comments
+    p_rev_then_agy = backend.prompt_for_review(
+        "https://github.com/o/r/pull/1", worktree="/wt", branch="b",
+        harness="agy", then_fix_comments=True,
+    )
+    p_rev_then_gmd = backend.prompt_for_review(
+        "https://github.com/o/r/pull/1", worktree="/wt", branch="b",
+        harness="gmd", then_fix_comments=True,
+        prodtest_warning="Warning: prodtest plan stale.",
+    )
+    assert "\n\nAfter review is done:\n\nUse workagent-fix-comments on https://github.com/o/r/pull/1." in p_rev_then_agy
+    assert "\n\nAfter review is done:\n\nUse @workagent-fix-comments on https://github.com/o/r/pull/1.\n\nWarning: prodtest plan stale." in p_rev_then_gmd
+
     # fix-comments
     p_fc_agy = backend.prompt_for_fix_comments("https://github.com/o/r/pull/1", harness="agy")
     p_fc_gmd = backend.prompt_for_fix_comments("https://github.com/o/r/pull/1", harness="gmd")

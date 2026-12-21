@@ -39,8 +39,8 @@ def is_flow_default_step(config: dict | None) -> bool:
     return not any(str(cfg.get(k) or "").strip() for k in ("harness", "model", "effort"))
 FLOW_STATUSES = ("pending", "running", "paused", "failed", "done")
 
-#: Banned substrings in any step config (then-fix-comments shortcut).
-_BANNED_STEP_FLAGS = ("then-fix-comments", "then_fix_comments")
+#: Banned substrings in any step config (none currently; then_fix_comments is allowed on review steps).
+_BANNED_STEP_FLAGS: tuple[str, ...] = ()
 #: Valid scopes for category — worktree templates surface on the Dashboard,
 #: message templates on the Messages page.
 CATEGORIES = ("worktree", "message")
@@ -138,9 +138,11 @@ def validate_template(steps: list[dict] | str,
         if "cleanup" not in rest:
             continue
         span = kinds[i + 1:i + 1 + rest.index("cleanup")]
-        if "fix_comments" not in span:
+        cfg = steps[i].get("config") or {}
+        if not bool(cfg.get("then_fix_comments", True)) and "fix_comments" not in span:
             raise HarnessError(
-                "review…cleanup requires 'fix_comments' between them",
+                "review…cleanup requires 'fix_comments' between them "
+                "(or enable 'then_fix_comments' on the review step)",
                 exit_code=2)
     for i, (step, k) in enumerate(zip(steps, kinds)):
         if k != "action":

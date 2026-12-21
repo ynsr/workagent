@@ -56,13 +56,14 @@ def test_normalize_extra_flags_parses_kv_and_boolean():
 def test_has_banned_scans_keys_and_values_without_blob_false_positives():
     from workagent import cli_flow_util as u
     from workagent import store_flows as sf
+    banned = ("then-fix-comments", "then_fix_comments")
     # key hit
-    assert u.has_banned({"then_fix_comments": True}, sf._BANNED_STEP_FLAGS)
+    assert u.has_banned({"then_fix_comments": True}, banned)
     # nested value hit
-    assert u.has_banned({"flags": "--then-fix-comments"}, sf._BANNED_STEP_FLAGS)
+    assert u.has_banned({"flags": "--then-fix-comments"}, banned)
     # innocent prose mentioning extra_prompt must NOT trip
-    assert u.has_banned({"extra_prompt": "then fix comments later"}, sf._BANNED_STEP_FLAGS) is None
-    assert u.has_banned({"extra_prompt": "mention then-fix-comments"}, sf._BANNED_STEP_FLAGS) == "then-fix-comments"
+    assert u.has_banned({"extra_prompt": "then fix comments later"}, banned) is None
+    assert u.has_banned({"extra_prompt": "mention then-fix-comments"}, banned) == "then-fix-comments"
     # cleanup flags
     assert u.has_banned({"hard_delete": True}, sf._BANNED_CLEANUP_FLAGS)
     assert u.has_banned({}, sf._BANNED_CLEANUP_FLAGS) is None
@@ -72,6 +73,24 @@ def test_terminal_capable_includes_prodtest():
     from workagent import cli_flow_util as u
     assert "prodtest" in u.TERMINAL_CAPABLE
     assert u.TERMINAL_CAPABLE == ("start", "review", "action", "prodtest", "fix-ci")
+
+
+def test_run_review_step_defaults_then_fix_comments_on(monkeypatch):
+    from workagent import cli_flow_steps as fs
+    from workagent import cli_review as cr
+    seen: list[dict] = []
+
+    def _fake_review(*args, **kwargs):
+        seen.append(kwargs)
+
+    monkeypatch.setattr(cr.review, "__wrapped__", _fake_review)
+    monkeypatch.setattr(fs, "_flow_repo", lambda key, cfg: "")
+    fs.run_review_step("k", {}, False, False, lambda *a, **k: {}, lambda *a, **k: {})
+    assert seen[-1].get("then_fix_comments") is True
+    fs.run_review_step("k", {"then_fix_comments": False}, False, False, lambda *a, **k: {}, lambda *a, **k: {})
+    assert seen[-1].get("then_fix_comments") is False
+    fs.run_review_step("k", {"then_fix_comments": True}, True, False, lambda *a, **k: {}, lambda *a, **k: {})
+    assert "then_fix_comments" not in seen[-1]
 
 
 def test_persist_terminal_pause_records_harness_name(monkeypatch):
