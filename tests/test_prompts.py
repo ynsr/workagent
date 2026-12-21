@@ -235,21 +235,21 @@ def test_all_prompt_builders_use_compact_skill_refs_for_gmd_and_others(tmp_path)
     p_start_gmd = backend.prompt_for_issue(
         "Add feature", "Details", "PROJ-1", worktree="/wt", branch="b", harness="gmd"
     )
-    assert p_start_agy.startswith("Issue: PROJ-1 — Add feature\n\nUse workagent-start for PROJ-1.")
-    assert "Use @workagent-start for PROJ-1." in p_start_gmd
+    assert p_start_agy.startswith("Issue: PROJ-1 — Add feature\n\nUse workagent-start skill for PROJ-1.")
+    assert "Use @workagent-start skill for PROJ-1." in p_start_gmd
 
     # review
     p_rev_agy = backend.prompt_for_review(
         "https://github.com/o/r/pull/1", worktree="/wt", branch="b",
-        harness="agy", post_comments=True, auto_fix=True, pr_title="My PR",
+        harness="agy", auto_fix=True, pr_title="My PR",
     )
     p_rev_gmd = backend.prompt_for_review(
         "https://github.com/o/r/pull/1", worktree="/wt", branch="b",
         harness="gmd", pr_title="My PR",
     )
-    assert p_rev_agy.startswith("PR/MR: https://github.com/o/r/pull/1 — My PR\n\nUse workagent-review")
-    assert "Post comments: true" in p_rev_agy and "Auto-fix: true" in p_rev_agy
-    assert "Use @workagent-review on https://github.com/o/r/pull/1." in p_rev_gmd
+    assert p_rev_agy.startswith("PR/MR: https://github.com/o/r/pull/1 — My PR\n\nUse workagent-review skill")
+    assert "Post comments:" not in p_rev_agy and "Auto-fix: true" in p_rev_agy
+    assert "Use @workagent-review skill on https://github.com/o/r/pull/1." in p_rev_gmd
 
     # review with then_fix_comments
     p_rev_then_agy = backend.prompt_for_review(
@@ -261,14 +261,14 @@ def test_all_prompt_builders_use_compact_skill_refs_for_gmd_and_others(tmp_path)
         harness="gmd", then_fix_comments=True,
         prodtest_warning="Warning: prodtest plan stale.",
     )
-    assert "\n\nAfter review is done:\n\nUse workagent-fix-comments on https://github.com/o/r/pull/1." in p_rev_then_agy
-    assert "\n\nAfter review is done:\n\nUse @workagent-fix-comments on https://github.com/o/r/pull/1.\n\nWarning: prodtest plan stale." in p_rev_then_gmd
+    assert "\n\nAfter review is done:\n\nUse workagent-fix-comments skill on https://github.com/o/r/pull/1. Use receiving-code-review skill before implementing any feedback." in p_rev_then_agy
+    assert "\n\nAfter review is done:\n\nUse @workagent-fix-comments skill on https://github.com/o/r/pull/1. Use @receiving-code-review skill before implementing any feedback.\n\nWarning: prodtest plan stale." in p_rev_then_gmd
 
     # fix-comments
     p_fc_agy = backend.prompt_for_fix_comments("https://github.com/o/r/pull/1", harness="agy")
     p_fc_gmd = backend.prompt_for_fix_comments("https://github.com/o/r/pull/1", harness="gmd")
-    assert "Use workagent-fix-comments on https://github.com/o/r/pull/1." in p_fc_agy
-    assert "Use @workagent-fix-comments on https://github.com/o/r/pull/1." in p_fc_gmd
+    assert "Use workagent-fix-comments skill on https://github.com/o/r/pull/1." in p_fc_agy
+    assert "Use @workagent-fix-comments skill on https://github.com/o/r/pull/1." in p_fc_gmd
 
     # sync
     p_sync_agy = cli_sync._sync_conflict_prompt("feat/x", "main", ["a.py"], merge=True, harness="agy")
@@ -340,11 +340,11 @@ def test_docs_skills_exist_and_follow_compact_format():
             ".workagent/prodtest/plans/",
             "stale diff",
             "Never create or push a different branch",
-            "approval before posting",
+            "auto-post",
         ],
         "workagent-fix-comments": [
             "receiving-code-review",
-            "Status: RESOLVED",
+            "rocket emoji",
             "Never create or push a different branch",
         ],
         "workagent-sync": [

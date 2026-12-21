@@ -73,22 +73,23 @@ def test_command_argv_rejects_unknown_harness():
 
 def test_prompt_includes_push_target():
     p = backend.prompt_for_issue("T", "B", "o/r#22", worktree="/wt", branch="feat/x")
-    assert p.startswith("Issue: o/r#22 — T\n\nUse workagent-start for o/r#22.")
+    assert p.startswith("Issue: o/r#22 — T\n\nUse workagent-start skill for o/r#22.")
     assert "Worktree: /wt" in p and "Branch: feat/x" in p
     plain = backend.prompt_for_issue("T", "B", "o/r#22")
-    assert "Use workagent-start for o/r#22." in plain
+    assert "Use workagent-start skill for o/r#22." in plain
     r = backend.prompt_for_review("https://x/pull/1", worktree="/wt", branch="pr-1")
-    assert "Use workagent-review on https://x/pull/1." in r
+    assert "Use workagent-review skill on https://x/pull/1." in r
     assert "Worktree: /wt" in r and "Branch: pr-1" in r
 
 
 
-def test_prompt_for_review_requires_posting_comments():
-    """Review sessions reference workagent-review skill with worktree/branch inputs."""
+def test_prompt_for_review_references_skill():
+    """Review sessions reference workagent-review and reviewing-prs-unattended skills."""
     r = backend.prompt_for_review("https://github.com/o/r/pull/5", worktree="/wt", branch="b",
-                                  post_comments=True, pr_title="Fix login")
-    assert r.startswith("PR/MR: https://github.com/o/r/pull/5 — Fix login\n\nUse workagent-review")
-    assert "Post comments: true" in r
+                                  pr_title="Fix login")
+    assert r.startswith("PR/MR: https://github.com/o/r/pull/5 — Fix login\n\nUse workagent-review skill")
+    assert "reviewing-prs-unattended skill" in r
+    assert "Post comments:" not in r
     assert "Worktree: /wt" in r and "Branch: b" in r
 
 
@@ -96,7 +97,7 @@ def test_prompt_for_fix_comments_rules():
     """Issue #32/#336: fix-comments prompt references workagent-fix-comments skill."""
     p = backend.prompt_for_fix_comments("https://x/pull/1", worktree="/wt", branch="pr-1")
     assert "https://x/pull/1" in p
-    assert "Use workagent-fix-comments on https://x/pull/1." in p
+    assert "Use workagent-fix-comments skill on https://x/pull/1." in p
     assert "Worktree: /wt" in p and "Branch: pr-1" in p
 
 
@@ -120,14 +121,14 @@ def test_prompt_plan_mode_constrains_harness():
     """Issue #88/#336: plan mode sets Plan mode: true for workagent-start."""
     p = backend.prompt_for_issue("T", "B", "o/r#22", worktree="/wt",
                                  branch="feat/x", plan_mode=True)
-    assert "Use workagent-start for o/r#22." in p
+    assert "Use workagent-start skill for o/r#22." in p
     assert "Plan mode: true" in p
 
 
 def test_prompt_non_plan_mode_points_at_spec_files():
     """Issue #88/#336: without plan mode, Plan mode: true is omitted."""
     p = backend.prompt_for_issue("T", "B", "o/r#22", worktree="/wt", branch="feat/x")
-    assert "Use workagent-start for o/r#22." in p
+    assert "Use workagent-start skill for o/r#22." in p
     assert "Plan mode: true" not in p
 
 
