@@ -273,13 +273,6 @@ def test_then_fix_comments_rejects_fix_comments_combo(isolated_config):
     assert "--then-fix-comments cannot be used with --fix-comments" in r.stderr
 
 
-def test_then_fix_comments_rejects_all_combo(isolated_config):
-    """--then-fix-comments is per-PR: --all fan-out cannot use it."""
-    r = runner.invoke(cli.app, ["review", "--all", "--then-fix-comments"])
-    assert r.exit_code == 2, r.output
-    assert "--all" in r.stderr
-
-
 def test_use_review_session_rejects_then_fix_comments_without_fix_comments(isolated_config):
     """--use-review-session is only valid with --fix-comments, not --then-fix-comments."""
     r = runner.invoke(cli.app, ["review", "o/r#1", "--then-fix-comments", "--use-review-session"])

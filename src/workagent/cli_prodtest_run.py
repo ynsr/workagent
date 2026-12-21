@@ -1,15 +1,13 @@
 """`prodtest run`: execute the production test plan at the release SHA."""
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from typing import Optional
 
 import typer
 
 from . import store, worktrees
-from .cli_core import _catch_harness_errors, _fail, _print_result, eprint
-from .cli_harness import is_exec_mode
+from .cli_core import _catch_harness_errors, _fail, _print_result
 from .cli_prodtest import _resolve_issue_context, _resolve_plan_file, prodtest_app
 from .cli_prodtest_checks import _run_locked
 from .errors import HarnessError

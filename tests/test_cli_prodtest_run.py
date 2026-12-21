@@ -216,14 +216,3 @@ def test_prodtest_eligibility_helper_and_all_flag_rejected(isolated_config, tmp_
 
     r = runner.invoke(cli.app, ["prodtest", "run", "--all", "--dry-run", "--json"])
     assert r.exit_code == 2, r.output
-
-
-def test_run_all_rejects_ref_and_run_dir(isolated_config, tmp_path, monkeypatch):
-    from workagent import cli
-    _run_all_links(monkeypatch, {})
-    r = runner.invoke(cli.app, ["prodtest", "run", "IPG-9", "--all", "--json"])
-    assert r.exit_code == 2, r.output
-    r = runner.invoke(cli.app, ["prodtest", "run", "--all", "--run-dir", "x"])
-    assert r.exit_code == 2, r.output
-    r = runner.invoke(cli.app, ["prodtest", "run", "--all", "--session-file", "x"])
-    assert r.exit_code == 2, r.output

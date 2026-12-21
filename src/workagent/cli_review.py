@@ -4,8 +4,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shlex
-import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,7 +20,6 @@ from .cli_core import (
     _fail,
     _init_completions,
     _print_result,
-    _print_rows,
     app,
     eprint,
 )

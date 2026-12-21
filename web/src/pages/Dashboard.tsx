@@ -467,7 +467,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         ? `Review ${selCount} selected worktrees`
         : `Review ${repoFilter} (${targetKeys.length} worktrees)`,
       description:
-        "Reviews each targeted worktree (non-TTY). Skips worktrees without a PR/MR, with a live harness, or with unresolved PR comments.",
+        "Reviews each targeted worktree (non-TTY).",
       destructive: true,
       confirmLabel: `Review ${targetKeys.length}`,
       details: [scopeDetail("Selected worktrees")],

@@ -459,16 +459,6 @@ def test_all_runs_rejected(client):
         assert r.json()["error"]["code"] == "bad_arg"
 
 
-def test_all_with_session_file_rejected(client):
-    for command in ("review", "sync"):
-        r = client.post("/api/runs", json={
-            "command": command,
-            "args": ["--all", "--session-file", "/tmp/s.jsonl"],
-            "confirm": True})
-        assert r.status_code == 400, r.text
-        assert r.json()["error"]["code"] == "bad_arg"
-
-
 def test_review_force_all_rejected():
     """--force-all was removed alongside review --all."""
     from workagent import webapp as _w2

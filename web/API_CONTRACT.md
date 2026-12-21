@@ -498,9 +498,7 @@ harness transcript (`start`/`review`, or `sync` with an explicit
 `start`/`review` launches — including the default preview (no `--launch`;
 the CLI preview pins the path on the run row it records, so the first run
 command already carries the full path and future runs of the same
-transcript reuse it) — except `--all` runs, which
-carry no `--session-file` (the CLI rejects it with `--all`; each
-per-worktree child generates its own transcript). Clients show resume
+transcript reuse it). Clients show resume
 buttons iff `session_file` is present. `transcript_ready` (bool) says the
 stored path is a non-empty `.jsonl` on the server — a preview row's path is
 only the `--session-dir` scope hint, so it is `false` and the copy button is
