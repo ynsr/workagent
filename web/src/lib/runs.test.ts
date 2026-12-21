@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { queryKeys } from "./queries"
-import { annotateValidationLines, buildRerunArgs, commandAction, commandLabel, extractHarnessCommand, hasChainChangeError, logLineClassName, needsConfirm, parseFlowRunArgs, parseWorkagentCommand, runKind } from "./runs"
+import { annotateValidationLines, buildRerunArgs, commandAction, commandLabel, extractHarnessCommand, logLineClassName, needsConfirm, parseFlowRunArgs, parseWorkagentCommand, runKind } from "./runs"
 
 describe("needsConfirm (backend _needs_confirm mirror)", () => {
   it("gates flow run / template delete, not template add", () => {
@@ -94,33 +94,27 @@ describe("query keys", () => {
   })
 })
 
-describe("buildRerunArgs / hasChainChangeError (issue #183)", () => {
+describe("buildRerunArgs (issue #183)", () => {
   const STEP_DIFF_LINE =
     "error: --steps differs from the resumable run 155 (current step 0) — re-run with --fresh for a new run on the new chain, or without --steps to resume"
   const CONFIG_DIFF_LINE =
     "error: --steps config differs from the resumable run 155 — re-run with --fresh for a new run on the new chain, without --steps to resume, or pass config edits via --step-config"
 
-  it("detects both --steps diff and --steps config diff errors", () => {
-    expect(hasChainChangeError([STEP_DIFF_LINE])).toBe(true)
-    expect(hasChainChangeError([{ seq: 1, text: CONFIG_DIFF_LINE }])).toBe(true)
-    expect(hasChainChangeError(["error: unparseable ref"])).toBe(false)
-  })
-
-  it("appends --fresh for flow run when chain-change error occurred", () => {
+  it("strips leading verbose flag and --yes without appending --fresh", () => {
     expect(
       buildRerunArgs(
         "flow",
         ["-v", "run", "review_fix", "ao/wave2-iban/root", "--steps", "[]", "--yes"],
         [{ seq: 1, text: STEP_DIFF_LINE }],
       ),
-    ).toEqual(["run", "review_fix", "ao/wave2-iban/root", "--steps", "[]", "--fresh"])
+    ).toEqual(["run", "review_fix", "ao/wave2-iban/root", "--steps", "[]"])
     expect(
       buildRerunArgs(
         "flow",
         ["--verbose", "run", "review_fix", "ao/wave2-iban/root", "--steps", "[]", "--yes"],
         [CONFIG_DIFF_LINE],
       ),
-    ).toEqual(["run", "review_fix", "ao/wave2-iban/root", "--steps", "[]", "--fresh"])
+    ).toEqual(["run", "review_fix", "ao/wave2-iban/root", "--steps", "[]"])
   })
 
   it("does not duplicate --fresh if already present", () => {
@@ -231,6 +225,20 @@ describe("parseFlowRunArgs", () => {
       model: "claude-sonnet",
       effort: "high",
       steps: [{ kind: "review" }],
+    })
+  })
+
+  it("handles --run-mode before positional template and target", () => {
+    const parsed = parseFlowRunArgs([
+      "run",
+      "--run-mode",
+      "acp",
+      "ship",
+      "jira:IPG-1",
+    ])
+    expect(parsed).toEqual({
+      templateLabel: "ship",
+      targetRef: "jira:IPG-1",
     })
   })
 

@@ -68,7 +68,7 @@ def test_flow_run_steps_override_persisted(tmp_path, monkeypatch, isolated_confi
                             cli_mod.HarnessError("stop after persist", 1)))
     runner = CliRunner()
     result = runner.invoke(cli_mod.app,
-        ["flow", "run", "t", "k", "--steps", '[{"kind": "sync"}, {"kind": "cleanup"}]', "--yes"])
+        ["flow", "run", "t", "k", "--steps", '[{"kind": "sync"}, {"kind": "cleanup"}]'])
     assert result.exit_code == 1  # halted at sync — after effective_steps persisted
     eff = saved["effective_steps"]
     eff = _json.loads(eff) if isinstance(eff, str) else eff
@@ -102,7 +102,7 @@ def test_run_unknown_action_label_fails_fast(tmp_path, monkeypatch):
     monkeypatch.setattr("workagent.store.create_flow",
                         lambda **f: created.append(f) or {"id": 1, **f})
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["flow", "run", "bad", "jira:X-1", "--yes"])
+    res = runner.invoke(cli_mod.app, ["flow", "run", "bad", "jira:X-1"])
     assert res.exit_code == 2
     assert created == []
 
@@ -120,7 +120,7 @@ def test_run_resume_cursor_skips_green_steps(tmp_path, monkeypatch):
                                   "release_branch": ""},
                 "status": "failed", "current_step": 1,
                 "step_results": [{"kind": "start", "status": "ok", "detail": ""}]}
-    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [existing])
+    monkeypatch.setattr("workagent.store.get_flow", lambda fid, **k: existing)
     updated = {}
 
     def _update(fid, **fields):
@@ -129,7 +129,7 @@ def test_run_resume_cursor_skips_green_steps(tmp_path, monkeypatch):
 
     monkeypatch.setattr("workagent.store.update_flow", _update)
     monkeypatch.setattr("workagent.store.get_flow",
-                        lambda fid: {**existing, **updated})
+                        lambda fid, **k: {**existing, **updated})
     ran = []
     monkeypatch.setattr(cli_mod, "_run_start_step",
                         lambda *a, **k: ran.append("start") or {"key": "wt-1", "preview": False})
@@ -141,7 +141,7 @@ def test_run_resume_cursor_skips_green_steps(tmp_path, monkeypatch):
                                               "active": 1}, None))
     runner = CliRunner()
     res = runner.invoke(cli_mod.app,
-                        ["flow", "run", "e2e", "wt-1", "--yes", "--json"])
+                        ["flow", "run", "--resume", "7", "--from-step", "1", "--json"])
     assert res.exit_code == 0, res.output
     assert ran == ["cleanup"]
 
@@ -173,7 +173,7 @@ def test_run_executes_late_and_repeated_start_steps(tmp_path, monkeypatch,
     monkeypatch.setattr(cli_mod, "_resolve_ref",
                         lambda *a, **k: ("wt-1", {"worktree": "/tmp/wt", "repo": "r"}, None))
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["flow", "run", "dual", "wt-1", "--yes", "--json"])
+    res = runner.invoke(cli_mod.app, ["flow", "run", "dual", "wt-1", "--json"])
     assert res.exit_code == 0, res.output
     assert [kind for kind, _ in ran] == ["sync", "start", "start"]
     assert ran[2][1] == {"plan": True}
@@ -193,8 +193,8 @@ def test_run_rejects_cleanup_override(tmp_path, monkeypatch):
                         lambda **f: created.append(f) or {"id": 1, **f})
     runner = CliRunner()
     res = runner.invoke(cli_mod.app,
-                        ["flow", "run", "e2e", "jira:X-1", "--yes",
-                         "--step-config", '{"1": {"hard_delete": true}}'])
+                        ["flow", "run", "e2e", "jira:X-1",
+                         "--steps", '[{"kind": "start"}, {"kind": "cleanup", "config": {"hard_delete": true}}]'])
     assert res.exit_code == 2, res.output
     assert created == []
 
@@ -223,7 +223,7 @@ def test_run_paused_on_preview(tmp_path, monkeypatch):
                         lambda *a, **k: ("", {}, {"kind": "issue"}))
     runner = CliRunner()
     res = runner.invoke(cli_mod.app,
-                        ["flow", "run", "solo", "jira:X-1", "--yes"])
+                        ["flow", "run", "solo", "jira:X-1"])
     assert res.exit_code == 0, res.output
     assert states.get("status") == "paused"
 
@@ -247,7 +247,7 @@ def test_paused_step_run_finishes_not_failed(tmp_path, monkeypatch, isolated_con
     monkeypatch.setattr(cli_mod, "_resolve_ref",
                         lambda *a, **k: ("", {}, {"kind": "issue"}))
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["flow", "run", "p", "jira:X-1", "--yes"])
+    res = runner.invoke(cli_mod.app, ["flow", "run", "p", "jira:X-1"])
     assert res.exit_code == 0, res.output
     rows = sq.list_runs(db, limit=100, include_deleted_worktrees=True)
     steps = [r for r in rows if r["session_type"] == "flow"]
@@ -281,7 +281,7 @@ def test_run_prints_step_banner_separators(tmp_path, monkeypatch):
     monkeypatch.setattr(cli_mod, "_run_sync_step",
                         lambda *a, **k: {"status": "ok"})
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["flow", "run", "b", "k", "--yes"])
+    res = runner.invoke(cli_mod.app, ["flow", "run", "b", "k"])
     assert res.exit_code == 0, res.output
     assert "### step 0 (sync)" in res.output
     assert res.output.count("#" * 72) >= 2
@@ -307,7 +307,7 @@ def test_run_creates_child_row_per_step(tmp_path, monkeypatch, isolated_config):
     monkeypatch.setattr(cli_mod, "_run_sync_step",
                         lambda *a, **k: {"status": "ok"})
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["flow", "run", "c", "jira:X-9", "--yes"])
+    res = runner.invoke(cli_mod.app, ["flow", "run", "c", "jira:X-9"])
     assert res.exit_code == 0, res.output
     rows = sq.list_runs(db, limit=100, include_deleted_worktrees=True)
     assert len(rows) == 1
@@ -560,7 +560,7 @@ def test_run_action_skip_records_skipped_and_continues(monkeypatch):
     monkeypatch.setattr(cli_mod, "_tag_flow_run", lambda *a, **k: None)
     runner = CliRunner()
     res = runner.invoke(cli_mod.app,
-                        ["flow", "run", "skipflow", "wt-1", "--yes", "--json"])
+                        ["flow", "run", "skipflow", "wt-1", "--json"])
     assert res.exit_code == 0, res.output
     assert ran == ["cleanup"]
     done = [u for u in updates if u.get("status") == "done"][-1]
@@ -631,22 +631,24 @@ def test_terminal_spawn_failure_degrades_to_manual_pause(monkeypatch):
     assert "no terminal emulator" in str(out.get("terminal_error", ""))
 
 
-def test_skip_steps_marks_resume_step_done(monkeypatch):
-    """--skip-steps advances the cursor without executing the step."""
+def test_resume_from_step_preserves_prior_and_clears_after(monkeypatch):
+    """--resume <id> --from-step N preserves results < N and starts at N."""
     from typer.testing import CliRunner
     import workagent.cli  # noqa: F401  (register commands)
     import workagent.cli_flow as cli_mod
     import json as _json
     tpl = {"label": "pipe", "name": "Pipe",
-           "steps": [{"kind": "start"}, {"kind": "cleanup"}]}
+           "steps": [{"kind": "start"}, {"kind": "sync"}, {"kind": "cleanup"}]}
     monkeypatch.setattr("workagent.store.get_template", lambda l: tpl)
     existing = {"id": 11, "template_label": "pipe", "worktree_ref": "wt-1",
                 "repo_snapshot": {"repo": "r", "default_branch": "main",
                                   "release_branch": ""},
-                "status": "paused", "current_step": 0,
-                "step_results": [{"kind": "start", "status": "paused",
-                                  "detail": "workagent start jira:X-1"}]}
-    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [existing])
+                "status": "paused", "current_step": 1,
+                "step_results": [
+                    {"kind": "start", "status": "ok", "detail": "started"},
+                    {"kind": "sync", "status": "paused", "detail": "paused"},
+                    {"kind": "cleanup", "status": "ok", "detail": "old"},
+                ]}
     updates = []
 
     def _update(fid, **fields):
@@ -655,10 +657,12 @@ def test_skip_steps_marks_resume_step_done(monkeypatch):
 
     monkeypatch.setattr("workagent.store.update_flow", _update)
     monkeypatch.setattr("workagent.store.get_flow",
-                        lambda fid: {**existing, **updates[-1]})
+                        lambda fid, **k: {**existing, **(updates[-1] if updates else {})})
     ran = []
     monkeypatch.setattr(cli_mod, "_run_start_step",
                         lambda *a, **k: ran.append("start") or {"status": "x"})
+    monkeypatch.setattr(cli_mod, "_run_review_step",
+                        lambda *a, **k: ran.append("review") or {"status": "ok"})
     monkeypatch.setattr(cli_mod, "_run_cleanup_step",
                         lambda *a, **k: ran.append("cleanup") or {"status": "cleaned"})
     monkeypatch.setattr(cli_mod, "_resolve_ref",
@@ -667,107 +671,64 @@ def test_skip_steps_marks_resume_step_done(monkeypatch):
     monkeypatch.setattr(cli_mod, "_tag_flow_run", lambda *a, **k: None)
     runner = CliRunner()
     res = runner.invoke(cli_mod.app,
-                        ["flow", "run", "pipe", "wt-1", "--yes",
-                         "--skip-steps", "0", "--json"])
+                        ["flow", "run", "--resume", "11", "--from-step", "2", "--json"])
     assert res.exit_code == 0, res.output
-    assert ran == ["cleanup"]  # step 0 never re-executed
+    assert ran == ["cleanup"]
     done = [u for u in updates if u.get("status") == "done"][-1]
     kinds = [(r["kind"], r["status"]) for r in done["step_results"]]
-    assert kinds[0] == ("start", "skipped")
-    assert kinds[1] == ("cleanup", "ok")
-    assert _json.loads(res.stdout) == {"flow": 11, "status": "done", "steps": 2}
+    assert kinds == [("start", "ok"), ("sync", "skipped"), ("cleanup", "ok")]
+    assert _json.loads(res.stdout) == {"flow": 11, "status": "done", "steps": 3}
 
 
-def test_skip_start_adopts_terminal_worktree(monkeypatch):
-    """Skipping a paused start step adopts the terminal-made worktree.
-
-    Regression: `--skip-steps 0` after a terminal Start left key="" (the
-    issue ref never resolves until start links it), so the review step
-    failed with "Needs input" (exit 2). The skip path must re-resolve
-    the ref so downstream steps get the real key.
-    """
+def test_resume_done_flow_starts_from_step_zero(monkeypatch):
+    """--resume on a completed (done) flow with no failed/paused step starts at 0."""
     from typer.testing import CliRunner
-    import workagent.cli  # noqa: F401  (register commands)
+    import workagent.cli  # noqa: F401
     import workagent.cli_flow as cli_mod
+    import json as _json
     tpl = {"label": "pipe", "name": "Pipe",
-           "steps": [{"kind": "start"}, {"kind": "review"}]}
-    monkeypatch.setattr("workagent.store.get_template", lambda l: tpl)
-    existing = {"id": 12, "template_label": "pipe", "worktree_ref": "",
-                "repo_snapshot": {"launch_ref": "jira:X-1"},
-                "status": "paused", "current_step": 0,
-                "step_results": [{"kind": "start", "status": "paused",
-                                  "detail": "workagent start jira:X-1"}]}
-    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [existing])
-    updates = []
-
-    def _update(fid, **fields):
-        updates.append({"fid": fid, **fields})
-        return {**existing, **updates[-1]}
-
-    monkeypatch.setattr("workagent.store.update_flow", _update)
-    monkeypatch.setattr("workagent.store.get_flow",
-                        lambda fid, **k: {**existing, **updates[-1]})
-    seen = {}
-    # First call (flow preamble): unlinked issue → key "". Second call
-    # (skip path): terminal work finished → real linked key.
-    calls = {"n": 0}
-
-    def _resolve(ref):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return "", {}, {"kind": "issue"}
-        return ("jira:X-1@myrepo",
-                {"worktree": "/tmp/wt", "repo": "myrepo",
-                 "branch": "b", "active": 1}, {"kind": "issue"})
-
-    monkeypatch.setattr(cli_mod, "_resolve_ref", _resolve)
-    monkeypatch.setattr("workagent.store.load_links",
-                        lambda *a, **k: {"jira:X-1@myrepo":
-                                         {"worktree": "/tmp/wt",
-                                          "repo": "myrepo", "branch": "b"}})
-
-    def _review(key, config, fix, json_output):
-        seen["key"] = key
-        return {"key": key, "status": "reviewed", "fix_comments": fix}
-
-    monkeypatch.setattr(cli_mod, "_run_review_step", _review)
-    monkeypatch.setattr(cli_mod, "_tag_flow_run", lambda *a, **k: None)
-    runner = CliRunner()
-    res = runner.invoke(cli_mod.app,
-                        ["flow", "run", "pipe", "jira:X-1", "--yes",
-                         "--skip-steps", "0", "--json"])
-    assert res.exit_code == 0, res.output
-    assert seen["key"] == "jira:X-1@myrepo"
-    assert any(u.get("worktree_ref") == "jira:X-1@myrepo" for u in updates)
-
-
-def test_skip_steps_rejects_future_step(monkeypatch):
-    """Only the resume cursor can be marked done — no jumping ahead."""
-    from typer.testing import CliRunner
-    import workagent.cli  # noqa: F401  (register commands)
-    import workagent.cli_flow as cli_mod
-    tpl = {"label": "pipe", "name": "Pipe",
-           "steps": [{"kind": "start"}, {"kind": "cleanup"}]}
+           "steps": [{"kind": "sync"}, {"kind": "review"}]}
     monkeypatch.setattr("workagent.store.get_template", lambda l: tpl)
     existing = {"id": 12, "template_label": "pipe", "worktree_ref": "wt-1",
-                "repo_snapshot": {}, "status": "paused", "current_step": 0,
-                "step_results": []}
-    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [existing])
+                "repo_snapshot": {"repo": "r"},
+                "status": "done", "current_step": 2,
+                "step_results": [
+                    {"kind": "sync", "status": "ok", "detail": ""},
+                    {"kind": "review", "status": "ok", "detail": ""},
+                ]}
     monkeypatch.setattr("workagent.store.update_flow",
                         lambda fid, **f: {**existing, **f})
+    monkeypatch.setattr("workagent.store.get_flow",
+                        lambda fid, **k: existing)
     monkeypatch.setattr(cli_mod, "_resolve_ref",
-                        lambda ref: ("wt-1", {}, None))
+                        lambda ref: ("wt-1", {"worktree": "/tmp/wt", "repo": "r",
+                                             "branch": "b", "active": 1}, None))
+    ran = []
+    monkeypatch.setattr(cli_mod, "_run_sync_step",
+                        lambda *a, **k: ran.append("sync") or {"status": "ok"})
+    monkeypatch.setattr(cli_mod, "_run_review_step",
+                        lambda *a, **k: ran.append("review") or {"status": "ok"})
+    monkeypatch.setattr(cli_mod, "_tag_flow_run", lambda *a, **k: None)
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app,
-                        ["flow", "run", "pipe", "wt-1", "--yes",
-                         "--skip-steps", "1"])
-    assert res.exit_code == 2
-    assert "beyond the resume cursor" in res.output
+    res = runner.invoke(cli_mod.app, ["flow", "run", "--resume", "12", "--json"])
+    assert res.exit_code == 0, res.output
+    assert ran == ["sync", "review"]
+    assert _json.loads(res.stdout) == {"flow": 12, "status": "done", "steps": 2}
 
 
-def test_skip_steps_rejects_out_of_range(monkeypatch):
+def test_from_step_requires_resume(monkeypatch):
     from typer.testing import CliRunner
-    import workagent.cli  # noqa: F401  (register commands)
+    import workagent.cli  # noqa: F401
+    import workagent.cli_flow as cli_mod
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, ["flow", "run", "pipe", "wt-1", "--from-step", "1"])
+    assert res.exit_code == 2
+    assert "--from-step requires --resume" in res.output
+
+
+def test_from_step_rejects_out_of_range(monkeypatch):
+    from typer.testing import CliRunner
+    import workagent.cli  # noqa: F401
     import workagent.cli_flow as cli_mod
     tpl = {"label": "pipe", "name": "Pipe",
            "steps": [{"kind": "start"}]}
@@ -775,22 +736,20 @@ def test_skip_steps_rejects_out_of_range(monkeypatch):
     existing = {"id": 13, "template_label": "pipe", "worktree_ref": "wt-1",
                 "repo_snapshot": {}, "status": "paused", "current_step": 0,
                 "step_results": []}
-    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [existing])
+    monkeypatch.setattr("workagent.store.get_flow", lambda fid, **k: existing)
     monkeypatch.setattr("workagent.store.update_flow",
                         lambda fid, **f: {**existing, **f})
     monkeypatch.setattr(cli_mod, "_resolve_ref",
                         lambda ref: ("wt-1", {}, None))
     runner = CliRunner()
     res = runner.invoke(cli_mod.app,
-                        ["flow", "run", "pipe", "wt-1", "--yes",
-                         "--skip-steps", "5"])
+                        ["flow", "run", "--resume", "13", "--from-step", "5"])
     assert res.exit_code == 2
     assert "out of range" in res.output
 
-def test_resume_rejects_different_steps_override(monkeypatch):
-    """Issue #77: resuming a 4-step run with a 2-step --steps override
-    silently skipped sync (old cursor 3 indexed the new chain). Must fail
-    fast; --fresh starts the new chain instead."""
+
+def test_resume_with_steps_updates_effective_steps(monkeypatch):
+    """--resume <id> --steps <json> updates effective_steps before executing."""
     from typer.testing import CliRunner
     import workagent.cli  # noqa: F401  (register commands)
     import workagent.cli_flow as cli_mod
@@ -800,8 +759,8 @@ def test_resume_rejects_different_steps_override(monkeypatch):
     monkeypatch.setattr("workagent.store.get_template", lambda l: tpl)
     monkeypatch.setattr("workagent.store.get_action", lambda l: None)
     existing = {"id": 53, "template_label": "rfc", "worktree_ref": "k",
-                "repo_snapshot": {"repo": "r"}, "status": "running",
-                "current_step": 3,
+                "repo_snapshot": {"repo": "r"}, "status": "paused",
+                "current_step": 1,
                 "step_results": [{"kind": "review", "status": "ok", "detail": ""}],
                 "effective_steps": [{"kind": "review", "execution_mode": "sequential",
                                      "config": {}},
@@ -811,12 +770,10 @@ def test_resume_rejects_different_steps_override(monkeypatch):
                                      "config": {}},
                                     {"kind": "cleanup", "execution_mode": "sequential",
                                      "config": {}}]}
-    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [existing])
-    created = []
-    monkeypatch.setattr("workagent.store.create_flow",
-                        lambda **f: created.append(f) or {"id": 99, **f})
+    updates = []
+    monkeypatch.setattr("workagent.store.get_flow", lambda fid, **k: existing)
     monkeypatch.setattr("workagent.store.update_flow",
-                        lambda fid, **f: {**existing, **f})
+                        lambda fid, **f: updates.append(f) or {**existing, **f})
     monkeypatch.setattr(cli_mod, "_resolve_ref",
                         lambda ref: ("k", {"repo": "r"}, None))
     ran = []
@@ -826,61 +783,14 @@ def test_resume_rejects_different_steps_override(monkeypatch):
                         lambda *a, **k: ran.append("cleanup") or {"status": "cleaned"})
     runner = CliRunner()
     res = runner.invoke(cli_mod.app,
-                        ["flow", "run", "rfc", "k", "--yes",
+                        ["flow", "run", "--resume", "53", "--from-step", "0",
                          "--steps", '[{"kind": "sync"}, {"kind": "cleanup"}]'])
-    assert res.exit_code == 2, res.output
-    assert "--fresh" in res.output
-    assert ran == []
-    assert created == []
-    # Same-shape override resumes cleanly (config-only edits merge).
-    res2 = runner.invoke(cli_mod.app,
-                         ["flow", "run", "rfc", "k", "--yes",
-                          "--steps", '[{"kind": "review"}, {"kind": "fix_comments"}, '
-                                     '{"kind": "sync"}, {"kind": "cleanup"}]'])
-    assert res2.exit_code == 0, res2.output
-    assert ran == ["cleanup"]
-    # Config-only --steps diff fails fast: --step-config is the resume
-    # override path; inline --steps configs are not merged on resume.
-    res3 = runner.invoke(cli_mod.app,
-                         ["flow", "run", "rfc", "k", "--yes",
-                          "--steps", '[{"kind": "review", "config": {"terminal": false}}, '
-                                     '{"kind": "fix_comments"}, '
-                                     '{"kind": "sync"}, {"kind": "cleanup"}]'])
-    assert res3.exit_code == 2, res3.output
-    assert "--step-config" in res3.output
-    # Legacy row (effective_steps=None from a template launch) resumed
-    # with a different --steps chain also fails fast.
-    monkeypatch.setattr("workagent.store.list_flows",
-                        lambda **k: [{**existing, "effective_steps": None}])
-    res4 = runner.invoke(cli_mod.app,
-                         ["flow", "run", "rfc", "k", "--yes",
-                          "--steps", '[{"kind": "sync"}, {"kind": "cleanup"}]'])
-    assert res4.exit_code == 2, res4.output
-    assert "--fresh" in res4.output
-    assert ran == ["cleanup"]
-    # Legacy row resumed with a --steps chain matching the launch template
-    # proceeds (equal-to-baseline is a faithful resume, not a new chain).
-    res5 = runner.invoke(cli_mod.app,
-                         ["flow", "run", "rfc", "k", "--yes",
-                          "--steps", '[{"kind": "review"}, {"kind": "fix_comments"}, '
-                                     '{"kind": "sync"}, {"kind": "cleanup"}]'])
-    assert res5.exit_code == 0, res5.output
-    # --fresh starts the new chain instead of resuming.
-    res6 = runner.invoke(cli_mod.app,
-                         ["flow", "run", "rfc", "k", "--yes", "--fresh",
-                          "--steps", '[{"kind": "sync"}, {"kind": "cleanup"}]'])
-    assert res6.exit_code == 0, res6.output
-    assert ran == ["cleanup", "cleanup", "sync", "cleanup"]
-    # Template drift without --steps still resumes the stored chain: the
-    # stored effective chain is authoritative, template edits must not
-    # break (or silently reshape) a paused run.
-    monkeypatch.setattr("workagent.store.get_template",
-                        lambda l: {"label": "rfc", "name": "RFC",
-                                   "steps": [{"kind": "sync"}, {"kind": "cleanup"}]})
-    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [existing])
-    res7 = runner.invoke(cli_mod.app, ["flow", "run", "rfc", "k", "--yes"])
-    assert res7.exit_code == 0, res7.output
-    assert ran == ["cleanup", "cleanup", "sync", "cleanup", "cleanup"]
+    assert res.exit_code == 0, res.output
+    assert ran == ["sync", "cleanup"]
+    assert any(
+        [s["kind"] for s in u.get("effective_steps", [])] == ["sync", "cleanup"]
+        for u in updates
+    )
 
 
 
@@ -921,7 +831,7 @@ def test_no_start_template_seeds_repo_snapshot(monkeypatch):
                             cli_mod.HarnessError("stop after seed", 1)))
     runner = CliRunner()
     res = runner.invoke(cli_mod.app,
-                        ["flow", "run", "norun", "wt-1", "--yes"])
+                        ["flow", "run", "norun", "wt-1"])
     assert res.exit_code == 1  # halted at sync — after the seed ran
     assert created["repo_snapshot"]["repo"] == "r"
     assert created["repo_snapshot"]["default_branch"] == "main"
@@ -954,7 +864,7 @@ def test_resume_repairs_empty_repo_snapshot(monkeypatch):
     existing = {"id": 26, "template_label": "cr", "worktree_ref": "wt-1",
                 "repo_snapshot": {"launch_ref": "wt-1"},
                 "status": "failed", "current_step": 2, "step_results": []}
-    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [existing])
+    monkeypatch.setattr("workagent.store.get_flow", lambda fid, **k: existing)
     updates = {}
     monkeypatch.setattr("workagent.store.update_flow",
                         lambda fid, **f: updates.update(f) or {"id": fid, **f})
@@ -974,7 +884,7 @@ def test_resume_repairs_empty_repo_snapshot(monkeypatch):
                         lambda snap, *a, **k: seen.update(snap) or {"status": "released"})
     runner = CliRunner()
     res = runner.invoke(cli_mod.app,
-                        ["flow", "run", "cr", "wt-1", "--yes", "--json"])
+                        ["flow", "run", "--resume", "26", "--from-step", "2", "--json"])
     assert res.exit_code == 0, res.output
     assert seen.get("repo") == "r"
     assert updates.get("repo_snapshot", {}).get("repo") == "r"
@@ -1224,7 +1134,7 @@ def test_flow_run_resume_model_skips_step_with_different_harness(tmp_path, monke
             {"kind": "review", "execution_mode": "parallel", "config": {}},
         ],
     }
-    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [existing])
+    monkeypatch.setattr("workagent.store.get_flow", lambda fid, **k: existing)
     monkeypatch.setattr("workagent.store.update_flow", lambda fid, **f: {**existing, **f})
     monkeypatch.setattr(cli_mod, "_resolve_ref", lambda ref: ("jira:X-1", {"repo": "projectx"}, None))
     seen_cfgs = {}
@@ -1238,7 +1148,7 @@ def test_flow_run_resume_model_skips_step_with_different_harness(tmp_path, monke
     )
     runner = CliRunner()
     res = runner.invoke(cli_mod.app, [
-        "flow", "run", "t1", "jira:X-1", "--yes",
+        "flow", "run", "--resume", "77",
         "--model", "gemini-4-hydrogen-medium", "--effort", "medium",
     ])
     assert res.exit_code == 0, res.output
@@ -1312,7 +1222,7 @@ def test_flow_run_steps_starts_fresh_after_step0_failure(monkeypatch):
     res = runner.invoke(cli_mod.app, [
         "flow", "run", "workagent_start_to_cleanup",
         "https://tribe.jibit.cloud/browse/IPG-1098",
-        "--harness", "omp", "--steps", new_steps, "--yes",
+        "--harness", "omp", "--steps", new_steps,
     ])
     assert res.exit_code == 0, res.output
     assert len(created) == 1
@@ -1325,21 +1235,21 @@ def test_flow_run_steps_starts_fresh_after_step0_failure(monkeypatch):
     res2 = runner.invoke(cli_mod.app, [
         "flow", "run", "workagent_start_to_cleanup",
         "https://tribe.jibit.cloud/browse/IPG-1098",
-        "--harness", "omp", "--steps", new_steps, "--yes",
+        "--harness", "omp", "--steps", new_steps,
     ])
     assert res2.exit_code == 0, res2.output
     assert len(created) == 2
 
-    # A paused flow at step 0 (e.g. open terminal) still protects against --steps diff.
+    # Even with a paused flow at step 0, fresh runs start a new flow row.
     monkeypatch.setattr("workagent.store.list_flows",
                         lambda **k: [{**failed_step0, "status": "paused"}])
     res3 = runner.invoke(cli_mod.app, [
         "flow", "run", "workagent_start_to_cleanup",
         "https://tribe.jibit.cloud/browse/IPG-1098",
-        "--harness", "omp", "--steps", new_steps, "--yes",
+        "--harness", "omp", "--steps", new_steps,
     ])
-    assert res3.exit_code == 2, res3.output
-    assert "--step-config" in res3.output
+    assert res3.exit_code == 0, res3.output
+    assert len(created) == 3
 
 
 def test_flow_run_review_fix_with_mr_url_resolves_via_pr_url(tmp_path, monkeypatch, isolated_config):
@@ -1384,7 +1294,7 @@ def test_flow_run_review_fix_with_mr_url_resolves_via_pr_url(tmp_path, monkeypat
                         lambda key, cfg, fix, j: (seen_keys.append((key, fix)), {"status": "reviewed"})[1])
 
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["flow", "run", "review_fix", mr_url, "--yes"])
+    res = runner.invoke(cli_mod.app, ["flow", "run", "review_fix", mr_url])
     assert res.exit_code == 0, res.output
     assert created and created[0]["worktree_ref"] == "ao/terminal-priority/ipg-1076"
     assert seen_keys == [
@@ -1411,7 +1321,7 @@ def test_flow_run_without_start_step_fails_fast_when_unlinked(tmp_path, monkeypa
     monkeypatch.setattr("workagent.store.create_flow", lambda **f: created.append(f))
 
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["flow", "run", "review_fix", ref, "--yes"])
+    res = runner.invoke(cli_mod.app, ["flow", "run", "review_fix", ref])
     assert res.exit_code == 2, res.output
     assert "no linked worktree" in res.output
     assert created == []
@@ -1481,7 +1391,7 @@ def test_flow_run_resume_uses_template_default_harness_for_cascade(monkeypatch):
             {"kind": "review", "execution_mode": "parallel", "config": {}},
         ],
     }
-    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [existing])
+    monkeypatch.setattr("workagent.store.get_flow", lambda fid, **k: existing)
     monkeypatch.setattr("workagent.store.update_flow", lambda fid, **f: {**existing, **f})
     monkeypatch.setattr(cli_mod, "_resolve_ref", lambda ref: ("jira:X-1", {"repo": "projectx"}, None))
     cascade_default_harnesses = []
@@ -1502,11 +1412,11 @@ def test_flow_run_resume_uses_template_default_harness_for_cascade(monkeypatch):
     )
     runner = CliRunner()
     res = runner.invoke(cli_mod.app, [
-        "flow", "run", "t1", "jira:X-1", "--yes",
+        "flow", "run", "--resume", "78",
         "--model", "m1", "--effort", "high",
     ])
     assert res.exit_code == 0, res.output
-    assert cascade_default_harnesses == ["omp", "omp"]
+    assert cascade_default_harnesses == ["omp"]
     assert seen_cfgs["review"]["harness"] == "omp"
     assert seen_cfgs["review"]["model"] == "m1"
     assert seen_cfgs["review"]["effort"] == "high"
@@ -1536,7 +1446,7 @@ def test_flow_run_harness_override_clears_template_model_effort(monkeypatch):
     )
     runner = CliRunner()
     res = runner.invoke(cli_mod.app, [
-        "flow", "run", "t2", "jira:X-1", "--yes", "--harness", "agy",
+        "flow", "run", "t2", "jira:X-1", "--harness", "agy",
     ])
     assert res.exit_code == 0, res.output
     assert seen_cfg["harness"] == "agy"
@@ -1639,7 +1549,7 @@ def test_flow_run_execution_does_not_overwrite_explicit_step_harness(monkeypatch
 
     runner = CliRunner()
     res = runner.invoke(cli_mod.app, [
-        "flow", "run", "t227exec", "jira:X-1", "--yes",
+        "flow", "run", "t227exec", "jira:X-1",
         "--harness", "omp", "--model", "claude-sonnet", "--effort", "high",
     ])
     assert res.exit_code == 0, res.output
@@ -1690,7 +1600,7 @@ def test_flow_run_resume_harness_change_clears_stale_flow_default_model_effort(m
     }
     monkeypatch.setattr("workagent.store.get_template", lambda l: tpl)
     monkeypatch.setattr("workagent.store.default_harness", lambda: "agy")
-    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [existing])
+    monkeypatch.setattr("workagent.store.get_flow", lambda fid, **k: existing)
     monkeypatch.setattr("workagent.store.update_flow", lambda fid, **f: {**existing, **f})
     monkeypatch.setattr(cli_mod, "_resolve_ref", lambda ref: ("jira:X-1", {"repo": "projectx"}, None))
     seen = {}
@@ -1698,7 +1608,7 @@ def test_flow_run_resume_harness_change_clears_stale_flow_default_model_effort(m
     monkeypatch.setattr(cli_mod, "_run_sync_step", lambda wt, cfg, jo: seen.setdefault("sync", dict(cfg)) and {"status": "ok"} or {"status": "ok"})
 
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["flow", "run", "t227resume", "jira:X-1", "--yes", "--harness", "agy"])
+    res = runner.invoke(cli_mod.app, ["flow", "run", "--resume", "91", "--harness", "agy"])
     assert res.exit_code == 0, res.output
     # Flow Default step switched to agy and dropped stale omp model/effort.
     assert seen["review"]["harness"] == "agy"
@@ -1742,7 +1652,7 @@ def test_flow_sync_no_harness_adopts_step_run_without_duplicate(tmp_path, monkey
     monkeypatch.setattr(_cli, "_sync_one", _fake_sync_one)
 
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["flow", "run", "sync197", "jira:X-197", "--yes"])
+    res = runner.invoke(cli_mod.app, ["flow", "run", "sync197", "jira:X-197"])
     assert res.exit_code == 0, res.output
     rows = sq.list_runs(db, limit=100, include_deleted_worktrees=True)
     # 1 parent flow run + 1 adopted sync step run (no duplicate preview row).
@@ -1940,7 +1850,7 @@ def test_cleanup_step_failure_overrides_inner_harness_zero_exit(isolated_config,
 
     monkeypatch.setattr(cli_mod, "_run_cleanup_step", _fake_cleanup_step)
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["flow", "run", "c_fail", "github:o/r#324", "--yes"])
+    res = runner.invoke(cli_mod.app, ["flow", "run", "c_fail", "github:o/r#324"])
     assert res.exit_code == 1
     assert len(captured_rid) == 1
 
@@ -2094,7 +2004,7 @@ def test_flow_run_ignores_mismatched_repo_worktree_before_start_step(tmp_path, m
     monkeypatch.setattr(cf, "_run_start_step", fake_start)
     monkeypatch.setattr(cf, "_run_review_step", fake_review)
 
-    res = runner.invoke(cf.app, ["flow", "run", "issue_start_review_test_324", "IPG-1163", "--yes"])
+    res = runner.invoke(cf.app, ["flow", "run", "issue_start_review_test_324", "IPG-1163"])
     assert res.exit_code == 0, res.output
     assert seen["start_key_in"] == ""
     assert seen["review_key"] == "jira:IPG-1163@ap-ipg"
@@ -2291,7 +2201,7 @@ def test_flow_run_filters_ambiguous_cross_repo_worktrees_before_pick(tmp_path, m
     monkeypatch.setattr(cf, "_run_start_step", fake_start)
     monkeypatch.setattr(cf, "_run_review_step", fake_review)
 
-    res = runner.invoke(cf.app, ["flow", "run", "issue_ambig_325", "IPG-1163", "--yes"])
+    res = runner.invoke(cf.app, ["flow", "run", "issue_ambig_325", "IPG-1163"])
     assert res.exit_code == 0, res.output
     assert seen["start_key_in"] == ""
     assert seen["review_key"] == "jira:IPG-1163@ap-ipg"
@@ -2327,7 +2237,7 @@ def test_resume_after_failed_step_clears_stale_step_results(monkeypatch):
         "effective_steps": tpl["steps"],
         "step_results": [{"kind": "sync", "status": "failed", "detail": "conflict"}],
     }
-    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [existing])
+    monkeypatch.setattr("workagent.store.get_flow", lambda fid, **k: existing)
     updates: list[dict] = []
 
     def _update(fid, **fields):
@@ -2344,7 +2254,7 @@ def test_resume_after_failed_step_clears_stale_step_results(monkeypatch):
     monkeypatch.setattr(cli_mod, "_tag_flow_run", lambda *a, **k: None)
 
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["flow", "run", "review_fix", "wt-314", "--yes", "--json"])
+    res = runner.invoke(cli_mod.app, ["flow", "run", "--resume", "378", "--json"])
     assert res.exit_code == 0, res.output
     assert _json.loads(res.stdout) == {"flow": 378, "status": "done", "steps": 4}
 

@@ -81,7 +81,7 @@ describe("ImmediateRunForm harness", () => {
 
     expect(mutateAsync).toHaveBeenCalledWith({
       command: "flow",
-      args: ["run", "ship", "jira:IPG-1", "--harness", "agy", "--yes"],
+      args: ["run", "ship", "jira:IPG-1", "--harness", "agy"],
       confirm: true,
     })
     expect(mutateAsync).toHaveBeenCalledWith({

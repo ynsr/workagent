@@ -179,30 +179,31 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
     ),
     # ── flow ──────────────────────────────────────────────────────────
     "flow run": HelpMeta(
-        summary="Run a flow template against an issue ref or worktree.",
+        summary="Run a flow template against an issue ref or worktree, or resume an existing flow.",
         panel="Automation & Flows",
         safety=("mutates-local", "mutates-remote", "invokes-harness"),
-        required="<template> <ref>",
-        key_flags="--step-config, --steps, --skip-steps, --dry-run, --yes, --fresh, --json, --harness, --acp",
-        constraints="Preview with --dry-run; pass --yes for non-interactive runs; --fresh ignores prior flow state.",
+        required="<template> <ref> (or --resume <flow_id>)",
+        key_flags="--resume, --from-step, --steps, --dry-run, --json, --harness, --acp",
+        constraints="Preview with --dry-run; fresh runs always start a new flow row; pass --resume <id> to resume (optional --from-step N).",
         input_shape=(
             "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|fix_ci|cleanup|release', "
             "execution_mode?: 'sequential|parallel', action_label?: '<str>', config?: {repo, related_repo, use_flow_default, model, effort, harness, acp, ...}}]\n"
-            "--step-config: {\"<index>\": {<config_keys>}} | Discover values: repo list --json, action list --json, config show --json, ACP harness session (model/effort) | Full schema: workagent flow schema --json"
+            "Discover values: repo list --json, action list --json, config show --json, ACP harness session (model/effort) | Full schema: workagent flow schema --json"
         ),
         examples=(
             "workagent flow run standard-delivery PROJ-123 --dry-run --json",
-            "workagent flow run issue_start_review_fix PROJ-123 --steps '[{\"kind\":\"start\",\"execution_mode\":\"parallel\",\"config\":{\"repo\":\"app-repo\",\"use_flow_default\":true,\"related_repo\":[\"shared-lib\"]}},{\"kind\":\"review\",\"execution_mode\":\"parallel\",\"config\":{\"model\":\"gemini-4-neon\",\"effort\":\"medium\"}}]' --dry-run --yes",
+            "workagent flow run --resume 42 --from-step 1",
+            "workagent flow run issue_start_review_fix PROJ-123 --steps '[{\"kind\":\"start\",\"execution_mode\":\"parallel\",\"config\":{\"repo\":\"app-repo\",\"use_flow_default\":true,\"related_repo\":[\"shared-lib\"]}},{\"kind\":\"review\",\"execution_mode\":\"parallel\",\"config\":{\"model\":\"gemini-4-neon\",\"effort\":\"medium\"}}]' --dry-run",
         ),
     ),
     "flow schema": HelpMeta(
-        summary="Print the JSON schema for flow --steps and --step-config.",
+        summary="Print the JSON schema for flow --steps.",
         panel="Automation & Flows",
         safety=("read-only",),
         key_flags="--json",
         constraints="Pass --json for machine parsing.",
         examples=("workagent flow schema --json",),
-        output_shape="json={step_object,kinds,execution_modes,sequential_only_kinds,harness_kinds,ordering_rules,banned_config_keys,config_by_kind,field_discovery,step_config,example}",
+        output_shape="json={step_object,kinds,execution_modes,sequential_only_kinds,harness_kinds,ordering_rules,banned_config_keys,config_by_kind,field_discovery,example}",
     ),
     "flow list": HelpMeta(
         summary="List flow runs.",

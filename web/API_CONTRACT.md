@@ -240,7 +240,7 @@ by the Dashboard Actions dropdown; unlinked PR/MR refs auto-register a worktree 
  `flow template clone SRC [--name] [--label]` duplicates one template (lineage in `parent_labels`);
  `flow template compose LABEL --from A,B [--name]` concatenates chains (starts preserved, but a start after the first cleanup is rejected; lineage recorded).
  Pre/post-execution are multi-line scripts; the details dialog highlights them via shebang detection.
- `flow run TEMPLATE REF [--steps JSON] [--step-config JSON] [--skip-steps 0[,N]] [--harness NAME] [--dry-run] [--fresh] [--yes] [--json] [--no-auto-register]` runs via `POST /api/runs`. Resume keeps the stored chain: passing a different `--steps` chain for a resumable run fails (exit 2) — use `--fresh` for the new chain or drop `--steps` to resume. When `--harness` is given, it applies to every step and overrides step-level `config.harness`. Unlinked PR/MR refs auto-register a worktree unless `--no-auto-register` is passed.
+ `flow run [TEMPLATE REF] [--resume ID] [--from-step N] [--steps JSON] [--harness NAME] [--dry-run] [--json] [--no-auto-register]` runs via `POST /api/runs`. Fresh runs always create a new flow row. `--resume ID` resumes an existing flow (template/ref default to the stored flow row) from the first failed or paused step (or step `0` when none exists), optionally overriding with `--from-step N` (preserving step results `< N` and clearing `>= N`) and/or updating `effective_steps` with `--steps`. When `--harness` is given, it applies to every step and overrides step-level `config.harness`. Unlinked PR/MR refs auto-register a worktree unless `--no-auto-register` is passed.
 ### `GET /api/links`
 ```json
 {"trackers": {"jira:IPG": {"repos": ["/home/x/projects/projectx"]}},

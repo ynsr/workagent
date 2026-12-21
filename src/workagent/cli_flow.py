@@ -399,17 +399,11 @@ def _tag_flow_run(key: str, flow_id: int) -> None:
     _steps.tag_flow_run(key, flow_id)
 
 
-def _find_resumable(template_label: str, ref: str, key: str):
-    """Latest non-done flow for the template+ref pair (delegated)."""
-    from . import cli_flow_run as _run
-    return _run._find_resumable(template_label, ref, key)
-
-
 @flow_app.command("schema")
 def flow_schema(
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
 ) -> None:
-    """Print the JSON schema for flow `--steps` and `--step-config`."""
+    """Print the JSON schema for flow `--steps`."""
     def _flags_map(specs: tuple[tuple[str, str, str], ...], extra: dict[str, str] | None = None) -> dict[str, str]:
         out = {k: typ for k, _, typ in specs}
         if extra:
@@ -461,7 +455,6 @@ def flow_schema(
             "model": "Discovered dynamically via the selected harness ACP session (or GET /api/harnesses when workagent serve is running); non-ACP harnesses pass --model through",
             "effort": "Discovered dynamically via the selected harness ACP session (or GET /api/harnesses when workagent serve is running); non-ACP harnesses pass --effort through",
         },
-        "step_config": '{"<step_index>": {<config_keys>}} (per-run overrides keyed by 0-based step index)',
         "example": [
             {"kind": "start", "execution_mode": "parallel", "config": {"repo": "app-repo", "use_flow_default": True, "related_repo": ["shared-lib"]}},
             {"kind": "review", "execution_mode": "parallel", "config": {"model": "gemini-4-neon", "effort": "medium"}},

@@ -250,7 +250,6 @@ export function buildImmediateWorktreeFlowArgs(label: string, ref: string, harne
   if (m) args.push("--model", m)
   const e = effort.trim()
   if (e) args.push("--effort", e)
-  args.push("--yes")
   return args
 }
 

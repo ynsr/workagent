@@ -141,7 +141,7 @@ export function ImmediateRunForm({
       title: `Run ${kind === "action" ? "action" : "flow"} ${label.trim()}`,
       description: kind === "action"
         ? "The agent runs now with auto-approve. The server appends --yes."
-        : "Runs the flow template now. The server appends --yes.",
+        : "Runs the flow template now.",
       confirmLabel: targets.length > 1 ? `Run ${targets.length}` : "Run now",
       details: [
         { label: kind === "action" ? "Action" : "Template", value: label.trim(), mono: true },

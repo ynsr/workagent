@@ -13,6 +13,9 @@ import { Button } from "@/components/ui/button"
 import { QuietReveal } from "@/components/ui/motion"
 import { errorText } from "@/components/StatusFeedback"
 import { queryKeys, useActions, useConfig, useCreateRun, useRepos } from "@/lib/queries"
+import { ClipboardPaste, Copy } from "@/components/ui/icon"
+import { copyToClipboard, shellJoin } from "@/lib/format"
+import { parseFlowRunArgs, parseWorkagentCommand } from "@/lib/runs"
 import { api, type FlowStep, type FlowTemplateRow } from "@/lib/api"
 
 
@@ -41,19 +44,21 @@ export function FlowWizard({
   const createRun = useCreateRun()
   const { data: actionsData } = useActions()
   const { data: reposData } = useRepos()
+  const [activeTemplate, setActiveTemplate] = useState<FlowTemplateRow>(template)
+  const [targetRefs, setTargetRefs] = useState<string[]>(refs)
   const [working, setWorking] = useState<FlowStep[]>(() =>
     structuredClone(initialSteps ?? template.steps ?? []),
   )
   const [harness, setHarness] = useState(() => initialHarness ?? template.default_harness ?? "")
   const [model, setModel] = useState(() => initialModel ?? template.default_model ?? "")
   const [effort, setEffort] = useState(() => initialEffort ?? template.default_effort ?? "")
-  const [fresh, setFresh] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [repoTouched, setRepoTouched] = useState(() => Boolean(initialSteps))
   const [detectedRawRepo, setDetectedRawRepo] = useState<string | null>(null)
   const knownActions = (actionsData?.actions ?? []).map((a) => ({ label: a.label, name: a.name }))
   const { data: cfg } = useConfig()
-  const sorted = [...refs].sort()
+  const sorted = [...targetRefs].sort()
   const singleRef = sorted.length === 1 ? (sorted[0] ?? "") : ""
   const hasStartStep = working.some((s) => s.kind === "start")
 
@@ -107,22 +112,85 @@ export function FlowWizard({
   const repoState = startRepoState(effectiveWorking)
   const repoMissing = repoState === "missing"
   const runDisabled = sorted.length === 0 || repoMissing || chainErrors.length > 0
-  const stepsDirty = JSON.stringify(working) !== JSON.stringify(template.steps ?? [])
-  const launchStepsDirty = JSON.stringify(effectiveWorking) !== JSON.stringify(template.steps ?? [])
+  const stepsDirty = JSON.stringify(working) !== JSON.stringify(activeTemplate.steps ?? [])
+  const launchStepsDirty = JSON.stringify(effectiveWorking) !== JSON.stringify(activeTemplate.steps ?? [])
   const harnessDirty =
-    harness !== (template.default_harness ?? "") ||
-    model !== (template.default_model ?? "") ||
-    effort !== (template.default_effort ?? "")
+    harness !== (activeTemplate.default_harness ?? "") ||
+    model !== (activeTemplate.default_model ?? "") ||
+    effort !== (activeTemplate.default_effort ?? "")
   const dirty = stepsDirty || harnessDirty
   const harnessArgs = [...(harness ? ["--harness", harness] : []), ...modelEffortArgs({ model, effort })]
   const stepArgs = launchStepsDirty ? ["--steps", JSON.stringify(effectiveWorking)] : []
-  const freshArgs = fresh ? ["--fresh"] : []
+  const flowRunArgs = (ref: string) => ["run", activeTemplate.label, ref, ...harnessArgs, ...stepArgs]
+  const cliCommand = `workagent ${shellJoin(["flow", ...flowRunArgs(sorted[0] ?? "ref")])}`
+
+  async function handleCopyCommand() {
+    try {
+      await copyToClipboard(cliCommand)
+      toast.success("Flow command copied")
+    } catch (err) {
+      toast.error(errorText(err))
+    }
+  }
+
+  async function handleImportClipboard() {
+    if (!navigator.clipboard?.readText) {
+      toast.error("Clipboard read is not available")
+      return
+    }
+    setImporting(true)
+    try {
+      const text = (await navigator.clipboard.readText()).trim()
+      if (!text) {
+        toast.error("Clipboard is empty")
+        return
+      }
+      const parsedCmd = parseWorkagentCommand(text)
+      if ("error" in parsedCmd) {
+        toast.error(parsedCmd.error)
+        return
+      }
+      if (parsedCmd.command !== "flow") {
+        toast.error("Clipboard must contain a `workagent flow run ...` command")
+        return
+      }
+      const parsed = parseFlowRunArgs(parsedCmd.args)
+      if (parsed.error) {
+        toast.error(parsed.error)
+        return
+      }
+      let nextTemplate = activeTemplate
+      if (parsed.templateLabel && parsed.templateLabel !== activeTemplate.label) {
+        nextTemplate = await api.flowTemplateDetail(parsed.templateLabel)
+        setActiveTemplate(nextTemplate)
+      }
+      if (parsed.targetRef) {
+        setTargetRefs([parsed.targetRef])
+      }
+      if (parsed.steps) {
+        setRepoTouched(true)
+        setWorking(structuredClone(parsed.steps))
+      } else {
+        setRepoTouched(false)
+        setWorking(structuredClone(nextTemplate.steps ?? []))
+      }
+      setHarness(parsed.harness ?? nextTemplate.default_harness ?? "")
+      setModel(parsed.model ?? nextTemplate.default_model ?? "")
+      setEffort(parsed.effort ?? nextTemplate.default_effort ?? "")
+      toast.success(`Imported flow command (${nextTemplate.label})`)
+    } catch (err) {
+      toast.error(errorText(err))
+    } finally {
+      setImporting(false)
+    }
+  }
+
   async function persistTemplateDefaults() {
     if (!harnessDirty) return
     try {
       await createRun.mutateAsync({
         command: "flow",
-        args: buildFlowTemplateDefaultsArgs(template.label, { harness, model, effort }),
+        args: buildFlowTemplateDefaultsArgs(activeTemplate.label, { harness, model, effort }),
         confirm: false,
       })
       if (queryKeys.flowTemplates) void qc.invalidateQueries({ queryKey: queryKeys.flowTemplates })
@@ -132,7 +200,7 @@ export function FlowWizard({
   }
   function handleConfirm() {
     const parallel = chainRunsParallel(effectiveWorking)
-    const label = template.label
+    const label = activeTemplate.label
     onClose()
     void (async () => {
       await persistTemplateDefaults()
@@ -141,7 +209,7 @@ export function FlowWizard({
       parallel,
       createRun: (key) => createRun.mutateAsync({
         command: "flow",
-        args: ["run", label, key, ...harnessArgs, ...stepArgs, ...freshArgs, "--yes"],
+        args: flowRunArgs(key),
         confirm: true,
       }),
       hooks: {
@@ -173,11 +241,11 @@ export function FlowWizard({
     try {
       await createRun.mutateAsync({
         command: "flow",
-        args: buildFlowTemplateDefaultsArgs(template.label, { steps: working, harness, model, effort }),
+        args: buildFlowTemplateDefaultsArgs(activeTemplate.label, { steps: working, harness, model, effort }),
         confirm: false,
       })
       if (queryKeys.flowTemplates) void qc.invalidateQueries({ queryKey: queryKeys.flowTemplates })
-      toast.success(`Template ${template.label} updated`)
+      toast.success(`Template ${activeTemplate.label} updated`)
     } catch (err) {
       toast.error(errorText(err))
     } finally {
@@ -185,13 +253,13 @@ export function FlowWizard({
     }
   }
   async function handleSaveAs() {
-    const name = window.prompt("New template name:", `${template.name} (copy)`)
-    if (!name || !name.trim()) return
+    const name = window.prompt("New template name:", `${activeTemplate.name} (copy)`)
+    if (!name?.trim()) return
     const suggested =
       name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/_{2,}/g, "_") ||
-      `${template.label}_copy`
+      `${activeTemplate.label}_copy`
     const label = window.prompt("New template label (a-z, 0-9, _):", suggested)
-    if (!label || !label.trim()) return
+    if (!label?.trim()) return
     setSaving(true)
     try {
       await createRun.mutateAsync({
@@ -236,20 +304,20 @@ export function FlowWizard({
   }
   function handleReset() {
     setRepoTouched(true)
-    setWorking(structuredClone(template.steps ?? []))
-    setHarness(template.default_harness ?? "")
-    setModel(template.default_model ?? "")
-    setEffort(template.default_effort ?? "")
+    setWorking(structuredClone(activeTemplate.steps ?? []))
+    setHarness(activeTemplate.default_harness ?? "")
+    setModel(activeTemplate.default_model ?? "")
+    setEffort(activeTemplate.default_effort ?? "")
   }
 
   return (
     <ActionDialog
-      title={`Run flow ${template.name}`}
+      title={`Run flow ${activeTemplate.name}`}
       onClose={onClose}
-      description={sorted.length === 1 ? (sorted[0] ?? template.label) : `${sorted.length} worktrees: ${sorted.slice(0, 3).join(", ")}${sorted.length > 3 ? ` +${sorted.length - 3} more` : ""}`}
+      description={sorted.length === 1 ? (sorted[0] ?? activeTemplate.label) : `${sorted.length} worktrees: ${sorted.slice(0, 3).join(", ")}${sorted.length > 3 ? ` +${sorted.length - 3} more` : ""}`}
       footer={
         <div className="flex w-full items-center justify-between">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               variant="outline"
@@ -277,10 +345,23 @@ export function FlowWizard({
             >
               Reset
             </Button>
-            <label className="flex items-center gap-1 text-[12px] text-muted-foreground" title="Start a new run on the edited chain instead of resuming a paused run">
-              <input type="checkbox" checked={fresh} onChange={(e) => setFresh(e.target.checked)} />
-              Fresh
-            </label>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void handleCopyCommand()}
+              title={cliCommand}
+            >
+              <Copy className="size-3.5" aria-hidden /> Copy command
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void handleImportClipboard()}
+              disabled={importing}
+              title="Paste a `workagent flow run ...` command from clipboard"
+            >
+              <ClipboardPaste className="size-3.5" aria-hidden /> Paste command
+            </Button>
           </div>
           <span className="mx-2 text-muted-foreground" aria-hidden>|</span>
           <Button

@@ -7,7 +7,7 @@ import { FlowWizard } from "@/components/FlowWizard"
 import * as flowExecution from "@/lib/flowExecution"
 import { api, type FlowTemplateRow } from "@/lib/api"
 
-const { mutateAsync } = vi.hoisted(() => ({ mutateAsync: vi.fn(async () => ({ run_id: "run-1" })) }))
+const { mutateAsync } = vi.hoisted(() => ({ mutateAsync: vi.fn(() => Promise.resolve({ run_id: "run-1" })) }))
 vi.mock("@/lib/queries", () => ({
   queryKeys: { harnessOptions: (name: string) => ["harnesses", "options", name] },
   useActions: () => ({
@@ -90,13 +90,86 @@ describe("FlowWizard run", () => {
     }
   })
 })
-describe("FlowWizard resume controls", () => {
-  it("renders a Fresh toggle for restart-instead-of-resume", () => {
+describe("FlowWizard copy & clipboard import", () => {
+  it("does not render a Fresh checkbox", () => {
     const { unmount } = renderWizard()
-    const labels = screen.getAllByText("Fresh", { selector: "label" })
-    expect(labels.length).toBeGreaterThanOrEqual(1)
-    const last = labels[labels.length - 1]
-    expect(last?.querySelector("input[type='checkbox']")).not.toBeNull()
+    expect(screen.queryByText("Fresh", { selector: "label" })).not.toBeInTheDocument()
+    unmount()
+  })
+
+  it("copies the equivalent workagent flow run command", async () => {
+    cleanup()
+    const writeText = vi.fn(() => Promise.resolve(undefined))
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText, readText: vi.fn(() => Promise.resolve("")) },
+      configurable: true,
+    })
+    const { unmount } = renderWizard()
+    await userEvent.click(screen.getByRole("button", { name: "Copy command" }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1))
+    expect(writeText).toHaveBeenCalledWith("workagent flow run ship jira:IPG-1")
+    unmount()
+  })
+
+  it("imports a pasted workagent flow run command from clipboard", async () => {
+    mutateAsync.mockClear()
+    cleanup()
+    const readText = vi.fn(() =>
+      Promise.resolve(
+        `workagent flow run ship jira:IMPORTED-9 --harness omp --model m-imp --effort high --steps '[{"kind":"start","config":{"repo":"gemdelegate"}}]'`,
+      ),
+    )
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn(() => Promise.resolve(undefined)), readText },
+      configurable: true,
+    })
+    const { unmount } = renderWizard()
+    await userEvent.click(screen.getByRole("button", { name: "Paste command" }))
+    await waitFor(() => expect(screen.getByText("jira:IMPORTED-9")).toBeInTheDocument())
+    await userEvent.click(screen.getByRole("button", { name: "Run flow" }))
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled())
+    const flowCall = mutateAsync.mock.calls.find(
+      (c) => (c as unknown as [{ args: string[] }])[0].args[0] === "run",
+    ) as unknown as [{ args: string[] }] | undefined
+    expect(flowCall).toBeTruthy()
+    expect(flowCall![0].args).toEqual([
+      "run",
+      "ship",
+      "jira:IMPORTED-9",
+      "--harness",
+      "omp",
+      "--model",
+      "m-imp",
+      "--effort",
+      "high",
+      "--steps",
+      JSON.stringify([{ kind: "start", config: { repo: "gemdelegate" } }]),
+    ])
+    unmount()
+  })
+
+  it("resets locally edited steps when pasting a same-template command without --steps", async () => {
+    mutateAsync.mockClear()
+    cleanup()
+    const readText = vi.fn(() => Promise.resolve("workagent flow run ship jira:RESET-1"))
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn(() => Promise.resolve(undefined)), readText },
+      configurable: true,
+    })
+    const { unmount } = renderWizard()
+    // Locally edit the start step (toggle Plan mode) so working steps diverge from template defaults
+    await userEvent.click(screen.getByLabelText(/Plan mode/))
+    expect(screen.getByRole("button", { name: "Reset" })).toBeEnabled()
+    // Paste a same-template command without --steps: should reset working steps to template defaults
+    await userEvent.click(screen.getByRole("button", { name: "Paste command" }))
+    await waitFor(() => expect(screen.getByText("jira:RESET-1")).toBeInTheDocument())
+    await userEvent.click(screen.getByRole("button", { name: "Run flow" }))
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled())
+    const flowCall = mutateAsync.mock.calls.find(
+      (c) => (c as unknown as [{ args: string[] }])[0].args[0] === "run",
+    ) as unknown as [{ args: string[] }] | undefined
+    expect(flowCall).toBeTruthy()
+    expect(flowCall![0].args).toEqual(["run", "ship", "jira:RESET-1"])
     unmount()
   })
 })
@@ -181,7 +254,7 @@ describe("FlowWizard start step constraints", () => {
     await waitFor(() => expect(mutateAsync).toHaveBeenCalled())
     expect(mutateAsync).toHaveBeenCalledWith({
       command: "flow",
-      args: ["run", "ship", "jira:IPG-1", "--harness", "omp", "--yes"],
+      args: ["run", "ship", "jira:IPG-1", "--harness", "omp"],
       confirm: true,
     })
     expect(mutateAsync).toHaveBeenCalledWith({
