@@ -314,7 +314,7 @@ def _child_argv(pr: str, fix: bool = False, harness: "str | None" = None,
                 acp: bool = False,
                 run_mode: "str | None" = None, model: "str | None" = None,
                 effort: "str | None" = None) -> list[str]:
-    """Child review argv for --all fan-out and then-fix chaining."""
+    """Child review argv for --all fan-out."""
     argv = [sys.executable, "-m", "workagent", "review", pr, "--no-tty"]
     if harness:
         argv += ["--harness", harness]
