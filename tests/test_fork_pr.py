@@ -92,7 +92,7 @@ def test_fetch_pr_by_url_github_and_gitlab(monkeypatch):
 # ── Task 3: gitsmith Topology B fetch/upstream & sync.pull_pr_ref ────────
 
 
-def test_gitwt_ensure_local_branch_fetches_pr_ref_and_skips_upstream(tmp_path, monkeypatch):
+def test_gitsmith_ensure_local_branch_fetches_pr_ref_and_skips_upstream(tmp_path, monkeypatch):
     origin = tmp_path / "origin.git"
     _git("init", "-q", "--bare", str(origin), cwd=tmp_path)
 

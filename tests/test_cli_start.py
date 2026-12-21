@@ -31,7 +31,7 @@ def test_start_dry_run(isolated_config, tmp_path, monkeypatch):
     assert store.load_links() == {}
 
 
-def test_start_passes_github_issue_url_to_git_wt(isolated_config, tmp_path, monkeypatch):
+def test_start_passes_github_issue_url_to_gitsmith(isolated_config, tmp_path, monkeypatch):
     """Shorthand refs must reach gitsmith --link as full issue URLs (issue #22)."""
     repo_dir = tmp_path / "proj"
     repo_dir.mkdir()

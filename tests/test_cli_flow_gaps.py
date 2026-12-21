@@ -529,7 +529,7 @@ def test_flow_start_step_backfills_worktree_ref_while_running(tmp_path, monkeypa
     import json
     import workagent.cli_flow as cli_mod
     import workagent.cli_start as start_mod
-    import workagent.gitsmith as gitwt_mod
+    import workagent.gitsmith as gitsmith_mod
     import workagent.refs as refs_mod
     import workagent.repos as repos_mod
     import workagent.store as store
@@ -557,7 +557,7 @@ def test_flow_start_step_backfills_worktree_ref_while_running(tmp_path, monkeypa
     monkeypatch.setattr(repos_mod, "resolve_repo", lambda *a, **k: repo_dir)
     monkeypatch.setattr(repos_mod, "register_repo", lambda *a, **k: None)
     monkeypatch.setattr(repos_mod, "default_branch", lambda *a, **k: "main")
-    monkeypatch.setattr(gitwt_mod, "start_worktree",
+    monkeypatch.setattr(gitsmith_mod, "start_worktree",
                         lambda *a, **k: {"worktree_path": str(wt_dir), "branch": "246--fix-bug"})
     monkeypatch.setattr(start_mod, "_start_post_status", lambda *a, **k: None)
 
