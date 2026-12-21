@@ -111,6 +111,28 @@ EOF
   fi
 fi
 
+# Symlink compact harness skills from docs/skills/ into harness skill dirs.
+if [ -d "$DIR/docs/skills" ]; then
+  SEEN_SKILL_DIRS=""
+  for target in "${HOME}/.agents/skills" "${HOME}/.gemini/skills"; do
+    mkdir -p "$target"
+    real_target="$(readlink -f "$target" 2>/dev/null || echo "$target")"
+    case " $SEEN_SKILL_DIRS " in *" $real_target "*) continue ;; esac
+    SEEN_SKILL_DIRS="$SEEN_SKILL_DIRS $real_target"
+    for skill_dir in "$DIR"/docs/skills/workagent-*; do
+      [ -f "$skill_dir/SKILL.md" ] || continue
+      name="$(basename "$skill_dir")"
+      dest="$target/$name"
+      if [ -L "$dest" ] || [ ! -e "$dest" ]; then
+        ln -sfn "$skill_dir" "$dest"
+      else
+        echo "warning: skipping skill symlink $dest (existing non-symlink)"
+      fi
+    done
+  done
+  echo "  -> harness skills symlinked."
+fi
+
 # Write install receipt (source hash) so `workagent doctor` can detect stale
 # installs. Keep the hashing identical to src/workagent/doctor.py.
 python3 -c "

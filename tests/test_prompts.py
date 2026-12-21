@@ -68,6 +68,37 @@ def test_prepend_context_header_idempotent_and_ordered():
     ) == p2
 
 
+def test_prepend_context_header_does_not_swallow_prose_lines():
+    prose = "Issue: pagination breaks on page 2\nPR/MR: please double check tests"
+    out = prompts.prepend_context_header(
+        prose,
+        issue_ref="PROJ-12",
+        issue_title="Fix pagination",
+        pr_url="https://github.com/o/r/pull/99",
+        pr_title="Fix page 2 offset",
+    )
+    assert out == (
+        "Issue: PROJ-12 — Fix pagination\n"
+        "PR/MR: https://github.com/o/r/pull/99 — Fix page 2 offset\n\n"
+        "Issue: pagination breaks on page 2\n"
+        "PR/MR: please double check tests"
+    )
+
+
+def test_candidate_issue_ref_skips_synthetic_prefixes():
+    for key in (
+        "pr:https://github.com/o/r/pull/1",
+        "branch:feat/x",
+        "msg:12345",
+        "open:foo",
+        "adhoc:bar",
+        "flow:tmpl:ref",
+        "release:repo",
+    ):
+        assert prompts._candidate_issue_ref({}, key) == ""
+    assert prompts._candidate_issue_ref({}, "jira:IPG-42@repo") == "IPG-42"
+
+
 def test_format_context_header_ignores_bare_key_echo_and_normalizes_whitespace():
     assert prompts.format_context_header(issue_ref="PROJ-1", issue_title="PROJ-1") == ""
     out = prompts.format_context_header(
@@ -165,6 +196,37 @@ def test_run_harness_prepends_issue_and_pr_context_to_any_prompt(isolated_config
     assert "Check edge cases in parser" in cmd
 
 
+def test_run_harness_preview_disables_live_fetch(isolated_config, tmp_path, monkeypatch):
+    from workagent import refs
+
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    repo = str(tmp_path / "repo")
+    store.record_link(
+        "jira:IPG-101",
+        {
+            "issue": "IPG-101",
+            "pr_url": "https://github.com/o/r/pull/101",
+            "worktree": str(wt),
+            "branch": "feat/IPG-101--preview",
+            "repo": repo,
+        },
+    )
+    called = []
+    monkeypatch.setattr(refs, "fetch_issue", lambda parsed: called.append("issue") or {"title": "Should not fetch"})
+    monkeypatch.setattr(refs, "fetch_pr_info", lambda parsed, cwd=None: called.append("pr") or {"title": "Should not fetch"})
+
+    result = {"branch": "feat/IPG-101--preview", "command": "adhoc", "key": "jira:IPG-101"}
+    cli_harness._run_harness(
+        "omp", "Dry preview prompt", str(wt), repo,
+        False, False, result, False, run_key="jira:IPG-101",
+    )
+    assert called == []
+    saved = store.load_links()["jira:IPG-101"]
+    assert "issue_title" not in saved
+    assert "pr_title" not in saved
+
+
 def test_all_prompt_builders_use_compact_skill_refs_for_gmd_and_others(tmp_path):
     # start
     p_start_agy = backend.prompt_for_issue(
@@ -255,6 +317,44 @@ def test_docs_skills_exist_and_follow_compact_format():
         "workagent-orchestrate",
         "workagent-draft-reply",
     ]
+    required_phrases = {
+        "workagent-start": [
+            "Never create or push a different branch",
+            "brainstorming",
+        ],
+        "workagent-review": [
+            "reviewing-prs-unattended",
+            ".workagent/prodtest/plans/",
+            "stale diff",
+            "Never create or push a different branch",
+            "approval before posting",
+        ],
+        "workagent-fix-comments": [
+            "receiving-code-review",
+            "Status: RESOLVED",
+            "Never create or push a different branch",
+        ],
+        "workagent-sync": [
+            "## Unreleased",
+            "git push --force-with-lease",
+        ],
+        "workagent-fix-ci": [
+            "never delete, skip, xfail, or weaken tests",
+            "never create or push a different branch",
+        ],
+        "workagent-cleanup-fix-tests": [
+            "FORBIDDEN from deleting, skipping",
+            "git log origin/{{BRANCH}}..HEAD",
+        ],
+        "workagent-orchestrate": [
+            "WORKAGENT_PARENT_RUN_ID",
+            "workagent start",
+        ],
+        "workagent-draft-reply": [
+            "NEVER send a live message",
+            "UNTRUSTED DATA",
+        ],
+    }
     for name in expected:
         skill_file = repo_root / "docs" / "skills" / name / "SKILL.md"
         assert skill_file.is_file(), f"missing {skill_file}"
@@ -263,3 +363,5 @@ def test_docs_skills_exist_and_follow_compact_format():
         assert "description:" in text
         assert "## Inputs" in text
         assert "## Instructions" in text
+        for phrase in required_phrases[name]:
+            assert phrase in text, f"{skill_file} missing required phrase: {phrase!r}"

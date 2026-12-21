@@ -2,7 +2,19 @@
 
 from __future__ import annotations
 
+import logging
+import re
 from typing import Any
+
+logger = logging.getLogger(__name__)
+
+_ISSUE_HEADER_RE = re.compile(r"^Issue:\s+(?:https?://\S+|[A-Za-z0-9_.:/#@-]+)\s+—\s+\S")
+_PR_HEADER_RE = re.compile(r"^PR/MR:\s+https?://\S+\s+—\s+\S")
+_NON_ISSUE_KEY_PREFIXES = ("pr:", "branch:", "msg:", "open:", "adhoc:", "flow:", "release:")
+
+
+def _is_context_header_line(line: str) -> bool:
+    return bool(_ISSUE_HEADER_RE.match(line) or _PR_HEADER_RE.match(line))
 
 
 def is_gmd_harness(harness_name: str | None) -> bool:
@@ -14,7 +26,8 @@ def is_gmd_harness(harness_name: str | None) -> bool:
         try:
             from . import store
             name = (store.default_harness() or "").strip().lower()
-        except Exception:
+        except Exception as exc:
+            logger.debug("prompts: failed to read default harness: %s", exc)
             name = ""
     return name == GmdHarness.name
 
@@ -69,7 +82,7 @@ def _split_leading_context(prompt: str) -> tuple[list[str], str]:
     lines = text.splitlines()
     header: list[str] = []
     idx = 0
-    while idx < len(lines) and (lines[idx].startswith("Issue: ") or lines[idx].startswith("PR/MR: ")):
+    while idx < len(lines) and _is_context_header_line(lines[idx]):
         header.append(lines[idx])
         idx += 1
     if not header:
@@ -129,7 +142,7 @@ def _candidate_issue_ref(entry: dict, key: str) -> str:
         val = _clean_single_line(cand)
         if not val:
             continue
-        if val.startswith(("pr:", "branch:")):
+        if val.startswith(_NON_ISSUE_KEY_PREFIXES):
             continue
         if not val.startswith(("http://", "https://")):
             val = refs.split_issue_key(val)[0]
@@ -147,7 +160,8 @@ def _best_effort_fetch_issue_title(issue_ref: str) -> str:
             return ""
         info = refs.fetch_issue(parsed)
         return _clean_single_line((info or {}).get("title"))
-    except Exception:
+    except Exception as exc:
+        logger.debug("prompts: live issue title fetch failed for %s: %s", issue_ref, exc)
         return ""
 
 
@@ -159,7 +173,8 @@ def _best_effort_fetch_pr_title(pr_url: str, repo: str = "") -> str:
             return ""
         info = refs.fetch_pr_info(parsed, cwd=repo or None)
         return _clean_single_line((info or {}).get("title"))
-    except Exception:
+    except Exception as exc:
+        logger.debug("prompts: live PR/MR title fetch failed for %s: %s", pr_url, exc)
         return ""
 
 
@@ -187,13 +202,15 @@ def resolve_worktree_context(
             if isinstance(links, dict) and key in links and isinstance(links[key], dict):
                 loaded_entry = dict(links[key])
                 link_exists = True
-        except Exception:
+        except Exception as exc:
+            logger.debug("prompts: store.load_links failed for %s: %s", key, exc)
             loaded_entry = None
     elif loaded_entry is not None and key:
         try:
             links = store.load_links()
             link_exists = isinstance(links, dict) and key in links
-        except Exception:
+        except Exception as exc:
+            logger.debug("prompts: store.load_links failed for %s: %s", key, exc)
             link_exists = False
 
     ent = loaded_entry or {}
@@ -207,7 +224,8 @@ def resolve_worktree_context(
     if eff_branch and (not eff_pr_title or not eff_pr_url):
         try:
             cached = store.lookup_pr_cache(eff_branch, eff_repo)
-        except Exception:
+        except Exception as exc:
+            logger.debug("prompts: store.lookup_pr_cache failed for %s (%s): %s", eff_branch, eff_repo, exc)
             cached = None
         if isinstance(cached, dict):
             pr_obj = cached.get("pr")
@@ -236,8 +254,8 @@ def resolve_worktree_context(
     if cache_updates and link_exists and key:
         try:
             store.record_link(key, cache_updates)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("prompts: store.record_link failed for %s: %s", key, exc)
 
     return {
         "issue_ref": eff_issue_ref,

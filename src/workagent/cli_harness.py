@@ -312,6 +312,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
         result=result,
         worktree=worktree,
         fallback_dir=fallback_dir,
+        allow_fetch=bool(is_exec or terminal),
     )
     needs_judge = getattr(harness, "need_judgment", lambda: True)()
     if no_tty and is_exec and not terminal and needs_judge:

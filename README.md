@@ -22,8 +22,10 @@ too).
 
 Uses `uv tool install` when available, falls back to `pipx install`; writes
 the install receipt (`~/.local/share/workagent/install-receipt.json`),
-bootstraps `git-wt` from the vendored snapshot when missing, registers with
-cli-hub when present, and self-checks via `workagent doctor`. Requires
+bootstraps `git-wt` from the vendored snapshot when missing, symlinks
+compact harness skills from `docs/skills/workagent-*` into
+`~/.agents/skills/` and `~/.gemini/skills/` (see `docs/skills/README.md`),
+registers with cli-hub when present, and self-checks via `workagent doctor`. Requires
 `git-wt` and `omp` on PATH, plus `gh`/`glab` for tracker access.
 
 While iterating from a checkout, use `uv tool install --force .` (or

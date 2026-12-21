@@ -122,14 +122,6 @@ def _mr_touches_prodtest_plan(pr_url: str, cwd: str) -> bool:
     return False
 
 
-def _prodtest_checklist_block(plan_rel: str = ".workagent/prodtest/plans/") -> str:
-    """Review checklist block for prodtest plans (appended to review prompts)."""
-    return ("\n\nProdtest plan checklist:\n"
-            f"- Confirm the plan under {plan_rel} covers the MR diff "
-            "(subjects, risks, version gate).\n"
-            "- Flag missing subjects, stale diff hashes, or [HUMAN] placeholders.")
-
-
 def _prodtest_fix_warning(pr_url: str, repo_dir: str) -> str:
     """Loud stale/invalid-plan warning for fix-comments entry (best effort).
 
