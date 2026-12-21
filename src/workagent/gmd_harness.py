@@ -170,6 +170,8 @@ class GmdHarness(Harness):
             argv.extend(["--stream", "--json"])
             if not _has_flag(extras, "--strict-outcome"):
                 argv.append("--strict-outcome")
+            if not _has_flag(extras, "--headless") and not _has_flag(extras, "--headed"):
+                argv.append("--headless")
         explicit_timeout = _explicit_gmd_timeout_s()
         if explicit_timeout is not None and not _has_flag(extras, "--timeout"):
             argv.extend(["--timeout", str(explicit_timeout)])

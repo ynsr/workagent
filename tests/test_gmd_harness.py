@@ -79,10 +79,17 @@ def test_command_argv_headless_and_tty(monkeypatch, capsys):
 
     argv = h.command_argv("fix bug", no_tty=True, model="Neon", effort="high")
     assert argv == [
-        "gmd", "ask", "--stream", "--json", "--strict-outcome", "--timeout", "1200",
+        "gmd", "ask", "--stream", "--json", "--strict-outcome", "--headless", "--timeout", "1200",
         "--profile", "work", "--model", "Neon", "fix bug",
     ]
     assert "does not support --effort" in capsys.readouterr().err
+
+    argv_headed = h.command_argv("fix bug", no_tty=True, extra_args=["--headed"])
+    assert "--headed" in argv_headed
+    assert "--headless" not in argv_headed
+
+    argv_explicit_headless = h.command_argv("fix bug", no_tty=True, extra_args=["--headless"])
+    assert argv_explicit_headless.count("--headless") == 1
 
     argv_tty = h.command_argv("fix bug", no_tty=False, extra_args=["--profile", "custom"])
     assert argv_tty == [
@@ -90,6 +97,7 @@ def test_command_argv_headless_and_tty(monkeypatch, capsys):
     ]
     assert "--stream" not in argv_tty
     assert "--json" not in argv_tty
+    assert "--headless" not in argv_tty
 
 
 def test_launch_headless_streams_ndjson_and_large_prompt(monkeypatch, tmp_path):

@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Pass --headless to gmd ask in headless mode unless --headed or --headless is explicitly set [320]
 - Add issue summary and PR/MR title headers to all AI harness prompts and replace fixed prompts with compact skills in docs/skills [336]
 - Re-run tests before aborting cleanup auto-fix on unchanged HEAD so environment and cache fixes succeed [337]
 - Check both default and release branch CI in release status and show Fix CI in Release table when branch CI fails [332]
