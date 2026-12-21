@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CandidatesCard } from "@/components/CandidatesCard"
 import { ConfirmProvider } from "@/lib/confirm"
 
-const { mutateAsync, useCandidatesIssuesSpy } = vi.hoisted(() => ({
+const { recentIso, mutateAsync, useCandidatesIssuesSpy } = vi.hoisted(() => ({
+  recentIso: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
   mutateAsync: vi.fn(() => Promise.resolve({ run_id: "run-1" })),
   useCandidatesIssuesSpy: vi.fn(),
 }))
@@ -30,7 +31,7 @@ vi.mock("@/lib/queries", () => ({
           title: "Fix bug",
           url: "https://github.com/o/r/pull/12",
           branch: "fix/bug",
-          updated: "2026-11-20T00:00:00Z",
+          updated: recentIso,
           state: "open",
           repo: "o/r",
           repo_name: "proj",
@@ -42,7 +43,7 @@ vi.mock("@/lib/queries", () => ({
           title: "Other repo PR",
           url: "https://github.com/o/other/pull/13",
           branch: "feat/other",
-          updated: "2026-11-20T00:00:00Z",
+          updated: recentIso,
           state: "open",
           repo: "o/other",
           repo_name: "other",
@@ -65,7 +66,7 @@ vi.mock("@/lib/queries", () => ({
           title: "Add feature",
           url: "https://jira.example.com/browse/IPG-77",
           status: "To Do",
-          created: "2026-11-20T00:00:00Z",
+          created: recentIso,
           assignee: "me",
           creator: "me",
           repo_hint: "proj",
@@ -75,7 +76,7 @@ vi.mock("@/lib/queries", () => ({
           title: "Unmapped issue",
           url: "https://jira.example.com/browse/IPG-88",
           status: "To Do",
-          created: "2026-11-20T00:00:00Z",
+          created: recentIso,
           assignee: "me",
           creator: "me",
           repo_hint: "",

@@ -487,7 +487,8 @@ def test_sync_conflict_with_yes_runs_non_tty_harness(isolated_config,
     r = cli_test_invoke("sync", "IPG-929", "--merge", "--yes")
     assert r.exit_code == 0
     assert launched and launched[0][0] is True and launched[0][1] is True
-    assert "push" in launched[0][2]
+    assert "Use workagent-sync." in launched[0][2]
+    assert "Mode: merge" in launched[0][2]
 
 
 def test_sync_conflict_without_harness_flags_reports_conflict(

@@ -149,12 +149,19 @@ def test_row_gate_hashes_worktree_not_repo(isolated_config, tmp_path, monkeypatc
 
 
 def test_review_checklist_block_appended(monkeypatch):
+    from pathlib import Path
+    import workagent.backend as backend
     import workagent.cli_review as rv
     monkeypatch.setattr(rv, "_mr_touches_prodtest_plan", lambda url, cwd: True)
     assert rv._mr_touches_prodtest_plan("x", "y") is True
-    block = rv._prodtest_checklist_block()
-    assert ".workagent/prodtest/plans/" in block
-    assert "stale diff" in block
+    prompt = backend.prompt_for_review(
+        "https://github.com/o/r/pull/1", prodtest_plan_changed=True
+    )
+    assert "Prodtest plan changed: true" in prompt
+    skill_path = Path(__file__).resolve().parent.parent / "docs" / "skills" / "workagent-review" / "SKILL.md"
+    skill_text = skill_path.read_text(encoding="utf-8")
+    assert ".workagent/prodtest/plans/" in skill_text
+    assert "stale diff" in skill_text
 
 
 def test_review_no_checklist_when_no_plan(monkeypatch):

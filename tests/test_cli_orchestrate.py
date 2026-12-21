@@ -16,12 +16,7 @@ def test_build_orchestrator_prompt_includes_tools_and_repos():
         "Split auth and billing fixes across repos",
         [("api", "/tmp/api"), ("web", "/tmp/web")],
     )
-    assert "workagent status --json" in prompt
-    assert "workagent candidates --json" in prompt
-    assert "workagent message show" in prompt
-    assert "workagent start" in prompt
-    assert "workagent flow run" in prompt
-    assert "WORKAGENT_PARENT_RUN_ID" in prompt
+    assert "Use workagent-orchestrate." in prompt
     assert "- api: /tmp/api" in prompt
     assert "- web: /tmp/web" in prompt
     assert "Split auth and billing fixes across repos" in prompt

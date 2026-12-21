@@ -144,24 +144,36 @@ def _at(sha: str) -> str:
     return f" ({sha})" if sha else ""
 
 
-def _rebase_prompt(ctx: dict, default_sha: str, release_sha: str) -> str:
+def _rebase_prompt(ctx: dict, default_sha: str, release_sha: str, *,
+                   harness: str | None = None) -> str:
+    from . import prompts as _prompts
+
+    skill = _prompts.skill_ref("workagent-sync", harness)
     default, release = ctx["default_branch"], ctx["release_branch"]
-    return (f"Rebase {default}{_at(default_sha)} onto {release}"
-            f"{_at(release_sha)} using rebase strategy; push {default}; "
-            "do not create merge commits")
+    return (
+        f"Use {skill}.\n"
+        "Mode: rebase\n"
+        f"Branch: {default}{_at(default_sha)}\n"
+        f"Base branch: {release}{_at(release_sha)}"
+    )
 
 
-def _ci_prompt(branch: str, url: str, logs: str) -> str:
-    head_line = f"Fix the failing CI on {branch}: {url}"
+def _ci_prompt(branch: str, url: str, logs: str, *,
+               harness: str | None = None) -> str:
+    from . import prompts as _prompts
+
+    skill = _prompts.skill_ref("workagent-fix-ci", harness)
+    head_line = f"Use {skill} on {branch}: {url}"
     return f"{head_line}\n{logs}" if logs else head_line
 
 
 def _rebase_step(ctx: dict, result: dict,
-                 run_mode: str) -> Optional[str]:
+                 run_mode: str, *, harness: str | None = None) -> Optional[str]:
     """Rebase remotely; return the harness prompt only when that failed."""
     default, release = ctx["default_branch"], ctx["release_branch"]
     prompt = _rebase_prompt(ctx, _branch_sha(ctx["path"], default),
-                            _branch_sha(ctx["path"], release))
+                            _branch_sha(ctx["path"], release),
+                            harness=harness)
     if run_mode == "preview":
         result["rebase"] = "harness-preview"
         return prompt
@@ -185,7 +197,7 @@ def _rebase_step(ctx: dict, result: dict,
     return None
 
 
-def _ci_step(ctx: dict, result: dict) -> list[str]:
+def _ci_step(ctx: dict, result: dict, *, harness: str | None = None) -> list[str]:
     # Fix every branch whose pipeline actually failed: release CI runs the same
     # suite post-merge, so a red release pipeline goes to the harness even
     # when the default branch is green — and when both fail, both reach the
@@ -201,7 +213,8 @@ def _ci_step(ctx: dict, result: dict) -> list[str]:
         logs = _ci_logs(ctx["tool"], ctx["path"], ctx["remote"], url)
         if logs:
             result["ci_log_chars"] = result.get("ci_log_chars", 0) + len(logs)
-        prompts.append(_ci_prompt(branch, url or "(pipeline url unknown)", logs))
+        prompts.append(_ci_prompt(branch, url or "(pipeline url unknown)", logs,
+                                  harness=harness))
     return prompts
 
 
@@ -316,13 +329,14 @@ def run_fix_default(name: str, *, action: str, run_mode: str = "preview",
         return
     if run_mode != "preview":
         _confirm_fix(ctx, yes)
+    harness_name = harness or store.default_harness()
     prompts: list[str] = []
     if rebase_wanted:
-        rebase_prompt = _rebase_step(ctx, result, run_mode)
+        rebase_prompt = _rebase_step(ctx, result, run_mode, harness=harness_name)
         if rebase_prompt:
             prompts.append(rebase_prompt)
     if ci_wanted:
-        prompts.extend(_ci_step(ctx, result))
+        prompts.extend(_ci_step(ctx, result, harness=harness_name))
     if not prompts:
         # The host did every step: nothing for the harness to do.
         eprint(f"{name}: nothing left for the harness")
@@ -330,7 +344,6 @@ def run_fix_default(name: str, *, action: str, run_mode: str = "preview",
         return
     prompt = append_extra_prompt("\n\n".join(prompts), extra_prompt)
     result["harness_prompt"] = prompt
-    harness_name = harness or store.default_harness()
     eff_mode = "acp" if acp else run_mode
     _run_harness(harness_name, prompt, ctx["path"], ctx["path"],
                  eff_mode in ("headless", "acp"),

@@ -148,11 +148,15 @@ def prodtest_plan(
                    "mr": {"url": mr_url} if mr_url else None,
                    "default_branch": default_branch, "update": update_mode,
                    "plan_file": str(plan_file)}
-    prompt = ("Use the prodtest-plan skill with run request: "
+    from . import prompts as _prompts
+    skill = _prompts.skill_ref("prodtest-plan", harness_name)
+    prompt = (f"Use {skill} with run request: "
               + json.dumps(run_request, indent=2))
     prompt = append_extra_prompt(prompt, extra_prompt)
     result: dict = {"worktree_path": work_dir, "branch": branch, "command": "prodtest plan",
-                    "key": store_key, "plan_file": str(plan_file), "update": update_mode}
+                    "key": store_key, "plan_file": str(plan_file), "update": update_mode,
+                    "issue_ref": issue_url or issue_number or "",
+                    "pr_url": mr_url or ""}
     eprint(f"worktree: {work_dir}  branch: {branch}")
     _run_harness(harness_name, prompt, work_dir, repo or work_dir,
                  no_tty, launch, result, json_output,

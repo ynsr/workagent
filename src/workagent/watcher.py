@@ -219,11 +219,14 @@ def _markdown_fence(text: str) -> str:
     return "`" * max(3, longest + 1)
 
 
-def _build_ci_fix_prompt(failing_checks: Sequence[dict[str, Any]]) -> str:
+def _build_ci_fix_prompt(failing_checks: Sequence[dict[str, Any]], *,
+                         harness: str | None = None) -> str:
     """Build a concise CI-fix prompt including failing check names, URLs, and 50-line log tails."""
-    from . import refs_ci
+    from . import prompts as _prompts, refs_ci
+
+    skill = _prompts.skill_ref("workagent-fix-ci", harness)
     lines = [
-        "CI checks are failing on this PR. Diagnose and fix the failures, run the relevant tests, and push the fix.",
+        f"Use {skill} to fix the failing CI checks.",
         "",
         "Failing checks:",
     ]

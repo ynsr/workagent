@@ -357,8 +357,9 @@ def message_draft_reply(
     NEVER sends — the harness drafts; the operator reviews/sends via `mm`.
     """
     row = _resolve_or_fetch(msg, repo, ref)
-    from .message_draft_reply_prompt import DRAFT_REPLY_PROMPT
-    _run_prompt(row, DRAFT_REPLY_PROMPT, ref, repo, launch, terminal, harness, extra_prompt,
+    from .message_draft_reply_prompt import build_draft_reply_prompt
+    prompt_body = build_draft_reply_prompt(harness or store.default_harness())
+    _run_prompt(row, prompt_body, ref, repo, launch, terminal, harness, extra_prompt,
                 env_file, session_file, dry_run, yes, json_output,
                 acp=acp, run_mode=run_mode, model=model, effort=effort)
 

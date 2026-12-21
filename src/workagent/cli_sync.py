@@ -361,32 +361,24 @@ def _sync_local_merge(key: str, wt: str, branch: str, db: str, result: dict,
         result["pushed"] = True
     return result
 
-_CHANGELOG_RULE = (" If CHANGELOG.md conflicts: keep every not-yet-released"
-                   " entry under `## Unreleased` — never move or rewrite one"
-                   " under a versioned `## vX` heading (that ships it with the"
-                   " release and breaks auto-versioning). Union the two sides'"
-                   " Unreleased bullets (deduped); leave already-released"
-                   " sections byte-identical.")
-_PUSH_PROOF = (" After resolving: show `git status` clean and "
-               "`git log origin/<branch>..HEAD` empty as proof the push landed "
-               "— never stop on 'committed but unpushed'.")
-
-
 def _sync_conflict_prompt(branch: str, db: str, conflicts: list[str] | None,
-                          *, merge: bool, extra_prompt: str | None = None) -> str:
-    """Build the conflict-resolution prompt for merge or rebase sync mode."""
+                          *, merge: bool, extra_prompt: str | None = None,
+                          harness: str | None = None) -> str:
+    """Build the compact conflict-resolution prompt for merge or rebase sync mode."""
+    from . import prompts as _prompts
+
+    skill = _prompts.skill_ref("workagent-sync", harness)
+    mode = "merge" if merge else "rebase"
+    lines = [
+        f"Use {skill}.",
+        f"Mode: {mode}",
+        f"Branch: {branch}",
+        f"Base branch: {db}",
+    ]
     if merge:
         files = ", ".join(conflicts or ["<unknown>"])
-        body = (f"The branch {branch} has merge conflicts with "
-                f"{db} in files: {files}. "
-                "Resolve them, complete the merge, commit, push to "
-                f"origin/{branch}, and stop.")
-    else:
-        body = (f"Rebase branch {branch} onto origin/{db} "
-                "(fetching origin first if needed, resolving any conflicts and "
-                "running `git rebase --continue`), "
-                f"force-push (`git push --force-with-lease origin {branch}`), and stop.")
-    return append_extra_prompt(body + _CHANGELOG_RULE + _PUSH_PROOF, extra_prompt)
+        lines.append(f"Conflicts: {files}")
+    return append_extra_prompt("\n".join(lines), extra_prompt)
 
 
 def _handle_merge_conflict(key: str, wt: str, branch: str, db: str,
@@ -411,7 +403,9 @@ def _handle_merge_conflict(key: str, wt: str, branch: str, db: str,
     if run_harness_now or (sys.stdin.isatty() and typer.confirm(confirm_msg)):
         result["result"] = harness_result
         result["command"] = "sync"
-        prompt = _sync_conflict_prompt(branch, db, conflicts, merge=merge, extra_prompt=extra_prompt)
+        prompt = _sync_conflict_prompt(branch, db, conflicts, merge=merge,
+                                       extra_prompt=extra_prompt,
+                                       harness=selected_harness)
         use_acp = bool(acp or (run_mode or "").strip().lower() == "acp")
         _cli._guard_harness(key, wt)
         _cli._run_harness(selected_harness, prompt, wt, wt,

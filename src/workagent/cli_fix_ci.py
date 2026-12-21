@@ -62,11 +62,13 @@ def fix_ci(
         out = {"key": key, "status": "skipped", "detail": polled["reason"]}
         _print_result(out, json_output)
         return out
-    body = _fc.build_fix_ci_prompt(polled["failing_checks"], polled.get("ci_url") or "")
+    harness_name = harness or store.default_harness()
+    body = _fc.build_fix_ci_prompt(polled["failing_checks"], polled.get("ci_url") or "",
+                                   harness=harness_name)
     if (extra_prompt or "").strip():
         body = append_extra_prompt(body, extra_prompt.strip())
     _guard_harness(key, wt)
-    _run_harness(harness or store.default_harness(), body, wt, str(entry.get("repo", wt)),
+    _run_harness(harness_name, body, wt, str(entry.get("repo", wt)),
                  True, mode == "headless",
                  {"command": "fix-ci", "key": key, "branch": str(entry.get("branch", "") or ""),
                   "session_metadata": {"action": "fix_ci", "mode": mode}},

@@ -16,23 +16,14 @@ from .cli_harness import _run_harness, append_extra_prompt
 def build_orchestrator_prompt(
     user_prompt: str,
     repo_entries: list[tuple[str, str]],
+    *,
+    harness: str | None = None,
 ) -> str:
-    """Build the scoped coordinator prompt for `workagent orchestrate`."""
-    lines = [
-        "You are a Workagent multi-worktree orchestrator.",
-        "Your job is to inspect the target repositories, decompose the goal below into",
-        "independent tasks/issues/branches, and spawn parallel worker runs in their own worktrees.",
-        "",
-        "Available Workagent CLI tools (already on PATH):",
-        "- `workagent status --json` — inspect active worktrees, branches, PRs, and CI",
-        "- `workagent candidates --json` — inspect unlinked PRs/MRs and recent issues",
-        "- `workagent message show <ref> --json` — inspect a registered Mattermost message/thread",
-        "- `workagent start <ref> --repo <repo> --acp --yes` — spawn a worker in its own worktree",
-        "- `workagent flow run <template> <ref> --acp --yes` — run a flow template on a worktree",
-        "",
-        "Environment note: `WORKAGENT_PARENT_RUN_ID` is set in your environment so every",
-        "worker run you spawn via `workagent` is automatically linked back to this orchestrator run.",
-    ]
+    """Build the compact coordinator prompt for `workagent orchestrate`."""
+    from . import prompts as _prompts
+
+    skill = _prompts.skill_ref("workagent-orchestrate", harness)
+    lines = [f"Use {skill}."]
     if repo_entries:
         lines.append("")
         lines.append("Target repositories:")
@@ -151,11 +142,11 @@ def orchestrate(
 
     repo_entries = _resolve_target_repos(repo)
     workdir = repo_entries[0][1] if repo_entries else os.getcwd()
-    body = build_orchestrator_prompt(prompt, repo_entries)
+    harness_name = harness or store.default_harness()
+    body = build_orchestrator_prompt(prompt, repo_entries, harness=harness_name)
     if (extra_prompt or "").strip():
         body = append_extra_prompt(body, extra_prompt.strip())
 
-    harness_name = harness or store.default_harness()
     repo_names = [name for name, _ in repo_entries]
     if dry_run:
         _print_result(

@@ -171,8 +171,9 @@ def _launch_in_worktree(key: str, entry: dict, harness: str | None, no_tty: bool
     repo = str(entry.get("repo", worktree))
     harness_name = harness or store.default_harness()
     prompt = append_extra_prompt(backend.prompt_for_issue(
-        str(entry.get("issue", key)), "", key,
-        worktree=worktree, branch=str(entry.get("branch", "")), plan_mode=plan), extra_prompt)
+        str(entry.get("issue_title", "") or ""), "", str(entry.get("issue", key) or key),
+        worktree=worktree, branch=str(entry.get("branch", "")), plan_mode=plan,
+        harness=harness_name), extra_prompt)
     result = {"worktree_path": worktree, "branch": str(entry.get("branch", "")),
               "key": key, "harness": harness_name, "reused": True, "command": "start"}
     eprint(f"worktree: {worktree}  branch: {entry.get('branch', '')}")
@@ -304,6 +305,15 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                 eprint(f"warning: model {model!r} does not support --effort {effort!r} "
                        f"(supported: {', '.join(supported_efforts)}); omitting --effort")
                 effort = None
+    from . import prompts as _prompts
+    prompt = _prompts.ensure_prompt_context(
+        prompt,
+        run_key=run_key,
+        result=result,
+        worktree=worktree,
+        fallback_dir=fallback_dir,
+        allow_fetch=bool(is_exec or terminal),
+    )
     needs_judge = getattr(harness, "need_judgment", lambda: True)()
     if no_tty and is_exec and not terminal and needs_judge:
         prompt += backend.VERDICT_SUFFIX
