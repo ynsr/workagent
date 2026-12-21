@@ -103,7 +103,7 @@ def test_start_worktree_skips_branch_ensure_when_asked(tmp_path, monkeypatch):
     Regression: `_fan_out_related` passes the just-created feature branch,
     which cannot exist in the related repo yet — `_ensure_local_branch`
     errored "not found locally or as origin/<branch>" instead of letting
-    `git-wt start --branch` create it via `worktree add -b`.
+    `gitsmith wt start --branch` create it via `worktree add -b`.
     """
     from unittest.mock import patch
 
@@ -124,7 +124,7 @@ def test_start_worktree_skips_branch_ensure_when_asked(tmp_path, monkeypatch):
         gitwt._ensure_local_branch(sibling, "feat/fresh--x")
 
     # ... but start_worktree(ensure_branch=False) skips that check and
-    # defers to git-wt, which creates the missing branch itself.
+    # defers to gitsmith, which creates the missing branch itself.
     seen = {}
 
     def fake_run_start(args, repo):
@@ -150,7 +150,7 @@ def test_start_worktree_skips_branch_ensure_when_asked(tmp_path, monkeypatch):
 def test_ensure_upstream_drops_legacy_fake_ref(tmp_path):
     """A local-only update-ref origin/<branch> is dropped, not kept.
 
-    Regression: old git-wt creates fabricated refs/remotes/origin/<branch>;
+    Regression: old gitsmith/git-wt creates fabricated refs/remotes/origin/<branch>;
     keeping it shadows the real remote and breaks git's tracking check
     ("starting point ... is not a branch"). Plain config states the intent.
     """
@@ -175,7 +175,7 @@ def test_ensure_upstream_drops_legacy_fake_ref(tmp_path):
 
 def test_start_args_prefers_issue_slug_over_link(tmp_path):
     """Issue #243: when issue/slug are already resolved, pass --issue/--slug
-    instead of --link so git-wt doesn't re-fetch via legacy `jira-cli`."""
+    instead of --link so gitsmith doesn't re-fetch via legacy `jira-cli`."""
     repo = tmp_path / "proj"
     args = gitwt._start_args(
         repo,

@@ -31,19 +31,22 @@ describe("buildStartArgs", () => {
   })
 })
 describe("buildReviewArgs", () => {
-  it("headless review sends --no-tty so the CLI returns and chains --then-fix-comments", () => {
+  it("headless review sends --no-tty and --then-fix-comments when enabled", () => {
     const args = buildReviewArgs({ ...INITIAL, ref: "https://github.com/o/r/pull/1", repo: "r", runMode: "headless", thenFixComments: true })
     expect(args).toContain("--no-tty")
     expect(args).toContain("--launch")
     expect(args).toContain("--then-fix-comments")
   })
-  it("sends --use-review-session only with fix action or then-fix chain", () => {
+  it("sends --use-review-session only with standalone fix action", () => {
     expect(INITIAL.thenFixComments).toBe(true)
     const plain = buildReviewArgs({ ...INITIAL, ref: "u", repo: "r", thenFixComments: false, useReviewSession: true })
     expect(plain).not.toContain("--use-review-session")
-    const chained = buildReviewArgs({ ...INITIAL, ref: "u", repo: "r", thenFixComments: true, useReviewSession: true })
-    expect(chained).toContain("--then-fix-comments")
-    expect(chained).toContain("--use-review-session")
+    const thenFix = buildReviewArgs({ ...INITIAL, ref: "u", repo: "r", thenFixComments: true, useReviewSession: true })
+    expect(thenFix).toContain("--then-fix-comments")
+    expect(thenFix).not.toContain("--use-review-session")
+    const fixOnly = buildReviewArgs({ ...INITIAL, ref: "u", repo: "r", fixComments: true, useReviewSession: true })
+    expect(fixOnly).toContain("--fix-comments")
+    expect(fixOnly).toContain("--use-review-session")
   })
   it("fix action sends --fix-comments without --then-fix-comments", () => {
     const args = buildReviewArgs({ ...INITIAL, ref: "u", repo: "r", fixComments: true, thenFixComments: true })

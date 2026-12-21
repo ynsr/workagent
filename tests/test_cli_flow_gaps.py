@@ -27,6 +27,23 @@ def test_run_rejects_step_config_cleanup_banned_flag(tmp_path, monkeypatch):
     assert created == []
 
 
+def test_run_rejects_review_cleanup_when_then_fix_comments_disabled(tmp_path, monkeypatch):
+    """flow run rejects disabling then_fix_comments on review when cleanup follows without fix_comments."""
+    tpl = {"label": "rc", "name": "RC",
+           "steps": [{"kind": "start"}, {"kind": "review"}, {"kind": "cleanup"}]}
+    monkeypatch.setattr("workagent.store.get_template", lambda l: tpl)
+    monkeypatch.setattr("workagent.store.get_action", lambda l: {"label": l})
+    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [])
+    created = []
+    monkeypatch.setattr("workagent.store.create_flow",
+                        lambda **f: created.append(f) or {"id": 1, **f})
+    res = _invoke(["flow", "run", "rc", "jira:X-1", "--yes",
+                   "--step-config", '{"1": {"then_fix_comments": false}}'],
+                  monkeypatch)
+    assert res.exit_code == 2, res.output
+    assert created == []
+
+
 def test_tag_flow_run_stamps_newest(tmp_path, monkeypatch):
     """F3: the just-minted step run is stamped when no row owns a transcript."""
     import workagent.cli_flow as m

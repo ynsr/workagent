@@ -403,6 +403,10 @@ def flow_run(
             if hit:
                 _fail(f"{hit!r} is rejected in cleanup steps — fixed to squash + soft-delete",
                       EXIT_USAGE)
+    try:
+        merged_steps = sf.validate_template(merged_steps, get_action=store.get_action)
+    except HarnessError as e:
+        _fail(f"--step-config invalid: {e}", EXIT_USAGE)
     if dry_run:
         _print_result({"template": tpl["label"], "ref": ref,
                        "chain": merged_steps}, json_output)

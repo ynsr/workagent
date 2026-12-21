@@ -234,7 +234,7 @@ def main_repo_root(path: Path) -> Path:
     """Main checkout for *path*: linked worktrees resolve to their repo.
 
     A worktree's ``--git-common-dir`` is the main repo's ``.git``; its parent
-    is the main checkout. Everything (repo registry, links, git-wt --repo)
+    is the main checkout. Everything (repo registry, links, gitsmith --repo)
     should address the main repo, never a worktree inside it.
     """
     root = repo_root(path)

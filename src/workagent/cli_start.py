@@ -202,7 +202,7 @@ def start(
         if parsed["tool"] == "jira" and repo:
             # Explicit --repo pins the worktree: suffix first so each repo gets
             # its own row. Dual-resolve: a bare legacy row for the same issue
-            # in the SAME repo still reuses — else git-wt --resume returns the
+            # in the SAME repo still reuses — else gitsmith --resume returns the
             # same branch and record_link crashes on UNIQUE(repo_key, branch).
             explicit_path = repos.resolve_repo(repo, Path.cwd(), depth=depth)
             key = refs.issue_key(parsed, explicit_path.name)
@@ -298,7 +298,7 @@ def start(
         key = refs.issue_key(parsed, Path(r).name)
     harness_name = harness or store.default_harness()
 
-    # git-wt detects the tracker from a URL (--link must be a URL, never a
+    # gitsmith detects the tracker from a URL (--link must be a URL, never a
     # shorthand like `OWNER/REPO#N`); build full issue URLs from parsed refs.
     link_url: str | None = None
     if parsed["tool"] == "jira":
@@ -346,7 +346,7 @@ def start(
         wt = gitwt.start_worktree(r, issue=issue_id, slug=slug, link=link_url, base=base_branch)
     worktree = wt.get("worktree_path", "")
     branch = wt.get("branch", "")
-    # Last-resort guard: git-wt --resume can hand back an already-recorded
+    # Last-resort guard: gitsmith --resume can hand back an already-recorded
     # (repo, branch) under a different key (e.g. suffixed vs bare legacy).
     # Reusing that row beats a UNIQUE(repo_key, branch) crash.
     prior = worktrees.recorded_key(worktree, branch, store.load_links(include_inactive=True), repo=str(r))
@@ -480,7 +480,7 @@ def _fan_out_related(parsed: dict, parent_key: str, branch: str,
             store.record_link(child_key, rec)
             continue
         # The branch was just created in the main repo — it is expected NOT to
-        # exist in the related repo yet; git-wt creates it via `worktree add -b`.
+        # exist in the related repo yet; gitsmith creates it via `worktree add -b`.
         wt = gitwt.start_worktree(repo_path, branch=branch, base=base_branch,
                                   ensure_branch=False)
         wt_path = wt.get("worktree_path", "")

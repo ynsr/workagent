@@ -703,7 +703,7 @@ def test_cleanup_repairs_stale_repo_from_live_worktree(isolated_config, tmp_path
     def close(parsed, url, force, cwd=None):
         seen["cwd"] = cwd
         # Worktree must still exist at close time: the close runs BEFORE
-        # git-wt teardown (IPG-953: close-after-teardown ran glab from a
+        # gitsmith teardown (IPG-953: close-after-teardown ran glab from a
         # deleted cwd and failed with "no git remote points to a known host").
         seen["wt_alive_at_close"] = Path(cwd).is_dir()
     monkeypatch.setattr(cli, "_close_pr", close)

@@ -34,7 +34,7 @@ export interface RunsTableRow {
   started: number
   startedTitle?: string
   actions?: ReactNode
-  /** Parent run key when spawned by a flow / review --all / --then-fix-comments. */
+  /** Parent run key when spawned by a flow / review --all. */
   parentRunId?: string | null
   /** 0-based step index within the parent run. */
   stepIndex?: number | null

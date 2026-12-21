@@ -461,14 +461,13 @@ export function buildReviewArgs(form: StartFormValue): string[] {
   const repo = form.repo.trim()
   const args = [ref]
   if (form.fixComments) args.push("--fix-comments")
-  // Review-with-then-fix: the checkbox drives --then-fix-comments, and
-  // --use-review-session applies to both the fix action and the chain.
+  // Review-with-then-fix: the checkbox drives --then-fix-comments (appends
+  // fix instructions to the review prompt). --use-review-session only applies
+  // to standalone --fix-comments runs.
   if (!form.fixComments && form.thenFixComments) args.push("--then-fix-comments")
-  if ((form.fixComments || (!form.fixComments && form.thenFixComments)) && form.useReviewSession)
+  if (form.fixComments && form.useReviewSession)
     args.push("--use-review-session")
-  // Headless review runs the harness detached (execvp, never returns),
-  // so the CLI can't gate the chain on the exit code. Send --no-tty —
-  // no_tty + launch is the only headless combo that returns and chains.
+  // Headless review needs --no-tty so the harness runs non-interactively.
   if (form.runMode === "headless") args.push("--no-tty")
   if (repo) args.push("--repo", repo)
   if (form.depth.trim()) args.push("--depth", form.depth.trim())

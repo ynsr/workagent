@@ -32,7 +32,7 @@ def test_start_dry_run(isolated_config, tmp_path, monkeypatch):
 
 
 def test_start_passes_github_issue_url_to_git_wt(isolated_config, tmp_path, monkeypatch):
-    """Shorthand refs must reach git-wt --link as full issue URLs (issue #22)."""
+    """Shorthand refs must reach gitsmith --link as full issue URLs (issue #22)."""
     repo_dir = tmp_path / "proj"
     repo_dir.mkdir()
     worktree = tmp_path / "wt"
@@ -129,7 +129,7 @@ def test_start_jira_reuses_bare_legacy_row(isolated_config, tmp_path, monkeypatc
 
 def test_start_jira_explicit_repo_reuses_bare_legacy_row(isolated_config, tmp_path, monkeypatch):
     """Repro: `start IPG --repo <same path>` with a bare legacy row reused,
-    never git-wt --resume + UNIQUE(repo_key, branch) crash (runs/4b7ccb75783d)."""
+    never gitsmith --resume + UNIQUE(repo_key, branch) crash (runs/4b7ccb75783d)."""
     repo_dir = tmp_path / "proj"
     repo_dir.mkdir()
     worktree = tmp_path / "wt"

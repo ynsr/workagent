@@ -346,7 +346,7 @@ def gc_soft_deleted(retention_days: int = 7, dry_run: bool = False,
                     include_report: bool = False) -> list[dict]:
     """Purge worktree rows soft-deleted longer than *retention_days* ago.
 
-    For each expired row: git-wt cleanup (worktree dir + git worktree entry
+    For each expired row: gitsmith wt cleanup (worktree dir + git worktree entry
     + local branch via `branch -D`), plus a recorded-path fallback (direct
     `worktree remove --force` + rmtree) when the repo is stale, then drop
     the row (the store-level GC removes it and purges its runs rows) and
@@ -445,7 +445,7 @@ def destroy_deleted(keys: list[str], dry_run: bool = False,
                     include_report: bool = False) -> list[dict]:
     """Permanently destroy soft-deleted rows: worktree dir + branches + row.
 
-    Tears down surviving local state: git-wt cleanup (worktree dir), local
+    Tears down surviving local state: gitsmith wt cleanup (worktree dir), local
     branch delete, then row drop. The worktree's runs rows are purged with
     the row and the harness transcripts are deleted from disk.
     Remote branches are NOT touched. Returns per-key status dicts.

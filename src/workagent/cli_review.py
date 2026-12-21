@@ -331,49 +331,6 @@ def _child_argv(pr: str, fix: bool = False, harness: "str | None" = None,
     return argv
 
 
-def _chain_fix_command(review_key: str, pr_url: str, harness_name: str,
-                       use_review_session: bool, env_file: str | None,
-                       extra_prompt: str | None, acp: bool = False,
-                       run_mode: "str | None" = None, model: "str | None" = None,
-                       effort: "str | None" = None) -> list[str]:
-    """Headless follow-up argv for --then-fix-comments: a second review
-    invocation in pure fix mode against the same ref. A fresh fix
-    transcript is the default; --use-review-session continues the
-    just-finished review (resolved inside the child via latest_review_run).
-    Exit-code gating lives with the caller: only chain on review exit 0.
-    """
-    _acp_mode = bool(acp) or (run_mode or "").strip().lower() == "acp"
-    argv = [sys.executable, "-m", "workagent", "review", pr_url,
-            "--fix-comments", "--no-tty"] + ([] if _acp_mode else ["--launch"])
-    if use_review_session:
-        argv.append("--use-review-session")
-    if harness_name:
-        argv += ["--harness", harness_name]
-    if acp:
-        argv.append("--acp")
-    if run_mode:
-        argv += ["--run-mode", run_mode]
-    if model:
-        argv += ["--model", model]
-    if effort:
-        argv += ["--effort", effort]
-    if env_file:
-        argv += ["--env-file", env_file]
-    if extra_prompt:
-        argv += ["--extra-prompt", extra_prompt]
-    return argv
-
-def _print_then_fix_hint(pr_url: str, harness_name: str,
-                         use_review_session: bool) -> None:
-    """Preview/terminal follow-up: these modes return instantly (no exit
-    code to gate on), so print the exact manual command instead of
-    chaining. The user runs it after the review yields."""
-    cmd = " ".join(shlex.quote(a) for a in
-                   _chain_fix_command(pr_url, pr_url, harness_name,
-                                      use_review_session, None, None)[3:])
-    eprint(f"then-fix: after the review yields, run: workagent {cmd}")
-
-
 def _review_status(ref: str, fix_comments: bool,
                    dry_run: bool, no_status: bool) -> None:
     """Pre status transition for review/fix-comments (best effort)."""
@@ -458,38 +415,6 @@ def _review_issue_ref(ref: str) -> str:
     return ""
 
 
-def _run_then_fix(review_key: str, pr_url: str, harness_name: str,
-                  use_review_session: bool, env_file: str | None,
-                  extra_prompt: str | None, then_fix: bool,
-                  launch: bool, terminal: bool, acp: bool = False,
-                  run_mode: "str | None" = None, model: "str | None" = None,
-                  effort: "str | None" = None) -> None:
-    """--then-fix-comments dispatcher. No-op unless requested. Headless
-    (--launch) chains the fix child in-process after review exit 0 (the
-    review returning at all means success — failures raise before we get
-    here); its exit code propagates. Preview/terminal print the manual
-    follow-up instead — they detach instantly with nothing to gate on."""
-    if not then_fix:
-        return
-    if not is_exec_mode(launch, acp, run_mode) or terminal:
-        _print_then_fix_hint(pr_url, harness_name, use_review_session)
-        return
-    argv = _chain_fix_command(review_key, pr_url, harness_name,
-                              use_review_session, env_file, extra_prompt,
-                              acp=acp, run_mode=run_mode, model=model, effort=effort)
-    eprint(f"then-fix: review done, chaining: {' '.join(shlex.quote(a) for a in argv)}")
-    child_env = None
-    parent_rid = (os.environ.get("WORKAGENT_RUN_ID")
-                  or os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
-    if parent_rid:
-        child_env = {**os.environ, "WORKAGENT_PARENT_RUN_ID": parent_rid}
-    if child_env is not None:
-        proc = subprocess.run(argv, env=child_env)
-    else:
-        proc = subprocess.run(argv)
-    if proc.returncode != 0:
-        _fail(f"then-fix child exited {proc.returncode}", proc.returncode)
-
 def _resolve_pr_checkout(
     repo_dir: Path,
     parsed: dict,
@@ -544,7 +469,7 @@ def _ensure_branch_worktree(repo_dir: Path, head_ref: str, base_branch: str,
 
     Returns (key, worktree, branch): an already-recorded row for this
     (repo, branch) wins (its key is reused with pr_url stamped on it);
-    otherwise a fresh worktree is created via git-wt and recorded under
+    otherwise a fresh worktree is created via gitsmith and recorded under
     ``<branch>@<repo>`` (falling back to bare branch if no repo name).
     Branch names are unique per repo
     (UNIQUE (repo_key, branch)), so the same branch in another repo is
@@ -700,7 +625,7 @@ def review(
     force_all: bool = typer.Option(False, "--force-all", help="With --all: include already-reviewed and unresolved-comment worktrees too (still needs a PR/MR)."),
     fix_comments: bool = typer.Option(False, "--fix-comments", help="Fix open PR/MR review comments instead of reviewing: validate each finding, apply, resolve/close, commit and push."),
     then_fix_comments: bool = typer.Option(False, "--then-fix-comments", help="Append the fix-comments instruction to the review prompt so the harness fixes comments after reviewing."),
-    use_review_session: bool = typer.Option(False, "--use-review-session", help="With --fix-comments or --then-fix-comments: continue the latest review session instead of starting a fresh fix session."),
+    use_review_session: bool = typer.Option(False, "--use-review-session", help="With --fix-comments: continue the latest review session instead of starting a fresh fix session."),
     session_file: Optional[str] = typer.Option(None, "--session-file", help="Transcript .jsonl path to resume or populate."),
     env_file: Optional[str] = typer.Option(None, "--env-file", help="Shell script sourced before terminal/headless harness commands (default: env_file in config.json, auto-created)."),
     extra_prompt: Optional[str] = typer.Option(None, "--extra-prompt", help="Extra instructions appended to the harness prompt."),
@@ -728,11 +653,11 @@ def review(
     if fix and fix_comments:
         _fail("--fix cannot be used with --fix-comments", EXIT_USAGE)
     if then_fix_comments and fix_comments:
-        _fail("--then-fix-comments cannot be used with --fix-comments (it already chains a fix after the review)", EXIT_USAGE)
+        _fail("--then-fix-comments cannot be used with --fix-comments (it already appends fix-comments instructions to the review prompt)", EXIT_USAGE)
     if then_fix_comments and all_wts:
-        _fail("--then-fix-comments cannot be used with --all (chain per-PR instead: review <pr> --then-fix-comments)", EXIT_USAGE)
-    if use_review_session and not (fix_comments or then_fix_comments):
-        _fail("--use-review-session requires --fix-comments or --then-fix-comments", EXIT_USAGE)
+        _fail("--then-fix-comments cannot be used with --all (use per-PR instead: review <pr> --then-fix-comments)", EXIT_USAGE)
+    if use_review_session and not fix_comments:
+        _fail("--use-review-session requires --fix-comments (not needed with --then-fix-comments, which runs in the same review prompt)", EXIT_USAGE)
     if ref is None and not all_wts:
         _fail("missing PR/MR ref or worktree key\n"
               "  Pass a ref, or use --all to review every not-reviewed worktree.",

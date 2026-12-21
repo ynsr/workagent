@@ -182,7 +182,7 @@ export const RUN_MODE_OPTIONS: readonly { value: RunMode; label: string; hint: s
 
 /** Review-tab action selector: Review vs Fix comments. Fix maps to the
  * existing standalone `review --fix-comments` action (same-session reuse);
- * Review optionally chains it via --then-fix-comments. */
+ * Review optionally appends it via --then-fix-comments. */
 export type ReviewAction = "review" | "fix"
 export const REVIEW_ACTION_OPTIONS: readonly { value: ReviewAction; label: string; hint: string }[] = [
   { value: "review", label: "Review", hint: "review the PR/MR" },

@@ -29,6 +29,10 @@ def test_validate_template_rejects_review_cleanup_without_fix(tmp_path):
         {"kind": "cleanup"},
     ])
     assert [s["kind"] for s in ok_explicit] == ["review", "cleanup"]
+    # Non-boolean then_fix_comments (e.g. string "false") is rejected.
+    _rejects([{"kind": "review", "config": {"then_fix_comments": "false"}},
+              {"kind": "cleanup"}],
+             "must be a boolean")
     # Explicit then_fix_comments=False without a fix_comments step is rejected.
     steps = [{"kind": "review", "config": {"then_fix_comments": False}},
              {"kind": "cleanup"}]
