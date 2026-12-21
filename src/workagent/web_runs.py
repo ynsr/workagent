@@ -294,19 +294,32 @@ def _mirror_run(run: Run) -> None:
             if output and not _sq.list_run_events(db, rid, limit=1):
                 _sq.update_run(db, rid, exit_code=run.exit_code, output=output,
                                truncated=truncated)
-            _sq.finish_run(
-                db, rid, "finished" if run.exit_code in (0, 2) else "failed",
-                exit_code=run.exit_code,
-                duration_ms=run.duration_ms,
-                model_id=run.model_id or _flag_arg(run.args, "--model") or None,
-                effort=run.effort or _flag_arg(run.args, "--effort") or None,
-                input_tokens=run.input_tokens,
-                output_tokens=run.output_tokens,
-                cached_tokens=run.cached_tokens,
-                cost_usd=run.cost_usd,
-            )
+            if run.state == "unknown":
+                _sq.finish_run(
+                    db, rid, "unknown",
+                    exit_code=None,
+                    duration_ms=run.duration_ms,
+                    model_id=run.model_id or _flag_arg(run.args, "--model") or None,
+                    effort=run.effort or _flag_arg(run.args, "--effort") or None,
+                    input_tokens=run.input_tokens,
+                    output_tokens=run.output_tokens,
+                    cached_tokens=run.cached_tokens,
+                    cost_usd=run.cost_usd,
+                )
+            else:
+                _sq.finish_run(
+                    db, rid, "finished" if run.exit_code in (0, 2) else "failed",
+                    exit_code=run.exit_code,
+                    duration_ms=run.duration_ms,
+                    model_id=run.model_id or _flag_arg(run.args, "--model") or None,
+                    effort=run.effort or _flag_arg(run.args, "--effort") or None,
+                    input_tokens=run.input_tokens,
+                    output_tokens=run.output_tokens,
+                    cached_tokens=run.cached_tokens,
+                    cost_usd=run.cost_usd,
+                )
             _stamp_fixed_review(db, run)
-            if run.exit_code not in (0, 2):
+            if run.state != "unknown" and run.exit_code not in (0, 2):
                 _reconcile_failed_flow_run(db, rid, run.exit_code)
         except Exception as e:
             print(f"[web] run mirror failed: {e}", file=sys.stderr, flush=True)
@@ -669,6 +682,10 @@ def _persisted_summary(row: dict, *, max_event_ids: dict[int, int] | None = None
             state = "failed"
         elif stored in ("finished", "preview"):
             state = "succeeded"
+        else:
+            # Stale DB row with no live registry entry and no exit code:
+            # report uncertainty rather than falsely showing "running".
+            state = "unknown"
     created = 0.0
     try:
         created = datetime.fromisoformat(str(row.get("created_at", ""))).timestamp()
@@ -1221,8 +1238,11 @@ def _run_from_meta(d: Path, meta: dict, db_run_id: int) -> Run:
     return run
 
 
-def _finalize_rehydrated_run(d: Path, meta: dict, exit_code: int) -> None:
+def _finalize_rehydrated_run(
+    d: Path, meta: dict, exit_code: int | None, *, unknown: bool = False
+) -> None:
     """Finalize a precreated DB row if it is still 'running' after a serve restart."""
+    is_unknown = unknown or exit_code is None
     rid = _resolve_db_run_id(d, meta)
     if not rid:
         return
@@ -1235,7 +1255,7 @@ def _finalize_rehydrated_run(d: Path, meta: dict, exit_code: int) -> None:
         if existing is None:
             return
         if existing.get("state") != "running":
-            if exit_code not in (0, 2) or existing.get("state") == "failed":
+            if not is_unknown and (exit_code not in (0, 2) or existing.get("state") == "failed"):
                 ec = exit_code if exit_code not in (0, 2) else existing.get("exit_code")
                 _reconcile_failed_flow_run(db, rid, ec)
             return
@@ -1255,8 +1275,12 @@ def _finalize_rehydrated_run(d: Path, meta: dict, exit_code: int) -> None:
         finished = (d / "exit_code").stat().st_mtime
     except OSError:
         finished = time.time()
-    run.exit_code = exit_code
-    run.state = _finish_state(exit_code)
+    if is_unknown:
+        run.exit_code = None
+        run.state = "unknown"
+    else:
+        run.exit_code = exit_code
+        run.state = _finish_state(exit_code)
     run.finished = finished
     run.duration_ms = max(0, int((finished - run.created) * 1000))
     try:
@@ -1283,11 +1307,17 @@ def rehydrate(registry: Registry) -> dict:
     from . import store as _store
     adopted, closed = [], []
     for d in _rs.iter_run_dirs():
+        if _rs.is_unknown(d):
+            _finalize_rehydrated_run(d, _rs.read_meta(d), None, unknown=True)
+            continue
         exit_code = _rs.read_exit(d)
         if exit_code is not None:
             _finalize_rehydrated_run(d, _rs.read_meta(d), exit_code)
             continue
         with _rs.lock(d):
+            if _rs.is_unknown(d):
+                _finalize_rehydrated_run(d, _rs.read_meta(d), None, unknown=True)
+                continue
             exit_code = _rs.read_exit(d)
             if exit_code is not None:
                 _finalize_rehydrated_run(d, _rs.read_meta(d), exit_code)
@@ -1297,8 +1327,8 @@ def rehydrate(registry: Registry) -> dict:
             alive = (pid is not None and _store._pid_alive(pid)
                      and _store._proc_start_ticks(pid) in (None, ticks))
             if not alive:
-                _rs.write_exit(d, -1)
-                _finalize_rehydrated_run(d, meta, -1)
+                _rs.write_unknown(d)
+                _finalize_rehydrated_run(d, meta, None, unknown=True)
                 closed.append(d.name)
                 continue
             run = _run_from_meta(d, meta, _resolve_db_run_id(d, meta))

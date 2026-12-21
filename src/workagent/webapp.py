@@ -412,7 +412,7 @@ def create_app(static_dir: Path, host: str, port: int,
                     stored = str(row.get("state") or "")
                     if exit_code is None:
                         state = "failed" if stored == "failed" else (
-                            "succeeded" if stored in ("finished", "preview") else "running"
+                            "succeeded" if stored in ("finished", "preview") else "unknown"
                         )
                     else:
                         state = _finish_state(exit_code)
@@ -438,7 +438,7 @@ def create_app(static_dir: Path, host: str, port: int,
                 state = str(r.get("state") or "").strip().lower()
                 if state in ("running", "needs_input") or r.get("pending_question"):
                     runs_by_key.setdefault(wref, []).append(r)
-                elif is_latest and state == "failed":
+                elif is_latest and state in ("failed", "unknown"):
                     runs_by_key.setdefault(wref, []).append(r)
         except Exception as exc:
             logger.warning("Failed to list runs for status enrichment: %s", exc)

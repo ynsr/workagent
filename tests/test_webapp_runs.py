@@ -1384,13 +1384,34 @@ def test_rehydrate_adopts_live_run(client):
 
 
 def test_rehydrate_closes_spawn_failure(client):
-    from workagent import run_store, web_runs
+    from workagent import run_store, store_sqlite as sq, web_runs
+    db = sq.db_path()
+    sq.init_db(db)
+    rid = sq.insert_run(db, "sync", [], None, state="running")
     d = run_store.new_run_dir("ghost1")
     run_store.write_meta(d, {"command": "sync", "args": [],
-                             "target": "sync:ghost1", "created": 0.0})
+                             "target": "sync:ghost1", "created": 0.0,
+                             "db_run_id": rid})
     out = web_runs.rehydrate(client.app.state.registry)
     assert "ghost1" in out["closed"]
-    assert run_store.read_exit(d) == -1
+    assert run_store.is_unknown(d)
+    assert run_store.read_exit(d) is None
+    row = sq.get_run(db, rid, include_deleted_worktrees=True)
+    assert row is not None
+    assert row["state"] == "unknown"
+    assert row["exit_code"] is None
+
+
+def test_persisted_summary_maps_stale_running_row_to_unknown():
+    """Issue #307 (F-06): DB row with no exit code and state='running' is unknown."""
+    from workagent import web_runs
+
+    row = {"id": 42, "command": "sync", "args": ["IPG-1"],
+           "state": "running", "exit_code": None, "created_at": "",
+           "file_path": "", "worktree_ref": "",
+           "validation": {}, "truncated": False}
+    out = web_runs._persisted_summary(row)
+    assert out["state"] == "unknown"
 
 
 def test_persisted_summary_maps_step_rows_to_real_command():
@@ -1768,7 +1789,7 @@ def test_get_run_includes_spawned_runs_for_orchestrator(isolated_config, tmp_pat
     by_id = {item["id"]: item for item in spawned}
     assert by_id[f"db-{child1_id}"]["worktree_ref"] == "github:o/r#201"
     assert by_id[f"db-{child1_id}"]["branch"] == "feat/201-auth"
-    assert by_id[f"db-{child1_id}"]["state"] == "running"
+    assert by_id[f"db-{child1_id}"]["state"] == "unknown"
     assert by_id[f"db-{child1_id}"]["harness_name"] == "omp"
     assert by_id[f"db-{child2_id}"]["worktree_ref"] == "github:o/r#202"
     assert by_id[f"db-{child2_id}"]["branch"] == "feat/202-billing"

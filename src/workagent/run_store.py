@@ -57,6 +57,24 @@ def write_exit(d: Path, code: int) -> None:
     (d / "exit_code").write_text(f"{code}\n")
 
 
+def write_unknown(d: Path) -> None:
+    """Mark a run's exit as unknown without fabricating an exit code."""
+    (d / "exit_code").write_text("unknown\n")
+
+
+def is_unknown(d: Path) -> bool:
+    """True when the run was closed with an unconfirmed/unknown exit."""
+    try:
+        return (d / "exit_code").read_text().strip() == "unknown"
+    except OSError:
+        return False
+
+
+def is_closed(d: Path) -> bool:
+    """True when the run has either a numeric exit code or an unknown marker."""
+    return read_exit(d) is not None or is_unknown(d)
+
+
 def read_exit(d: Path) -> int | None:
     try:
         return int((d / "exit_code").read_text().strip())
@@ -73,7 +91,7 @@ def iter_run_dirs() -> list[Path]:
 
 
 def prune_finished(keep: int = 100) -> int:
-    finished = [d for d in iter_run_dirs() if read_exit(d) is not None]
+    finished = [d for d in iter_run_dirs() if is_closed(d)]
     pruned = 0
     for d in finished[: max(0, len(finished) - keep)]:
         shutil.rmtree(d, ignore_errors=True)

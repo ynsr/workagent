@@ -602,6 +602,48 @@ def test_api_status_enrichment_no_registry_or_store_errors(client, caplog):
     assert "Failed to list flows for status enrichment" not in caplog.text
 
 
+def test_api_status_unknown_stale_run_and_post_release_prodtest_failure(client):
+    """Issue #307: stale DB run -> unknown; prodtest failed after release -> needs_you."""
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    store.record_link("jira:IPG-10", {"issue": "IPG-10",
+                                      "worktree": "/tmp/wt10", "branch": "b10",
+                                      "repo": "/tmp/repo"})
+    store.record_link("jira:IPG-11", {"issue": "IPG-11",
+                                      "worktree": "/tmp/wt11", "branch": "b11",
+                                      "repo": "/tmp/repo"})
+    store.record_link("jira:IPG-12", {"issue": "IPG-12",
+                                      "worktree": "/tmp/wt12", "branch": "b12",
+                                      "repo": "/tmp/repo"})
+    # Stale running DB row with exit_code=None and not in live registry
+    sq.insert_run(db, "sync", ["IPG-10"], exit_code=None, worktree_ref="jira:IPG-10", state="running")
+    # Failed run on IPG-11 with open PR
+    sq.insert_run(db, "review", ["IPG-11"], exit_code=1, worktree_ref="jira:IPG-11", state="failed")
+    # Post-release merged PR with failed prodtest on IPG-12
+    store.save_pr_cache({
+        "b11": {"pr": {"number": 11, "state": "open", "url": "https://x/11"}, "checked_at": "2099-01-01T00:00:00+00:00"},
+        "b12": {"pr": {"number": 12, "state": "merged", "url": "https://x/12"}, "checked_at": "2099-01-01T00:00:00+00:00"},
+    })
+    sq.upsert_prodtest(db, "IPG-12", worktree_ref="jira:IPG-12", status="failed")
+
+    resp = client.get("/api/status")
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert body["jira:IPG-10"]["kanban_column"] == "in_review"
+    assert body["jira:IPG-10"]["display_status"] == "Run state unknown"
+    assert body["jira:IPG-10"]["attention_reason"] is None
+
+    assert body["jira:IPG-11"]["kanban_column"] == "needs_you"
+    assert body["jira:IPG-11"]["attention_reason"] == "run_failed"
+
+    assert body["jira:IPG-12"]["kanban_column"] == "needs_you"
+    assert body["jira:IPG-12"]["attention_reason"] == "prodtest_failed"
+    assert body["jira:IPG-12"]["display_status"] == "Prodtest failed"
+
+
 # ── argv building (same-code child) ──────────────────────────────────
 
 

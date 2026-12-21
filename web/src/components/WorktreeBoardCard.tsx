@@ -18,6 +18,7 @@ import {
 import type { FlowRow, KanbanColumn, WorktreeEntry } from "@/lib/api"
 import type { StatusTableActions } from "@/components/StatusTable"
 import { FlowStepper } from "@/components/FlowStepper"
+import { StatusGlyph, deliveryStatusTone } from "@/components/StatusGlyph"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 
@@ -98,6 +99,18 @@ export function WorktreeBoardCard({
   const title = entry.pr_detail?.title || entry.issue || worktreeKey
   const displayStatus = entry.display_status || (isWorking ? "Working" : "In review")
   const hasProdtest = Boolean(entry.prodtest && entry.prodtest !== "-")
+  const prodtestTone =
+    entry.prodtest === "failed"
+      ? "border-destructive/40 bg-destructive/10 text-destructive font-medium"
+      : entry.prodtest === "blocked"
+        ? "border-[#f06445]/40 bg-[#f06445]/10 text-[#f06445] font-medium"
+        : entry.prodtest === "passed"
+          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium"
+          : "border-border bg-muted/40 text-muted-foreground"
+  const showFlowStepper =
+    !isNeedsYou &&
+    Boolean(latestFlow && (latestFlow.status === "running" || latestFlow.status === "paused"))
+  const statusTone = deliveryStatusTone(entry)
 
   const isRefreshing = actions.refreshingKeys?.has(worktreeKey) ?? false
 
@@ -357,17 +370,17 @@ export function WorktreeBoardCard({
         ) : null}
 
         {hasProdtest ? (
-          <span className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 text-muted-foreground">
+          <span className={`inline-flex items-center rounded-full border px-2 py-0.5 ${prodtestTone}`}>
             <span className="sr-only">Prodtest status: </span>
             PT: {entry.prodtest}
           </span>
         ) : null}
       </div>
 
-      {/* Derived display_status footer or latest FlowStepper */}
+      {/* Derived display_status footer or active FlowStepper (never hides needs_you) */}
       <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2 text-xs">
-        {latestFlow ? (
-          <FlowStepper flow={latestFlow} compact />
+        {showFlowStepper ? (
+          <FlowStepper flow={latestFlow!} compact />
         ) : (
           <span
             className={[
@@ -381,7 +394,9 @@ export function WorktreeBoardCard({
                     : "text-muted-foreground",
             ].join(" ")}
           >
-            {isWorking ? (
+            {isNeedsYou ? (
+              <StatusGlyph tone={statusTone} className="size-3.5 shrink-0" />
+            ) : isWorking ? (
               <Loader2 className="size-3 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />
             ) : null}
             <span className="truncate">{displayStatus}</span>

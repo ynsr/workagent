@@ -29,6 +29,7 @@ const FILTERS = [
   { value: "failed", label: "Failed" },
   { value: "needs_input", label: "Needs input" },
   { value: "cancelled", label: "Cancelled" },
+  { value: "unknown", label: "Unknown" },
 ] as const
 
 type Filter = (typeof FILTERS)[number]["value"]

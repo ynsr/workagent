@@ -97,6 +97,13 @@ def derive_delivery_status(
                 "attention_reason": "run_failed",
             }
 
+    if prodtest in ("failed", "blocked"):
+        return {
+            "kanban_column": "needs_you",
+            "display_status": "Prodtest failed" if prodtest == "failed" else "Prodtest blocked",
+            "attention_reason": "prodtest_failed" if prodtest == "failed" else "prodtest_blocked",
+        }
+
     if pr_state not in ("merged", "closed"):
         if ci == "failure":
             failing = [str(c).strip() for c in (entry.get("failing_checks") or []) if str(c).strip()]
@@ -193,6 +200,14 @@ def derive_delivery_status(
             "display_status": "PR closed",
             "attention_reason": None,
         }
+
+    for run in runs:
+        if str(run.get("state") or "").strip().lower() == "unknown":
+            return {
+                "kanban_column": "in_review",
+                "display_status": "Run state unknown",
+                "attention_reason": None,
+            }
 
     return {
         "kanban_column": "in_review",

@@ -24,6 +24,8 @@ function workerStatusGlyph(state: RunState): { char: string; cls: string; sr: st
       return { char: "●", cls: "text-amber-600 dark:text-amber-400", sr: "needs input" }
     case "failed":
       return { char: "✗", cls: "text-destructive", sr: "failed" }
+    case "unknown":
+      return { char: "?", cls: "text-muted-foreground", sr: "unknown" }
     default:
       return { char: "–", cls: "text-muted-foreground", sr: state || "cancelled" }
   }
@@ -86,6 +88,7 @@ export function SpawnedWorkersCard({ workers }: SpawnedWorkersCardProps) {
                   w.state === "failed" && "bg-destructive/10 text-destructive",
                   w.state === "succeeded" && "text-foreground",
                   w.state === "cancelled" && "text-muted-foreground",
+                  w.state === "unknown" && "text-muted-foreground",
                 )}
               >
                 <Link
