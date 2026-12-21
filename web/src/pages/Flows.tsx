@@ -72,25 +72,25 @@ export function Flows() {
   const [resuming, setResuming] = useState(false)
   const pausedCmd = (detail?.step_results ?? []).find((r) => r.status === "paused")?.detail ?? ""
 
-  async function handleResumeFor(flow: FlowRow, skipStep = false) {
+  async function handleResumeFor(flow: FlowRow, fromStep?: number) {
     if (resuming) return
-    const ref = flow.worktree_ref || flow.repo_snapshot?.launch_ref || ""
-    if (!ref) {
-      toast.error("No worktree or launch ref to resume from")
-      return
-    }
     setResuming(true)
     try {
-      const args = ["run", flow.template_label, ref, "--yes"]
-      if (skipStep) args.push("--skip-steps", String(flow.current_step))
+      const args = ["run", "--resume", String(flow.id)]
+      if (fromStep !== undefined) args.push("--from-step", String(fromStep))
       const { run_id } = await createRun.mutateAsync({
         command: "flow",
         args,
         confirm: true,
       })
-      toast.success(skipStep ? `Step ${flow.current_step} marked done — flow resumed` : `Flow ${flow.template_label} resumed`, {
-        action: { label: "View run", onClick: () => navigate(`/runs/${run_id}`) },
-      })
+      toast.success(
+        fromStep !== undefined
+          ? `Flow ${flow.template_label} resumed from step ${fromStep}`
+          : `Flow ${flow.template_label} resumed`,
+        {
+          action: { label: "View run", onClick: () => navigate(`/runs/${run_id}`) },
+        },
+      )
       setDetail(null)
       void refetch()
     } catch (err) {
@@ -100,9 +100,9 @@ export function Flows() {
     }
   }
 
-  async function handleResume(skipStep = false) {
+  async function handleResume(fromStep?: number) {
     if (!detail) return
-    await handleResumeFor(detail, skipStep)
+    await handleResumeFor(detail, fromStep)
   }
   const allRows: FlowRow[] = useMemo(() => {
     const rows: FlowRow[] = [...(data?.flows ?? [])]
@@ -225,7 +225,7 @@ export function Flows() {
                         >
                           <FlowStepper
                             flow={f}
-                            onResume={(flow, skip) => void handleResumeFor(flow, skip)}
+                            onResume={(flow, fromStep) => void handleResumeFor(flow, fromStep)}
                             resuming={resuming}
                           />
                         </TableCell>
@@ -259,15 +259,15 @@ export function Flows() {
                   {resuming ? "Resuming…" : "Resume"}
                 </Button>
               ) : null}
-              {detail.status === "paused" ? (
+              {detail.status === "paused" && detail.current_step + 1 < Math.max(detail.effective_steps?.length ?? 0, detail.step_results?.length ?? 0) ? (
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => void handleResume(true)}
+                  onClick={() => void handleResume(detail.current_step + 1)}
                   disabled={resuming}
-                  title={`Mark step ${detail.current_step} done (already finished by hand) and continue from step ${detail.current_step + 1}`}
+                  title={`Resume from step ${detail.current_step + 1}, preserving earlier step results`}
                 >
-                  Skip step {detail.current_step}
+                  Resume from step {detail.current_step + 1}
                 </Button>
               ) : null}
               {detail.status === "paused" && pausedCmd ? (

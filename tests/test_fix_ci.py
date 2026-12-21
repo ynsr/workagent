@@ -235,7 +235,7 @@ def test_flow_fix_ci_skipped_then_cleanup_run_tests(isolated_config, tmp_path, m
     monkeypatch.setattr(cli_cleanup, "_cleanup_one",
                         lambda *a, **k: cleaned.append(a[0]) or {"status": "cleaned", "key": a[0]})
 
-    r = _invoke("flow", "run", "ci-clean", "jira:IPG-1", "--yes")
+    r = _invoke("flow", "run", "ci-clean", "jira:IPG-1")
     assert r.exit_code == 0, r.output
     assert cleaned == ["jira:IPG-1"]
 

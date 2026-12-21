@@ -106,21 +106,21 @@ describe("buildRerunArgs / hasChainChangeError (issue #183)", () => {
     expect(hasChainChangeError(["error: unparseable ref"])).toBe(false)
   })
 
-  it("appends --fresh for flow run when chain-change error occurred", () => {
+  it("strips leading verbose flag and --yes without appending --fresh", () => {
     expect(
       buildRerunArgs(
         "flow",
         ["-v", "run", "review_fix", "ao/wave2-iban/root", "--steps", "[]", "--yes"],
         [{ seq: 1, text: STEP_DIFF_LINE }],
       ),
-    ).toEqual(["run", "review_fix", "ao/wave2-iban/root", "--steps", "[]", "--fresh"])
+    ).toEqual(["run", "review_fix", "ao/wave2-iban/root", "--steps", "[]"])
     expect(
       buildRerunArgs(
         "flow",
         ["--verbose", "run", "review_fix", "ao/wave2-iban/root", "--steps", "[]", "--yes"],
         [CONFIG_DIFF_LINE],
       ),
-    ).toEqual(["run", "review_fix", "ao/wave2-iban/root", "--steps", "[]", "--fresh"])
+    ).toEqual(["run", "review_fix", "ao/wave2-iban/root", "--steps", "[]"])
   })
 
   it("does not duplicate --fresh if already present", () => {

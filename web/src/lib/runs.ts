@@ -171,27 +171,18 @@ export function hasChainChangeError(
 
 /** Build the args array for Re-running a `needs_input` run.
  * Strips the leading `-v`/`--verbose` (re-added per current Settings) and any
- * appended `--yes`, and appends `--fresh` for `flow run` when the captured
- * output failed with a `--steps` chain-change error. */
+ * appended `--yes`. */
 export function buildRerunArgs(
-  command: string,
+  _command: string,
   rawArgs: readonly string[],
-  lines: readonly (string | RunLine)[],
+  _lines: readonly (string | RunLine)[] = [],
 ): string[] {
+  void _lines
   const stripped =
     rawArgs[0] === "-v" || rawArgs[0] === "--verbose"
       ? rawArgs.slice(1)
       : [...rawArgs]
-  const args = stripped.filter((a) => a !== "--yes")
-  if (
-    command === "flow" &&
-    args[0] === "run" &&
-    hasChainChangeError(lines) &&
-    !args.includes("--fresh")
-  ) {
-    args.push("--fresh")
-  }
-  return args
+  return stripped.filter((a) => a !== "--yes")
 }
 
 export interface AnnotatedRunLine {
@@ -414,8 +405,7 @@ const FLOW_RUN_VALUE_FLAGS = new Set([
   "--harness",
   "--model",
   "--effort",
-  "--skip-steps",
-  "--step-config",
+  "--resume",
   "--repo",
   "--branch",
   "--base",

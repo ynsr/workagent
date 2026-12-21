@@ -93,11 +93,11 @@ describe("RunDetail Re-run (issue #183)", () => {
     mockCreateRun.mockResolvedValue({ run_id: "run-next" })
   })
 
-  it("adds --fresh when re-running a flow run that failed with --steps differs error", async () => {
+  it("does not add --fresh when re-running a flow run (fresh is default)", async () => {
     mockRunData.current = {
       id: "run-183",
       command: "flow",
-      args: ["run", "review_fix", "ao/wave2-iban/root", "--steps", "[]", "--yes"],
+      args: ["run", "review_fix", "ao/wave2-iban/root", "--steps", "[]"],
       state: "needs_input",
       exit_code: 2,
       truncated: false,
@@ -111,7 +111,7 @@ describe("RunDetail Re-run (issue #183)", () => {
       lines: [
         {
           seq: 1,
-          text: "error: --steps differs from the resumable run 155 (current step 0) — re-run with --fresh for a new run on the new chain, or without --steps to resume",
+          text: "error: no linked worktree",
         },
       ],
     }
@@ -119,8 +119,8 @@ describe("RunDetail Re-run (issue #183)", () => {
     renderRunDetail()
 
     expect(
-      screen.getByText(/--fresh will be added automatically/i),
-    ).toBeInTheDocument()
+      screen.queryByText(/--fresh will be added automatically/i),
+    ).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole("button", { name: /Re-run/i }))
 
@@ -130,7 +130,7 @@ describe("RunDetail Re-run (issue #183)", () => {
     await waitFor(() => {
       expect(mockCreateRun).toHaveBeenCalledWith({
         command: "flow",
-        args: ["run", "review_fix", "ao/wave2-iban/root", "--steps", "[]", "--fresh"],
+        args: ["run", "review_fix", "ao/wave2-iban/root", "--steps", "[]"],
         confirm: true,
       })
     })

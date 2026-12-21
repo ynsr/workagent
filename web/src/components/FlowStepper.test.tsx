@@ -39,7 +39,7 @@ describe("FlowStepper", () => {
     expect(screen.getAllByText("(pending)").length).toBe(2)
   })
 
-  it("shows inline Resume and Skip step buttons when paused and calls onResume", () => {
+  it("shows inline Resume and From step buttons when paused and calls onResume", () => {
     const onResume = vi.fn()
     const flow = makeFlow({
       status: "paused",
@@ -51,9 +51,9 @@ describe("FlowStepper", () => {
     })
     render(<FlowStepper flow={flow} onResume={onResume} />)
     fireEvent.click(screen.getByRole("button", { name: "Resume" }))
-    expect(onResume).toHaveBeenCalledWith(flow, false)
-    fireEvent.click(screen.getByRole("button", { name: "Skip step" }))
-    expect(onResume).toHaveBeenCalledWith(flow, true)
+    expect(onResume).toHaveBeenCalledWith(flow)
+    fireEvent.click(screen.getByRole("button", { name: "From step 2" }))
+    expect(onResume).toHaveBeenCalledWith(flow, 2)
   })
 
   it("hides Resume/Skip buttons in compact mode", () => {

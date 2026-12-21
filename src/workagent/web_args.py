@@ -91,7 +91,7 @@ SPECS: dict[str, dict[str, Any]] = {
     "action": {"confirm": False, "force": False, "confirm_subs": ("run", "delete"),
                "key": lambda args: "suggest-icon:action" if args[:1] == ["suggest-icon"] else (f"action:{_first_positional(args, VAL_FLAGS['action run'])}:{_first_positional(args[1:], VAL_FLAGS['action run'])}" if args[:1] == ["run"] else "config")},
     "flow": {"confirm": False, "force": False, "confirm_subs": ("run", "delete"),
-             "key": lambda args: "suggest-icon:flow" if args[:2] == ["template", "suggest-icon"] else (f"flow:{_nth_positional(args, 1, VAL_FLAGS['flow run'])}:{_nth_positional(args, 2, VAL_FLAGS['flow run'])}" if args[:1] == ["run"] else "config")},
+             "key": lambda args: "suggest-icon:flow" if args[:2] == ["template", "suggest-icon"] else (_flow_run_key(args) if args[:1] == ["run"] else "config")},
     "message": {"confirm": False, "force": False, "confirm_subs": ("remove", "custom-prompt", "verify-jira", "draft-reply", "run"),
                 "key": _message_key},
     "backup": {"confirm": False, "force": False, "confirm_subs": ("import",),
@@ -176,7 +176,7 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
     "flow list": ("--json", "--csv"),
     "flow show": ("--json",),
     "flow schema": ("--json",),
-    "flow run": ("--dry-run", "--yes", "--json", "--fresh", "--acp", "--no-auto-register"),
+    "flow run": ("--dry-run", "--json", "--acp", "--no-auto-register"),
     "backup export": ("--json",),
     "backup import": ("--yes", "--json"),
     "backup run-scheduled": ("--json",),
@@ -246,7 +246,7 @@ VAL_FLAGS: dict[str, tuple[str, ...]] = {
     "flow template compose": ("--from", "--name"),
     "flow template suggest-icon": ("--name", "--label", "--steps", "--pre-execution", "--post-execution", "--used-icons", "--harness"),
     "flow list": ("--worktree",),
-    "flow run": ("--step-config", "--skip-steps", "--steps", "--harness", "--run-mode", "--model", "--effort"),
+    "flow run": ("--resume", "--from-step", "--steps", "--harness", "--run-mode", "--model", "--effort"),
     "backup export": ("--path",),
     "backup import": (),
     "backup run-scheduled": ("--keep",),
@@ -317,6 +317,17 @@ def _needs_confirm(command: str, args: list[str]) -> bool:
     sub = rest[0] if rest else ""
     return sub in subs
 
+
+
+def _flow_run_key(args: list[str]) -> str:
+    """Concurrency key for `flow run` (resumes key by flow id, fresh by template:ref)."""
+    vals = VAL_FLAGS["flow run"]
+    for i, a in enumerate(args):
+        if a == "--resume" and i + 1 < len(args):
+            return f"flow:resume:{args[i + 1]}"
+        if a.startswith("--resume="):
+            return f"flow:resume:{a.split('=', 1)[1]}"
+    return f"flow:{_nth_positional(args, 1, vals)}:{_nth_positional(args, 2, vals)}"
 
 
 def _first_positional(args: list[str], vals: tuple[str, ...] = ()) -> str:

@@ -46,7 +46,7 @@ def test_step_typer_exit_marks_flow_failed(monkeypatch, isolated_config):
     monkeypatch.setattr(cli_mod, "_run_cleanup_step", _boom_cleanup)
 
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["flow", "run", "t255", "wt-255", "--yes"])
+    res = runner.invoke(cli_mod.app, ["flow", "run", "t255", "wt-255"])
     assert res.exit_code == 1
 
     flows = store.list_flows(include_deleted_worktrees=True)
@@ -67,7 +67,7 @@ def test_step_unexpected_exception_marks_flow_failed(monkeypatch, isolated_confi
     monkeypatch.setattr(cli_mod, "_run_sync_step", _boom_sync)
 
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["flow", "run", "t255", "wt-255", "--yes"])
+    res = runner.invoke(cli_mod.app, ["flow", "run", "t255", "wt-255"])
     assert res.exit_code != 0
 
     flows = store.list_flows(include_deleted_worktrees=True)
@@ -77,15 +77,18 @@ def test_step_unexpected_exception_marks_flow_failed(monkeypatch, isolated_confi
     assert "RuntimeError" in flows[0]["step_results"][-1]["detail"]
 
 
-def test_skip_steps_validation_error_does_not_leave_flow_running(monkeypatch, isolated_config):
-    """Failure after status='running' is set (outside step loop) must not leave flow running."""
+def test_from_step_validation_error_does_not_leave_flow_running(monkeypatch, isolated_config):
+    """Invalid --from-step on --resume fails fast without mutating flow status to running."""
     cli_mod, _db = _setup_flow_env(monkeypatch, [{"kind": "sync", "config": {}}])
+    from workagent import store
+    flow = store.create_flow(template_label="t255", worktree_ref="wt-255",
+                             repo_snapshot={}, effective_steps=[{"kind": "sync", "config": {}}])
     runner = CliRunner()
     res = runner.invoke(
         cli_mod.app,
-        ["flow", "run", "t255", "wt-255", "--yes", "--skip-steps", "99"],
+        ["flow", "run", "--resume", str(flow["id"]), "--from-step", "99"],
     )
-    assert res.exit_code != 0
+    assert res.exit_code == 2
     flows = store.list_flows(include_deleted_worktrees=True)
     assert len(flows) == 1
     assert flows[0]["status"] == "pending"
@@ -102,7 +105,7 @@ def test_sigterm_during_step_marks_flow_and_step_failed(monkeypatch, isolated_co
     monkeypatch.setattr(cli_mod, "_run_sync_step", _send_sigterm)
 
     runner = CliRunner()
-    res = runner.invoke(cli_mod.app, ["flow", "run", "t255", "wt-255", "--yes"])
+    res = runner.invoke(cli_mod.app, ["flow", "run", "t255", "wt-255"])
     assert res.exit_code != 0
 
     flows = store.list_flows(include_deleted_worktrees=True)

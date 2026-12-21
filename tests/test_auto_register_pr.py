@@ -166,14 +166,14 @@ def test_flow_run_auto_registers_mr_url_and_no_auto_register_fails(isolated_conf
     runner = CliRunner()
     # --no-auto-register fails fast with no linked state (never ambiguous ref '')
     res_no = runner.invoke(
-        app, ["flow", "run", "review_fix", MR_URL, "--yes", "--no-auto-register"]
+        app, ["flow", "run", "review_fix", MR_URL, "--no-auto-register"]
     )
     assert res_no.exit_code == 2
     assert "no linked state" in res_no.output
     assert len(start_calls) == 0
 
     # Default auto-registers, links pr_url + issue_url, and runs flow with non-empty key
-    res_ok = runner.invoke(app, ["flow", "run", "review_fix", MR_URL, "--yes", "--json"])
+    res_ok = runner.invoke(app, ["flow", "run", "review_fix", MR_URL, "--json"])
     assert res_ok.exit_code == 0, res_ok.output
     assert seen_keys == ["ao/terminal-priority/ipg-1076@projectx"]
     assert len(start_calls) == 1
@@ -182,7 +182,7 @@ def test_flow_run_auto_registers_mr_url_and_no_auto_register_fails(isolated_conf
     assert links["ao/terminal-priority/ipg-1076@projectx"]["issue_url"] == "https://tribe.jibit.cloud/browse/IPG-1076"
 
     # Re-running adopts the existing worktree (no second start_worktree)
-    res_again = runner.invoke(app, ["flow", "run", "review_fix", MR_URL, "--yes", "--fresh", "--json"])
+    res_again = runner.invoke(app, ["flow", "run", "review_fix", MR_URL, "--json"])
     assert res_again.exit_code == 0, res_again.output
     assert len(start_calls) == 1
     assert seen_keys == [

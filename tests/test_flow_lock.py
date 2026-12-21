@@ -122,7 +122,7 @@ def test_flow_run_holds_lock_across_contiguous_sequential_steps(tmp_path, monkey
         lambda key, cfg, j: (events.append(("cleanup", active[-1].scope if active else None)) or {"status": "ok"}),
     )
 
-    res = runner.invoke(app, ["flow", "run", "review_fix", "github:ynsr/workagent#157", "--yes", "--json"])
+    res = runner.invoke(app, ["flow", "run", "review_fix", "github:ynsr/workagent#157", "--json"])
     assert res.exit_code == 0, res.output
     # Parallel steps ran with no lock held; sync & cleanup ran under the same held lock without releasing between them.
     expected_scope = flow_lock._slug(str(tmp_path))
@@ -224,7 +224,7 @@ def test_flow_run_releases_lock_on_sequential_to_parallel(tmp_path, monkeypatch)
         lambda key, cfg, fix, j: (events.append(("review", active[-1].scope if active else None)) or {"status": "ok"}),
     )
 
-    res = runner.invoke(app, ["flow", "run", "seq_par", "github:ynsr/workagent#158", "--yes", "--json"])
+    res = runner.invoke(app, ["flow", "run", "seq_par", "github:ynsr/workagent#158", "--json"])
     assert res.exit_code == 0, res.output
     expected_scope = flow_lock._slug(str(tmp_path.resolve()))
     sync_idx = events.index(("sync", expected_scope))
@@ -262,7 +262,7 @@ def test_flow_run_releases_lock_on_step_failure(tmp_path, monkeypatch):
         lambda key, cfg, j: (_ for _ in ()).throw(HarnessError("boom", exit_code=1)),
     )
 
-    res = runner.invoke(app, ["flow", "run", "seq_fail", "github:ynsr/workagent#159", "--yes", "--json"])
+    res = runner.invoke(app, ["flow", "run", "seq_fail", "github:ynsr/workagent#159", "--json"])
     assert res.exit_code != 0
     assert released == [flow_lock._slug(str(tmp_path.resolve()))]
 
@@ -294,7 +294,7 @@ def test_flow_run_releases_lock_on_preview_pause(tmp_path, monkeypatch):
         lambda key, cfg, j: {"status": "preview", "preview": True, "detail": "confirm"},
     )
 
-    res = runner.invoke(app, ["flow", "run", "seq_pause", "github:ynsr/workagent#160", "--yes", "--json"])
+    res = runner.invoke(app, ["flow", "run", "seq_pause", "github:ynsr/workagent#160", "--json"])
     assert res.exit_code == 0, res.output
     assert released == [flow_lock._slug(str(tmp_path.resolve()))]
 
@@ -320,6 +320,6 @@ def test_flow_run_start_runs_unlocked_by_default(tmp_path, monkeypatch):
         cli_flow, "_run_start_step",
         lambda *a, **k: {"key": "github:ynsr/workagent#190", "status": "started"},
     )
-    res = runner.invoke(app, ["flow", "run", "start_par", "github:ynsr/workagent#190", "--yes", "--json"])
+    res = runner.invoke(app, ["flow", "run", "start_par", "github:ynsr/workagent#190", "--json"])
     assert res.exit_code == 0, res.output
     assert acquired == []

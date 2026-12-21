@@ -222,16 +222,12 @@ export function RunDetail() {
     const run = runQ.data
     if (!run) return
     const args = buildRerunArgs(run.command, run.args, lines)
-    const addedFresh =
-      !run.args.includes("--fresh") && args.includes("--fresh")
     const destructive = needsConfirm(run.command, args)
     if (destructive) {
       const ok = await confirm({
         action: commandAction(run.command, args),
         title: `Re-run ${commandLabel(run.command)}${run.target ? ` (${run.target})` : ""}`,
-        description: addedFresh
-          ? "Same command and arguments as the original run, with --fresh added to start a new run on the new chain."
-          : "Same command and arguments as the original run.",
+        description: "Same command and arguments as the original run.",
         destructive: true,
         confirmLabel: "Re-run",
         details: [
@@ -297,10 +293,6 @@ export function RunDetail() {
   const run = runQ.data
   const isRunning = state === "running"
   const isNeedsInput = state === "needs_input"
-  const willAddFresh =
-    isNeedsInput &&
-    !run.args.includes("--fresh") &&
-    buildRerunArgs(run.command, run.args, lines).includes("--fresh")
   const terminal = state !== null && state !== "running"
   const safeChatUrl =
     run.chat_url && /^https?:\/\//i.test(run.chat_url) ? run.chat_url : null
@@ -531,11 +523,7 @@ export function RunDetail() {
               The command exited with code 2 — usually an unparseable ref, no
               linked state, a missing flag, or a --force-required conflict.
               Check the captured output below, then re-run with the same
-              arguments
-              {willAddFresh
-                ? " (--fresh will be added automatically to start a new run on the new chain)"
-                : ""}
-              .
+              arguments.
             </CardDescription>
           </CardHeader>
         </Card>

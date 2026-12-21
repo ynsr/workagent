@@ -125,55 +125,22 @@ def _flow_child_key(key: str, ref: str, entry: dict | None = None) -> str:
     return ""
 
 
-def _chain_sig(chain: list[dict]) -> list:
-    """Comparable signature of a normalized step chain (kind + action + mode + config)."""
-    import json as _json
-    out = []
-    for s in chain:
-        try:
-            cfg = _json.dumps(s.get("config") or {}, sort_keys=True, default=str)
-        except (TypeError, ValueError):
-            cfg = repr(s.get("config") or {})
-        out.append((s.get("kind"), str(s.get("action_label") or ""),
-                    str(s.get("execution_mode") or ""), cfg))
-    return out
-
-
-def _chain_shapes(chain: list[dict]) -> list[tuple]:
-    """Step shapes (kind, action_label, execution_mode) ignoring config."""
-    return [(s.get("kind"), str(s.get("action_label") or ""),
-             str(s.get("execution_mode") or "")) for s in chain]
-
-
-def _check_steps_override_mismatch(
-    flow: dict,
-    merged_steps: list[dict],
-    prior_steps: list[dict],
-) -> dict | None:
-    """Handle a --steps override that differs from the resumable flow's chain.
-
-    Returns ``None`` (starting a fresh run) when the prior flow failed at
-    step 0, ``flow`` unchanged when the chains match, or exits with
-    ``EXIT_USAGE`` otherwise.
-    """
-    if _chain_sig(merged_steps) == _chain_sig(prior_steps):
-        return flow
-    if (flow.get("status") == "failed"
-            and int(flow.get("current_step") or 0) == 0):
-        eprint(f"note: previous run {flow['id']} failed at step 0 "
-               f"— starting a fresh run for the new --steps chain")
-        return None
-    if _chain_shapes(prior_steps) == _chain_shapes(merged_steps):
-        # Config-only diff: the override's inline configs are NOT merged on
-        # resume — --step-config is the resume override path.
-        _fail(f"--steps config differs from the resumable run {flow['id']} "
-              f"— re-run with --fresh for a new run on the new chain, "
-              f"without --steps to resume, or pass config edits "
-              f"via --step-config", EXIT_USAGE)
-    _fail(f"--steps differs from the resumable run {flow['id']} "
-          f"(current step {flow.get('current_step')}) — re-run "
-          f"with --fresh for a new run on the new chain, or "
-          f"without --steps to resume", EXIT_USAGE)
+def _resume_start_step(flow: dict, total_steps: int) -> int:
+    """First failed or paused step index for ``--resume``, or ``0`` if none."""
+    if total_steps <= 0:
+        return 0
+    raw_results = list(flow.get("step_results") or [])
+    step_idx = 0
+    for r in raw_results:
+        if r.get("kind") in ("pre_execution", "post_execution"):
+            continue
+        if r.get("status") in ("failed", "paused"):
+            return min(step_idx, total_steps - 1)
+        step_idx += 1
+    if flow.get("status") in ("failed", "paused"):
+        cur = int(flow.get("current_step") or 0)
+        return max(0, min(cur, total_steps - 1))
+    return 0
 
 
 def _step_command_info(kind: str, flow_key: str,
@@ -277,26 +244,6 @@ def _finish_step_run(rid: int, exit_code: int, tail: list[str] | None = None,
     except Exception:
         pass
 
-def _find_resumable(template_label: str, ref: str,
-                    key: str) -> dict | None:
-    """Latest non-done flow for the template+ref pair (None: fresh)."""
-    for flow in reversed(store.list_flows(include_deleted_worktrees=True)):
-        if flow.get("template_label") != template_label:
-            continue
-        if flow.get("status") == "done":
-            continue
-        wref = flow.get("worktree_ref") or ""
-        if key and wref == key:
-            return flow
-        snap = flow.get("repo_snapshot") or {}
-        launch = snap.get("launch_ref") if isinstance(snap, dict) else ""
-        if not key and launch and launch == ref:
-            return flow
-        if not key and not wref and not launch:
-            return flow
-    return None
-
-
 _HARNESS_CASCADE_KEYS = ("harness", "model", "effort")
 
 
@@ -329,14 +276,12 @@ def _apply_cascade(steps: list[dict], cascade: dict, default_harness: str) -> No
 @flow_app.command("run")
 @_catch_harness_errors
 def flow_run(
-    template: str = typer.Argument(..., help="Flow template label."),
-    ref: str = typer.Argument(..., autocompletion=_complete_refs, help="Issue ref or worktree key/branch/path."),
-    step_config: Optional[str] = typer.Option(None, "--step-config", help='Per-run step overrides as JSON ({"<index>": {...}}).'),
-    steps_override: Optional[str] = typer.Option(None, "--steps", help="Full launch-time step chain as JSON (replaces the template chain for this run)."),
-    skip_steps: Optional[str] = typer.Option(None, "--skip-steps", help='Comma-separated step indexes to mark done-without-running on resume (e.g. "0" or "0,2"). Only paused/done work applies.'),
+    template: Optional[str] = typer.Argument(None, help="Flow template label (required unless --resume is passed)."),
+    ref: Optional[str] = typer.Argument(None, autocompletion=_complete_refs, help="Issue ref or worktree key/branch/path (required unless --resume is passed)."),
+    resume_id: Optional[int] = typer.Option(None, "--resume", help="Resume an existing flow by ID (template and ref default to the stored flow row)."),
+    from_step: Optional[int] = typer.Option(None, "--from-step", help="0-indexed step to start from with --resume (preserves steps < N, clears >= N)."),
+    steps_override: Optional[str] = typer.Option(None, "--steps", help="Full launch-time step chain as JSON (replaces the template chain for this run, or updates effective_steps on --resume)."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print the resolved chain without executing."),
-    yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompts."),
-    fresh: bool = typer.Option(False, "--fresh", help="Force a new flow row instead of resuming."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Coding harness name (e.g. agy; default: configured default)."),
     acp: bool = typer.Option(False, "--acp", help="Run this step via ACP stdio (JSON-RPC) instead of CLI argv."),
@@ -349,6 +294,26 @@ def flow_run(
     if harness:
         from . import backend
         backend.get_harness(harness)
+    if from_step is not None and resume_id is None:
+        _fail("--from-step requires --resume <flow_id>", EXIT_USAGE)
+    flow: dict | None = None
+    flow_is_resumed = False
+    if resume_id is not None:
+        flow = store.get_flow(resume_id, include_deleted_worktrees=True)
+        if flow is None:
+            _fail(f"unknown flow id: {resume_id!r}", EXIT_USAGE)
+        assert flow is not None
+        flow_is_resumed = True
+        if not template:
+            template = str(flow.get("template_label") or "")
+        if not ref:
+            snap = flow.get("repo_snapshot") or {}
+            ref = str(flow.get("worktree_ref") or (snap.get("launch_ref") if isinstance(snap, dict) else "") or "")
+        if not ref:
+            _fail(f"flow {resume_id} has no stored worktree or launch ref — pass <ref>", EXIT_USAGE)
+    elif not template or not ref:
+        _fail("flow run requires <template> <ref> (or pass --resume <flow_id>)", EXIT_USAGE)
+    assert template is not None and ref is not None
     tpl = store.get_template(template)
     if tpl is None:
         _fail(f"unknown flow template: {template!r}", EXIT_USAGE)
@@ -358,19 +323,15 @@ def flow_run(
             base = json.loads(steps_override)
         except json.JSONDecodeError as e:
             _fail(f"--steps is not valid JSON: {e}", EXIT_USAGE)
+    elif flow is not None and flow.get("effective_steps"):
+        base = flow["effective_steps"]
     else:
         base = tpl.get("steps") or []
     try:
         steps = sf.validate_template(base, get_action=store.get_action)
     except HarnessError as e:
         _fail(f"--steps invalid: {e}", EXIT_USAGE)
-    try:
-        overrides = json.loads(step_config or "{}")
-    except json.JSONDecodeError as e:
-        _fail(f"--step-config is not valid JSON: {e}", EXIT_USAGE)
-    merged_steps = [{**s, "config": _merge_config(
-        s, overrides.get(str(i)) if isinstance(overrides.get(str(i)), dict) else {})}
-        for i, s in enumerate(steps)]
+    merged_steps = [{**s, "config": dict(s.get("config") or {})} for s in steps]
     _default_harness = store.default_harness()
     tpl_harness = str(tpl.get("default_harness") or "").strip() or None
     tpl_model = str(tpl.get("default_model") or "").strip() or None
@@ -406,16 +367,23 @@ def flow_run(
     try:
         merged_steps = sf.validate_template(merged_steps, get_action=store.get_action)
     except HarnessError as e:
-        _fail(f"--step-config invalid: {e}", EXIT_USAGE)
+        _fail(f"--steps invalid: {e}", EXIT_USAGE)
+    if from_step is not None:
+        if from_step < 0 or from_step >= len(merged_steps):
+            _fail(f"--from-step {from_step} out of range (0..{len(merged_steps) - 1})", EXIT_USAGE)
+        start_idx = from_step
+    elif flow is not None:
+        start_idx = _resume_start_step(flow, len(merged_steps))
+    else:
+        start_idx = 0
     if dry_run:
-        _print_result({"template": tpl["label"], "ref": ref,
-                       "chain": merged_steps}, json_output)
+        payload: dict = {"template": tpl["label"], "ref": ref,
+                         "chain": merged_steps}
+        if resume_id is not None:
+            payload["resume"] = resume_id
+            payload["from_step"] = start_idx
+        _print_result(payload, json_output)
         return
-    import sys as _sys
-    if not yes and _sys.stdin.isatty():
-        eprint(f"run flow {tpl['label']} on {ref}? [y/N] ", end="")
-        if (_sys.stdin.readline() or "").strip().lower() not in ("y", "yes"):
-            _fail("aborted", EXIT_USAGE)
     first_start = next((s for s in merged_steps if s["kind"] == "start"), None)
     start_repo_raw = str(((first_start or {}).get("config") or {}).get("repo", "") or "").strip()
     try:
@@ -437,41 +405,6 @@ def flow_run(
         key, entry = _cr.auto_register_pr_worktree(ref, parsed, yes=True)
     if not key and not any(s["kind"] == "start" for s in merged_steps):
         _fail(f"no linked worktree for {ref}", EXIT_USAGE)
-    flow = None if fresh else _find_resumable(tpl["label"], ref, key)
-    if flow is not None:
-        stored = flow.get("effective_steps")
-        if stored:
-            try:
-                steps = sf.validate_template(stored,
-                                             get_action=store.get_action)
-            except HarnessError as e:
-                _fail(f"stored effective steps invalid: {e}", EXIT_GENERAL)
-            if steps_override:
-                # A launch-time --steps chain is NOT a resume: the stored
-                # current_step indexes the OLD chain, so continuing would
-                # silently skip/renumber steps (issue #77: a 2-step
-                # [sync, cleanup] override resumed a 4-step run at
-                # current_step=3 and executed only cleanup). Fail fast —
-                # unless the prior run failed at step 0 (no completed work).
-                flow = _check_steps_override_mismatch(flow, merged_steps, steps)
-            if flow is not None:
-                merged_steps = [{**s, "config": _merge_config(
-                    s, overrides.get(str(i)) if isinstance(overrides.get(str(i)), dict) else {})}
-                    for i, s in enumerate(steps)]
-                _apply_cascade(merged_steps, _cascade, eff_harness or _default_harness)
-        elif steps_override:
-            # Legacy/template-launched row: no stored chain, so the old
-            # cursor cannot be trusted against a new --steps chain either.
-            # Baseline is the template chain the row was launched with.
-            # (Here `steps` IS the override — comparing against it would
-            # be vacuous — so validate the template chain separately.)
-            try:
-                baseline = sf.validate_template(tpl.get("steps") or [],
-                                                get_action=store.get_action)
-            except HarnessError:
-                baseline = None
-            if baseline is not None:
-                flow = _check_steps_override_mismatch(flow, merged_steps, baseline)
     if flow is None:
         snap: dict = {"launch_ref": ref}
         # Templates without a start step (e.g. cleanup_release) never hit
@@ -485,9 +418,6 @@ def flow_run(
             snap = {"repo": repo, "launch_ref": ref, "default_branch": str(
                 info.get("default_branch", "") or ""),
                 "release_branch": str(info.get("release_branch", "") or "")}
-        # Always store the normalized chain: template launches produce
-        # legacy None rows whose resume cannot be verified against a later
-        # --steps override (issue #77 follow-up).
         flow = store.create_flow(template_label=tpl["label"], worktree_ref=key,
                                  repo_snapshot=snap,
                                  effective_steps=merged_steps)
@@ -528,63 +458,26 @@ def flow_run(
     except (ValueError, OSError):
         _prev_sigterm = None
 
-    current = int(flow.get("current_step") or 0)
+    current = start_idx
     raw_results = list(flow.get("step_results") or [])
-    # Drop stale failed/paused attempt entries (and hook failures) from prior
-    # interrupted runs so step_results stays 1:1 with effective_steps across
-    # retries and resumes (#328).
-    results = [
+    # Preserve results strictly before current to keep step_results aligned 1:1
+    # with effective_steps; mark any bypassed failed/paused step as skipped (#317, #328).
+    non_hook = [
         r for r in raw_results
-        if r.get("status") not in ("failed", "paused")
-        and r.get("kind") not in ("pre_execution", "post_execution")
-    ][:current]
+        if r.get("kind") not in ("pre_execution", "post_execution")
+    ]
+    results = [
+        {**r, "status": "skipped"} if r.get("status") in ("failed", "paused") else r
+        for r in non_hook[:current]
+    ]
     try:
-        if skip_steps:
-            wanted: set[int] = set()
-            for tok in str(skip_steps).split(","):
-                tok = tok.strip()
-                if not tok:
-                    continue
-                try:
-                    wanted.add(int(tok))
-                except ValueError:
-                    _fail(f"--skip-steps takes comma-separated step indexes, got {tok!r}", EXIT_USAGE)
-            bad = sorted(i for i in wanted if i < 0 or i >= len(merged_steps))
-            if bad:
-                _fail(f"--skip-steps index out of range (0..{len(merged_steps) - 1}): {bad}", EXIT_USAGE)
-            for i in sorted(wanted):
-                if i < current:
-                    continue  # already green — nothing to mark
-                if i > current:
-                    _fail(f"--skip-steps {i} is beyond the resume cursor (step {current}) — "
-                          f"only the resume step can be marked done", EXIT_USAGE)
-                kind = merged_steps[i]["kind"]
-                results.append({"kind": kind, "status": "skipped",
-                                "detail": "marked done on resume (--skip-steps)"})
-                current = i + 1
-                if kind == "start":
-                    # Skipped start = the human finished in the terminal (or the
-                    # worktree already exists): adopt whatever the ref resolves
-                    # to NOW so downstream steps get a real key. Without this
-                    # the review step runs with key="" and fails "Needs input".
-                    key, adopted = _futil.adopt_skipped_start_key(
-                        _resolve_ref, ref, key)
-                    if adopted:
-                        entry = adopted
-                        wt_path = str(adopted.get("worktree", "") or wt_path)
-                        store.update_flow(fid, worktree_ref=key)
-                    # Option A backfill: the detached terminal minted its .jsonl
-                    # after the pause row was written. Re-resolve every
-                    # flow-tagged pause session's minted transcript now.
-                    try:
-                        _futil.backfill_terminal_transcripts(fid, key, ref)
-                    except Exception:
-                        pass
-        if skip_steps or results != raw_results:
-            store.update_flow(fid, status="running", current_step=current,
-                              step_results=results)
-        else:
-            store.update_flow(fid, status="running")
+        update_fields: dict = {"status": "running"}
+        if flow_is_resumed or results != raw_results or current != int(flow.get("current_step") or 0):
+            update_fields["current_step"] = current
+            update_fields["step_results"] = results
+        if flow_is_resumed and steps_override:
+            update_fields["effective_steps"] = merged_steps
+        store.update_flow(fid, **update_fields)
         _flow_started = True
         _raw_run_id = (_os.environ.get("WORKAGENT_RUN_ID")
                        or _os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
@@ -850,10 +743,11 @@ def flow_run(
                         pass
                     if outcome.get("terminal_pid") is not None:
                         eprint(f"paused after step {idx} ({kind}) — terminal opened "
-                               f"(pid {outcome.get('terminal_pid')}): finish there, then re-run to resume:\n{cmd}")
+                               f"(pid {outcome.get('terminal_pid')}): finish there, then re-run "
+                               f"'workagent flow run --resume {fid}' to resume:\n{cmd}")
                     else:
                         eprint(f"paused after step {idx} ({kind}) — preview/terminal "
-                               f"needs a human:\n{cmd}\nre-run to resume.")
+                               f"needs a human:\n{cmd}\nre-run with 'workagent flow run --resume {fid}' to resume.")
                     _print_result({"flow": fid, "status": "paused",
                                    "step": idx, "kind": kind}, json_output)
                     _top_exit_code = 2

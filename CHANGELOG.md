@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Overhaul flow run resume semantics (--resume, --from-step) and add command copy/paste in FlowWizard [317]
 - Remove dead then-fix helpers, validate then_fix_comments booleans, tighten use-review-session, and finish gitsmith cleanup [no-issue]
 - Auto-post review comments (remove --post-comments) and resolve top-level # Code Review bot comments via rocket emoji [no-issue]
 - Append fix-comments prompt for review then-fix-comments, enable it by default in Launch and flow review steps, and add insert-between step buttons [341]

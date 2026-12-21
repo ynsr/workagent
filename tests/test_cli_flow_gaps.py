@@ -9,19 +9,18 @@ def _invoke(args, monkeypatch):
     return CliRunner().invoke(cli_mod.app, args)
 
 
-def test_run_rejects_step_config_cleanup_banned_flag(tmp_path, monkeypatch):
-    """F4: --step-config cannot smuggle hard_delete past the cleanup ban."""
+def test_run_rejects_steps_cleanup_banned_flag(tmp_path, monkeypatch):
+    """F4: --steps cannot smuggle hard_delete past the cleanup ban."""
     tpl = {"label": "e2e", "name": "E2E",
            "steps": [{"kind": "start"}, {"kind": "review"},
                      {"kind": "fix_comments"}, {"kind": "cleanup"}]}
     monkeypatch.setattr("workagent.store.get_template", lambda l: tpl)
     monkeypatch.setattr("workagent.store.get_action", lambda l: {"label": l})
-    monkeypatch.setattr("workagent.store.list_flows", lambda **k: [])
     created = []
     monkeypatch.setattr("workagent.store.create_flow",
                         lambda **f: created.append(f) or {"id": 1, **f})
-    res = _invoke(["flow", "run", "e2e", "jira:X-1", "--yes",
-                   "--step-config", '{"3": {"hard_delete": true}}'],
+    res = _invoke(["flow", "run", "e2e", "jira:X-1",
+                   "--steps", '[{"kind": "start"}, {"kind": "review"}, {"kind": "fix_comments"}, {"kind": "cleanup", "config": {"hard_delete": true}}]'],
                   monkeypatch)
     assert res.exit_code == 2, res.output
     assert created == []
@@ -37,8 +36,8 @@ def test_run_rejects_review_cleanup_when_then_fix_comments_disabled(tmp_path, mo
     created = []
     monkeypatch.setattr("workagent.store.create_flow",
                         lambda **f: created.append(f) or {"id": 1, **f})
-    res = _invoke(["flow", "run", "rc", "jira:X-1", "--yes",
-                   "--step-config", '{"1": {"then_fix_comments": false}}'],
+    res = _invoke(["flow", "run", "rc", "jira:X-1",
+                   "--steps", '[{"kind": "start"}, {"kind": "review", "config": {"then_fix_comments": false}}, {"kind": "cleanup"}]'],
                   monkeypatch)
     assert res.exit_code == 2, res.output
     assert created == []
@@ -168,8 +167,8 @@ def test_tag_flow_run_respects_metadata_only_pause_row(tmp_path, isolated_config
     assert tagged["metadata"]["flow_id"] == flow2["id"]
 
 
-def test_run_fresh_forces_new_row(tmp_path, monkeypatch):
-    """F6: --fresh skips resume and creates a new flow row."""
+def test_run_fresh_by_default_creates_new_row(tmp_path, monkeypatch):
+    """Fresh is now default: flow run creates a new flow row without --resume."""
     import workagent.cli_flow as cli_mod
     tpl = {"label": "e2e", "name": "E2E",
            "steps": [{"kind": "start", "config": {"preview": True}}]}
@@ -191,26 +190,10 @@ def test_run_fresh_forces_new_row(tmp_path, monkeypatch):
                                          "command": "workagent start ..."})
     monkeypatch.setattr(cli_mod, "_resolve_ref",
                         lambda *a, **k: ("", {}, {"kind": "issue"}))
-    res = _invoke(["flow", "run", "e2e", "jira:X-1", "--yes", "--fresh"],
+    res = _invoke(["flow", "run", "e2e", "jira:X-1"],
                   monkeypatch)
     assert res.exit_code == 0, res.output
     assert len(created) == 1
-
-
-def test_resume_matches_launch_ref_not_first_row(monkeypatch):
-    """F7: cross-issue resume — T on B must not adopt T-on-A's paused row."""
-    import workagent.cli_flow as m
-    import workagent.store as st
-    flows = [
-        {"id": 1, "template_label": "t", "worktree_ref": "",
-         "repo_snapshot": {"launch_ref": "jira:A-1"}, "status": "paused"},
-        {"id": 2, "template_label": "t", "worktree_ref": "",
-         "repo_snapshot": {"launch_ref": "jira:B-2"}, "status": "paused"},
-    ]
-    monkeypatch.setattr(st, "list_flows", lambda **k: flows)
-    assert m._find_resumable("t", "jira:B-2", "")["id"] == 2
-    assert m._find_resumable("t", "jira:A-1", "")["id"] == 1
-    assert m._find_resumable("t", "jira:C-3", "") is None
 
 
 def test_release_lock_skip_returns_skipped(tmp_path, monkeypatch):
@@ -270,7 +253,7 @@ def test_pre_post_ordering_with_deferred_pre(tmp_path, monkeypatch,
                         lambda *a, **k: {"status": "cleaned"})
     monkeypatch.setattr(cli_mod, "_resolve_ref",
                         lambda *a, **k: ("", {}, {"kind": "issue"}))
-    res = _invoke(["flow", "run", "e2e", "jira:X-1", "--yes", "--json"],
+    res = _invoke(["flow", "run", "e2e", "jira:X-1", "--json"],
                   monkeypatch)
     assert res.exit_code == 0, res.output
     assert order == ["pre-execution", "post-execution"]
@@ -516,7 +499,7 @@ def test_flow_step_failure_prints_error_to_stderr(tmp_path, monkeypatch):
     monkeypatch.setattr(cli_mod, "_run_start_step", _boom)
     monkeypatch.setattr(cli_mod, "_resolve_ref",
                         lambda *a, **k: ("", {}, {"kind": "issue"}))
-    res = _invoke(["flow", "run", "e2e", "jira:X-1", "--yes"], monkeypatch)
+    res = _invoke(["flow", "run", "e2e", "jira:X-1"], monkeypatch)
     assert res.exit_code == 1
     assert "start step failed: git-wt failed: boom" in res.output
 
@@ -570,7 +553,7 @@ def test_flow_start_step_backfills_worktree_ref_while_running(tmp_path, monkeypa
         observed["run_refs"] = [(r.get("command"), r.get("worktree_ref")) for r in runs]
 
     monkeypatch.setattr(start_mod, "_run_harness", _fake_harness)
-    res = _invoke(["flow", "run", "e2e", "https://github.com/o/r/issues/246", "--yes"], monkeypatch)
+    res = _invoke(["flow", "run", "e2e", "https://github.com/o/r/issues/246"], monkeypatch)
     assert res.exit_code == 0, res.output
     assert observed["flow_refs"] == ["github:o/r#246"]
     assert observed["run_refs"]

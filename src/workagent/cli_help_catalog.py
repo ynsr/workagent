@@ -13,7 +13,7 @@ WORKFLOWS: tuple[tuple[str, str], ...] = (
     (
         "Automated Flow",
         "flow template list --json -> flow run <template> <ref> --dry-run --json "
-        "-> flow run <template> <ref> --yes --json -> flow show <flow_id> --json",
+        "-> flow run <template> <ref> --json -> flow show <flow_id> --json",
     ),
     (
         "Adopt Existing Worktree",
