@@ -384,70 +384,104 @@ def launch(harness: str | None = None, prompt: str = "", workdir: str = "", no_t
 
 
 
-def _push_target_lines(worktree: str, branch: str) -> str:
-    """Explicit worktree/branch contract so the AI harness pushes to the
-    existing branch instead of creating a new one."""
-    return (f"\n\nWorktree: {worktree}\nBranch: {branch} — commit here and push "
-            f"to origin/{branch}. Never create or push a different branch.")
+def _worktree_branch_lines(worktree: str, branch: str) -> str:
+    """Compact worktree/branch input fields for harness prompts."""
+    lines: list[str] = []
+    if worktree:
+        lines.append(f"Worktree: {worktree}")
+    if branch:
+        lines.append(f"Branch: {branch}")
+    return "\n".join(lines)
 
 
 def prompt_for_issue(title: str, body: str, issue_ref: str,
                      worktree: str = "", branch: str = "",
                      related_paths: list[tuple[str, str]] | None = None,
-                     plan_mode: bool = False) -> str:
-    prompt = f"Work on issue {issue_ref}: {title}\n\n{body}".strip()
-    prompt += ("\n\nAt the end of the session: if there are code changes, "
-               "commit, push to this branch, and open a PR/MR to the default "
-               "branch. If there are no code changes, do not commit — just report that.")
-    prompt += ("\nOnly push and open a PR/MR for production-affecting changes "
-               "(prod source, docs, or config); for non-prod work (testing released "
-               "features/bugs, reports, analysis, ops tasks) do not push or open a PR/MR.")
+                     plan_mode: bool = False, *,
+                     harness: str | None = None,
+                     pr_url: str = "",
+                     pr_title: str = "") -> str:
+    from . import prompts as _prompts
+
+    skill = _prompts.skill_ref("workagent-start", harness)
+    parts: list[str] = [f"Use {skill} for {issue_ref}."]
     if plan_mode:
-        prompt += ("\n\n## Plan mode\nNo implementation. Use the brainstorming "
-                   "skill to brainstorm and grill the user against the "
-                   "request/prompt. After writing the spec and plan MD files, "
-                   "push and open a PR/MR. Stop (no implementation).")
-    else:
-        prompt += ("\nIf any spec/plan files exist in the worktree or repo, "
-                   "read and use them before implementing.")
-    if worktree and branch:
-        prompt += _push_target_lines(worktree, branch)
+        parts.append("Plan mode: true")
+    wb = _worktree_branch_lines(worktree, branch)
+    if wb:
+        parts.append(wb)
     if related_paths:
         lines = "\n".join(f"- {name}: {path}" for name, path in related_paths)
-        prompt += ("\n\nRelated repo worktrees (apply cross-repo code changes"
-                   f" here too):\n{lines}")
-    return prompt
+        parts.append(f"Related repo worktrees:\n{lines}")
+    if (body or "").strip():
+        parts.append(body.strip())
+    prompt = "\n\n".join(parts)
 
-
-def prompt_for_review(pr_url: str, worktree: str = "", branch: str = "") -> str:
-    prompt = f"Review this PR/MR using reviewing-prs-unattended skill: {pr_url}"
-    prompt += ("\n\nAt the end of the session, you MUST post all PR/MR review "
-               "comments and inline notes for every issue identified.")
-    if worktree and branch:
-        prompt += _push_target_lines(worktree, branch)
-    return prompt
-
-
-def prompt_for_fix_comments(pr_url: str, worktree: str = "", branch: str = "") -> str:
-    """Apply/fix open PR/MR review findings (issue #32)."""
-    prompt = (
-        f"Fix all open (not-resolved) review comments on this PR/MR: {pr_url}\n\n"
-        "Use the receiving-code-review skill before implementing any feedback.\n\n"
-        "Fetch every open/unresolved thread and every plain PR comment that is not "
-        "marked resolved. Review each comment and validate it against the code and "
-        "the PR/MR description — apply only the findings that hold up; briefly note "
-        "any you skip and why.\n\n"
-        "Rules:\n"
-        "- Resolve/close every comment you fixed or verified as already addressed.\n"
-        "- A plain `# Code Review` bot comment counts as resolved when it is "
-        "natively marked resolved OR its second non-empty line (directly below the header) matches "
-        "`Status:\\s+RESOLVED` (case-insensitive); skip comments already resolved either way and, "
-        "for each bot comment you resolve, both resolve it natively (where the host supports it) and "
-        "insert `Status: RESOLVED` as the new second line.\n"
-        "- After fixing/applying the required changes, commit and push the code.\n\n"
-        "At the end of the session, report per comment: fixed, already-addressed, "
-        "or skipped with reason — and confirm every thread is resolved or closed."
+    is_pr_ref = bool(pr_url) and issue_ref == pr_url
+    return _prompts.prepend_context_header(
+        prompt,
+        issue_ref="" if is_pr_ref else issue_ref,
+        issue_title="" if is_pr_ref else title,
+        pr_url=pr_url,
+        pr_title=pr_title or (title if is_pr_ref else ""),
     )
-    if worktree and branch:
-        prompt += _push_target_lines(worktree, branch)
-    return prompt
+
+
+def prompt_for_review(pr_url: str, worktree: str = "", branch: str = "", *,
+                      harness: str | None = None,
+                      post_comments: bool = False,
+                      auto_fix: bool = False,
+                      prodtest_plan_changed: bool = False,
+                      issue_ref: str = "",
+                      issue_title: str = "",
+                      pr_title: str = "") -> str:
+    from . import prompts as _prompts
+
+    skill = _prompts.skill_ref("workagent-review", harness)
+    parts: list[str] = [f"Use {skill} on {pr_url}."]
+    wb = _worktree_branch_lines(worktree, branch)
+    if wb:
+        parts.append(wb)
+    opts: list[str] = []
+    if post_comments:
+        opts.append("Post comments: true")
+    if auto_fix:
+        opts.append("Auto-fix: true")
+    if prodtest_plan_changed:
+        opts.append("Prodtest plan changed: true")
+    if opts:
+        parts.append("\n".join(opts))
+    prompt = "\n\n".join(parts)
+    return _prompts.prepend_context_header(
+        prompt,
+        issue_ref=issue_ref,
+        issue_title=issue_title,
+        pr_url=pr_url,
+        pr_title=pr_title,
+    )
+
+
+def prompt_for_fix_comments(pr_url: str, worktree: str = "", branch: str = "", *,
+                            harness: str | None = None,
+                            prodtest_warning: str = "",
+                            issue_ref: str = "",
+                            issue_title: str = "",
+                            pr_title: str = "") -> str:
+    """Apply/fix open PR/MR review findings (issue #32)."""
+    from . import prompts as _prompts
+
+    skill = _prompts.skill_ref("workagent-fix-comments", harness)
+    parts: list[str] = [f"Use {skill} on {pr_url}."]
+    wb = _worktree_branch_lines(worktree, branch)
+    if wb:
+        parts.append(wb)
+    if (prodtest_warning or "").strip():
+        parts.append(prodtest_warning.strip())
+    prompt = "\n\n".join(parts)
+    return _prompts.prepend_context_header(
+        prompt,
+        issue_ref=issue_ref,
+        issue_title=issue_title,
+        pr_url=pr_url,
+        pr_title=pr_title,
+    )

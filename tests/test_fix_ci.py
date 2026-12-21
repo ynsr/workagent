@@ -9,7 +9,7 @@ from workagent.cli_flow_steps import run_fix_ci_step
 
 
 def test_prompt_empty_and_fallback_url():
-    assert fix_ci.build_fix_ci_prompt([]) == "Investigate and fix the failing CI checks on this branch."
+    assert fix_ci.build_fix_ci_prompt([]) == "Use workagent-fix-ci to fix the failing CI checks."
     assert fix_ci.build_fix_ci_prompt([], " http://ci/1 ").endswith("\n\nFailing CI job URL: http://ci/1")
 
 
@@ -17,7 +17,7 @@ def test_prompt_check_with_log_and_fence():
     log = "line1\n```\nline3"
     out = fix_ci.build_fix_ci_prompt(
         [{"name": "unit", "conclusion": "failure", "url": "http://j", "log_tail": log}])
-    assert out.splitlines()[0] == "Investigate and fix the failing CI checks: unit."
+    assert out.splitlines()[0] == "Use workagent-fix-ci for failing CI checks: unit."
     assert "- unit (failure) — URL: http://j" in out
     assert "Last 50 lines of terminal log:\n````\nline1\n```\nline3\n````" in out
 
@@ -187,7 +187,7 @@ def test_cli_fix_ci_dry_run_skip_run_timeout_and_errors(isolated_config, tmp_pat
     r = _invoke("fix-ci", "jira:IPG-1", "--launch", "--extra-prompt", "check ruff")
     assert r.exit_code == 0, r.output
     assert len(seen) == 1
-    assert "Investigate and fix the failing CI checks: lint." in seen[0][1]
+    assert "Use workagent-fix-ci for failing CI checks: lint." in seen[0][1]
     assert "check ruff" in seen[0][1]
     assert seen[0][2]["key"] == "jira:IPG-1"
     assert seen[0][2]["branch"] == "feat/1"

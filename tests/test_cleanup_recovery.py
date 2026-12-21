@@ -56,14 +56,12 @@ def test_build_fix_tests_prompt_contains_contract(tmp_path: Path) -> None:
         max_attempts=2,
         extra_prompt="check fixtures",
     )
+    assert "Use workagent-cleanup-fix-tests." in prompt
     assert "my-repo" in prompt
     assert "feat/x" in prompt
     assert "uv run pytest" in prompt
     assert "FAILED tests/test_a.py::test_x" in prompt
-    assert "FORBIDDEN" in prompt
-    assert "git status" in prompt
     assert "check fixtures" in prompt
-    assert "WAITING_USER_RESPONSE" in prompt
 
 
 def test_run_tests_with_autofix_succeeds_after_one_fix(tmp_path: Path) -> None:

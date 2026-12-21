@@ -1081,8 +1081,9 @@ def test_fix_default_preview_prints_command_without_p(
     out = json.loads(r.stdout)
     assert out["run_mode"] == "preview"
     assert " -p " not in out["harness_command"]
-    assert "Rebase main (" in out["harness_prompt"]
-    assert "Fix the failing CI on main: https://ci/jobs/9" in out["harness_prompt"]
+    assert "Use workagent-sync." in out["harness_prompt"]
+    assert "Branch: main (" in out["harness_prompt"]
+    assert "Use workagent-fix-ci on main: https://ci/jobs/9" in out["harness_prompt"]
     assert "job log tail" in out["harness_prompt"]
     assert opened == [] and calls == []
 
@@ -1112,7 +1113,7 @@ def test_fix_default_headless_both_single_session_with_extra_prompt(
     prompt = calls[0]["prompt"]
     assert "Prefer smaller commits" in prompt
     assert prompt.count("Prefer smaller commits") == 1
-    assert prompt.index("Rebase main (") < prompt.index("Fix the failing CI on main")
+    assert prompt.index("Use workagent-sync.") < prompt.index("Use workagent-fix-ci on main")
 
 
 def test_fix_default_remote_rebase_success_skips_harness(
@@ -1130,8 +1131,8 @@ def test_fix_default_remote_rebase_success_skips_harness(
                                       "--yes", "--json"])
     assert r.exit_code == 0, r.output
     assert len(calls) == 1
-    assert "Rebase" not in calls[0]["prompt"]
-    assert "Fix the failing CI on main" in calls[0]["prompt"]
+    assert "workagent-sync" not in calls[0]["prompt"]
+    assert "Use workagent-fix-ci on main" in calls[0]["prompt"]
 
 
 def test_fix_default_bad_run_mode_exits_2(isolated_config, tmp_path, monkeypatch):
@@ -1179,7 +1180,7 @@ def test_fix_default_ci_targets_release_branch_prompt(
                                       "--action", "ci", "--json"])
     assert r.exit_code == 0, r.output
     out = json.loads(r.stdout)
-    assert "Fix the failing CI on master: https://ci/jobs/9" in out["harness_prompt"]
+    assert "Use workagent-fix-ci on master: https://ci/jobs/9" in out["harness_prompt"]
     assert calls == []
 
 def test_fix_default_ci_prompts_both_branches_when_both_fail(
@@ -1207,8 +1208,8 @@ def test_fix_default_ci_prompts_both_branches_when_both_fail(
     assert r.exit_code == 0, r.output
     out = json.loads(r.stdout)
     prompt = out["harness_prompt"]
-    assert "Fix the failing CI on main: https://ci/jobs/7" in prompt
-    assert "Fix the failing CI on master: https://ci/jobs/9" in prompt
+    assert "Use workagent-fix-ci on main: https://ci/jobs/7" in prompt
+    assert "Use workagent-fix-ci on master: https://ci/jobs/9" in prompt
     assert prompt.index("main:") < prompt.index("master:")
     assert calls == []
 

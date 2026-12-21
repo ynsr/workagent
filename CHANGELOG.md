@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Add issue summary and PR/MR title headers to all AI harness prompts and replace fixed prompts with compact skills in docs/skills [336]
 - Re-run tests before aborting cleanup auto-fix on unchanged HEAD so environment and cache fixes succeed [337]
 - Check both default and release branch CI in release status and show Fix CI in Release table when branch CI fails [332]
 - Reconcile stale failed flow runs and orphaned flow step runs on supervisor exit, server rehydrate, and flow listing [330]

@@ -353,6 +353,8 @@ def start(
     if isinstance(prior, str) and prior != key:
         key = prior
     rec = {"issue": ref, "worktree": worktree, "branch": branch, "repo": str(r)}
+    if issue.get("title"):
+        rec["issue_title"] = str(issue["title"])
     if link_url and link_url.startswith("http"):
         rec["issue_url"] = link_url
     if related_paths:
@@ -378,7 +380,10 @@ def start(
         return
     prompt = backend.prompt_for_issue(issue["title"], issue["body"], ref,
                                       worktree=worktree, branch=branch,
-                                      related_paths=child_paths, plan_mode=plan)
+                                      related_paths=child_paths, plan_mode=plan,
+                                      harness=harness_name)
+    if issue.get("title"):
+        result["issue_title"] = str(issue["title"])
     prompt = append_extra_prompt(prompt, extra_prompt)
     if is_exec_mode(launch, acp, run_mode):
         _guard_harness(key, worktree)
@@ -534,10 +539,13 @@ def _start_from_pr(ref: str, parsed: dict, repo: str | None, depth: int,
         result["register_only"] = True
         _print_result(result, json_output)
         return
+    if info.get("title"):
+        store.record_link(key, {"pr_title": str(info["title"])})
+        result["pr_title"] = str(info["title"])
     prompt = backend.prompt_for_issue(info.get("title", ""), info.get("body", ""),
-                                      pr_url, worktree=worktree, branch=branch)
-    if no_tty:
-        prompt += "\n\nAfter task done, commit and push to the PR/MR source branch"
+                                      pr_url, worktree=worktree, branch=branch,
+                                      harness=harness_name, pr_url=pr_url,
+                                      pr_title=str(info.get("title", "") or ""))
     prompt = append_extra_prompt(prompt, extra_prompt)
     if is_exec_mode(launch, acp, run_mode):
         _guard_harness(key, worktree)

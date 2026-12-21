@@ -291,14 +291,18 @@ def _run_validated(store_key: str, entry: dict, plan_file: Path | None, release_
         "notifications_handled_by_harness": False,
         "skip_version_gate": skip_version_gate,
     }
-    prompt = ("Use the prodtest-run skill with run request: "
+    harness_name = harness or store.default_harness()
+    from . import prompts as _prompts
+    skill = _prompts.skill_ref("prodtest-run", harness_name)
+    prompt = (f"Use {skill} with run request: "
               + json.dumps(run_request, indent=2))
     prompt = append_extra_prompt(prompt, extra_prompt)
-    harness_name = harness or store.default_harness()
     worktree = str(entry.get("worktree", "") or repo or ".")
     branch = str(entry.get("branch", "") or "")
     result: dict = {"worktree_path": worktree, "branch": branch,
                     "command": "prodtest run", "key": store_key,
+                    "issue_ref": issue_url or store_key or "",
+                    "pr_url": str(entry.get("pr_url", "") or ""),
                     "run_dir": str(out_dir), "release_sha": release_sha,
                     "fix_mode": fix_mode}
     eprint(f"run dir: {out_dir}  release: {release_sha}")

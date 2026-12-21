@@ -87,12 +87,17 @@ def build_fix_tests_prompt(
     attempt: int,
     max_attempts: int,
     extra_prompt: str | None = None,
+    harness: str | None = None,
 ) -> str:
-    """Build the AI harness prompt for auto-fixing failing pre-release tests."""
+    """Build the compact AI harness prompt for auto-fixing failing pre-release tests."""
+    from . import prompts as _prompts
+
+    skill = _prompts.skill_ref("workagent-cleanup-fix-tests", harness)
     fence = _fc.markdown_fence(diag.summary)
     hints = _ce.build_fix_tests_ecosystem_hints(ecosystems)
     parts = [
-        f"Pre-release tests failed during `workagent cleanup` (attempt {attempt}/{max_attempts}).",
+        f"Use {skill}.",
+        f"Attempt: {attempt}/{max_attempts}",
         f"Repository: {repo}",
         f"Branch: {branch}",
         f"Failed command: `{cmd}`",
@@ -106,17 +111,6 @@ def build_fix_tests_prompt(
         parts.extend(["", hints])
     if (extra_prompt or "").strip():
         parts.extend(["", "Additional instructions:", extra_prompt.strip()])
-    parts.extend([
-        "",
-        "Mandatory rules:",
-        "1. Diagnose the root cause and fix the code, tests, or dependencies.",
-        "2. You are FORBIDDEN from deleting, skipping, xfailing, or weakening tests just to make the suite pass.",
-        "3. Re-run the relevant tests locally to verify your fix.",
-        f"4. Leave `git status` clean; if you changed repo files, commit your fix and push to `origin/{branch}` "
-        f"(verify `git log origin/{branch}..HEAD` is empty).",
-        "",
-        backend.VERDICT_SUFFIX,
-    ])
     return "\n".join(parts)
 
 
@@ -224,6 +218,7 @@ def run_tests_with_autofix(
                 attempt=attempts,
                 max_attempts=cfg.max_fix_retries,
                 extra_prompt=cfg.extra_prompt,
+                harness=cfg.harness or store.default_harness(),
             )
             _harness(prompt)
             head_after = _head(wt)

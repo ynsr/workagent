@@ -15,8 +15,6 @@ NOT_STARTED_GRACE_S = 30.0
 POLL_START_S = 5.0
 POLL_MAX_S = 30.0
 
-_BASE = "Investigate and fix the failing CI checks on this branch."
-
 
 def markdown_fence(text: str) -> str:
     """Backtick fence strictly longer than any backtick run in *text* (min 3)."""
@@ -25,14 +23,20 @@ def markdown_fence(text: str) -> str:
     return "`" * max(3, longest + 1)
 
 
-def build_fix_ci_prompt(failing_checks: Sequence[dict], fallback_ci_url: str | None = None) -> str:
-    """Same text as `buildFixCiPrompt` in the web UI."""
+def build_fix_ci_prompt(failing_checks: Sequence[dict],
+                        fallback_ci_url: str | None = None, *,
+                        harness: str | None = None) -> str:
+    """Build compact fix-CI prompt referencing workagent-fix-ci + failing checks."""
+    from . import prompts as _prompts
+
+    skill = _prompts.skill_ref("workagent-fix-ci", harness)
     fallback = (fallback_ci_url or "").strip()
     if not failing_checks:
-        return f"{_BASE}\n\nFailing CI job URL: {fallback}" if fallback else _BASE
+        base = f"Use {skill} to fix the failing CI checks."
+        return f"{base}\n\nFailing CI job URL: {fallback}" if fallback else base
     names = [str(c.get("name")) for c in failing_checks if c.get("name")]
-    header = (f"Investigate and fix the failing CI checks: {', '.join(names)}."
-              if names else _BASE)
+    header = (f"Use {skill} for failing CI checks: {', '.join(names)}."
+              if names else f"Use {skill} to fix the failing CI checks.")
     lines = [header, "", "Failing CI checks:"]
     for chk in failing_checks:
         status = chk.get("conclusion") or chk.get("status") or "failed"

@@ -99,7 +99,10 @@ def test_sync_no_pr_falls_back_to_local_rebase_harness(isolated_config, tmp_path
     assert out["result"] == "rebase-harness"
     assert local == []
     assert len(prompts) == 1
-    assert "Rebase branch feat/IPG-929--x onto origin/main" in prompts[0][1]
+    assert "Use workagent-sync." in prompts[0][1]
+    assert "Mode: rebase" in prompts[0][1]
+    assert "Branch: feat/IPG-929--x" in prompts[0][1]
+    assert "Base branch: main" in prompts[0][1]
 
 
 def test_sync_recorded_pr_seed_uses_local_rebase_harness(isolated_config, tmp_path,
@@ -213,7 +216,10 @@ def test_sync_rebase_failure_falls_back_to_local_rebase_harness(
     assert out["strategy"] == "local-rebase" and out["fallback"] is True
     assert out["result"] == "rebase-harness"
     assert local == [] and rebase == [] and len(prompts) == 1
-    assert "Rebase branch feat/IPG-929--x onto origin/main" in prompts[0]
+    assert "Use workagent-sync." in prompts[0]
+    assert "Mode: rebase" in prompts[0]
+    assert "Branch: feat/IPG-929--x" in prompts[0]
+    assert "Base branch: main" in prompts[0]
 
 
 # ── register: register an existing worktree by path ────────────────────
@@ -375,10 +381,11 @@ def test_sync_rebase_fallback_conflict_prompt_requests_rebase(
     assert r.exit_code == 0, r.output
     assert local == []
     assert len(prompts) == 1
-    assert "Rebase branch feat/IPG-929--x onto origin/main" in prompts[0]
-    assert "git merge --abort" not in prompts[0]
-    assert "git push --force-with-lease origin feat/IPG-929--x" in prompts[0]
-    assert "complete the merge" not in prompts[0]
+    assert "Use workagent-sync." in prompts[0]
+    assert "Mode: rebase" in prompts[0]
+    assert "Branch: feat/IPG-929--x" in prompts[0]
+    assert "Base branch: main" in prompts[0]
+    assert "Mode: merge" not in prompts[0]
 
 
 @pytest.mark.parametrize("extra_args", [[], ["--rebase"]], ids=["default", "explicit-rebase"])
@@ -399,8 +406,11 @@ def test_sync_no_pr_default_rebase_conflict_prompt_requests_rebase(
     assert r.exit_code == 0, r.output
     assert local == []
     assert len(prompts) == 1
-    assert "Rebase branch feat/IPG-929--x onto origin/main" in prompts[0]
-    assert "complete the merge" not in prompts[0]
+    assert "Use workagent-sync." in prompts[0]
+    assert "Mode: rebase" in prompts[0]
+    assert "Branch: feat/IPG-929--x" in prompts[0]
+    assert "Base branch: main" in prompts[0]
+    assert "Mode: merge" not in prompts[0]
 
 
 def test_sync_no_pr_rebase_dry_run(isolated_config, tmp_path, monkeypatch):
@@ -450,7 +460,9 @@ def test_sync_merge_flag_conflict_prompt_requests_merge(
     r = _invoke("sync", "IPG-929", "--merge", "--harness", "omp")
     assert r.exit_code == 0, r.output
     assert len(prompts) == 1
-    assert "complete the merge" in prompts[0]
-    assert "Perform a rebase instead of a merge" not in prompts[0]
+    assert "Use workagent-sync." in prompts[0]
+    assert "Mode: merge" in prompts[0]
+    assert "Conflicts: a.txt" in prompts[0]
+    assert "Mode: rebase" not in prompts[0]
 
 

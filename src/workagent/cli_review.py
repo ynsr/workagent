@@ -932,23 +932,32 @@ def review(
             review_key = _review_key_for(pr_url, worktree, branch, repo=str(repo_dir))
             _rec = {"pr_url": pr_url, "worktree": worktree,
                     "branch": branch, "repo": str(repo_dir)}
+            if info.get("title"):
+                _rec["pr_title"] = str(info["title"])
             _derived_issue = refs.derive_issue_url(branch, info, parsed)
             if _derived_issue and not reuse_entry.get("issue_url"):
                 _rec["issue_url"] = _derived_issue
             store.record_link(review_key, _rec)
+            _pr_title = str(info.get("title", "") or "")
             if fix_comments:
-                prompt = backend.prompt_for_fix_comments(pr_url, worktree=worktree, branch=branch)
-                prompt += _prodtest_fix_warning(pr_url, str(repo_dir))
+                prompt = backend.prompt_for_fix_comments(
+                    pr_url, worktree=worktree, branch=branch,
+                    harness=harness_name,
+                    prodtest_warning=_prodtest_fix_warning(pr_url, str(repo_dir)),
+                    pr_title=_pr_title,
+                )
             else:
-                prompt = backend.prompt_for_review(pr_url, worktree=worktree, branch=branch)
-                if _mr_touches_prodtest_plan(pr_url, str(repo_dir)):
-                    prompt += _prodtest_checklist_block()
-            if post_comments and not fix_comments:
-                prompt += "\n\nAuto add all comments to the PR/MR at yielding and don't wait for user approval"
-            if fix and not fix_comments:
-                prompt += "\n\nAuto-fix all identified issues after yielding and don't wait for user approval."
+                prompt = backend.prompt_for_review(
+                    pr_url, worktree=worktree, branch=branch,
+                    harness=harness_name,
+                    post_comments=bool(post_comments),
+                    auto_fix=bool(fix),
+                    prodtest_plan_changed=_mr_touches_prodtest_plan(pr_url, str(repo_dir)),
+                    pr_title=_pr_title,
+                )
             prompt = append_extra_prompt(prompt, extra_prompt)
             result = {"worktree_path": worktree, "branch": branch, "pr_url": pr_url,
+                      "pr_title": _pr_title,
                       "harness": harness_name, "command": "review",
                       "fix_comments": fix_comments}
             eprint(f"worktree: {worktree}  branch: {branch}")
@@ -1012,20 +1021,28 @@ def review(
         issue_url=refs.derive_issue_url(head_ref, info, parsed),
         pr_number=pr_num_fetch, pr_remote=pr_remote, set_upstream=set_up)
 
+    _pr_title = str(info.get("title", "") or "")
+    if _pr_title:
+        store.record_link(review_key, {"pr_title": _pr_title})
     if fix_comments:
-        prompt = backend.prompt_for_fix_comments(pr_url, worktree=worktree, branch=branch)
-        prompt += _prodtest_fix_warning(pr_url, str(repo_dir))
+        prompt = backend.prompt_for_fix_comments(
+            pr_url, worktree=worktree, branch=branch,
+            harness=harness_name,
+            prodtest_warning=_prodtest_fix_warning(pr_url, str(repo_dir)),
+            pr_title=_pr_title,
+        )
     else:
-        prompt = backend.prompt_for_review(pr_url, worktree=worktree, branch=branch)
-        if _mr_touches_prodtest_plan(pr_url, str(repo_dir)):
-            prompt += _prodtest_checklist_block()
-
-    if post_comments and not fix_comments:
-        prompt += "\n\nAuto add all comments to the PR/MR at yielding and don't wait for user approval"
-    if fix and not fix_comments:
-        prompt += "\n\nAuto-fix all identified issues after yielding and don't wait for user approval."
+        prompt = backend.prompt_for_review(
+            pr_url, worktree=worktree, branch=branch,
+            harness=harness_name,
+            post_comments=bool(post_comments),
+            auto_fix=bool(fix),
+            prodtest_plan_changed=_mr_touches_prodtest_plan(pr_url, str(repo_dir)),
+            pr_title=_pr_title,
+        )
     prompt = append_extra_prompt(prompt, extra_prompt)
     result = {"worktree_path": worktree, "branch": branch, "pr_url": pr_url,
+              "pr_title": _pr_title,
               "harness": harness_name, "command": "review",
               "fix_comments": fix_comments}
     eprint(f"worktree: {worktree}  branch: {branch}")
