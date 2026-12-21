@@ -12,7 +12,7 @@ EXECUTION_MODES = ("sequential", "parallel")
 
 #: Steps whose side effects cannot be parallelized across worktrees
 #: (teardown/creation ordering, branch races). Forced to sequential.
-SEQUENTIAL_ONLY_STEPS = ("cleanup", "release")
+SEQUENTIAL_ONLY_STEPS = ("cleanup", "release", "prodtest_run")
 
 
 def default_execution_mode(kind: str) -> str:
@@ -20,10 +20,10 @@ def default_execution_mode(kind: str) -> str:
     return "parallel" if kind == "start" else "sequential"
 
 STEP_KINDS = ("start", "review", "fix_comments", "sync", "action",
-              "prodtest_plan", "fix_ci", "cleanup", "release")
+              "prodtest_plan", "fix_ci", "cleanup", "release", "prodtest_run")
 #: Step kinds that support harness/model/effort configuration.
 HARNESS_STEP_KINDS = ("start", "review", "fix_comments", "sync", "action",
-                      "prodtest_plan", "fix_ci")
+                      "prodtest_plan", "fix_ci", "prodtest_run")
 
 
 def is_flow_default_step(config: dict | None) -> bool:
@@ -111,11 +111,22 @@ def validate_template(steps: list[dict] | str,
                 f"unknown step kind {k!r} (expected one of "
                 f"{', '.join(STEP_KINDS)})", exit_code=2)
     releases = [i for i, k in enumerate(kinds) if k == "release"]
+    prodtest_runs = [i for i, k in enumerate(kinds) if k == "prodtest_run"]
     if len(releases) > 1:
         raise HarnessError("flow template must have at most one "
                            "'release' step", exit_code=2)
-    if releases and releases[0] != len(kinds) - 1:
-        raise HarnessError("'release' must be the last step",
+    if len(prodtest_runs) > 1:
+        raise HarnessError("flow template must have at most one "
+                           "'prodtest_run' step", exit_code=2)
+    if prodtest_runs:
+        if not releases or prodtest_runs[0] != releases[0] + 1:
+            raise HarnessError("'prodtest_run' must immediately follow 'release'",
+                               exit_code=2)
+        if prodtest_runs[0] != len(kinds) - 1:
+            raise HarnessError("'prodtest_run' must be the last step",
+                               exit_code=2)
+    elif releases and releases[0] != len(kinds) - 1:
+        raise HarnessError("'release' must be the last step (or followed only by 'prodtest_run')",
                            exit_code=2)
     cleanups = [i for i, k in enumerate(kinds) if k == "cleanup"]
     if releases and not cleanups:

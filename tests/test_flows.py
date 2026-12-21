@@ -521,3 +521,51 @@ def test_migrate_flow_step_defaults_backfills_templates_and_flows(tmp_path):
     sq.init_db(db)
     tpl_again = sf.get_template(db, "legacy_tpl")
     assert tpl_again["steps"] == steps
+
+
+def test_flow_prodtest_run_step_ordering_and_mode_validation():
+    """Issue #316: prodtest_run must follow release, be sequential-only, and appear at most once."""
+    from workagent import store_flows as sf
+    from workagent.errors import HarnessError
+
+    valid = sf.validate_template([
+        {"kind": "cleanup"},
+        {"kind": "release"},
+        {"kind": "prodtest_run", "config": {"fix_mode": "report-only", "deploy_timeout": "20m"}},
+    ])
+    assert [s["kind"] for s in valid] == ["cleanup", "release", "prodtest_run"]
+    assert valid[2]["execution_mode"] == "sequential"
+
+    # Reject parallel execution_mode
+    with pytest.raises(HarnessError, match="sequential"):
+        sf.validate_template([
+            {"kind": "cleanup"},
+            {"kind": "release"},
+            {"kind": "prodtest_run", "execution_mode": "parallel"},
+        ])
+
+    # Reject without preceding release
+    with pytest.raises(HarnessError, match="release"):
+        sf.validate_template([
+            {"kind": "cleanup"},
+            {"kind": "prodtest_run"},
+        ])
+
+    # Reject duplicate prodtest_run
+    with pytest.raises(HarnessError, match="prodtest_run"):
+        sf.validate_template([
+            {"kind": "cleanup"},
+            {"kind": "release"},
+            {"kind": "prodtest_run"},
+            {"kind": "prodtest_run"},
+        ])
+
+    # Reject steps after prodtest_run
+    with pytest.raises(HarnessError, match="last|after"):
+        sf.validate_template([
+            {"kind": "cleanup"},
+            {"kind": "release"},
+            {"kind": "prodtest_run"},
+            {"kind": "sync"},
+        ])
+

@@ -30,6 +30,7 @@ export const STEP_KINDS = [
   "fix_ci",
   "cleanup",
   "release",
+  "prodtest_run",
 ] as const
 
 export const STEP_ORDER = [
@@ -39,10 +40,11 @@ export const STEP_ORDER = [
   "fix_comments",
   "cleanup",
   "release",
+  "prodtest_run",
 ] as const
 
 /** Pick the default step kind when inserting between `prevKind` and `nextKind`.
- * Order: start -> sync -> review -> fix_comments -> cleanup -> release.
+ * Order: start -> sync -> review -> fix_comments -> cleanup -> release -> prodtest_run.
  * Fallback: cleanup. */
 export function defaultStepKindForInsert(prevKind?: string, nextKind?: string): string {
   const prevIdx = prevKind ? STEP_ORDER.indexOf(prevKind as (typeof STEP_ORDER)[number]) : -1
@@ -118,9 +120,24 @@ export function validateChain(
     }
   }
   const releases = kinds.map((k, i) => (k === "release" ? i : -1)).filter((i) => i >= 0)
+  const prodtestRuns = kinds.map((k, i) => (k === "prodtest_run" ? i : -1)).filter((i) => i >= 0)
   if (releases.length > 1) errors.push("At most one 'release' step is allowed.")
-  if (releases.length === 1 && releases[0] !== kinds.length - 1) {
-    errors.push("'release' must be the last step.")
+  if (prodtestRuns.length > 1) errors.push("At most one 'prodtest_run' step is allowed.")
+  if (prodtestRuns.length === 1) {
+    const pIdx = prodtestRuns[0] ?? -1
+    if (pIdx !== kinds.length - 1) {
+      errors.push("'prodtest_run' must be the last step.")
+    }
+    if (releases.length !== 1 || pIdx !== (releases[0] ?? -1) + 1) {
+      errors.push("'prodtest_run' must immediately follow a 'release' step.")
+    }
+  }
+  if (releases.length === 1) {
+    const rIdx = releases[0] ?? -1
+    const allowedLast = prodtestRuns.length === 1 ? kinds.length - 2 : kinds.length - 1
+    if (rIdx !== allowedLast) {
+      errors.push("'release' must be the last step (or followed only by 'prodtest_run').")
+    }
   }
   const cleanups = kinds.map((k, i) => (k === "cleanup" ? i : -1)).filter((i) => i >= 0)
   if (releases.length === 1 && cleanups.length === 0) {
@@ -284,13 +301,14 @@ function StepConfigForm({
   const showRelated = kind === "start"
   const showRepo = kind === "start"
   const showPlan = kind === "start"
-  const showExtraPrompt = kind === "start" || kind === "review" || kind === "fix_comments" || kind === "action" || kind === "prodtest_plan" || kind === "fix_ci"
+  const showExtraPrompt = kind === "start" || kind === "review" || kind === "fix_comments" || kind === "action" || kind === "prodtest_plan" || kind === "prodtest_run" || kind === "fix_ci"
   const showNewFixSession = kind === "fix_comments"
   const showThenFixComments = kind === "review"
   const thenFixComments = config.then_fix_comments !== false
   const hintThenFixComments = hints?.then_fix_comments !== false
   const showMergeOnly = kind === "cleanup"
   const showUpdate = kind === "prodtest_plan"
+  const showProdtestRun = kind === "prodtest_run"
   const showRelease = kind === "release"
   const showSyncStrategy = kind === "sync"
   const showHarness =
@@ -300,6 +318,7 @@ function StepConfigForm({
     kind === "sync" ||
     kind === "action" ||
     kind === "prodtest_plan" ||
+    kind === "prodtest_run" ||
     kind === "fix_ci"
   const harness = typeof config.harness === "string" ? config.harness : ""
   const hintHarness = typeof hints?.harness === "string" ? hints.harness : ""
@@ -543,6 +562,42 @@ function StepConfigForm({
           />
           Update existing plan (regenerate)
         </label>
+      ) : null}
+      {showProdtestRun ? (
+        <>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${idPrefix}-fix-mode`}>Fix mode</Label>
+            <select
+              id={`${idPrefix}-fix-mode`}
+              value={typeof config.fix_mode === "string" && config.fix_mode ? config.fix_mode : "report-only"}
+              onChange={(e) => patch("fix_mode", e.target.value)}
+              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring"
+            >
+              <option value="report-only">report-only</option>
+              <option value="issue">issue</option>
+              <option value="issue+mr">issue+mr</option>
+            </select>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${idPrefix}-deploy-timeout`}>Deploy timeout</Label>
+            <Input
+              id={`${idPrefix}-deploy-timeout`}
+              value={typeof config.deploy_timeout === "string" ? config.deploy_timeout : ""}
+              placeholder={typeof hints?.deploy_timeout === "string" && hints.deploy_timeout ? hints.deploy_timeout : "20m"}
+              onChange={(e) => patch("deploy_timeout", e.target.value.trim())}
+            />
+          </div>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input
+              id={`${idPrefix}-skip-version-gate`}
+              type="checkbox"
+              checked={config.skip_version_gate === true}
+              onChange={(e) => patch("skip_version_gate", e.target.checked || undefined)}
+              className="size-4 accent-current"
+            />
+            Skip deployed version gate
+          </label>
+        </>
       ) : null}
       {showRelease ? (
         <>

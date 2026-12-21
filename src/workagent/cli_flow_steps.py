@@ -6,6 +6,7 @@ from .cli_flow_util import (
     CLEANUP_FLAGS,
     FIX_CI_FLAGS,
     PRODTEST_PLAN_FLAGS,
+    PRODTEST_RUN_FLAGS,
     RELEASE_FLAGS,
     REVIEW_FLAGS,
     START_FLAGS,
@@ -513,6 +514,58 @@ def run_release_step(repo_snapshot: dict, config: dict, json_output: bool,
     return {"repo": repo,
             "status": str((out or {}).get("status") or "released"),
             **(out or {})}
+
+
+def run_prodtest_run_step(repo_snapshot: dict, config: dict, json_output: bool,
+                          spawn, manual) -> dict:
+    """Repo-scoped post-release prodtest_run step (runs once after release)."""
+    from .errors import HarnessError as _HE
+    repo = str((repo_snapshot or {}).get("repo", "") or "")
+    if not repo:
+        raise _HE("flow has no repo snapshot — cannot run prodtests", exit_code=2)
+    last_rel = (repo_snapshot or {}).get("last_release") or {}
+    if not isinstance(last_rel, dict):
+        last_rel = {}
+    release_sha = str(last_rel.get("pinned_sha") or "")
+    old_tip = str(last_rel.get("old_tip") or "")
+    mr_url = str(last_rel.get("mr_url") or "")
+    argv = ["run", "--repo", repo]
+    if release_sha:
+        argv += ["--release-sha", release_sha]
+    if old_tip:
+        argv += ["--old-tip", old_tip]
+    if mr_url:
+        argv += ["--mr-url", mr_url]
+    extra = flag_argv(config, *PRODTEST_RUN_FLAGS)
+    if bool(config.get("terminal", False)):
+        from . import store as _store
+        harness = str(config.get("harness", "") or _store.default_harness())
+        return spawn("prodtest", [*argv, *extra], harness=harness)
+    if not (bool(config.get("launch", True))
+            and not any(config.get(k) for k in ("preview", "dry_run", "terminal"))):
+        return manual("prodtest", [*argv, *extra])
+    from . import prodtest_release as _pt_rel
+    out = _pt_rel.run_release_prodtests(
+        repo,
+        release_sha=release_sha,
+        old_tip=old_tip,
+        mr_url=mr_url,
+        launch=not bool(config.get("acp")),
+        no_tty=True,
+        json_output=json_output,
+        **pick(config, "fix_mode", "deploy_timeout", "skip_version_gate",
+               "harness", "acp", "model", "effort",
+               "env_file", "session_file", "extra_prompt"),
+    )
+    status = str((out or {}).get("status") or "").lower()
+    if status == "skipped":
+        return {"repo": repo, "status": "skipped", "detail": str(out.get("reason") or "no-plans"), **out}
+    if status in ("failed", "blocked"):
+        raise _HE(
+            f"release prodtest {status.upper()} for {repo}@{str(out.get('release_sha', ''))[:12]}",
+            exit_code=1,
+        )
+    return {"repo": repo, "status": status or "passed", **(out or {})}
 
 
 def run_repo_command(repo_name: str, phase: str, command: str, cwd: str) -> None:

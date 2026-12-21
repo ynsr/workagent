@@ -45,6 +45,34 @@ describe("validateChain prodtest_plan rule", () => {
   })
 })
 
+describe("validateChain prodtest_run rule", () => {
+  it("accepts cleanup -> release -> prodtest_run", () => {
+    const steps: FlowStep[] = [
+      { kind: "cleanup", config: {} },
+      { kind: "release", config: {} },
+      { kind: "prodtest_run", config: { fix_mode: "report-only", deploy_timeout: "20m" } },
+    ]
+    expect(validateChain(steps)).toEqual([])
+  })
+
+  it("rejects prodtest_run without preceding release or followed by another step", () => {
+    expect(
+      validateChain([
+        { kind: "cleanup", config: {} },
+        { kind: "prodtest_run", config: {} },
+      ]).some((e) => e.includes("'prodtest_run'")),
+    ).toBe(true)
+    expect(
+      validateChain([
+        { kind: "cleanup", config: {} },
+        { kind: "release", config: {} },
+        { kind: "prodtest_run", config: {} },
+        { kind: "sync", config: {} },
+      ]).some((e) => e.includes("last")),
+    ).toBe(true)
+  })
+})
+
 describe("runChainOnWorktrees", () => {
   it("fans out parallel chains and never rejects", async () => {
     const order: string[] = []

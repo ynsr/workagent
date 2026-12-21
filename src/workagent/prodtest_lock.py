@@ -36,3 +36,22 @@ def held_issue_lock(base: str, key: str):
         raise HarnessError(
             f"prodtest run already in progress for {key}", exit_code=1
         ) from e
+
+
+def release_lock_path(base: str, repo_key: str) -> Path:
+    """Lock file for one release-scoped prodtest run: ``<base>/prodtest-release.<slug>.lock``."""
+    return Path(base) / f"prodtest-release.{_slug(repo_key)}.lock"
+
+
+@contextmanager
+def held_release_lock(base: str, repo_key: str):
+    """Hold the per-repo release prodtest lock; re-raise contention naming the repo."""
+    path = release_lock_path(base, repo_key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with held_lock(path):
+            yield path
+    except HarnessError as e:
+        raise HarnessError(
+            f"release prodtest run already in progress for {repo_key}", exit_code=1
+        ) from e

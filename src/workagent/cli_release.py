@@ -55,6 +55,10 @@ def release(
     acp: bool = typer.Option(False, "--acp", help="Run fix-default via ACP stdio (only with `release fix-default NAME`)."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id for fix-default harness."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level for fix-default harness."),
+    run_prodtest: bool = typer.Option(False, "--run-prodtest/--no-run-prodtest", help="Auto-run release-scoped prodtest validation after a successful release."),
+    prodtest_fix_mode: str = typer.Option("report-only", "--prodtest-fix-mode", help="Follow-up policy for --run-prodtest: report-only, issue, or issue+mr."),
+    deploy_timeout: str = typer.Option("20m", "--deploy-timeout", help="Max wait for the release-branch deploy pipeline when --run-prodtest is set."),
+    skip_version_gate: bool = typer.Option(False, "--skip-version-gate", help="Allow --run-prodtest to proceed without a manifest version_check."),
 ) -> None:
     """Ship default -> release via pinned-SHA MR merge (FF-only, never squash)."""
     if harness:
@@ -92,11 +96,22 @@ def release(
               EXIT_USAGE)
     if acp or model or effort:
         _fail("--acp/--model/--effort are only valid with `release fix-default NAME`.", EXIT_USAGE)
+    if prodtest_fix_mode not in ("report-only", "issue", "issue+mr"):
+        _fail(f"bad --prodtest-fix-mode {prodtest_fix_mode!r}: use report-only, issue, or issue+mr", EXIT_USAGE)
     result = run_release(repo, yes=yes, dry_run=dry_run, json_output=json_output,
                          checks=checks, diff=diff,
                          pre_release_timeout=pre_release_timeout, ci_timeout=ci_timeout,
-                         env_file=env_file, no_status=no_status)
+                         env_file=env_file, no_status=no_status,
+                         run_prodtest=run_prodtest, prodtest_fix_mode=prodtest_fix_mode,
+                         deploy_timeout=deploy_timeout, skip_version_gate=skip_version_gate,
+                         harness=harness)
     _print_result(result, json_output)
+    pt = result.get("prodtest") if isinstance(result, dict) else None
+    if isinstance(pt, dict) and str(pt.get("status") or "").lower() in ("failed", "blocked"):
+        _fail(
+            f"released {result.get('pinned_sha', '')}, but prodtest {str(pt.get('status') or '').upper()}",
+            EXIT_GENERAL,
+        )
 
 
 def _host_tool(path: str) -> str:
@@ -438,7 +453,10 @@ def _resolve_name(repo: str, registry: dict) -> str:
 def run_release(repo: str, *, yes: bool, dry_run: bool, json_output: bool,
                 checks: str = "ci", diff: str = "remote",
                 pre_release_timeout: str = "10m", ci_timeout: str = "15m",
-                env_file: str | None = None, no_status: bool = False) -> dict:
+                env_file: str | None = None, no_status: bool = False,
+                run_prodtest: bool = False, prodtest_fix_mode: str = "report-only",
+                deploy_timeout: str = "20m", skip_version_gate: bool = False,
+                harness: str | None = None) -> dict:
     """Release flow returning a JSON-able result dict (raises via _fail)."""
     from . import release_lock as _lock
     from . import release_util as _util
@@ -447,6 +465,8 @@ def run_release(repo: str, *, yes: bool, dry_run: bool, json_output: bool,
         _fail(f"bad --checks {checks!r}: use ci, local, both, or none", EXIT_USAGE)
     if diff not in ("remote", "local"):
         _fail(f"bad --diff {diff!r}: use remote or local", EXIT_USAGE)
+    if prodtest_fix_mode not in ("report-only", "issue", "issue+mr"):
+        _fail(f"bad --prodtest-fix-mode {prodtest_fix_mode!r}: use report-only, issue, or issue+mr", EXIT_USAGE)
     local_timeout = _util.parse_duration(pre_release_timeout)
     ci_timeout_s = _util.parse_duration(ci_timeout)
     registry = _store.load_repos()
@@ -458,13 +478,34 @@ def run_release(repo: str, *, yes: bool, dry_run: bool, json_output: bool,
     lock = _lock.lock_path(str(base), name)
     try:
         with _lock.held_lock(lock):
-            return _run_locked(name, registry, yes=yes, dry_run=dry_run,
-                               checks=checks, diff=diff, local_timeout=local_timeout,
-                               ci_timeout_s=ci_timeout_s, env_file=env_file,
-                               no_status=no_status)
+            result = _run_locked(name, registry, yes=yes, dry_run=dry_run,
+                                 checks=checks, diff=diff, local_timeout=local_timeout,
+                                 ci_timeout_s=ci_timeout_s, env_file=env_file,
+                                 no_status=no_status)
     except KeyboardInterrupt:
         _fail("interrupted; worktree kept for inspection.", EXIT_GENERAL)
-    raise AssertionError("unreachable")
+        raise AssertionError("unreachable")
+    if run_prodtest and result.get("merged") and not dry_run:
+        from . import prodtest_release as _pt_rel
+        pt_summary = _pt_rel.run_release_prodtests(
+            name,
+            release_sha=str(result.get("pinned_sha") or ""),
+            old_tip=str(result.get("old_tip") or ""),
+            mr_url=str(result.get("mr_url") or ""),
+            fix_mode=prodtest_fix_mode,
+            deploy_timeout=deploy_timeout,
+            skip_version_gate=skip_version_gate,
+            launch=True,
+            no_tty=True,
+            env_file=env_file,
+            harness=harness,
+            json_output=json_output,
+        )
+        result["prodtest"] = pt_summary
+    elif run_prodtest and dry_run:
+        result["run_prodtest"] = True
+        result["prodtest_fix_mode"] = prodtest_fix_mode
+    return result
 
 
 def _run_locked(name: str, registry: dict, *, yes: bool, dry_run: bool,
@@ -538,7 +579,7 @@ def _run_locked(name: str, registry: dict, *, yes: bool, dry_run: bool,
     _prodtest_post_release(path, release_branch, pinned, subjects, released)
     # No run row: releases are repo-scoped (keyed by repo name) and
     # repo-scoped runs carry an empty worktree_ref by design.
-    return {"repo": name, "pinned_sha": pinned, "checks": checks,
+    return {"repo": name, "pinned_sha": pinned, "old_tip": old_tip, "checks": checks,
             "strategy": used, "mr_url": mr_url, "merged": True,
             "released_issues": released}
 

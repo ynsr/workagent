@@ -129,7 +129,7 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
         panel="Core Lifecycle",
         safety=("mutates-remote",),
         required="<repo>",
-        key_flags="--yes, --dry-run, --json, --checks, --diff, --ci-timeout, --no-status",
+        key_flags="--yes, --dry-run, --json, --checks, --diff, --ci-timeout, --run-prodtest, --deploy-timeout, --no-status",
         constraints="FF-only (never squash); preview with --dry-run or --checks/--diff before --yes.",
         examples=(
             "workagent release my-service --dry-run --json",

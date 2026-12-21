@@ -61,22 +61,25 @@ def _run_locked(store_key: str, entry: dict, plan_file: Path | None, release_sha
                 extra_prompt: Optional[str], session_file: str | None,
                 item: dict | None = None, link_key: str | None = None,
                 acp: bool = False, run_mode: str | None = None,
-                model: str | None = None, effort: str | None = None) -> None:
+                model: str | None = None, effort: str | None = None,
+                shared_checkout: Path | None = None,
+                verified_version_gate: dict | None = None) -> None:
     """Run body inside the per-issue lock: checkout, validate, harness, persist."""
     from . import release_worktree as _wt
     from . import prodtest_scripts as _ps
     from .release_util import worktree_base
 
     repo = str(entry.get("repo", "") or "")
-    checkout: Path | None = None
-    if repo and Path(repo).is_dir():
-        dest = Path(str(worktree_base())) / f"prodtest-{store_key.replace('/', '-').replace(':', '-')}"
-        try:
-            checkout = _wt.prepare(repo, dest, release_sha)
-        except HarnessError as e:
-            _fail(f"checkout at {release_sha} failed: {e}", 1)
-    else:
-        eprint(f"warning: no repo checkout for {store_key}; skipping ephemeral checkout")
+    checkout: Path | None = shared_checkout
+    if checkout is None:
+        if repo and Path(repo).is_dir():
+            dest = Path(str(worktree_base())) / f"prodtest-{store_key.replace('/', '-').replace(':', '-')}"
+            try:
+                checkout = _wt.prepare(repo, dest, release_sha)
+            except HarnessError as e:
+                _fail(f"checkout at {release_sha} failed: {e}", 1)
+        else:
+            eprint(f"warning: no repo checkout for {store_key}; skipping ephemeral checkout")
 
     headless = bool(is_exec_mode(launch, acp, run_mode) and no_tty and not terminal)
     if headless:
@@ -112,7 +115,8 @@ def _run_locked(store_key: str, entry: dict, plan_file: Path | None, release_sha
                        launch, terminal, no_tty, json_output,
                        harness, env_file, extra_prompt, session_file,
                        repo, checkout, acp=acp, run_mode=run_mode,
-                       model=model, effort=effort)
+                       model=model, effort=effort,
+                       verified_version_gate=verified_version_gate)
     except BaseException:
         if headless:
             try:
@@ -260,7 +264,8 @@ def _run_validated(store_key: str, entry: dict, plan_file: Path | None, release_
                    extra_prompt: Optional[str], session_file: str | None,
                    repo: str, checkout: Path | None, item: dict | None = None,
                    acp: bool = False, run_mode: str | None = None,
-                   model: str | None = None, effort: str | None = None) -> None:
+                   model: str | None = None, effort: str | None = None,
+                   verified_version_gate: dict | None = None) -> None:
     """Validated run body: plan validation, harness dispatch, persistence.
 
     Checkout lifecycle belongs to the caller (``_run_locked``): this function
@@ -291,6 +296,8 @@ def _run_validated(store_key: str, entry: dict, plan_file: Path | None, release_
         "notifications_handled_by_harness": False,
         "skip_version_gate": skip_version_gate,
     }
+    if isinstance(verified_version_gate, dict) and verified_version_gate:
+        run_request["verified_version_gate"] = verified_version_gate
     harness_name = harness or store.default_harness()
     from . import prompts as _prompts
     skill = _prompts.skill_ref("prodtest-run", harness_name)

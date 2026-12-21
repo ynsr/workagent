@@ -84,6 +84,18 @@ PRODTEST_PLAN_FLAGS = (("update", "--update", "bool"),
                        ("env_file", "--env-file", "str"),
                        ("extra_prompt", "--extra-prompt", "str"))
 
+#: prodtest-run step config keys for the terminal/manual handoff.
+PRODTEST_RUN_FLAGS = (("fix_mode", "--fix-mode", "str"),
+                      ("deploy_timeout", "--deploy-timeout", "str"),
+                      ("skip_version_gate", "--skip-version-gate", "bool"),
+                      ("harness", "--harness", "str"),
+                      ("acp", "--acp", "bool"),
+                      ("model", "--model", "str"),
+                      ("effort", "--effort", "str"),
+                      ("session_file", "--session-file", "str"),
+                      ("env_file", "--env-file", "str"),
+                      ("extra_prompt", "--extra-prompt", "str"))
+
 #: fix-ci step config keys for the terminal/manual handoff.
 FIX_CI_FLAGS = (("ci_timeout", "--ci-timeout", "str"),
                 ("harness", "--harness", "str"),

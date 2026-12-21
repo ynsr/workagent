@@ -154,6 +154,25 @@ CREATE TABLE IF NOT EXISTS messages (
    released_at TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'pending',
    last_run_id TEXT NOT NULL DEFAULT '', worktree_ref TEXT NOT NULL DEFAULT '',
    run_results TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS prodtest_release_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  repo_key TEXT NOT NULL,
+  release_branch TEXT NOT NULL DEFAULT '',
+  release_sha TEXT NOT NULL,
+  old_tip TEXT NOT NULL DEFAULT '',
+  mr_url TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'running',
+  pipeline_status TEXT NOT NULL DEFAULT '',
+  pipeline_url TEXT NOT NULL DEFAULT '',
+  version_gate_json TEXT NOT NULL DEFAULT '{}',
+  run_dir TEXT NOT NULL DEFAULT '',
+  report_file TEXT NOT NULL DEFAULT '',
+  feature_results_json TEXT NOT NULL DEFAULT '[]',
+  uncovered_subjects_json TEXT NOT NULL DEFAULT '[]',
+  started_at TEXT NOT NULL,
+  finished_at TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS idx_prodtest_release_runs_repo_started
+  ON prodtest_release_runs(repo_key, started_at DESC);
 CREATE TABLE IF NOT EXISTS pr_checks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   worktree_ref TEXT NOT NULL REFERENCES worktrees(ref_key) ON DELETE CASCADE,
@@ -431,6 +450,33 @@ def _migrate_prodtest_cols(conn) -> None:
         conn.execute("ALTER TABLE prodtest_items ADD COLUMN repo_key TEXT NOT NULL DEFAULT ''")
 
 
+def _migrate_prodtest_release_runs(conn) -> None:
+    """Create prodtest_release_runs table + index (idempotent, issue #316)."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS prodtest_release_runs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          repo_key TEXT NOT NULL,
+          release_branch TEXT NOT NULL DEFAULT '',
+          release_sha TEXT NOT NULL,
+          old_tip TEXT NOT NULL DEFAULT '',
+          mr_url TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'running',
+          pipeline_status TEXT NOT NULL DEFAULT '',
+          pipeline_url TEXT NOT NULL DEFAULT '',
+          version_gate_json TEXT NOT NULL DEFAULT '{}',
+          run_dir TEXT NOT NULL DEFAULT '',
+          report_file TEXT NOT NULL DEFAULT '',
+          feature_results_json TEXT NOT NULL DEFAULT '[]',
+          uncovered_subjects_json TEXT NOT NULL DEFAULT '[]',
+          started_at TEXT NOT NULL,
+          finished_at TEXT NOT NULL DEFAULT '')
+    """)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_prodtest_release_runs_repo_started"
+        " ON prodtest_release_runs(repo_key, started_at DESC)"
+    )
+
+
 CHANGE_LOG_MAX_ROWS = 5000
 
 #: Tables tracked by SQLite CDC triggers: (table_name, row_key_column).
@@ -441,6 +487,7 @@ CDC_TABLES: tuple[tuple[str, str], ...] = (
     ("messages", "message_id"),
     ("pr_cache", "branch"),
     ("prodtest_items", "issue_key"),
+    ("prodtest_release_runs", "id"),
     ("schedules", "id"),
     ("pr_candidates_cache", "source"),
     ("issue_cache", "source"),
@@ -2957,6 +3004,7 @@ def init_db(path: Path, defer_backfill: bool = False) -> Path:
                 _migrate_flow_step_defaults(conn)
                 migrate_sessions_into_runs(conn, path.parent)
                 _migrate_prodtest_cols(conn)
+                _migrate_prodtest_release_runs(conn)
                 _migrate_runs_worktree_fk(conn)
                 _migrate_runs_parent(conn)
                 _migrate_schedules(conn)
@@ -3695,6 +3743,155 @@ def gc_blocked_by_prodtest(path: Path, key: str) -> bool:
         return False
     row = get_prodtest(path, key)
     return bool(row) and row.get("status") in ("pending_prodtest", "running")
+
+
+PRODTEST_RELEASE_STATUSES = ("running", "passed", "failed", "blocked", "skipped")
+_PRODTEST_RELEASE_COLS = (
+    "repo_key", "release_branch", "release_sha", "old_tip", "mr_url",
+    "status", "pipeline_status", "pipeline_url", "version_gate_json",
+    "run_dir", "report_file", "feature_results_json",
+    "uncovered_subjects_json", "started_at", "finished_at",
+)
+
+
+def _decode_release_run_row(row: dict) -> dict:
+    """Hydrate JSON columns on a prodtest_release_runs row."""
+    out = dict(row)
+    for raw_col, key, default in (
+        ("version_gate_json", "version_gate", {}),
+        ("feature_results_json", "feature_results", []),
+        ("uncovered_subjects_json", "uncovered_subjects", []),
+    ):
+        raw = out.get(raw_col)
+        if isinstance(raw, str):
+            try:
+                parsed = json.loads(raw)
+                out[key] = parsed if isinstance(parsed, type(default)) else default
+            except Exception:
+                out[key] = default
+        else:
+            out[key] = default
+    return out
+
+
+def insert_prodtest_release_run(
+    path: Path,
+    *,
+    repo_key: str,
+    release_sha: str,
+    release_branch: str = "",
+    old_tip: str = "",
+    mr_url: str = "",
+    status: str = "running",
+    pipeline_status: str = "",
+    pipeline_url: str = "",
+    version_gate: dict | None = None,
+    run_dir: str = "",
+    report_file: str = "",
+    feature_results: list[dict] | None = None,
+    uncovered_subjects: list[str] | None = None,
+    started_at: str = "",
+    finished_at: str = "",
+) -> int:
+    """Insert a prodtest_release_runs row and return its integer id."""
+    if status not in PRODTEST_RELEASE_STATUSES:
+        raise ValueError(
+            f"status must be one of {', '.join(PRODTEST_RELEASE_STATUSES)} (got {status!r})"
+        )
+    from datetime import datetime, timezone
+    init_db(path)
+    now = started_at or datetime.now(timezone.utc).isoformat()
+    vg_json = json.dumps(version_gate if isinstance(version_gate, dict) else {})
+    fr_json = json.dumps(feature_results if isinstance(feature_results, list) else [])
+    uc_json = json.dumps(uncovered_subjects if isinstance(uncovered_subjects, list) else [])
+    with connect(path) as conn:
+        cur = conn.execute(
+            "INSERT INTO prodtest_release_runs ("
+            "repo_key, release_branch, release_sha, old_tip, mr_url, status, "
+            "pipeline_status, pipeline_url, version_gate_json, run_dir, report_file, "
+            "feature_results_json, uncovered_subjects_json, started_at, finished_at"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                repo_key, release_branch, release_sha, old_tip, mr_url, status,
+                pipeline_status, pipeline_url, vg_json, run_dir, report_file,
+                fr_json, uc_json, now, finished_at,
+            ),
+        )
+        return int(cur.lastrowid)
+
+
+def update_prodtest_release_run(path: Path, run_id: int, **fields) -> dict | None:
+    """Update fields on a prodtest_release_runs row; returns updated row or None."""
+    init_db(path)
+    normalized: dict[str, object] = {}
+    if "version_gate" in fields and "version_gate_json" not in fields:
+        normalized["version_gate_json"] = json.dumps(fields.pop("version_gate") or {})
+    if "feature_results" in fields and "feature_results_json" not in fields:
+        normalized["feature_results_json"] = json.dumps(fields.pop("feature_results") or [])
+    if "uncovered_subjects" in fields and "uncovered_subjects_json" not in fields:
+        normalized["uncovered_subjects_json"] = json.dumps(fields.pop("uncovered_subjects") or [])
+    for k, v in fields.items():
+        if k in _PRODTEST_RELEASE_COLS:
+            if k == "status" and str(v) not in PRODTEST_RELEASE_STATUSES:
+                raise ValueError(
+                    f"status must be one of {', '.join(PRODTEST_RELEASE_STATUSES)} (got {v!r})"
+                )
+            normalized[k] = v
+    if not normalized:
+        return get_prodtest_release_run(path, run_id)
+    sets = ", ".join(f"{k} = ?" for k in normalized)
+    with connect(path) as conn:
+        cur = conn.execute(
+            f"UPDATE prodtest_release_runs SET {sets} WHERE id = ?",
+            (*normalized.values(), int(run_id)),
+        )
+        if cur.rowcount == 0:
+            return None
+    return get_prodtest_release_run(path, run_id)
+
+
+def get_prodtest_release_run(path: Path, run_id: int) -> dict | None:
+    """Fetch one prodtest_release_runs row by id; None when unknown."""
+    import sqlite3 as _s3
+    if not Path(path).exists():
+        return None
+    with connect(path) as conn:
+        conn.row_factory = _s3.Row
+        try:
+            row = conn.execute(
+                "SELECT * FROM prodtest_release_runs WHERE id = ?", (int(run_id),)
+            ).fetchone()
+        except _s3.OperationalError:
+            return None
+    return _decode_release_run_row(dict(row)) if row is not None else None
+
+
+def list_prodtest_release_runs(
+    path: Path, repo_key: str | None = None, limit: int = 20
+) -> list[dict]:
+    """List prodtest_release_runs ordered newest-first (empty on no DB)."""
+    import sqlite3 as _s3
+    if not Path(path).exists():
+        return []
+    cap = max(1, min(int(limit or 20), 200))
+    with connect(path) as conn:
+        conn.row_factory = _s3.Row
+        try:
+            if repo_key:
+                rows = conn.execute(
+                    "SELECT * FROM prodtest_release_runs WHERE repo_key = ?"
+                    " ORDER BY started_at DESC, id DESC LIMIT ?",
+                    (repo_key, cap),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM prodtest_release_runs"
+                    " ORDER BY started_at DESC, id DESC LIMIT ?",
+                    (cap,),
+                ).fetchall()
+        except _s3.OperationalError:
+            return []
+    return [_decode_release_run_row(dict(r)) for r in rows]
 
 
 # ── Schedules (T13) ──────────────────────────────────────────────────

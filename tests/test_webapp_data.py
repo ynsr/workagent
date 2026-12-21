@@ -730,6 +730,39 @@ def test_api_prodtests_roundtrip(client):
     miss = client.get("/api/prodtests/nope")
     assert miss.status_code == 404
 
+
+def test_api_prodtest_releases_roundtrip_and_target_key(client):
+    """GET /api/prodtest-releases lists release runs; /{id} returns one; target key scopes by repo."""
+    from workagent import store_sqlite as sq
+    from workagent import web_args as _wa
+    db = sq.db_path()
+    sq.init_db(db)
+    rid = sq.insert_prodtest_release_run(
+        db,
+        repo_key="svc",
+        release_branch="release",
+        release_sha="abcdef1234567890",
+        status="passed",
+        pipeline_status="success",
+        version_gate={"status": "matched"},
+        feature_results=[{"issue_key": "FEAT-1", "status": "passed"}],
+    )
+    r = client.get("/api/prodtest-releases?repo=svc")
+    assert r.status_code == 200, r.text
+    runs = r.json()["releases"]
+    assert len(runs) == 1
+    assert runs[0]["id"] == rid
+    assert runs[0]["repo_key"] == "svc"
+
+    one = client.get(f"/api/prodtest-releases/{rid}")
+    assert one.status_code == 200, one.text
+    assert one.json()["status"] == "passed"
+    assert client.get("/api/prodtest-releases/999999").status_code == 404
+
+    assert _wa._target_for("prodtest", ["run", "--repo", "svc", "--yes"]) == "prodtest:release:svc"
+    assert _wa._target_for("prodtest", ["run", "--repo=svc", "--yes"]) == "prodtest:release:svc"
+
+
 def test_message_run_passthrough_accepts_subcommand(client, monkeypatch):
     """POST /api/runs message adhoc is accepted (runs keyed message:<ref>)."""
     from tests.webapp_helpers import _stub_spawn

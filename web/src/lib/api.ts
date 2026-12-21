@@ -146,6 +146,36 @@ export interface ProdtestDetail {
   last_run_id?: string
   updated_at?: string
 }
+export interface ProdtestReleaseFeatureResult {
+  issue_key: string
+  plan_path?: string
+  plan_revision?: number
+  plan_risk?: string
+  status: string
+  report_file?: string
+  gaps_file?: string
+  run_dir?: string
+  error?: string
+}
+export interface ProdtestReleaseRunRow {
+  id: number
+  repo_key: string
+  release_branch: string
+  release_sha: string
+  old_tip: string
+  mr_url: string
+  status: string
+  pipeline_status: string
+  pipeline_url: string
+  version_gate: Record<string, unknown>
+  run_dir: string
+  report_file: string
+  feature_results: ProdtestReleaseFeatureResult[]
+  uncovered_subjects: string[]
+  started_at: string
+  finished_at: string
+  overall_report_md?: string
+}
 /** One prodtest item row (GET /api/prodtests). Worktree decoupled from dev flow. */
 export interface ProdtestRow {
   issue_key: string
@@ -775,6 +805,17 @@ export const api = {
   /** GET /api/prodtests/{ref} — one prodtest item; rejects on 404. */
   prodtestDetail: (ref: string) =>
     request<ProdtestRow>(`/api/prodtests/${encodeURIComponent(ref)}`),
+  /** GET /api/prodtest-releases — recent release-scoped prodtest runs. */
+  prodtestReleases: (repo?: string, limit = 20) => {
+    const qs = new URLSearchParams()
+    if (repo) qs.set("repo", repo)
+    if (limit !== 20) qs.set("limit", String(limit))
+    const suffix = qs.toString() ? `?${qs.toString()}` : ""
+    return request<{ releases: ProdtestReleaseRunRow[] }>(`/api/prodtest-releases${suffix}`)
+  },
+  /** GET /api/prodtest-releases/{id} — one release-scoped prodtest run + overall report. */
+  prodtestReleaseDetail: (runId: number) =>
+    request<ProdtestReleaseRunRow>(`/api/prodtest-releases/${runId}`),
    /** GET /api/messages/{ref} — one registered message; rejects on 404. */
    messageDetail: (ref: string) =>
      request<MessageRow>(`/api/messages/${encodeURIComponent(ref)}`),

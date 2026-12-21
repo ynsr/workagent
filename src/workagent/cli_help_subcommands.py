@@ -125,12 +125,15 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         examples=("workagent prodtest plan PROJ-123 --dry-run --json",),
     ),
     "prodtest run": HelpMeta(
-        summary="Execute the production test plan for a released issue.",
+        summary="Execute production test plan(s) for a released issue or release.",
         panel="Automation & Flows",
         safety=("mutates-remote", "invokes-harness"),
-        key_flags="<ref>, --fix-mode, --skip-version-gate, --run-dir, --launch/-L, --no-tty, --dry-run, --yes, --json",
-        constraints="Requires a recorded release and valid plan at the release SHA unless --skip-version-gate is set.",
-        examples=("workagent prodtest run PROJ-123 --dry-run --json",),
+        key_flags="<ref> | --repo <repo>, --fix-mode, --deploy-timeout, --skip-version-gate, --launch/-L, --no-tty, --dry-run, --yes, --json",
+        constraints="Provide either <ref> (single issue) or --repo (all plans in release); gates fail closed unless --skip-version-gate is set.",
+        examples=(
+            "workagent prodtest run PROJ-123 --dry-run --json",
+            "workagent prodtest run --repo my-service --launch --no-tty --yes",
+        ),
     ),
     "prodtest list": HelpMeta(
         summary="List every prodtest item with status, plan, rev, release, and last run.",
@@ -186,7 +189,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--resume, --from-step, --steps, --dry-run, --json, --harness, --acp",
         constraints="Preview with --dry-run; fresh runs always start a new flow row; pass --resume <id> to resume (optional --from-step N).",
         input_shape=(
-            "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|fix_ci|cleanup|release', "
+            "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|fix_ci|cleanup|release|prodtest_run', "
             "execution_mode?: 'sequential|parallel', action_label?: '<str>', config?: {repo, related_repo, use_flow_default, model, effort, harness, acp, ...}}]\n"
             "Discover values: repo list --json, action list --json, config show --json, ACP harness session (model/effort) | Full schema: workagent flow schema --json"
         ),
@@ -232,7 +235,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--label, --icon, --steps, --pre-execution, --post-execution, --category, --harness",
         constraints="--steps is JSON-encoded step definitions.",
         input_shape=(
-            "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|fix_ci|cleanup|release', "
+            "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|fix_ci|cleanup|release|prodtest_run', "
             "execution_mode?: 'sequential|parallel', action_label?: '<str>', config?: {...}}] | "
             "Full schema: workagent flow schema --json"
         ),
@@ -265,7 +268,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--name, --icon, --steps, --pre-execution, --post-execution, --category, --harness",
         constraints="Protected templates reject edits unless overridden.",
         input_shape=(
-            "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|fix_ci|cleanup|release', "
+            "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|fix_ci|cleanup|release|prodtest_run', "
             "execution_mode?: 'sequential|parallel', action_label?: '<str>', config?: {...}}] | "
             "Full schema: workagent flow schema --json"
         ),

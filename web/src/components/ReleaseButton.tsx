@@ -20,10 +20,16 @@ export function ReleaseButton({ repo, compact }: { repo: string; compact?: boole
   const [menuOpen, setMenuOpen] = useState(false)
   const [prefs, setPrefs] = useState(loadPrefs)
   const [noStatus, setNoStatus] = useState(false)
-  function pick(checks: Checks, diff: DiffMode) {
-    setPrefs({ checks, diff })
-    savePrefs(checks, diff)
+  function pick(checks: Checks, diff: DiffMode, runProdtest = prefs.runProdtest) {
+    setPrefs({ checks, diff, runProdtest })
+    savePrefs(checks, diff, runProdtest)
     setMenuOpen(false)
+  }
+  function toggleRunProdtest(next: boolean) {
+    setPrefs((p) => {
+      savePrefs(p.checks, p.diff, next)
+      return { ...p, runProdtest: next }
+    })
   }
   const releasable = data?.releasable === true
   const releasing = data?.releasing === true
@@ -37,11 +43,11 @@ export function ReleaseButton({ repo, compact }: { repo: string; compact?: boole
       : reason
   async function handleRelease() {
     if (!data || !releasable) return
-    const { checks, diff } = prefs
+    const { checks, diff, runProdtest } = prefs
     await runConfirmed({
       action: "release",
       title: `Release ${data.default_branch} → ${data.release_branch}`,
-      description: `Merge the pinned default-branch SHA via MR (checks=${checks}, diff=${diff}; strategy chosen at run time).`,
+      description: `Merge the pinned default-branch SHA via MR (checks=${checks}, diff=${diff}${runProdtest ? ", then run prodtests" : ""}; strategy chosen at run time).`,
       confirmLabel: "Release",
       details: [
         { label: "Repo", value: repo, mono: true },
@@ -50,9 +56,14 @@ export function ReleaseButton({ repo, compact }: { repo: string; compact?: boole
         { label: "Commits", value: String(data.diff_count), mono: true },
         { label: "Checks", value: checks, mono: true },
         { label: "Diff", value: diff, mono: true },
+        ...(runProdtest ? [{ label: "Prodtest", value: "run after release (report-only)", mono: true }] : []),
       ],
       command: "release",
-      args: [repo, "--checks", checks, "--diff", diff, "--yes", ...(noStatus ? ["--no-status"] : [])],
+      args: [
+        repo, "--checks", checks, "--diff", diff, "--yes",
+        ...(runProdtest ? ["--run-prodtest"] : []),
+        ...(noStatus ? ["--no-status"] : []),
+      ],
       successLabel: "released",
     })
   }
@@ -76,7 +87,7 @@ export function ReleaseButton({ repo, compact }: { repo: string; compact?: boole
         variant="ghost"
         size="icon"
         aria-label={`Release options for ${repo}`}
-        title={releasing ? reason : `Checks: ${prefs.checks}, diff: ${prefs.diff}`}
+        title={releasing ? reason : `Checks: ${prefs.checks}, diff: ${prefs.diff}${prefs.runProdtest ? ", prodtest: on" : ""}`}
         disabled={!releasable || releasing}
         onClick={() => setMenuOpen((v) => !v)}
         className="rounded-l-none border-l border-border/50 px-1 text-muted-foreground hover:bg-primary/10 hover:text-primary disabled:opacity-40"
@@ -87,7 +98,7 @@ export function ReleaseButton({ repo, compact }: { repo: string; compact?: boole
         <span
           role="menu"
           aria-label="Release options"
-          className="absolute right-0 top-full z-50 mt-1 w-44 rounded-md border border-border bg-popover p-1 shadow-md"
+          className="absolute right-0 top-full z-50 mt-1 w-56 rounded-md border border-border bg-popover p-1 shadow-md"
           onKeyDown={(e) => { if (e.key === "Escape") setMenuOpen(false) }}
         >
           <span className="block px-2 py-1 text-xs font-medium text-muted-foreground">Checks</span>
@@ -117,6 +128,15 @@ export function ReleaseButton({ repo, compact }: { repo: string; compact?: boole
             </button>
           ))}
           <label className="mt-1 flex items-center gap-2 border-t border-border px-2 pt-2 text-sm">
+            <input
+              type="checkbox"
+              checked={prefs.runProdtest}
+              onChange={(e) => toggleRunProdtest(e.target.checked)}
+              className="size-4 accent-current"
+            />
+            Run prodtests after release
+          </label>
+          <label className="mt-1 flex items-center gap-2 px-2 pb-1 text-sm">
             <input type="checkbox" checked={noStatus} onChange={(e) => setNoStatus(e.target.checked)} className="size-4 accent-current" />
             Skip status updates
           </label>

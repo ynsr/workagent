@@ -1234,6 +1234,30 @@ def delete_prodtest(key: str) -> bool:
     from . import store_sqlite as _sq
     return _sq.delete_prodtest(_sq.db_path(), key)
 
+
+def insert_prodtest_release_run(**fields) -> int:
+    """Insert a release-scoped prodtest run rollup row."""
+    from . import store_sqlite as _sq
+    return _sq.insert_prodtest_release_run(_sq.db_path(), **fields)
+
+
+def update_prodtest_release_run(run_id: int, **fields) -> dict | None:
+    """Update a release-scoped prodtest run rollup row."""
+    from . import store_sqlite as _sq
+    return _sq.update_prodtest_release_run(_sq.db_path(), run_id, **fields)
+
+
+def get_prodtest_release_run(run_id: int) -> dict | None:
+    """Fetch one release-scoped prodtest run by id."""
+    from . import store_sqlite as _sq
+    return _sq.get_prodtest_release_run(_sq.db_path(), run_id)
+
+
+def list_prodtest_release_runs(repo_key: str | None = None, limit: int = 20) -> list[dict]:
+    """List release-scoped prodtest runs, newest first."""
+    from . import store_sqlite as _sq
+    return _sq.list_prodtest_release_runs(_sq.db_path(), repo_key=repo_key, limit=limit)
+
 def gc_blocked_by_prodtest(key: str) -> bool:
     """True when GC must skip *key* (prodtest pending/running)."""
     from . import store_sqlite as _sq

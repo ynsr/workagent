@@ -99,7 +99,8 @@ SPECS: dict[str, dict[str, Any]] = {
                  "key": lambda args: "prodtest:cleanup" if args[:1] == ["cleanup"]
                  else ("prodtest:sync" if args[:1] == ["sync"]
                  else (f"prodtest:{_first_positional(args[1:], VAL_FLAGS['prodtest plan'])}" if args[:1] == ["plan"]
-                       else (f"prodtest:{_first_positional(args[1:], VAL_FLAGS['prodtest run'])}" if args[:1] == ["run"] else "config")))},
+                       else (f"prodtest:release:{_flag_value(args[1:], '--repo')}" if args[:1] == ["run"] and _flag_value(args[1:], "--repo")
+                             else (f"prodtest:{_first_positional(args[1:], VAL_FLAGS['prodtest run'])}" if args[:1] == ["run"] else "config"))))},
     "adhoc": {"confirm": True, "force": False,
               "key": lambda args: f"adhoc:{_first_positional(args, VAL_FLAGS['adhoc'])}"},
     "fix-ci": {"confirm": True, "force": False,
@@ -117,7 +118,7 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
     "review": ("-L", "--no-tty", "--launch", "--terminal", "--acp", "--dry-run",
                "--yes", "--json", "--fix-comments", "--then-fix-comments", "--use-review-session", "--no-status"),
     "cleanup": ("--force", "--yes", "--dry-run", "--json", "--merged", "--released", "--no-squash", "--hard-delete", "--merge-only", "--create-prodtest", "--run-tests", "--auto-sync", "--auto-fix-tests", "--acp"),
-    "release": ("--yes", "--dry-run", "--json", "--no-status", "--acp"),
+    "release": ("--yes", "--dry-run", "--json", "--no-status", "--acp", "--run-prodtest", "--no-run-prodtest", "--skip-version-gate"),
     "open": (),
     "sync": ("-m", "--merge", "--rebase", "--yes", "--force",
              "-y", "--dry-run", "--json", "--acp", "--no-auto-register"),
@@ -219,13 +220,13 @@ VAL_FLAGS: dict[str, tuple[str, ...]] = {
     "orchestrate": ("--repo", "--prompt", "--harness", "--run-mode", "--model", "--effort", "--extra-prompt", "--env-file", "--session-file", "--continue-run"),
     "prodtest": (),
     "prodtest plan": ("--harness", "--run-mode", "--model", "--effort", "--session-file", "--env-file", "--extra-prompt"),
-    "prodtest run": ("--fix-mode", "--run-dir", "--harness", "--run-mode", "--model", "--effort", "--session-file", "--env-file", "--extra-prompt"),
+    "prodtest run": ("--repo", "--release-sha", "--old-tip", "--mr-url", "--deploy-timeout", "--fix-mode", "--run-dir", "--harness", "--run-mode", "--model", "--effort", "--session-file", "--env-file", "--extra-prompt"),
     "prodtest sync": ("--repo",),
     "start": ("--repo", "--depth", "--base", "--harness", "--run-mode", "--model", "--effort", "--session-file", "--env-file", "--extra-prompt", "--related-repo"),
     "review": ("--repo", "--depth", "--harness", "--run-mode", "--model", "--effort", "--session-file", "--env-file", "--extra-prompt"),
     "sync": ("--session-file", "--env-file", "--extra-prompt", "--harness", "--run-mode", "--model", "--effort"),
     "register": ("--key", "--issue", "--repo"),
-    "release": ("--checks", "--diff", "--pre-release-timeout", "--ci-timeout", "--env-file", "--action", "--run-mode", "--extra-prompt", "--harness", "--model", "--effort"),
+    "release": ("--checks", "--diff", "--pre-release-timeout", "--ci-timeout", "--env-file", "--action", "--run-mode", "--extra-prompt", "--harness", "--model", "--effort", "--prodtest-fix-mode", "--deploy-timeout"),
     "repo add": ("--name", "--path", "--tracker", "--release-branch", "--pre-release"),
     "repo pull": (),
     "repo update": ("--default-branch", "--release-branch", "--pre-release", "--overlay-buttons", "--ci-ignore"),
@@ -325,6 +326,15 @@ def _flow_run_key(args: list[str]) -> str:
         if a.startswith("--resume="):
             return f"flow:resume:{a.split('=', 1)[1]}"
     return f"flow:{_nth_positional(args, 1, vals)}:{_nth_positional(args, 2, vals)}"
+
+
+def _flag_value(args: list[str], flag: str) -> str:
+    for i, a in enumerate(args):
+        if a == flag and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith(flag + "="):
+            return a.split("=", 1)[1]
+    return ""
 
 
 def _first_positional(args: list[str], vals: tuple[str, ...] = ()) -> str:

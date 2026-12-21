@@ -87,6 +87,7 @@ export function useServerEvents(): void {
         void qc.invalidateQueries({ queryKey: queryKeys.schedules })
         void qc.invalidateQueries({ queryKey: ["messages"] })
         void qc.invalidateQueries({ queryKey: queryKeys.prodtests })
+        void qc.invalidateQueries({ queryKey: ["prodtests", "releases"] })
         void qc.invalidateQueries({ queryKey: queryKeys.repos })
         void qc.invalidateQueries({ queryKey: queryKeys.trackers })
         void qc.invalidateQueries({ queryKey: queryKeys.candidatesPrs })
@@ -185,6 +186,16 @@ export function useServerEvents(): void {
           scheduleInvalidate(queryKeys.statusAll)
           if (payload.row_key) {
             scheduleInvalidate(queryKeys.prodtestDetail(payload.row_key))
+          }
+          break
+        case "prodtest_release_runs":
+          scheduleInvalidate(["prodtests", "releases"])
+          scheduleInvalidate(queryKeys.prodtests)
+          if (payload.row_key) {
+            const numId = Number(payload.row_key)
+            if (!Number.isNaN(numId) && numId > 0) {
+              scheduleInvalidate(queryKeys.prodtestReleaseDetail(numId))
+            }
           }
           break
         default:

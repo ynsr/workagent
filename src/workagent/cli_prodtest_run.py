@@ -19,8 +19,13 @@ _FIX_MODES = ("report-only", "issue", "issue+mr")
 @_catch_harness_errors
 def prodtest_run(
     ref: Optional[str] = typer.Argument(None, help="Issue ref or worktree ref of the released work (key/branch/path)."),
+    repo: Optional[str] = typer.Option(None, "--repo", help="Registered repo name for release-scoped multi-plan prodtest run."),
+    release_sha: Optional[str] = typer.Option(None, "--release-sha", help="Release commit SHA (defaults to origin/<release_branch> tip with --repo)."),
+    old_tip: Optional[str] = typer.Option(None, "--old-tip", help="Previous release tip SHA to scope release plans to old_tip..release_sha."),
+    mr_url: Optional[str] = typer.Option(None, "--mr-url", help="Release MR/PR URL to post the overall report summary."),
+    deploy_timeout: str = typer.Option("20m", "--deploy-timeout", help="Max wait for the release-branch deployment pipeline (e.g. 20m)."),
     fix_mode: str = typer.Option("report-only", "--fix-mode", help="Follow-up policy: report-only, issue, or issue+mr."),
-    skip_version_gate: bool = typer.Option(False, "--skip-version-gate", help="Proceed when the plan has no version_check (records skipped, low confidence)."),
+    skip_version_gate: bool = typer.Option(False, "--skip-version-gate", help="Proceed when the plan/manifest has no version_check (records skipped, low confidence)."),
     run_dir: Optional[str] = typer.Option(None, "--run-dir", help="Directory for run outputs (default: worktree .workagent/prodtest/runs/<ts>-<issue>/)."),
     launch: bool = typer.Option(False, "-L", "--launch", help="Launch the harness in the worktree (default: print the harness command)."),
     terminal: bool = typer.Option(False, "--terminal", help="Open the harness command in the OS terminal (mutually exclusive with --launch)."),
@@ -37,18 +42,54 @@ def prodtest_run(
     extra_prompt: Optional[str] = typer.Option(None, "--extra-prompt", help="Extra instructions appended to the harness prompt."),
     session_file: Optional[str] = typer.Option(None, "--session-file", help="Transcript .jsonl path for the harness session."),
 ) -> None:
-    """Execute the production test plan for a released issue.
+    """Execute the production test plan for a released issue or an entire repo release.
 
-    Example:
+    Examples:
       workagent prodtest run IPG-9 --no-tty
+      workagent prodtest run --repo projectx --launch --no-tty
     """
     if terminal and launch:
         _fail("--terminal cannot be used with --launch (pick one run mode)", 2)
     if fix_mode not in _FIX_MODES:
         _fail(f"bad --fix-mode {fix_mode!r}: use report-only, issue, or issue+mr", 2)
+    if repo and ref:
+        _fail("pass either an issue/worktree <ref> or --repo <name>, not both", 2)
+    if repo:
+        from . import prodtest_release as _pt_rel
+        summary = _pt_rel.run_release_prodtests(
+            repo,
+            release_sha=str(release_sha or ""),
+            old_tip=str(old_tip or ""),
+            mr_url=str(mr_url or ""),
+            fix_mode=fix_mode,
+            deploy_timeout=deploy_timeout,
+            skip_version_gate=skip_version_gate,
+            run_dir=run_dir,
+            launch=launch,
+            terminal=terminal,
+            no_tty=no_tty,
+            dry_run=dry_run,
+            json_output=json_output,
+            harness=harness,
+            acp=acp,
+            run_mode=run_mode,
+            model=model,
+            effort=effort,
+            env_file=env_file,
+            extra_prompt=extra_prompt,
+            session_file=session_file,
+        )
+        _print_result(summary, json_output)
+        if not dry_run and str(summary.get("status") or "").lower() in ("failed", "blocked"):
+            _fail(
+                f"release prodtest {str(summary.get('status') or '').upper()} "
+                f"for {summary.get('repo_key', repo)}@{str(summary.get('release_sha', ''))[:12]}",
+                1,
+            )
+        return
     if ref is None:
         _fail("missing ref\n"
-              "  Pass an issue/worktree ref.", 2)
+              "  Pass an issue/worktree ref or --repo <name>.", 2)
     _run_one(ref, fix_mode, skip_version_gate, run_dir, launch, terminal,
              no_tty, dry_run, yes, json_output, harness, env_file,
              extra_prompt, session_file,

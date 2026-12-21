@@ -1248,10 +1248,18 @@ def test_change_log_triggers_and_pruning(tmp_path):
         conn.execute("UPDATE harness_options SET payload = '{\"models\":[]}' WHERE harness = 'agy'")
         conn.execute("DELETE FROM harness_options WHERE harness = 'agy'")
 
+        conn.execute(
+            "INSERT INTO prodtest_release_runs (repo_key, release_branch, release_sha, status, started_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            ("svc", "release", "abc123", "running", "2026-01-01T00:00:00Z"),
+        )
+        conn.execute("UPDATE prodtest_release_runs SET status = 'passed' WHERE repo_key = 'svc'")
+        conn.execute("DELETE FROM prodtest_release_runs WHERE repo_key = 'svc'")
+
         conn.execute("DELETE FROM worktrees WHERE ref_key = 'jira:IPG-1'")
 
     events = sq.read_change_log(db, after_seq=0, limit=100)
-    assert len(events) == 48
+    assert len(events) == 51
     by_table_op = {(e["table"], e["op"]) for e in events}
     for tbl, _ in sq.CDC_TABLES:
         for op in ("insert", "update", "delete"):
@@ -1260,7 +1268,7 @@ def test_change_log_triggers_and_pruning(tmp_path):
 
     # Pruning keeps at most max_rows newest entries
     deleted = sq.prune_change_log(db, max_rows=5)
-    assert deleted == 43
+    assert deleted == 46
     remaining = sq.read_change_log(db, after_seq=0, limit=100)
     assert len(remaining) == 5
     assert [e["seq"] for e in remaining] == [e["seq"] for e in events[-5:]]
