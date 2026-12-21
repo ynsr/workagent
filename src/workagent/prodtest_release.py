@@ -11,8 +11,10 @@ from . import prodtest_deploy_gate as _gate
 from . import prodtest_detect as _detect
 from . import prodtest_lock as _lock
 from . import prodtest_redact as _redact
+from . import refs as _refs
 from . import store
 from .cli_core import eprint
+from .cli_harness import is_exec_mode
 from .errors import HarnessError
 
 
@@ -361,138 +363,239 @@ def run_release_prodtests(
             uncovered_subjects=uncovered,
             started_at=started_at,
         )
-
-        # Zero plans -> clean skipped exit 0
-        if not plans:
-            finished_at = datetime.now(timezone.utc).isoformat()
-            summary: dict[str, Any] = {
-                "release_run_id": release_run_id,
-                "repo_key": repo_name,
-                "release_branch": release_branch,
-                "release_sha": sha,
-                "old_tip": old_tip,
-                "mr_url": mr_url,
-                "status": "skipped",
-                "reason": "no-plans",
-                "pipeline_status": "skipped",
-                "pipeline_url": "",
-                "version_gate": {"status": "skipped"},
-                "feature_results": [],
-                "uncovered_subjects": uncovered,
-                "run_dir": str(parent_dir),
-                "started_at": started_at,
-                "finished_at": finished_at,
-            }
-            summary_file, report_file = _write_summary_files(parent_dir, summary)
-            summary["summary_file"] = summary_file
-            summary["report_file"] = report_file
-            store.update_prodtest_release_run(
-                release_run_id,
-                status="skipped",
-                pipeline_status="skipped",
-                version_gate=summary["version_gate"],
-                report_file=report_file,
-                feature_results=[],
-                uncovered_subjects=uncovered,
-                finished_at=finished_at,
-            )
-            if uncovered:
-                eprint(f"warning: no prodtest plans for {repo_name}@{sha[:12]}; {len(uncovered)} uncovered commit(s)")
-            return summary
-
-        # Prepare shared read-only checkout at release_sha
-        checkout: Path | None = None
-        dest = Path(str(worktree_base())) / f"prodtest-release-{_safe_slug(repo_name)}"
         try:
-            checkout = _rwt.prepare(repo_path, dest, sha)
-        except HarnessError as exc:
-            eprint(f"warning: shared checkout at {sha[:12]} failed: {exc}")
-
-        # Gate 1: Release-branch pipeline
-        eprint(f"waiting for {release_branch} pipeline on {repo_name}@{sha[:12]} (timeout {deploy_timeout})…")
-        pipe_res = _gate.wait_for_release_pipeline(
-            tool, repo_path, release_branch, sha, timeout_s=deploy_timeout_s
-        )
-        p_status = str(pipe_res.get("status") or "")
-        p_url = str(pipe_res.get("url") or "")
-        store.update_prodtest_release_run(
-            release_run_id, pipeline_status=p_status, pipeline_url=p_url
-        )
-
-        if p_status != "success":
-            finished_at = datetime.now(timezone.utc).isoformat()
-            gate_err = str(pipe_res.get("error") or f"release pipeline {p_status}")
-            feature_blocked = [
-                {
-                    "issue_key": p.issue_key,
-                    "plan_path": p.plan_path,
-                    "plan_revision": p.plan_revision,
-                    "plan_risk": p.plan_risk,
-                    "status": "blocked",
-                    "error": gate_err,
-                    "report_file": "",
-                    "gaps_file": "",
+            # Zero plans -> clean skipped exit 0
+            if not plans:
+                finished_at = datetime.now(timezone.utc).isoformat()
+                summary: dict[str, Any] = {
+                    "release_run_id": release_run_id,
+                    "repo_key": repo_name,
+                    "release_branch": release_branch,
+                    "release_sha": sha,
+                    "old_tip": old_tip,
+                    "mr_url": mr_url,
+                    "status": "skipped",
+                    "reason": "no-plans",
+                    "pipeline_status": "skipped",
+                    "pipeline_url": "",
+                    "version_gate": {"status": "skipped"},
+                    "feature_results": [],
+                    "uncovered_subjects": uncovered,
+                    "run_dir": str(parent_dir),
+                    "started_at": started_at,
+                    "finished_at": finished_at,
                 }
-                for p in plans
-            ]
-            for p in plans:
-                _checks._mark_blocked(p.issue_key, gate_err)
-            summary = {
-                "release_run_id": release_run_id,
-                "repo_key": repo_name,
-                "release_branch": release_branch,
-                "release_sha": sha,
-                "old_tip": old_tip,
-                "mr_url": mr_url,
-                "status": "blocked",
-                "gate_error": gate_err,
-                "pipeline_status": p_status,
-                "pipeline_url": p_url,
-                "version_gate": {"status": "skipped", "reason": "pipeline-not-green"},
-                "feature_results": feature_blocked,
-                "uncovered_subjects": uncovered,
-                "run_dir": str(parent_dir),
-                "started_at": started_at,
-                "finished_at": finished_at,
-            }
-            summary_file, report_file = _write_summary_files(parent_dir, summary)
-            summary["summary_file"] = summary_file
-            summary["report_file"] = report_file
-            store.update_prodtest_release_run(
-                release_run_id,
-                status="blocked",
-                version_gate=summary["version_gate"],
-                report_file=report_file,
-                feature_results=feature_blocked,
-                finished_at=finished_at,
+                summary_file, report_file = _write_summary_files(parent_dir, summary)
+                summary["summary_file"] = summary_file
+                summary["report_file"] = report_file
+                store.update_prodtest_release_run(
+                    release_run_id,
+                    status="skipped",
+                    pipeline_status="skipped",
+                    version_gate=summary["version_gate"],
+                    report_file=report_file,
+                    feature_results=[],
+                    uncovered_subjects=uncovered,
+                    finished_at=finished_at,
+                )
+                if uncovered:
+                    eprint(f"warning: no prodtest plans for {repo_name}@{sha[:12]}; {len(uncovered)} uncovered commit(s)")
+                return summary
+
+            # Prepare shared read-only checkout at release_sha
+            checkout: Path | None = None
+            dest = Path(str(worktree_base())) / f"prodtest-release-{_safe_slug(repo_name)}"
+            try:
+                checkout = _rwt.prepare(repo_path, dest, sha)
+            except HarnessError as exc:
+                eprint(f"warning: shared checkout at {sha[:12]} failed: {exc}")
+
+            # Gate 1: Release-branch pipeline
+            eprint(f"waiting for {release_branch} pipeline on {repo_name}@{sha[:12]} (timeout {deploy_timeout})…")
+            pipe_res = _gate.wait_for_release_pipeline(
+                tool, repo_path, release_branch, sha, timeout_s=deploy_timeout_s
             )
-            _post_mr_summary(mr_url, Path(report_file).read_text(encoding="utf-8"))
-            return summary
+            p_status = str(pipe_res.get("status") or "")
+            p_url = str(pipe_res.get("url") or "")
+            store.update_prodtest_release_run(
+                release_run_id, pipeline_status=p_status, pipeline_url=p_url
+            )
 
-        # Gate 2: Deployed version check
-        manifest = _load_manifest_at_sha(repo_path, sha, checkout)
-        vg_res = _gate.wait_for_deployed_version(
-            repo_path, sha, manifest, skip_version_gate=skip_version_gate, env_file=env_file
-        )
-        store.update_prodtest_release_run(release_run_id, version_gate=vg_res)
-        if vg_res.get("status") not in ("matched", "skipped"):
-            finished_at = datetime.now(timezone.utc).isoformat()
-            gate_err = str(vg_res.get("error") or f"version gate {vg_res.get('status')}")
-            feature_blocked = [
-                {
-                    "issue_key": p.issue_key,
-                    "plan_path": p.plan_path,
-                    "plan_revision": p.plan_revision,
-                    "plan_risk": p.plan_risk,
+            if p_status != "success":
+                finished_at = datetime.now(timezone.utc).isoformat()
+                gate_err = str(pipe_res.get("error") or f"release pipeline {p_status}")
+                feature_blocked = [
+                    {
+                        "issue_key": p.issue_key,
+                        "plan_path": p.plan_path,
+                        "plan_revision": p.plan_revision,
+                        "plan_risk": p.plan_risk,
+                        "status": "blocked",
+                        "error": gate_err,
+                        "report_file": "",
+                        "gaps_file": "",
+                    }
+                    for p in plans
+                ]
+                for p in plans:
+                    _checks._mark_blocked(p.issue_key, gate_err)
+                summary = {
+                    "release_run_id": release_run_id,
+                    "repo_key": repo_name,
+                    "release_branch": release_branch,
+                    "release_sha": sha,
+                    "old_tip": old_tip,
+                    "mr_url": mr_url,
                     "status": "blocked",
-                    "error": gate_err,
-                    "report_file": "",
-                    "gaps_file": "",
+                    "gate_error": gate_err,
+                    "pipeline_status": p_status,
+                    "pipeline_url": p_url,
+                    "version_gate": {"status": "skipped", "reason": "pipeline-not-green"},
+                    "feature_results": feature_blocked,
+                    "uncovered_subjects": uncovered,
+                    "run_dir": str(parent_dir),
+                    "started_at": started_at,
+                    "finished_at": finished_at,
                 }
-                for p in plans
-            ]
-            for p in plans:
-                _checks._mark_blocked(p.issue_key, gate_err)
+                summary_file, report_file = _write_summary_files(parent_dir, summary)
+                summary["summary_file"] = summary_file
+                summary["report_file"] = report_file
+                store.update_prodtest_release_run(
+                    release_run_id,
+                    status="blocked",
+                    version_gate=summary["version_gate"],
+                    report_file=report_file,
+                    feature_results=feature_blocked,
+                    finished_at=finished_at,
+                )
+                _post_mr_summary(mr_url, Path(report_file).read_text(encoding="utf-8"))
+                return summary
+
+            # Gate 2: Deployed version check
+            manifest = _load_manifest_at_sha(repo_path, sha, checkout)
+            vg_res = _gate.wait_for_deployed_version(
+                repo_path, sha, manifest, skip_version_gate=skip_version_gate, env_file=env_file
+            )
+            store.update_prodtest_release_run(release_run_id, version_gate=vg_res)
+            if vg_res.get("status") not in ("matched", "skipped"):
+                finished_at = datetime.now(timezone.utc).isoformat()
+                gate_err = str(vg_res.get("error") or f"version gate {vg_res.get('status')}")
+                feature_blocked = [
+                    {
+                        "issue_key": p.issue_key,
+                        "plan_path": p.plan_path,
+                        "plan_revision": p.plan_revision,
+                        "plan_risk": p.plan_risk,
+                        "status": "blocked",
+                        "error": gate_err,
+                        "report_file": "",
+                        "gaps_file": "",
+                    }
+                    for p in plans
+                ]
+                for p in plans:
+                    _checks._mark_blocked(p.issue_key, gate_err)
+                summary = {
+                    "release_run_id": release_run_id,
+                    "repo_key": repo_name,
+                    "release_branch": release_branch,
+                    "release_sha": sha,
+                    "old_tip": old_tip,
+                    "mr_url": mr_url,
+                    "status": "blocked",
+                    "gate_error": gate_err,
+                    "pipeline_status": p_status,
+                    "pipeline_url": p_url,
+                    "version_gate": vg_res,
+                    "feature_results": feature_blocked,
+                    "uncovered_subjects": uncovered,
+                    "run_dir": str(parent_dir),
+                    "started_at": started_at,
+                    "finished_at": finished_at,
+                }
+                summary_file, report_file = _write_summary_files(parent_dir, summary)
+                summary["summary_file"] = summary_file
+                summary["report_file"] = report_file
+                store.update_prodtest_release_run(
+                    release_run_id,
+                    status="blocked",
+                    report_file=report_file,
+                    feature_results=feature_blocked,
+                    finished_at=finished_at,
+                )
+                _post_mr_summary(mr_url, Path(report_file).read_text(encoding="utf-8"))
+                return summary
+
+            # Execute each feature plan sequentially (continue-on-failure)
+            headless = bool(is_exec_mode(launch, acp, run_mode) and no_tty and not terminal)
+            feature_results: list[dict[str, Any]] = []
+            links = store.load_links(include_deleted=True) or {}
+            for plan in plans:
+                ik = plan.issue_key
+                sub_dir = parent_dir / _safe_slug(ik)
+                sub_dir.mkdir(parents=True, exist_ok=True)
+                entry = {"issue": ik, "worktree": "", "branch": "", "repo": repo_path, "issue_url": ""}
+                link_key: str | None = None
+                for lk, lval in links.items():
+                    if isinstance(lval, dict) and str(lval.get("issue") or "") == ik:
+                        entry = {**entry, **lval, "repo": repo_path}
+                        link_key = lk
+                        break
+                plan_file = (checkout / plan.plan_path) if (checkout is not None and (checkout / plan.plan_path).is_file()) else None
+                issue_url = str(entry.get("issue_url") or "")
+                if not issue_url:
+                    try:
+                        issue_url = _refs.issue_url(ik) or ""
+                    except Exception:
+                        issue_url = ""
+                timeout_s = _run_mod._run_timeout_s(plan_file, skip_version_gate=True)
+                item = store.get_prodtest(ik)
+                error_msg = ""
+                try:
+                    with _lock.held_issue_lock(lock_base, ik):
+                        _checks._run_locked(
+                            ik, entry, plan_file, sha, issue_url,
+                            fix_mode, True, sub_dir, timeout_s,
+                            launch, terminal, no_tty, json_output,
+                            harness, env_file, extra_prompt, session_file,
+                            item=item, link_key=link_key,
+                            acp=acp, run_mode=run_mode, model=model, effort=effort,
+                            shared_checkout=checkout,
+                            verified_version_gate=vg_res,
+                        )
+                except (HarnessError, SystemExit, Exception) as exc:
+                    error_msg = str(exc)
+                    eprint(f"feature prodtest {ik} ended with error: {error_msg}")
+
+                updated_item = store.get_prodtest(ik) or {}
+                item_status = str(updated_item.get("status") or "").lower()
+                if not headless:
+                    f_status = "blocked" if error_msg else "preview"
+                elif error_msg:
+                    f_status = "failed" if item_status == "failed" else "blocked"
+                elif item_status in ("passed", "failed", "blocked"):
+                    f_status = item_status
+                else:
+                    f_status = "blocked"
+                rep_path = str(sub_dir / "report.md") if (sub_dir / "report.md").is_file() else ""
+                gaps_path = str(sub_dir / "prodtest-gaps.md") if (sub_dir / "prodtest-gaps.md").is_file() else ""
+                feature_results.append({
+                    "issue_key": ik,
+                    "plan_path": plan.plan_path,
+                    "plan_revision": plan.plan_revision,
+                    "plan_risk": plan.plan_risk,
+                    "status": f_status,
+                    "report_file": rep_path,
+                    "gaps_file": gaps_path,
+                    "run_dir": str(sub_dir),
+                    "error": error_msg,
+                })
+
+            if not headless:
+                overall = "blocked" if any(f["status"] == "blocked" for f in feature_results) else "preview"
+            else:
+                overall = rollup_overall_status(feature_results)
+            finished_at = datetime.now(timezone.utc).isoformat()
             summary = {
                 "release_run_id": release_run_id,
                 "repo_key": repo_name,
@@ -500,12 +603,11 @@ def run_release_prodtests(
                 "release_sha": sha,
                 "old_tip": old_tip,
                 "mr_url": mr_url,
-                "status": "blocked",
-                "gate_error": gate_err,
+                "status": overall,
                 "pipeline_status": p_status,
                 "pipeline_url": p_url,
                 "version_gate": vg_res,
-                "feature_results": feature_blocked,
+                "feature_results": feature_results,
                 "uncovered_subjects": uncovered,
                 "run_dir": str(parent_dir),
                 "started_at": started_at,
@@ -516,96 +618,19 @@ def run_release_prodtests(
             summary["report_file"] = report_file
             store.update_prodtest_release_run(
                 release_run_id,
-                status="blocked",
+                status=overall,
                 report_file=report_file,
-                feature_results=feature_blocked,
+                feature_results=feature_results,
+                uncovered_subjects=uncovered,
                 finished_at=finished_at,
             )
-            _post_mr_summary(mr_url, Path(report_file).read_text(encoding="utf-8"))
+            if headless:
+                _post_mr_summary(mr_url, Path(report_file).read_text(encoding="utf-8"))
             return summary
-
-        # Execute each feature plan sequentially (continue-on-failure)
-        feature_results: list[dict[str, Any]] = []
-        links = store.load_links(include_deleted=True) or {}
-        for plan in plans:
-            ik = plan.issue_key
-            sub_dir = parent_dir / _safe_slug(ik)
-            sub_dir.mkdir(parents=True, exist_ok=True)
-            entry = {"issue": ik, "worktree": "", "branch": "", "repo": repo_path, "issue_url": ""}
-            link_key: str | None = None
-            for lk, lval in links.items():
-                if isinstance(lval, dict) and str(lval.get("issue") or "") == ik:
-                    entry = {**entry, **lval, "repo": repo_path}
-                    link_key = lk
-                    break
-            plan_file = (checkout / plan.plan_path) if (checkout is not None and (checkout / plan.plan_path).is_file()) else None
-            issue_url = str(entry.get("issue_url") or "")
-            timeout_s = _run_mod._run_timeout_s(plan_file, skip_version_gate=True)
-            item = store.get_prodtest(ik)
-            error_msg = ""
-            try:
-                with _lock.held_issue_lock(lock_base, ik):
-                    _checks._run_locked(
-                        ik, entry, plan_file, sha, issue_url,
-                        fix_mode, True, sub_dir, timeout_s,
-                        launch, terminal, no_tty, json_output,
-                        harness, env_file, extra_prompt, session_file,
-                        item=item, link_key=link_key,
-                        acp=acp, run_mode=run_mode, model=model, effort=effort,
-                        shared_checkout=checkout,
-                        verified_version_gate=vg_res,
-                    )
-            except (HarnessError, SystemExit, Exception) as exc:
-                error_msg = str(exc)
-                eprint(f"feature prodtest {ik} ended with error: {error_msg}")
-
-            updated_item = store.get_prodtest(ik) or {}
-            f_status = str(updated_item.get("status") or ("blocked" if error_msg else "passed")).lower()
-            if f_status not in ("passed", "failed", "blocked"):
-                f_status = "blocked" if error_msg else "passed"
-            rep_path = str(sub_dir / "report.md") if (sub_dir / "report.md").is_file() else ""
-            gaps_path = str(sub_dir / "prodtest-gaps.md") if (sub_dir / "prodtest-gaps.md").is_file() else ""
-            feature_results.append({
-                "issue_key": ik,
-                "plan_path": plan.plan_path,
-                "plan_revision": plan.plan_revision,
-                "plan_risk": plan.plan_risk,
-                "status": f_status,
-                "report_file": rep_path,
-                "gaps_file": gaps_path,
-                "run_dir": str(sub_dir),
-                "error": error_msg,
-            })
-
-        overall = rollup_overall_status(feature_results)
-        finished_at = datetime.now(timezone.utc).isoformat()
-        summary = {
-            "release_run_id": release_run_id,
-            "repo_key": repo_name,
-            "release_branch": release_branch,
-            "release_sha": sha,
-            "old_tip": old_tip,
-            "mr_url": mr_url,
-            "status": overall,
-            "pipeline_status": p_status,
-            "pipeline_url": p_url,
-            "version_gate": vg_res,
-            "feature_results": feature_results,
-            "uncovered_subjects": uncovered,
-            "run_dir": str(parent_dir),
-            "started_at": started_at,
-            "finished_at": finished_at,
-        }
-        summary_file, report_file = _write_summary_files(parent_dir, summary)
-        summary["summary_file"] = summary_file
-        summary["report_file"] = report_file
-        store.update_prodtest_release_run(
-            release_run_id,
-            status=overall,
-            report_file=report_file,
-            feature_results=feature_results,
-            uncovered_subjects=uncovered,
-            finished_at=finished_at,
-        )
-        _post_mr_summary(mr_url, Path(report_file).read_text(encoding="utf-8"))
-        return summary
+        except BaseException:
+            store.update_prodtest_release_run(
+                release_run_id,
+                status="blocked",
+                finished_at=datetime.now(timezone.utc).isoformat(),
+            )
+            raise

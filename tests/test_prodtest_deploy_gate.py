@@ -91,7 +91,7 @@ def test_probe_glab_filters_by_branch_and_respects_allow_failure_and_ignore(monk
     sha = "1" * 40
     pipelines = [
         {"id": 10, "ref": "main", "sha": sha, "status": "success", "web_url": "https://gl/p/10"},
-        {"id": 11, "ref": "release", "sha": sha, "status": "success", "web_url": "https://gl/p/11"},
+        {"id": 11, "ref": "release", "sha": sha, "status": "failed", "web_url": "https://gl/p/11"},
     ]
     jobs = [
         {"id": 1, "name": "deploy", "status": "success", "allow_failure": False, "web_url": "https://gl/j/1"},
@@ -154,6 +154,42 @@ def test_probe_gh_filters_by_branch_and_ci_ignore(monkeypatch):
     status, url = gate._probe_gh_release_pipeline("/tmp/app", "release", sha)
     assert status == "success"
     assert url == "https://gh/3"
+
+
+def test_probe_gh_deduplicates_to_latest_run_per_workflow(monkeypatch):
+    sha = "4" * 40
+    payload = {
+        "workflow_runs": [
+            {"id": 100, "workflow_id": 1, "name": "deploy-prod", "head_branch": "release", "head_sha": sha, "status": "completed", "conclusion": "failure", "html_url": "https://gh/old"},
+            {"id": 101, "workflow_id": 1, "name": "deploy-prod", "head_branch": "release", "head_sha": sha, "status": "completed", "conclusion": "success", "html_url": "https://gh/new"},
+        ]
+    }
+
+    def _fake_run(cmd, **kwargs):
+        if cmd[0] == "git":
+            return subprocess.CompletedProcess(cmd, 0, stdout="https://github.com/org/app.git\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+
+    monkeypatch.setattr(gate.subprocess, "run", _fake_run)
+    monkeypatch.setattr(gate, "_repo_ci_ignore", lambda _: [])
+    status, url = gate._probe_gh_release_pipeline("/tmp/app", "release", sha)
+    assert status == "success"
+    assert url == "https://gh/new"
+
+
+def test_probe_glab_and_gh_surface_nonzero_exit(monkeypatch, capsys):
+    sha = "5" * 40
+
+    def _fake_run(cmd, **kwargs):
+        if cmd[0] == "git":
+            return subprocess.CompletedProcess(cmd, 0, stdout="https://gitlab.com/grp/app.git\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="401 Unauthorized")
+
+    monkeypatch.setattr(gate.subprocess, "run", _fake_run)
+    assert gate._probe_glab_release_pipeline("/tmp/app", "release", sha) == ("not_started", "")
+    assert "401 Unauthorized" in capsys.readouterr().err
+    assert gate._probe_gh_release_pipeline("/tmp/app", "release", sha) == ("not_started", "")
+    assert "401 Unauthorized" in capsys.readouterr().err
 
 
 # ── resolve_expected_version ────────────────────────────────────────────────

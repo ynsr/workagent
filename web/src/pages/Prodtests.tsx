@@ -505,7 +505,7 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
                   {releaseDetail.feature_results.map((f) => (
                     <TableRow key={f.issue_key}>
                       <TableCell className="font-mono text-[13px]">{f.issue_key}</TableCell>
-                      <TableCell className="text-[13px]">{f.plan_risk ? f.plan_risk : "—"}</TableCell>
+                      <TableCell className="text-[13px]">{f.plan_risk ?? "—"}</TableCell>
                       <TableCell>
                         <Badge variant="outline" className={STATUS_TONE[f.status] ?? ""}>
                           {f.status}
@@ -516,9 +516,9 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
                 </TableBody>
               </Table>
             ) : null}
-            {releaseDetail.report_content ? (
+            {releaseDetail.overall_report_md ? (
               <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-md border border-border bg-muted/40 p-3 font-mono text-xs">
-                {releaseDetail.report_content}
+                {releaseDetail.overall_report_md}
               </pre>
             ) : (
               <p className="text-sm text-muted-foreground">No overall report file recorded.</p>

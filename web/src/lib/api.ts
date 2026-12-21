@@ -174,7 +174,7 @@ export interface ProdtestReleaseRunRow {
   uncovered_subjects: string[]
   started_at: string
   finished_at: string
-  report_content?: string
+  overall_report_md?: string
 }
 /** One prodtest item row (GET /api/prodtests). Worktree decoupled from dev flow. */
 export interface ProdtestRow {

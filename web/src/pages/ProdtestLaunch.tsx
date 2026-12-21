@@ -35,7 +35,7 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
     const stored = loadLaunchPrefs()
     return {
       ref: refParam,
-      repo: "",
+      repo: params.get("repo") ?? "",
       runMode: stored.prodtest.runMode as RunMode,
       prodtestAction: (actionParam === "plan" ? "plan" : stored.prodtest.prodtestAction) as ProdtestAction,
       extraPrompt: "",

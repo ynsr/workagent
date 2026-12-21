@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import time
@@ -80,14 +81,19 @@ def _probe_glab_release_pipeline(
     encoded_proj = quote(proj, safe="")
     encoded_ref = quote(release_branch, safe="")
     encoded_sha = quote(release_sha, safe="")
-    out = subprocess.run(
+    res = subprocess.run(
         [
             "glab", "api",
             f"projects/{encoded_proj}/pipelines?ref={encoded_ref}&sha={encoded_sha}",
             "--hostname", host,
         ],
         capture_output=True, text=True, timeout=60, env=merged,
-    ).stdout
+    )
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip()[:200]
+        eprint(f"warning: glab pipelines probe failed (exit {res.returncode}): {detail}")
+        return "not_started", ""
+    out = res.stdout
     try:
         pipelines = json.loads(out or "[]")
     except json.JSONDecodeError:
@@ -102,6 +108,13 @@ def _probe_glab_release_pipeline(
     ]
     if not matching:
         return "not_started", ""
+
+    # Deduplicate to the newest run (highest id) per workflow_id/name so re-runs win.
+    latest_by_wf: dict[str, dict[str, Any]] = {}
+    for r in sorted(matching, key=lambda item: int(item.get("id") or 0)):
+        wf_key = str(r.get("workflow_id") or r.get("name") or "")
+        latest_by_wf[wf_key] = r
+    matching = list(latest_by_wf.values())
     matching.sort(key=lambda p: int(p.get("id") or 0), reverse=True)
     latest = matching[0]
     pid = latest.get("id")
@@ -112,14 +125,20 @@ def _probe_glab_release_pipeline(
     ignore_patterns = _repo_ci_ignore(repo_path)
     jobs: list[dict[str, Any]] = []
     if pid is not None:
-        jout = subprocess.run(
+        jres = subprocess.run(
             [
                 "glab", "api",
                 f"projects/{encoded_proj}/pipelines/{pid}/jobs?per_page=100",
                 "--hostname", host,
             ],
             capture_output=True, text=True, timeout=60, env=merged,
-        ).stdout
+        )
+        if jres.returncode != 0:
+            detail = (jres.stderr or jres.stdout or "").strip()[:200]
+            eprint(f"warning: glab pipeline jobs probe failed (exit {jres.returncode}): {detail}")
+            jout = ""
+        else:
+            jout = jres.stdout
         try:
             raw_jobs = json.loads(jout or "[]")
             if isinstance(raw_jobs, list):
@@ -157,6 +176,12 @@ def _probe_glab_release_pipeline(
             ]
             if req_running:
                 return "running", str(req_running[0].get("web_url") or p_url)
+            if all(
+                bool(j.get("allow_failure", False))
+                or str(j.get("status") or "").lower() in {"success", "passed", "skipped"}
+                for j in active_jobs
+            ):
+                return "success", p_url
 
     if p_status == "failed":
         return "failure", p_url
@@ -182,13 +207,18 @@ def _probe_gh_release_pipeline(
     merged = _env.merged_env()
     encoded_branch = quote(release_branch, safe="")
     encoded_sha = quote(release_sha, safe="")
-    out = subprocess.run(
+    res = subprocess.run(
         [
             "gh", "api",
             f"repos/{proj}/actions/runs?branch={encoded_branch}&head_sha={encoded_sha}",
         ],
         capture_output=True, text=True, timeout=60, env=merged,
-    ).stdout
+    )
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip()[:200]
+        eprint(f"warning: gh workflow runs probe failed (exit {res.returncode}): {detail}")
+        return "not_started", ""
+    out = res.stdout
     try:
         payload = json.loads(out or "{}")
     except json.JSONDecodeError:
@@ -210,6 +240,13 @@ def _probe_gh_release_pipeline(
         ]
     if not matching:
         return "not_started", ""
+
+    # Deduplicate to the newest run (highest id) per workflow_id/name so re-runs win.
+    latest_by_wf: dict[str, dict[str, Any]] = {}
+    for r in sorted(matching, key=lambda item: int(item.get("id") or 0)):
+        wf_key = str(r.get("workflow_id") or r.get("name") or "")
+        latest_by_wf[wf_key] = r
+    matching = list(latest_by_wf.values())
 
     conclusions = {str(r.get("conclusion") or "").lower() for r in matching}
     statuses = {str(r.get("status") or "").upper() for r in matching}
@@ -365,7 +402,7 @@ def _default_run_version_cmd(command: str, cwd: str, env_file: str | None = None
     merged = _env.merged_env()
     script = command
     if env_file and Path(env_file).is_file():
-        script = f'set -a; . "{env_file}"; set +a; {command}'
+        script = f"set -a; . {shlex.quote(env_file)}; set +a; {command}"
     proc = subprocess.Popen(
         ["bash", "-lc", script],
         cwd=cwd,
