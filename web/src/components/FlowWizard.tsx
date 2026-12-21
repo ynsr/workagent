@@ -170,7 +170,7 @@ export function FlowWizard({
       if (parsed.steps) {
         setRepoTouched(true)
         setWorking(structuredClone(parsed.steps))
-      } else if (nextTemplate.label !== activeTemplate.label) {
+      } else {
         setRepoTouched(false)
         setWorking(structuredClone(nextTemplate.steps ?? []))
       }

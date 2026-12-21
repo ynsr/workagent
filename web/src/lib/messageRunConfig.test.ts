@@ -177,7 +177,7 @@ describe("worktree-scope immediate run args", () => {
 
   it("builds worktree flow run argv", () => {
     expect(buildImmediateWorktreeFlowArgs("handle", "jira:X")).toEqual(
-      ["run", "handle", "jira:X", "--yes"],
+      ["run", "handle", "jira:X"],
     )
   })
 
@@ -200,7 +200,7 @@ describe("worktree-scope immediate run args", () => {
       ["action", "run", "a", "m1", "--harness", "omp", "--yes"],
     )
     expect(buildImmediateWorktreeFlowArgs("f", "wt-1", "omp")).toEqual(
-      ["run", "f", "wt-1", "--harness", "omp", "--yes"],
+      ["run", "f", "wt-1", "--harness", "omp"],
     )
     expect(buildImmediateFlowArgs("f", "m1", "wt-1", "agy")).toEqual(
       ["flow", "run", "f", "m1", "--ref", "wt-1", "--harness", "agy", "--yes"],

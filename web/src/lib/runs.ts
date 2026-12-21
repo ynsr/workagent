@@ -157,18 +157,6 @@ export function runLabel(command: string, args: readonly string[]): string {
   return `${commandLabel(command)}${refs.length > 0 ? ` ${refs.join(" ")}` : ""}`
 }
 
-const CHAIN_CHANGE_ERROR_RE = /--steps (?:config )?differs from the resumable run\b/
-
-/** True when a run's captured output contains the flow `--steps` chain-change
- * error that instructs the user to re-run with `--fresh`. */
-export function hasChainChangeError(
-  lines: readonly (string | RunLine)[],
-): boolean {
-  return lines.some((line) =>
-    CHAIN_CHANGE_ERROR_RE.test(typeof line === "string" ? line : line.text),
-  )
-}
-
 /** Build the args array for Re-running a `needs_input` run.
  * Strips the leading `-v`/`--verbose` (re-added per current Settings) and any
  * appended `--yes`. */
@@ -403,6 +391,7 @@ export interface ParsedFlowRunArgs {
 const FLOW_RUN_VALUE_FLAGS = new Set([
   "--steps",
   "--harness",
+  "--run-mode",
   "--model",
   "--effort",
   "--resume",

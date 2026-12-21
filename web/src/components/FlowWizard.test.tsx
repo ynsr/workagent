@@ -147,6 +147,31 @@ describe("FlowWizard copy & clipboard import", () => {
     ])
     unmount()
   })
+
+  it("resets locally edited steps when pasting a same-template command without --steps", async () => {
+    mutateAsync.mockClear()
+    cleanup()
+    const readText = vi.fn(() => Promise.resolve("workagent flow run ship jira:RESET-1"))
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn(() => Promise.resolve(undefined)), readText },
+      configurable: true,
+    })
+    const { unmount } = renderWizard()
+    // Locally edit the start step (toggle Plan mode) so working steps diverge from template defaults
+    await userEvent.click(screen.getByLabelText(/Plan mode/))
+    expect(screen.getByRole("button", { name: "Reset" })).toBeEnabled()
+    // Paste a same-template command without --steps: should reset working steps to template defaults
+    await userEvent.click(screen.getByRole("button", { name: "Paste command" }))
+    await waitFor(() => expect(screen.getByText("jira:RESET-1")).toBeInTheDocument())
+    await userEvent.click(screen.getByRole("button", { name: "Run flow" }))
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled())
+    const flowCall = mutateAsync.mock.calls.find(
+      (c) => (c as unknown as [{ args: string[] }])[0].args[0] === "run",
+    ) as unknown as [{ args: string[] }] | undefined
+    expect(flowCall).toBeTruthy()
+    expect(flowCall![0].args).toEqual(["run", "ship", "jira:RESET-1"])
+    unmount()
+  })
 })
 describe("FlowWizard fan-out summary", () => {
   it("announces concurrent fan-out for all-parallel multi-worktree chains", () => {

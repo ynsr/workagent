@@ -588,3 +588,98 @@ def test_web_run_summary_refreshes_worktree_ref_from_db(tmp_path, monkeypatch):
     assert summary["worktree"] == "/tmp/wt-246"
 
 
+def test_resume_from_step_pads_missing_results_for_alignment(tmp_path, monkeypatch):
+    """--resume --from-step N pads skipped placeholders when len(step_results) < N."""
+    import json
+    import workagent.cli_flow as cli_mod
+    import workagent.cli_flow_run as cfr
+    import workagent.store as store
+    import workagent.store_flows as sf
+    import workagent.store_sqlite as sq
+
+    db = tmp_path / "state.db"
+    monkeypatch.setattr("workagent.store_sqlite.db_path", lambda: db)
+    for var in ("WORKAGENT_RUN_ID", "WORKAGENT_PARENT_RUN_ID",
+                "WORKAGENT_STEP_RUN_ID", "WORKAGENT_FLOW_ID"):
+        monkeypatch.delenv(var, raising=False)
+    sq.init_db(db)
+    steps = [{"kind": "sync"}, {"kind": "review"}, {"kind": "fix_comments"}]
+    sf.create_template(db, name="PadFlow", steps=json.dumps(steps))
+    flow = store.create_flow(
+        template_label="padflow",
+        worktree_ref="wt-1",
+        repo_snapshot={"repo": "r1", "launch_ref": "wt-1"},
+        effective_steps=steps,
+    )
+    store.update_flow(
+        flow["id"],
+        status="failed",
+        current_step=0,
+        step_results=[{"kind": "sync", "status": "failed", "detail": "boom"}],
+    )
+    monkeypatch.setattr(cfr, "_resolve_ref", lambda *a, **k: ("wt-1", {"worktree": str(tmp_path), "repo": "r1"}, {}))
+    ran: list[tuple[str, bool]] = []
+    monkeypatch.setattr(cfr, "_run_review_step", lambda key, cfg, fix, j: (ran.append((key, fix)), {"detail": "ok"})[1])
+
+    res = _invoke(["flow", "run", "--resume", str(flow["id"]), "--from-step", "2"], monkeypatch)
+    assert res.exit_code == 0, res.output
+    assert ran == [("wt-1", True)]
+    updated = store.get_flow(flow["id"], include_deleted_worktrees=True)
+    assert updated is not None
+    assert updated["status"] == "done"
+    sr = updated["step_results"]
+    assert len(sr) == 3
+    assert [s["kind"] for s in sr] == ["sync", "review", "fix_comments"]
+    assert sr[0]["status"] == "skipped"
+    assert sr[1]["status"] == "skipped"
+    assert sr[1]["detail"] == "skipped (--from-step)"
+    assert sr[2]["status"] == "ok"
+
+
+def test_resume_from_step_bypassing_start_adopts_key_and_backfills_transcripts(tmp_path, monkeypatch):
+    """--resume --from-step 1 past a paused start step adopts worktree_ref and backfills transcripts."""
+    import json
+    import workagent.cli_flow_run as cfr
+    import workagent.cli_flow_util as futil
+    import workagent.store as store
+    import workagent.store_flows as sf
+    import workagent.store_sqlite as sq
+
+    db = tmp_path / "state.db"
+    monkeypatch.setattr("workagent.store_sqlite.db_path", lambda: db)
+    for var in ("WORKAGENT_RUN_ID", "WORKAGENT_PARENT_RUN_ID",
+                "WORKAGENT_STEP_RUN_ID", "WORKAGENT_FLOW_ID"):
+        monkeypatch.delenv(var, raising=False)
+    sq.init_db(db)
+    steps = [{"kind": "start", "config": {"repo": "r1"}}, {"kind": "review"}]
+    sf.create_template(db, name="StartThenReview", steps=json.dumps(steps))
+    flow = store.create_flow(
+        template_label="startthenreview",
+        worktree_ref="",
+        repo_snapshot={"launch_ref": "jira:X-99"},
+        effective_steps=steps,
+    )
+    store.update_flow(
+        flow["id"],
+        status="paused",
+        current_step=0,
+        step_results=[{"kind": "start", "status": "paused", "detail": "terminal"}],
+    )
+    adopted_entry = {"worktree": str(tmp_path / "wt-99"), "repo": "r1"}
+    monkeypatch.setattr(cfr, "_resolve_ref", lambda *a, **k: ("", {}, {"kind": "issue"}))
+    monkeypatch.setattr(futil, "adopt_skipped_start_key", lambda resolver, ref, key: ("jira:X-99@r1", adopted_entry))
+    backfilled: list[tuple[int, str, str]] = []
+    monkeypatch.setattr(futil, "backfill_terminal_transcripts", lambda fid, key, ref: backfilled.append((fid, key, ref)))
+    ran: list[tuple[str, bool]] = []
+    monkeypatch.setattr(cfr, "_run_review_step", lambda key, cfg, fix, j: (ran.append((key, fix)), {"detail": "ok"})[1])
+
+    res = _invoke(["flow", "run", "--resume", str(flow["id"]), "--from-step", "1"], monkeypatch)
+    assert res.exit_code == 0, res.output
+    assert ran == [("jira:X-99@r1", False)]
+    assert backfilled == [(flow["id"], "jira:X-99@r1", "jira:X-99")]
+    updated = store.get_flow(flow["id"], include_deleted_worktrees=True)
+    assert updated is not None
+    assert updated["worktree_ref"] == "jira:X-99@r1"
+    assert updated["status"] == "done"
+
+

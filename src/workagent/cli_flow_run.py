@@ -470,8 +470,24 @@ def flow_run(
         {**r, "status": "skipped"} if r.get("status") in ("failed", "paused") else r
         for r in non_hook[:current]
     ]
+    for i in range(len(results), current):
+        results.append({
+            "kind": merged_steps[i]["kind"],
+            "status": "skipped",
+            "detail": "skipped (--from-step)",
+        })
     try:
         update_fields: dict = {"status": "running"}
+        if flow_is_resumed and any(s["kind"] == "start" for s in merged_steps[:current]):
+            key, adopted = _futil.adopt_skipped_start_key(_resolve_ref, ref, key)
+            if adopted:
+                entry = adopted
+            if key and (adopted or key != (flow.get("worktree_ref") or "")):
+                update_fields["worktree_ref"] = key
+            try:
+                _futil.backfill_terminal_transcripts(fid, key, ref)
+            except Exception:
+                pass
         if flow_is_resumed or results != raw_results or current != int(flow.get("current_step") or 0):
             update_fields["current_step"] = current
             update_fields["step_results"] = results

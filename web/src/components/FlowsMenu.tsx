@@ -52,7 +52,7 @@ export function FlowsMenu({ selected }: { selected: Set<string> }) {
       parallel,
       createRun: (key) => createRun.mutateAsync({
         command: "flow",
-        args: ["run", label, key, "--yes"],
+        args: ["run", label, key],
         confirm: true,
       }),
       hooks: {
