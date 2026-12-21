@@ -219,7 +219,7 @@ def test_review_launch_failure_clears_reviewed(isolated_config, tmp_path,
     monkeypatch.setattr(cli.repos, "branch_tip", lambda wt: "abc123")
     monkeypatch.setattr(cli.refs, "fetch_pr_info",
                         lambda parsed, cwd=None: {"head_ref": "feat/33"})
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(worktree),
                                             "branch": "feat/33"})
 

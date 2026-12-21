@@ -6,7 +6,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import gitwt, store
+from . import gitsmith, store
 from .cli_core import eprint
 from .errors import HarnessError
 
@@ -274,7 +274,7 @@ def _teardown_local(key: str, branch: str, repo_str: str, worktree_path: str = "
     wt_existed = bool(wt is not None and wt.exists())
     if repo is not None and branch:
         try:
-            gitwt.cleanup_worktree(repo, branch, delete_branch=False,
+            gitsmith.cleanup_worktree(repo, branch, delete_branch=False,
                                    force=True, yes=True)
             if wt is not None and not wt.exists() and wt_existed:
                 result["worktree_removed"] = True

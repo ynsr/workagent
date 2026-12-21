@@ -7,7 +7,7 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from workagent import cli, cli_review, cli_status, gitwt, refs, repos, store, sync, trackers
+from workagent import cli, cli_review, cli_status, gitsmith, refs, repos, store, sync, trackers
 
 
 def _git(*args: str, cwd: Path) -> str:
@@ -89,7 +89,7 @@ def test_fetch_pr_by_url_github_and_gitlab(monkeypatch):
     assert refs.fetch_pr_by_url("https://example.com/not-a-pr") == (None, None)
 
 
-# ── Task 3: gitwt Topology B fetch/upstream & sync.pull_pr_ref ────────
+# ── Task 3: gitsmith Topology B fetch/upstream & sync.pull_pr_ref ────────
 
 
 def test_gitwt_ensure_local_branch_fetches_pr_ref_and_skips_upstream(tmp_path, monkeypatch):
@@ -114,7 +114,7 @@ def test_gitwt_ensure_local_branch_fetches_pr_ref_and_skips_upstream(tmp_path, m
     work = tmp_path / "work"
     _git("clone", "-q", "-b", "main", str(origin), str(work), cwd=tmp_path)
 
-    gitwt._ensure_local_branch(work, "pr/50--main", pr_number="50")
+    gitsmith._ensure_local_branch(work, "pr/50--main", pr_number="50")
     assert _git("rev-parse", "--verify", "refs/heads/pr/50--main", cwd=work)
     # Must NOT have created origin/pr/50--main tracking ref
     check = subprocess.run(
@@ -125,13 +125,13 @@ def test_gitwt_ensure_local_branch_fetches_pr_ref_and_skips_upstream(tmp_path, m
 
     # start_worktree with set_upstream=False skips _ensure_upstream
     called_upstream = []
-    monkeypatch.setattr(gitwt, "require_git_wt", lambda: "gitsmith")
-    monkeypatch.setattr(gitwt, "_fetch_base", lambda repo, base: None)
-    monkeypatch.setattr(gitwt, "_run_start", lambda args, repo: {"worktree_path": str(work), "branch": "pr/50--main"})
-    monkeypatch.setattr(gitwt, "_repair_path_mismatch", lambda *a, **k: None)
-    monkeypatch.setattr(gitwt, "_ensure_upstream", lambda *a, **k: called_upstream.append(True))
+    monkeypatch.setattr(gitsmith, "require_gitsmith", lambda: "gitsmith")
+    monkeypatch.setattr(gitsmith, "_fetch_base", lambda repo, base: None)
+    monkeypatch.setattr(gitsmith, "_run_start", lambda args, repo: {"worktree_path": str(work), "branch": "pr/50--main"})
+    monkeypatch.setattr(gitsmith, "_repair_path_mismatch", lambda *a, **k: None)
+    monkeypatch.setattr(gitsmith, "_ensure_upstream", lambda *a, **k: called_upstream.append(True))
 
-    res = gitwt.start_worktree(work, branch="pr/50--main", base="main", pr_number="50", set_upstream=False)
+    res = gitsmith.start_worktree(work, branch="pr/50--main", base="main", pr_number="50", set_upstream=False)
     assert res["branch"] == "pr/50--main"
     assert called_upstream == []
 
@@ -194,7 +194,7 @@ def test_start_register_only_upstream_pr_in_fork_repo(isolated_config, tmp_path,
         "is_cross_repo": True,
         "head_repo": "ynsr/GemBridge",
     })
-    monkeypatch.setattr(gitwt, "start_worktree", lambda r, branch=None, base=None, **kw: {
+    monkeypatch.setattr(gitsmith, "start_worktree", lambda r, branch=None, base=None, **kw: {
         "worktree_path": str(wt), "branch": branch,
     })
 
@@ -264,7 +264,7 @@ def test_resolve_pr_remote_matches_upstream_tracker(monkeypatch):
 
 
 def test_ensure_local_branch_uses_pr_remote(monkeypatch):
-    from workagent import gitwt
+    from workagent import gitsmith
 
     cmds = []
 
@@ -275,8 +275,8 @@ def test_ensure_local_branch_uses_pr_remote(monkeypatch):
             return None if len(cmds) == 1 else "abc123"
         return ""
 
-    monkeypatch.setattr(gitwt, "run_cmd", fake_run_cmd)
-    gitwt._ensure_local_branch(Path("/tmp/repo"), "pr/42--fix", pr_number="42", pr_remote="upstream")
+    monkeypatch.setattr(gitsmith, "run_cmd", fake_run_cmd)
+    gitsmith._ensure_local_branch(Path("/tmp/repo"), "pr/42--fix", pr_number="42", pr_remote="upstream")
     assert ("git", "fetch", "upstream", "+refs/pull/42/head:refs/heads/pr/42--fix") in cmds
 
 

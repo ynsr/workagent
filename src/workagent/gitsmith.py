@@ -10,7 +10,7 @@ from . import repos
 from .errors import HarnessError, run_cmd
 
 
-def require_git_wt() -> str:
+def require_gitsmith() -> str:
     if shutil.which("gitsmith") is None:
         raise HarnessError("`gitsmith` not found on PATH (https://github.com/ynsr/gitsmith)")
     return "gitsmith"
@@ -38,7 +38,7 @@ def start_worktree(repo: Path, branch: str | None = None, issue: str | None = No
     `worktree add -b`. Keep the default True when checking out an existing
     branch (PR/MR source, --base branch mode).
     """
-    require_git_wt()
+    require_gitsmith()
     _ = depth  # gitsmith owns fetch depth today; kept for CLI compatibility
     if branch and ensure_branch:
         _ensure_local_branch(repo, branch, pr_number=pr_number,

@@ -13,7 +13,7 @@ from typing import Optional
 
 import typer
 
-from . import backend, gitwt, refs, repos, store, trackers, worktrees
+from . import backend, gitsmith, refs, repos, store, trackers, worktrees
 from . import sync as sync_mod
 from .cli_core import (
     EXIT_GENERAL,
@@ -493,12 +493,12 @@ def _ensure_branch_worktree(repo_dir: Path, head_ref: str, base_branch: str,
                 store.invalidate_pr_cache_fields(branch, {"pr", "ci", "reviews"}, repo=str(repo_dir))
             return reuse, worktree, branch
     if pr_number is not None or not set_upstream:
-        wt = gitwt.start_worktree(
+        wt = gitsmith.start_worktree(
             repo_dir, branch=head_ref, base=base_branch,
             pr_number=pr_number, pr_remote=pr_remote, set_upstream=set_upstream,
         )
     else:
-        wt = gitwt.start_worktree(repo_dir, branch=head_ref, base=base_branch)
+        wt = gitsmith.start_worktree(repo_dir, branch=head_ref, base=base_branch)
     worktree = wt.get("worktree_path", "")
     branch = wt.get("branch") or head_ref
     links_now = store.load_links(include_inactive=True, include_deleted=True)

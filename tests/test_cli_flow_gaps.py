@@ -529,7 +529,7 @@ def test_flow_start_step_backfills_worktree_ref_while_running(tmp_path, monkeypa
     import json
     import workagent.cli_flow as cli_mod
     import workagent.cli_start as start_mod
-    import workagent.gitwt as gitwt_mod
+    import workagent.gitsmith as gitwt_mod
     import workagent.refs as refs_mod
     import workagent.repos as repos_mod
     import workagent.store as store

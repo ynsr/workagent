@@ -13,7 +13,7 @@ from typing import Optional
 
 import typer
 
-from . import backend, gitwt, refs, repos, store, trackers, worktrees
+from . import backend, gitsmith, refs, repos, store, trackers, worktrees
 from . import sync as sync_mod
 from .cli_core import (
     EXIT_GENERAL,
@@ -819,7 +819,7 @@ def _cleanup_one(key: str, entry: dict, force: bool, yes: bool,
         cleanup = {"actions": [], "skipped": "main-repo"}
     else:
         wt_existed = bool(wt_path is not None and wt_path.exists())
-        cleanup = gitwt.cleanup_worktree(repo, branch, delete_branch=False,
+        cleanup = gitsmith.cleanup_worktree(repo, branch, delete_branch=False,
                                          force=force, yes=yes)
         if wt_existed and wt_path is not None and not wt_path.exists():
             removed.append(f"worktree dir {wt_raw}")

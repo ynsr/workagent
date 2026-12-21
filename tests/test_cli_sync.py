@@ -236,7 +236,7 @@ def test_sync_creates_worktree_for_new_pr_ref(isolated_config, tmp_path, monkeyp
     monkeypatch.setattr(cli.repos, "default_branch", lambda repo: "main")
     monkeypatch.setattr(cli.refs, "fetch_pr_info",
                         lambda parsed, cwd=None: {"head_ref": "feat/99"})
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(worktree),
                                             "branch": "feat/99"})
     synced = []
@@ -262,7 +262,7 @@ def test_sync_pr_ref_dry_run_creates_nothing(isolated_config, tmp_path, monkeypa
 
     def _no_start(repo, **kw):
         raise AssertionError("dry-run must not create a worktree")
-    monkeypatch.setattr(cli.gitwt, "start_worktree", _no_start)
+    monkeypatch.setattr(cli.gitsmith, "start_worktree", _no_start)
     url = "https://github.com/o/r/pull/100"
     r = runner.invoke(cli.app, ["sync", url, "--dry-run", "--json"])
     assert r.exit_code == 0, r.output

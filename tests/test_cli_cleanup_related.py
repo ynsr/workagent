@@ -22,7 +22,7 @@ def _seeded(tmp_path, monkeypatch, parent="jira:IPG-1@main", child="jira:IPG-1@o
     monkeypatch.setattr(cli, "_repo_tool", lambda repo: None)
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: None)
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda *a, **k: {"status": "removed"})
     monkeypatch.setattr(cli, "run_cmd", lambda *a, **k: "")
     from workagent import worktrees as _wt

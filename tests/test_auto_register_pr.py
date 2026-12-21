@@ -97,7 +97,7 @@ def _stub_pr_env(monkeypatch, tmp_path: Path, *, head_ref: str = "ao/terminal-pr
         start_calls.append((rdir, branch, base))
         return {"worktree_path": str(wt_dir), "branch": branch}
 
-    monkeypatch.setattr(cli_review.gitwt, "start_worktree", _fake_start)
+    monkeypatch.setattr(cli_review.gitsmith, "start_worktree", _fake_start)
     monkeypatch.setattr(worktrees, "is_valid_worktree", lambda p: Path(p).is_dir())
     return repo_dir, wt_dir, start_calls
 
@@ -400,7 +400,7 @@ def test_auto_register_dry_run_reuses_existing_recorded_key(isolated_config, tmp
 def test_ensure_branch_worktree_uses_normalized_branch_for_key(isolated_config, tmp_path, monkeypatch):
     repo_dir, wt_dir, _start_calls = _stub_pr_env(monkeypatch, tmp_path, head_ref="feat/Raw-Branch")
     monkeypatch.setattr(
-        cli_review.gitwt,
+        cli_review.gitsmith,
         "start_worktree",
         lambda rdir, branch, base: {"worktree_path": str(wt_dir), "branch": "feat/raw-branch"},
     )
@@ -434,7 +434,7 @@ def test_auto_register_same_branch_across_repos_no_collision(isolated_config, tm
     monkeypatch.setattr(cli_review.repos, "register_repo", lambda *a, **k: None)
     monkeypatch.setattr(refs, "fetch_pr_info",
                         lambda parsed, cwd=None: {"title": "T", "head_ref": "feat/shared", "body": ""})
-    monkeypatch.setattr(cli_review.gitwt, "start_worktree",
+    monkeypatch.setattr(cli_review.gitsmith, "start_worktree",
                         lambda rdir, branch, base: {
                             "worktree_path": str(wt_a if rdir == repo_a else wt_b),
                             "branch": branch,

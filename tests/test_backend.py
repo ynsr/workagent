@@ -78,7 +78,7 @@ def test_prompt_includes_push_target():
     plain = backend.prompt_for_issue("T", "B", "o/r#22")
     assert "Use workagent-start skill for o/r#22." in plain
     r = backend.prompt_for_review("https://x/pull/1", worktree="/wt", branch="pr-1")
-    assert "Use workagent-review skill on https://x/pull/1." in r
+    assert "Use workagent-review and reviewing-prs-unattended skills on https://x/pull/1 to review the PR/MR." in r
     assert "Worktree: /wt" in r and "Branch: pr-1" in r
 
 
@@ -87,8 +87,7 @@ def test_prompt_for_review_references_skill():
     """Review sessions reference workagent-review and reviewing-prs-unattended skills."""
     r = backend.prompt_for_review("https://github.com/o/r/pull/5", worktree="/wt", branch="b",
                                   pr_title="Fix login")
-    assert r.startswith("PR/MR: https://github.com/o/r/pull/5 — Fix login\n\nUse workagent-review skill")
-    assert "reviewing-prs-unattended skill" in r
+    assert r.startswith("PR/MR: https://github.com/o/r/pull/5 — Fix login\n\nUse workagent-review and reviewing-prs-unattended skills on https://github.com/o/r/pull/5 to review the PR/MR.")
     assert "Post comments:" not in r
     assert "Worktree: /wt" in r and "Branch: b" in r
 
@@ -97,7 +96,7 @@ def test_prompt_for_fix_comments_rules():
     """Issue #32/#336: fix-comments prompt references workagent-fix-comments skill."""
     p = backend.prompt_for_fix_comments("https://x/pull/1", worktree="/wt", branch="pr-1")
     assert "https://x/pull/1" in p
-    assert "Use workagent-fix-comments skill on https://x/pull/1." in p
+    assert "Use workagent-fix-comments and receiving-code-review skills on https://x/pull/1 to fix the PR comments and review findings." in p
     assert "Worktree: /wt" in p and "Branch: pr-1" in p
 
 

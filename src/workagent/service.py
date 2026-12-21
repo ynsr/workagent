@@ -41,7 +41,7 @@ def _unit_path_env() -> str:
     """PATH for the serve daemon: install-time PATH plus required tool dirs.
 
     systemd units get a minimal default PATH; without this, `shutil.which`
-    checks in backend/gitwt fail for tools installed in user bin dirs
+    checks in backend/gitsmith fail for tools installed in user bin dirs
     (~/.bun/bin, linuxbrew, ...). Install-time PATH alone is not enough:
     an install from a minimal env (web, agent, clean shell) bakes a PATH
     without gh/glab (e.g. /home/linuxbrew/.linuxbrew/bin), so every

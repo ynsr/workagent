@@ -13,7 +13,7 @@ from typing import Optional
 
 import typer
 
-from . import backend, gitwt, refs, repos, store, trackers, worktrees
+from . import backend, gitsmith, refs, repos, store, trackers, worktrees
 from .cli_core import (
     EXIT_GENERAL,
     EXIT_USAGE,
@@ -316,7 +316,7 @@ def start(
         link_url = parsed["url"] if parsed["url"].startswith("http") else None
     elif parsed["repo"]:
         link_url = parsed["url"] if parsed["url"].startswith("http") else None
-    issue_id, slug = gitwt.build_branch_for_issue(parsed, issue["title"])
+    issue_id, slug = gitsmith.build_branch_for_issue(parsed, issue["title"])
     if parsed["tool"] == "jira" and not issue_id:
         issue_id = parsed["number"]
     related_paths = _resolve_related_repos(related_repo, r, depth=depth)
@@ -339,11 +339,11 @@ def start(
             _st.set_issue_status(link_url or ref, "in progress", dry_run=True)
         return
     if branch_mode:
-        wt = gitwt.start_worktree(r, branch=base, base=detected_default)
+        wt = gitsmith.start_worktree(r, branch=base, base=detected_default)
     elif cwd_mode:
-        wt = gitwt.start_worktree(r, branch=cwd_branch, base=detected_default)
+        wt = gitsmith.start_worktree(r, branch=cwd_branch, base=detected_default)
     else:
-        wt = gitwt.start_worktree(r, issue=issue_id, slug=slug, link=link_url, base=base_branch)
+        wt = gitsmith.start_worktree(r, issue=issue_id, slug=slug, link=link_url, base=base_branch)
     worktree = wt.get("worktree_path", "")
     branch = wt.get("branch", "")
     # Last-resort guard: gitsmith --resume can hand back an already-recorded
@@ -481,7 +481,7 @@ def _fan_out_related(parsed: dict, parent_key: str, branch: str,
             continue
         # The branch was just created in the main repo — it is expected NOT to
         # exist in the related repo yet; gitsmith creates it via `worktree add -b`.
-        wt = gitwt.start_worktree(repo_path, branch=branch, base=base_branch,
+        wt = gitsmith.start_worktree(repo_path, branch=branch, base=base_branch,
                                   ensure_branch=False)
         wt_path = wt.get("worktree_path", "")
         child_branch = wt.get("branch", branch)
