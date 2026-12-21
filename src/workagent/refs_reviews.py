@@ -30,11 +30,11 @@ def _has_rocket_reaction(obj: dict) -> bool:
             if str(g.get("content") or "").upper() == "ROCKET":
                 users = g.get("users")
                 count = users.get("totalCount") if isinstance(users, dict) else 0
-                if count and int(count) > 0:
+                if isinstance(count, int) and not isinstance(count, bool) and count > 0:
                     return True
     reactions = obj.get("reactions")
     if isinstance(reactions, dict):
-        if reactions.get("rocket") or reactions.get("ROCKET") or reactions.get("totalCount"):
+        if reactions.get("rocket") or reactions.get("ROCKET"):
             return True
     elif isinstance(reactions, list):
         for r in reactions:
@@ -69,6 +69,13 @@ def _glab_note_has_rocket(host: str, path: str, iid: str, note: dict,
         return False
     if lookups_left is not None:
         if lookups_left[0] <= 0:
+            if lookups_left[0] == 0:
+                print(
+                    f"warning: GitLab award_emoji lookup cap ({_MAX_GLAB_AWARD_LOOKUPS}) reached "
+                    f"for {path}!{iid}; remaining bot notes treated as unresolved",
+                    file=sys.stderr,
+                )
+                lookups_left[0] = -1
             return False
         lookups_left[0] -= 1
     api = (f"projects/{quote(path, safe='')}/merge_requests/{iid}"
@@ -162,7 +169,11 @@ def _review_comments_gh_details(pr_url: str, cwd: str | None) -> tuple[dict, lis
         if not rbody.lstrip().startswith("# Code Review"):
             continue
         reviews += 1
-        is_res = _bot_comment_resolved(rbody) or _has_rocket_reaction(rv)
+        r_reactions = rv.get("reactions") if isinstance(rv.get("reactions"), dict) else {}
+        r_count = r_reactions.get("totalCount")
+        has_rocket = _has_rocket_reaction(rv) or (
+            isinstance(r_count, int) and not isinstance(r_count, bool) and r_count > 0)
+        is_res = _bot_comment_resolved(rbody) or has_rocket
         if is_res:
             bot_resolved += 1
         else:
@@ -240,8 +251,9 @@ def _review_comments_glab_details(pr_url: str, cwd: str | None) -> tuple[dict, l
         reviews += len(bot)
         if bot:
             bot_resolvable = [n for n in bot if (n or {}).get("resolvable")]
-            native = disc.get("resolved") is True or all(
-                (n or {}).get("resolved") for n in bot_resolvable)
+            native = disc.get("resolved") is True or (
+                bool(bot_resolvable) and all(
+                    (n or {}).get("resolved") for n in bot_resolvable))
             is_res = bool(native or all(
                 _bot_comment_resolved(str((n or {}).get("body") or ""))
                 or _glab_note_has_rocket(host, path, iid, n, cwd, lookups_left)
