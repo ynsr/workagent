@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Auto-post review comments (remove --post-comments) and resolve top-level # Code Review bot comments via rocket emoji [no-issue]
 - Append fix-comments prompt for review then-fix-comments, enable it by default in Launch and flow review steps, and add insert-between step buttons [341]
 - Migrate worktree commands from vendored git-wt to standalone gitsmith CLI [321]
 - Pass --headless to gmd ask in headless mode unless --headed or --headless is explicitly set [320]
