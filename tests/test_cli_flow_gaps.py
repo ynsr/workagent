@@ -1,4 +1,4 @@
-"""Final-review gap tests: F3 tagging, F4 then_fix_comments ban, F6/F7 flows."""
+"""Final-review gap tests: F3 tagging, F4 cleanup banned flag, F6/F7 flows."""
 from __future__ import annotations
 
 
@@ -9,9 +9,8 @@ def _invoke(args, monkeypatch):
     return CliRunner().invoke(cli_mod.app, args)
 
 
-def test_run_rejects_step_config_then_fix_comments(tmp_path, monkeypatch):
-    """F4: --step-config cannot smuggle then_fix_comments past the flow ban."""
-    import workagent.cli_flow as cli_mod
+def test_run_rejects_step_config_cleanup_banned_flag(tmp_path, monkeypatch):
+    """F4: --step-config cannot smuggle hard_delete past the cleanup ban."""
     tpl = {"label": "e2e", "name": "E2E",
            "steps": [{"kind": "start"}, {"kind": "review"},
                      {"kind": "fix_comments"}, {"kind": "cleanup"}]}
@@ -22,7 +21,7 @@ def test_run_rejects_step_config_then_fix_comments(tmp_path, monkeypatch):
     monkeypatch.setattr("workagent.store.create_flow",
                         lambda **f: created.append(f) or {"id": 1, **f})
     res = _invoke(["flow", "run", "e2e", "jira:X-1", "--yes",
-                   "--step-config", '{"1": {"then_fix_comments": true}}'],
+                   "--step-config", '{"3": {"hard_delete": true}}'],
                   monkeypatch)
     assert res.exit_code == 2, res.output
     assert created == []

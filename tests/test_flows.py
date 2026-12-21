@@ -21,7 +21,17 @@ def _rejects(steps, needle, **kwargs):
 
 def test_validate_template_rejects_review_cleanup_without_fix(tmp_path):
     from workagent import store_flows as sf
-    steps = [{"kind": "review"}, {"kind": "cleanup"}]
+    # Default (then_fix_comments omitted => True) and explicit True are allowed.
+    ok_default = sf.validate_template([{"kind": "review"}, {"kind": "cleanup"}])
+    assert [s["kind"] for s in ok_default] == ["review", "cleanup"]
+    ok_explicit = sf.validate_template([
+        {"kind": "review", "config": {"then_fix_comments": True}},
+        {"kind": "cleanup"},
+    ])
+    assert [s["kind"] for s in ok_explicit] == ["review", "cleanup"]
+    # Explicit then_fix_comments=False without a fix_comments step is rejected.
+    steps = [{"kind": "review", "config": {"then_fix_comments": False}},
+             {"kind": "cleanup"}]
     try:
         sf.validate_template(steps)
     except Exception as e:
@@ -84,9 +94,10 @@ def test_validate_template_action_rules(tmp_path):
 
 
 def test_validate_template_rejects_banned_flags(tmp_path):
-    _rejects([{"kind": "review", "config": {"then-fix-comments": True}},
-              {"kind": "fix_comments"}, {"kind": "cleanup"}],
-             "then-fix-comments")
+    from workagent import store_flows as sf
+    ok = sf.validate_template([{"kind": "review", "config": {"then_fix_comments": True}},
+                               {"kind": "fix_comments"}, {"kind": "cleanup"}])
+    assert [s["kind"] for s in ok] == ["review", "fix_comments", "cleanup"]
     _rejects([{"kind": "start"},
               {"kind": "cleanup", "config": {"hard_delete": True}}],
              "hard_delete")

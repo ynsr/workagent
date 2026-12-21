@@ -130,7 +130,7 @@ export function saveStartPrefsForRepo(repo: string, prefs: LaunchStartRepoPrefs)
 export function loadLaunchPrefs(): LaunchPrefs {
   const fallback: LaunchPrefs = {
     start: { runMode: "preview", startAction: "implement", base: "", harness: "", model: "", effort: "" },
-    review: { runMode: "preview", thenFix: false, fixAction: "review", useReviewSession: false, harness: "", model: "", effort: "" },
+    review: { runMode: "preview", thenFix: true, fixAction: "review", useReviewSession: false, harness: "", model: "", effort: "" },
     prodtest: { runMode: "preview", prodtestAction: "run", harness: "", model: "", effort: "" },
     sync: { merge: false, harness: "", model: "", effort: "" },
     adhoc: { runMode: "headless", harness: "", model: "", effort: "" },
@@ -162,7 +162,7 @@ export function loadLaunchPrefs(): LaunchPrefs {
         runMode: typeof p.review?.runMode === "string" && RUN_MODES.includes(p.review.runMode)
           ? (p.review.runMode as RunMode)
           : "preview",
-        thenFix: p.review?.thenFix === true,
+        thenFix: p.review?.thenFix === undefined ? true : p.review.thenFix === true,
         fixAction: typeof p.review?.fixAction === "string" && FIX_ACTIONS.includes(p.review.fixAction)
           ? (p.review.fixAction as ReviewAction)
           : "review",

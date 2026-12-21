@@ -444,7 +444,7 @@ def flow_schema(
         "ordering_rules": [
             "at least 1 step object",
             "'release' must be the last step and requires a prior 'cleanup' step",
-            "'review' followed later by 'cleanup' requires 'fix_comments' between them",
+            "'review' followed later by 'cleanup' requires 'fix_comments' between them (or 'then_fix_comments' enabled on the review step)",
             "'start', 'action', 'prodtest_plan', and 'fix_ci' must come before 'cleanup'",
         ],
         "banned_config_keys": {

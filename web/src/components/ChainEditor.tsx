@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { Fragment, useRef, useState } from "react"
 import { arrayMove } from "@dnd-kit/sortable"
 import { ChevronDown, GripVertical, Plus, Trash2 } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
@@ -31,6 +31,34 @@ export const STEP_KINDS = [
   "cleanup",
   "release",
 ] as const
+
+export const STEP_ORDER = [
+  "start",
+  "sync",
+  "review",
+  "fix_comments",
+  "cleanup",
+  "release",
+] as const
+
+/** Pick the default step kind when inserting between `prevKind` and `nextKind`.
+ * Order: start -> sync -> review -> fix_comments -> cleanup -> release.
+ * Fallback: cleanup. */
+export function defaultStepKindForInsert(prevKind?: string, nextKind?: string): string {
+  const prevIdx = prevKind ? STEP_ORDER.indexOf(prevKind as (typeof STEP_ORDER)[number]) : -1
+  const nextIdx = nextKind ? STEP_ORDER.indexOf(nextKind as (typeof STEP_ORDER)[number]) : -1
+  if (prevIdx >= 0 && nextIdx >= 0) {
+    if (prevIdx + 1 < nextIdx) return STEP_ORDER[prevIdx + 1] ?? "cleanup"
+    return "cleanup"
+  }
+  if (prevIdx >= 0 && prevIdx + 1 < STEP_ORDER.length) {
+    return STEP_ORDER[prevIdx + 1] ?? "cleanup"
+  }
+  if (nextIdx > 0) {
+    return STEP_ORDER[nextIdx - 1] ?? "cleanup"
+  }
+  return "cleanup"
+}
 
 export interface FlowDefaults {
   harness?: string
@@ -106,8 +134,10 @@ export function validateChain(
     const rest = kinds.slice(i + 1)
     if (!rest.includes("cleanup")) continue
     const span = kinds.slice(i + 1, i + 1 + rest.indexOf("cleanup"))
-    if (!span.includes("fix_comments")) {
-      errors.push(`Step ${i + 1}: review…cleanup requires 'fix_comments' between them.`)
+    const stepCfg = steps[i]?.config ?? {}
+    const thenFix = stepCfg.then_fix_comments !== false
+    if (!thenFix && !span.includes("fix_comments")) {
+      errors.push(`Step ${i + 1}: review…cleanup requires 'fix_comments' between them (or enable 'Then fix comments' on the review step).`)
     }
   }
   steps.forEach((step, i) => {
@@ -140,9 +170,6 @@ export function validateChain(
     // merge_only selects merge-PR-only mode — not a banned override.
     delete (cfgObj as Record<string, unknown>).merge_only
     const cfg = JSON.stringify(cfgObj)
-    if (/then-fix-comments|then_fix_comments/.test(cfg)) {
-      errors.push(`Step ${i + 1}: then-fix-comments is rejected inside flows — use an explicit 'fix_comments' step.`)
-    }
     if (step.kind === "cleanup" && /hard_delete|hard-delete|no_squash|no-squash/.test(cfg)) {
       errors.push(`Step ${i + 1}: cleanup is fixed to squash + soft-delete — hard-delete/no-squash overrides are rejected.`)
     }
@@ -259,6 +286,9 @@ function StepConfigForm({
   const showPlan = kind === "start"
   const showExtraPrompt = kind === "start" || kind === "review" || kind === "fix_comments" || kind === "action" || kind === "prodtest_plan" || kind === "fix_ci"
   const showNewFixSession = kind === "fix_comments"
+  const showThenFixComments = kind === "review"
+  const thenFixComments = config.then_fix_comments !== false
+  const hintThenFixComments = hints?.then_fix_comments !== false
   const showMergeOnly = kind === "cleanup"
   const showUpdate = kind === "prodtest_plan"
   const showRelease = kind === "release"
@@ -340,6 +370,22 @@ function StepConfigForm({
             variant="dropdown"
           />
         </div>
+      ) : null}
+      {showThenFixComments ? (
+        <label className="flex items-center gap-2 text-sm sm:col-span-2">
+          <input
+            id={`${idPrefix}-then-fix-comments`}
+            type="checkbox"
+            checked={thenFixComments}
+            onChange={(e) => {
+              const next = { ...config }
+              next.then_fix_comments = e.target.checked
+              onChange(next)
+            }}
+            className="size-4 accent-current"
+          />
+          Then fix comments{hintThenFixComments ? " (default: on)" : " (template: off)"}
+        </label>
       ) : null}
       {showNewFixSession ? (
         <label className="flex items-center gap-2 text-sm sm:col-span-2">
@@ -792,9 +838,19 @@ export function ChainEditor({
     if (prevId) stepIdsRef.current.set(next, prevId)
     onChange(steps.map((s, j) => (j === i ? next : s)))
   }
-  function addStep() {
+  function addStepAt(insertIndex: number) {
     if (!onChange) return
-    onChange([...steps, { kind: "sync", config: { use_flow_default: true } }])
+    const prevKind = insertIndex > 0 ? steps[insertIndex - 1]?.kind : undefined
+    const nextKind = insertIndex < steps.length ? steps[insertIndex]?.kind : undefined
+    const kind = defaultStepKindForInsert(prevKind, nextKind)
+    const config: Record<string, unknown> = { use_flow_default: true }
+    if (kind === "review") config.then_fix_comments = true
+    const next = [...steps]
+    next.splice(insertIndex, 0, { kind, config })
+    onChange(next)
+  }
+  function addStep() {
+    addStepAt(steps.length)
   }
   function removeStep(i: number) {
     if (!onChange) return
@@ -945,13 +1001,45 @@ export function ChainEditor({
         if (mode === "edit") {
           return (
             <SortableList items={steps} getId={getStepId} onReorder={handleReorder}>
-              <ol className="grid gap-3">
+              <ol className="grid gap-1">
                 {steps.map((step, i) => {
                   const id = getStepId(step)
                   return (
-                    <SortableItem key={id} id={id} className="rounded-md border p-3">
-                      {renderStepBody(step, i)}
-                    </SortableItem>
+                    <Fragment key={id}>
+                      {i === 0 ? (
+                        <li className="flex list-none justify-center">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+                            aria-label="Add step before step 1"
+                            title={`Add ${defaultStepKindForInsert(undefined, step.kind)} step`}
+                            onClick={() => addStepAt(0)}
+                          >
+                            <Plus aria-hidden className="size-3.5" />
+                          </Button>
+                        </li>
+                      ) : null}
+                      <SortableItem id={id} className="rounded-md border p-3">
+                        {renderStepBody(step, i)}
+                      </SortableItem>
+                      {i < steps.length - 1 ? (
+                        <li className="flex list-none justify-center">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+                            aria-label={`Add step between ${i + 1} and ${i + 2}`}
+                            title={`Add ${defaultStepKindForInsert(step.kind, steps[i + 1]?.kind)} step`}
+                            onClick={() => addStepAt(i + 1)}
+                          >
+                            <Plus aria-hidden className="size-3.5" />
+                          </Button>
+                        </li>
+                      ) : null}
+                    </Fragment>
                   )
                 })}
               </ol>

@@ -39,8 +39,7 @@ START_FLAGS = (("repo", "--repo", "str"),
                ("no_review", "--no-review", "bool"),
                ("plan", "--plan", "bool"))
 
-#: review/fix-comments config keys for the terminal/manual handoff
-#: (then_fix_comments stays banned inside flows — never forwarded).
+#: review/fix-comments config keys for the terminal/manual handoff.
 REVIEW_FLAGS = (("repo", "--repo", "str"),
                 ("depth", "--depth", "str"),
                 ("harness", "--harness", "str"),
@@ -48,6 +47,7 @@ REVIEW_FLAGS = (("repo", "--repo", "str"),
                 ("model", "--model", "str"),
                 ("effort", "--effort", "str"),
                 ("no_tty", "--no-tty", "bool"),
+                ("then_fix_comments", "--then-fix-comments", "bool"),
                 ("use_review_session", "--use-review-session", "bool"),
                 ("session_file", "--session-file", "str"),
                 ("env_file", "--env-file", "str"),
