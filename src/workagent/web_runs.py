@@ -935,7 +935,24 @@ def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[di
             float(item.get("created") or 0.0),
         )
     )
-    return out
+    # Deduplicate flow step runs sharing the same step_index (e.g. retries or
+    # terminal/harness child runs that inherited WORKAGENT_PARENT_RUN_ID and
+    # WORKAGENT_STEP_INDEX), keeping the latest run for each step (#350).
+    # Orchestrator workers have step_index=None and are never deduplicated.
+    deduped: list[dict] = []
+    step_pos: dict[int, int] = {}
+    for item in out:
+        sidx = item.get("step_index")
+        if sidx is None:
+            deduped.append(item)
+            continue
+        key = int(sidx)
+        if key in step_pos:
+            deduped[step_pos[key]] = item
+        else:
+            step_pos[key] = len(deduped)
+            deduped.append(item)
+    return deduped
 
 
 
