@@ -1000,7 +1000,7 @@ def create_app(static_dir: Path, host: str, port: int,
     def schedule_run_now(schedule_id: str, payload: dict | None = None) -> dict:
         """Trigger a schedule immediately via the run registry.
 
-        Destructive targets (cleanup --merged, review --all --fix, sync,
+        Destructive targets (cleanup --merged, review, sync,
         start, release, ...) require {"confirm": true} — the same gate as
         POST /api/runs — so a stored schedule cannot be fired by a bodyless
         CSRF-able POST.

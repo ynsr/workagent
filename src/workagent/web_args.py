@@ -66,16 +66,14 @@ def _orchestrate_key(args: list[str]) -> str:
 SPECS: dict[str, dict[str, Any]] = {
     "start": {"confirm": True, "force": False, "key": "start"},
     "review": {"confirm": True, "force": False,
-               "key": lambda args: "review:all" if "--all" in args
-               else f"review:{_first_positional(args, VAL_FLAGS['review'])}"},
+               "key": lambda args: f"review:{_first_positional(args, VAL_FLAGS['review'])}"},
     "cleanup": {"confirm": True, "force": True,
                 "key": lambda args: "cleanup:all" if "--merged" in args
                 else f"cleanup:{_first_positional(args)}"},
     "release": {"confirm": True, "force": True,
                 "key": lambda args: f"release:{_first_positional(args, VAL_FLAGS['release'])}"},
     "sync": {"confirm": True, "force": False,
-             "key": lambda args: "sync:all" if "--all" in args
-             else f"sync:{_first_positional(args, VAL_FLAGS['sync'])}"},
+             "key": lambda args: f"sync:{_first_positional(args, VAL_FLAGS['sync'])}"},
     "open": {"confirm": False, "force": False,
              "key": lambda args: f"open:{_first_positional(args)}"},
     "register": {"confirm": False, "force": True,
@@ -100,9 +98,8 @@ SPECS: dict[str, dict[str, Any]] = {
                  "confirm_subs": ("plan", "run", "delete", "cleanup"),
                  "key": lambda args: "prodtest:cleanup" if args[:1] == ["cleanup"]
                  else ("prodtest:sync" if args[:1] == ["sync"]
-                 else ("prodtest:run-all" if args[:1] == ["run"] and "--all" in args
                  else (f"prodtest:{_first_positional(args[1:], VAL_FLAGS['prodtest plan'])}" if args[:1] == ["plan"]
-                       else (f"prodtest:{_first_positional(args[1:], VAL_FLAGS['prodtest run'])}" if args[:1] == ["run"] else "config"))))},
+                       else (f"prodtest:{_first_positional(args[1:], VAL_FLAGS['prodtest run'])}" if args[:1] == ["run"] else "config")))},
     "adhoc": {"confirm": True, "force": False,
               "key": lambda args: f"adhoc:{_first_positional(args, VAL_FLAGS['adhoc'])}"},
     "fix-ci": {"confirm": True, "force": False,
@@ -118,11 +115,11 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
     "start": ("-L", "--no-tty", "--launch", "--terminal", "--acp", "--dry-run",
               "--yes", "--json", "--no-status", "--no-review", "--plan", "--register-only"),
     "review": ("-L", "--no-tty", "--launch", "--terminal", "--acp", "--dry-run",
-               "--yes", "--json", "--all", "--sequential", "--fix", "--fix-comments", "--then-fix-comments", "--use-review-session", "--force-all", "--no-status"),
+               "--yes", "--json", "--fix-comments", "--then-fix-comments", "--use-review-session", "--no-status"),
     "cleanup": ("--force", "--yes", "--dry-run", "--json", "--merged", "--released", "--no-squash", "--hard-delete", "--merge-only", "--create-prodtest", "--run-tests", "--auto-sync", "--auto-fix-tests", "--acp"),
     "release": ("--yes", "--dry-run", "--json", "--no-status", "--acp"),
     "open": (),
-    "sync": ("-m", "--merge", "--rebase", "--all", "--yes", "--force",
+    "sync": ("-m", "--merge", "--rebase", "--yes", "--force",
              "-y", "--dry-run", "--json", "--acp", "--no-auto-register"),
     "register": ("--yes", "-y", "--force", "--json"),
     "repo add": ("--json", "--fetch", "--no-fetch"),
@@ -182,7 +179,7 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
     "backup run-scheduled": ("--json",),
     "prodtest": (),
     "prodtest plan": ("--update", "-L", "--launch", "--terminal", "--acp", "--no-tty", "--dry-run", "--yes", "--json"),
-    "prodtest run": ("--all", "--skip-version-gate", "-L", "--launch", "--terminal", "--acp", "--no-tty", "--dry-run", "--yes", "--json"),
+    "prodtest run": ("--skip-version-gate", "-L", "--launch", "--terminal", "--acp", "--no-tty", "--dry-run", "--yes", "--json"),
     "prodtest list": ("--json",),
     "prodtest status": ("--json",),
     "prodtest delete": ("--json",),
@@ -445,11 +442,6 @@ def _validate_args(command: str, args: list[str], body_force: bool = False) -> N
             raise ApiError("bad_arg", f"unknown option for {sub}: {a!r}{hint}", 400)
         else:
             i += 1
-    if "--all" in rest and "--session-file" in rest:
-        raise ApiError("bad_arg",
-                       "--session-file cannot be used with --all "
-                       "(one transcript per worktree — omit it and each "
-                       "launch gets its own file)", 400)
     if "--acp" in rest and ("--launch" in rest or "-L" in rest or "--terminal" in rest):
         raise ApiError("bad_arg",
                        "--acp cannot be used with --launch/-L/--terminal "

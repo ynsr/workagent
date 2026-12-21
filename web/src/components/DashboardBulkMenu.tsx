@@ -9,26 +9,31 @@ import {
 
 /**
  * Dashboard top-bar dropdown: the seven bulk/export buttons (Adhoc,
- * Sync all, Review all, Fix all PR comments, Cleanup merged, JSON, CSV) in one
- * menu. Labels stay selection-aware ("Sync (2)" / "Sync all"); handlers
- * are owned by the Dashboard page. Refresh PR, Prodtest, Close released,
- * and the worktree-paths toggle stay as standalone top-bar controls.
+ * Sync, Review, Fix PR comments, Cleanup merged, JSON, CSV) in one
+ * menu. Labels stay selection- and repo-scope-aware ("Sync (2)" /
+ * "Sync <repo> (2)" / "Sync"); Sync/Review/Fix are disabled until rows
+ * are selected or a repo filter is active. Handlers are owned by the
+ * Dashboard page. Refresh PR, Prodtest, Close released, and the
+ * worktree-paths toggle stay as standalone top-bar controls.
  */
 export interface DashboardBulkMenuProps {
   /** "Adhoc (2)" when rows selected, else "Adhoc prompt…". */
   adhocLabel: string
   adhocTitle: string
   onAdhoc: () => void
-  /** "Sync (2)" when rows selected, else "Sync all". */
+  /** "Sync (2)" when rows selected, "Sync <repo> (N)" with repo filter, else "Sync". */
   syncLabel: string
+  syncDisabled?: boolean
   syncTitle: string
   onSync: () => void
-  /** "Review (2)" when rows selected, else "Review all". */
+  /** "Review (2)" when rows selected, "Review <repo> (N)" with repo filter, else "Review". */
   reviewLabel: string
+  reviewDisabled?: boolean
   reviewTitle: string
   onReview: () => void
-  /** "Fix (2)" when rows selected, else "Fix all PR comments". */
+  /** "Fix (2)" when rows selected, "Fix <repo> (N)" with repo filter, else "Fix PR comments". */
   fixLabel: string
+  fixDisabled?: boolean
   fixTitle: string
   onFix: () => void
   cleanupLabel: string
@@ -56,9 +61,9 @@ export function DashboardBulkMenu(props: DashboardBulkMenuProps) {
     onClick: () => void
   }[] = [
     { key: "adhoc", icon: null, label: props.adhocLabel, title: props.adhocTitle, onClick: () => run(props.onAdhoc) },
-    { key: "sync", icon: null, label: props.syncLabel, title: props.syncTitle, onClick: () => run(props.onSync) },
-    { key: "review", icon: null, label: props.reviewLabel, title: props.reviewTitle, onClick: () => run(props.onReview) },
-    { key: "fix", icon: null, label: props.fixLabel, title: props.fixTitle, onClick: () => run(props.onFix) },
+    { key: "sync", icon: null, label: props.syncLabel, title: props.syncTitle, disabled: props.syncDisabled, onClick: () => run(props.onSync) },
+    { key: "review", icon: null, label: props.reviewLabel, title: props.reviewTitle, disabled: props.reviewDisabled, onClick: () => run(props.onReview) },
+    { key: "fix", icon: null, label: props.fixLabel, title: props.fixTitle, disabled: props.fixDisabled, onClick: () => run(props.onFix) },
     {
       key: "cleanup",
       icon: null,

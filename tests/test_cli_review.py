@@ -186,7 +186,6 @@ def test_review_preview_tty_lands_shell_in_worktree(isolated_config, tmp_path, m
     with pytest.raises(_Shell) as excinfo:
         cli.review(ref="https://github.com/o/r/pull/33", repo=None, depth=7, harness=None,
                    no_tty=False, launch=False, dry_run=False, yes=False, json_output=False,
-                   all_wts=False, sequential=False, fix=False, force_all=False,
                    fix_comments=False, then_fix_comments=False, use_review_session=False,
                    acp=False, run_mode=None, terminal=False)
     assert excinfo.value.args[0] == "/bin/zsh"
@@ -254,11 +253,11 @@ def test_review_reuses_existing_worktree_by_branch(isolated_config, tmp_path, mo
 
 
 def test_review_without_ref_is_usage_error(isolated_config):
-    """Bare `workagent review` (no ref, no --all) is a usage error, not a crash."""
+    """Bare `workagent review` (no ref) is a usage error, not a crash."""
     r = runner.invoke(cli.app, ["review"])
     assert r.exit_code == 2, r.output
     assert "missing PR/MR ref" in r.stderr
-    assert "use --all" in r.stderr
+    assert "Pass a PR/MR URL" in r.stderr
 
 
 def test_review_use_review_session_requires_fix_comments(isolated_config):
@@ -1055,25 +1054,10 @@ def test_stored_legacy_sessions_path_still_resolves(isolated_config):
     assert result["session_file"] == str(moved)
 
 
-def test_review_all_preview_records_harness_name(isolated_config, monkeypatch):
-    from workagent import cli_review as _cr, store_sqlite as sq
-
-    db = sq.db_path()
-    sq.init_db(db)
-    with sq.connect(db) as conn:
-        conn.execute(
-            "INSERT INTO worktrees (ref_key, path, branch, repo_key, added_at, payload)"
-            " VALUES ('k-all', '/tmp/w', 'feat/all', NULL, '2026-01-01', '{}')"
-        )
-    monkeypatch.setattr(
-        _cr, "_reviewable_keys",
-        lambda links, force=False: [("k-all", "https://github.com/o/r/pull/99")],
-    )
+def test_review_all_flag_rejected(isolated_config):
+    """Removed bulk review --all flag returns CLI usage error."""
     r = runner.invoke(cli.app, ["review", "--all", "--harness", "omp", "--yes"])
-    assert r.exit_code == 0, r.output
-    rows = sq.list_runs(db, limit=10, include_deleted_worktrees=True)
-    assert len(rows) == 1
-    assert rows[0]["harness_name"] == "omp"
+    assert r.exit_code == 2, r.output
 
 
 def test_ensure_branch_worktree_replaces_existing_path_collision(isolated_config, monkeypatch):

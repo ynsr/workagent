@@ -113,12 +113,12 @@ def test_validate_args_overlay_buttons_allows_leading_dash_and_reset():
     assert "--overlay-buttons=" in argv
 
 
-def test_webapp_review_all_flags_and_target():
-    _validate_args("review", ["--all"])
-    _validate_args("review", ["--all", "--sequential", "--fix"])
-    _validate_args("review", ["--all", "--fix-comments"])
+def test_webapp_review_all_flags_rejected_and_single_target():
+    from workagent.web_args import ApiError
+    for bad in (["--all"], ["--sequential"], ["--fix"], ["--force-all"]):
+        with pytest.raises(ApiError):
+            _validate_args("review", bad)
     _validate_args("review", ["o/r#33", "--fix-comments"])
-    assert _target_for("review", ["--all"]) == "review:all"
     assert _target_for("review", ["o/r#33"]) == "review:o/r#33"
 
 
@@ -445,27 +445,18 @@ def test_sync_explicit_session_file_recorded(client, monkeypatch):
     assert detail["session_file"] == "/tmp/s.jsonl"
 
 
-def test_all_runs_skip_session_file_injection(client, monkeypatch):
-    """Review/sync --all: no --session-file injected (CLI rejects it with --all)."""
-    seen: dict = {}
-
-    def fake_spawn(run, registry):
-        seen["argv"] = run.argv
-        seen["session_file"] = run.session_file
-        with run.lock:
-            run.exit_code = 0
-            run.state = "succeeded"
-        registry.release_target(run)
-
-    monkeypatch.setattr("workagent.webapp._spawn", fake_spawn)
-    for command in ("review", "sync"):
-        seen.clear()
+def test_all_runs_rejected(client):
+    """Removed bulk --all flags are rejected by /api/runs."""
+    for command, args in (
+        ("review", ["--all"]),
+        ("sync", ["--all"]),
+        ("prodtest", ["run", "--all"]),
+    ):
         r = client.post("/api/runs", json={"command": command,
-                                           "args": ["--all"],
+                                           "args": args,
                                            "confirm": True})
-        assert r.status_code == 202, r.text
-        assert "--session-file" not in seen["argv"]
-        assert seen["session_file"] == ""
+        assert r.status_code == 400, r.text
+        assert r.json()["error"]["code"] == "bad_arg"
 
 
 def test_all_with_session_file_rejected(client):
@@ -478,11 +469,13 @@ def test_all_with_session_file_rejected(client):
         assert r.json()["error"]["code"] == "bad_arg"
 
 
-def test_review_force_all_passthrough_accepted():
-    """Issue #28: --force-all passes web arg validation for review --all."""
+def test_review_force_all_rejected():
+    """--force-all was removed alongside review --all."""
     from workagent import webapp as _w2
+    from workagent.web_args import ApiError
     from workagent.webapp import _validate_args
-    _validate_args("review", ["--all", "--force-all"])
+    with pytest.raises(ApiError):
+        _validate_args("review", ["--force-all"])
     for cmd in ("start", "review", "cleanup", "sync", "open", "register", "repo", "link", "tracker"):
         assert cmd in _w2.SPECS, f"SPECS missing {cmd}"
 

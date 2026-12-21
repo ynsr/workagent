@@ -605,7 +605,7 @@ def _clear_reviewed(key: str) -> None:
 @app.command("review")
 @_catch_harness_errors
 def review(
-    ref: Optional[str] = typer.Argument(None, autocompletion=_complete_refs, help="PR/MR URL, OWNER/REPO#NUM, or worktree ref (key/branch/worktree); optional with --all."),
+    ref: Optional[str] = typer.Argument(None, autocompletion=_complete_refs, help="PR/MR URL, OWNER/REPO#NUM, or worktree ref (key/branch/worktree)."),
     repo: Optional[str] = typer.Option(None, "--repo", autocompletion=_complete_repos, help="Registered name, local path, or clone URL."),
     depth: int = typer.Option(7, "--depth", help="Clone depth for repo URLs."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Harness to run (default: configured)."),
@@ -619,10 +619,6 @@ def review(
     dry_run: bool = typer.Option(False, "--dry-run", help="Print plan without acting."),
     yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompts."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
-    all_wts: bool = typer.Option(False, "--all", help="Review every not-reviewed linked worktree in parallel (non-TTY)."),
-    sequential: bool = typer.Option(False, "--sequential", help="With --all: review one-by-one instead of in parallel."),
-    fix: bool = typer.Option(False, "--fix", help="With --all: children auto-fix identified issues after yielding."),
-    force_all: bool = typer.Option(False, "--force-all", help="With --all: include already-reviewed and unresolved-comment worktrees too (still needs a PR/MR)."),
     fix_comments: bool = typer.Option(False, "--fix-comments", help="Fix open PR/MR review comments instead of reviewing: validate each finding, apply, resolve/close, commit and push."),
     then_fix_comments: bool = typer.Option(False, "--then-fix-comments", help="Append the fix-comments instruction to the review prompt so the harness fixes comments after reviewing."),
     use_review_session: bool = typer.Option(False, "--use-review-session", help="With --fix-comments: continue the latest review session instead of starting a fresh fix session."),
@@ -636,115 +632,19 @@ def review(
     Example:
       workagent review OWNER/REPO#33 --no-tty
       workagent review OWNER/REPO#33 --launch
-      workagent review --all [--sequential] [--fix]
     """
     if not isinstance(session_file, str):
         session_file = None
     if terminal and launch:
         _fail("--terminal cannot be used with --launch (pick one run mode)", EXIT_USAGE)
-    if sequential and not all_wts:
-        _fail("--sequential requires --all", EXIT_USAGE)
-    if fix and not all_wts:
-        _fail("--fix requires --all", EXIT_USAGE)
-    if force_all and not all_wts:
-        _fail("--force-all requires --all", EXIT_USAGE)
-    if session_file and all_wts:
-        _fail("--session-file cannot be used with --all (one transcript per worktree — omit it and each launch gets its own file)", EXIT_USAGE)
-    if fix and fix_comments:
-        _fail("--fix cannot be used with --fix-comments", EXIT_USAGE)
     if then_fix_comments and fix_comments:
         _fail("--then-fix-comments cannot be used with --fix-comments (it already appends fix-comments instructions to the review prompt)", EXIT_USAGE)
-    if then_fix_comments and all_wts:
-        _fail("--then-fix-comments cannot be used with --all (use per-PR instead: review <pr> --then-fix-comments)", EXIT_USAGE)
     if use_review_session and not fix_comments:
         _fail("--use-review-session requires --fix-comments (not needed with --then-fix-comments, which runs in the same review prompt)", EXIT_USAGE)
-    if ref is None and not all_wts:
+    if ref is None:
         _fail("missing PR/MR ref or worktree key\n"
-              "  Pass a ref, or use --all to review every not-reviewed worktree.",
+              "  Pass a PR/MR URL, OWNER/REPO#NUM, or worktree ref.",
               EXIT_USAGE)
-    if all_wts:
-        reviewable = _reviewable_keys(store.load_links(include_inactive=True), force=force_all)
-        if not reviewable:
-            eprint("nothing to review")
-            return
-
-        def _all_child_argv(pr: str) -> list[str]:
-            argv = _child_argv(pr, fix=fix, harness=harness,
-                               acp=acp, run_mode=run_mode,
-                               model=model, effort=effort)
-            # --all children always need these flags, independent of the
-            # module-level _child_argv contract used by the unit test.
-            if env_file:
-                argv += ["--env-file", env_file]
-            if no_status:
-                argv += ["--no-status"]
-            if fix_comments:
-                return argv + ["--fix-comments"]
-            return argv
-
-
-        def _child_cmd(pr: str) -> str:
-            return " ".join(shlex.quote(a) for a in _all_child_argv(pr))
-
-        def _spawn(key: str, pr: str, step_index: int | None = None):
-            repo = store.load_links().get(key, {}).get("repo", "")
-            cwd = repo if repo and Path(repo).is_dir() else os.getcwd()
-            child_env = None
-            parent_rid = (os.environ.get("WORKAGENT_RUN_ID")
-                          or os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
-            if parent_rid or step_index is not None:
-                child_env = dict(os.environ)
-                if parent_rid:
-                    child_env["WORKAGENT_PARENT_RUN_ID"] = parent_rid
-                if step_index is not None:
-                    child_env["WORKAGENT_STEP_INDEX"] = str(step_index)
-            # Child stdout/stderr inherit ours; review children auto-post comments.
-            if child_env is not None:
-                return subprocess.Popen(_all_child_argv(pr), cwd=cwd, env=child_env)
-            return subprocess.Popen(_all_child_argv(pr), cwd=cwd)
-
-        if dry_run:
-            rows = [{"key": k, "pr_url": pr, "command": _child_cmd(pr)}
-                    for k, pr in reviewable]
-            _print_rows(rows, json_output, csv_output=False,
-                        columns=["key", "pr_url", "command"],
-                        title="Review plan (dry-run)",
-                        empty="nothing to review")
-            return
-        if not is_exec_mode(launch, acp, run_mode):
-            rows = [{"key": k, "pr_url": pr, "command": _child_cmd(pr),
-                     "exit_code": ""} for k, pr in reviewable]
-            _print_rows(rows, json_output, csv_output=False,
-                        columns=["key", "pr_url", "command", "exit_code"],
-                        title="Review runs", empty="nothing reviewed")
-            from . import cli_harness as _h
-            h_name = harness or store.default_harness()
-            for k, pr in reviewable:
-                _h.record_headless_attempt(
-                    k, "review", _all_child_argv(pr),
-                    f"harness command: {_child_cmd(pr)}",
-                    exit_code=0, harness_name=h_name,
-                    fix_comments=fix_comments,
-                    metadata={"pr_url": pr, "mode": "all-preview"})
-            return
-        rows: list[dict] = []
-
-        if sequential:
-            for idx, (key, pr) in enumerate(reviewable):
-                proc = _spawn(key, pr, step_index=idx)
-                rows.append({"key": key, "pr_url": pr, "exit_code": proc.wait()})
-        else:
-            procs = [(key, pr, _spawn(key, pr, step_index=idx))
-                     for idx, (key, pr) in enumerate(reviewable)]
-            for key, pr, proc in procs:
-                rows.append({"key": key, "pr_url": pr, "exit_code": proc.wait()})
-        if not json_output:
-            for row in rows:
-                eprint(f"{row['key']}: review child exit {row['exit_code']}")
-        _print_rows(rows, json_output, csv_output=False,
-                    columns=["key", "pr_url", "exit_code"],
-                    title="Review runs", empty="nothing reviewed")
-        return
     session_ref = ref
     parse_err: HarnessError | None = None
     try:
@@ -862,7 +762,7 @@ def review(
                 prompt = backend.prompt_for_review(
                     pr_url, worktree=worktree, branch=branch,
                     harness=harness_name,
-                    auto_fix=bool(fix),
+                    auto_fix=False,
                     prodtest_plan_changed=_mr_touches_prodtest_plan(pr_url, str(repo_dir)),
                     then_fix_comments=bool(then_fix_comments),
                     prodtest_warning=_prodtest_fix_warning(pr_url, str(repo_dir)) if then_fix_comments else "",
@@ -938,7 +838,7 @@ def review(
         prompt = backend.prompt_for_review(
             pr_url, worktree=worktree, branch=branch,
             harness=harness_name,
-            auto_fix=bool(fix),
+            auto_fix=False,
             prodtest_plan_changed=_mr_touches_prodtest_plan(pr_url, str(repo_dir)),
             then_fix_comments=bool(then_fix_comments),
             prodtest_warning=_prodtest_fix_warning(pr_url, str(repo_dir)) if then_fix_comments else "",

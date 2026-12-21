@@ -329,10 +329,11 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     else p.delete("q_author")
     setSearchParams(p, { replace: true })
   }
+  const hasBulkScope = selCount > 0 || Boolean(repoFilter)
   function scopeLabel(verb: string): string {
     if (selCount > 0) return `${verb} (${selCount})`
     if (repoFilter) return `${verb} ${repoFilter} (${scopedActiveKeys.length})`
-    return `${verb} all`
+    return verb
   }
   function scopeDetail(allText: string): { label: string; value: string } {
     if (selCount > 0) {
@@ -396,24 +397,21 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     const modelRef = { current: "" }
     const effortRef = { current: "" }
     const targetKeys = selCount > 0 ? [...selected].sort() : repoFilter ? scopedActiveKeys : null
-    if (targetKeys !== null && targetKeys.length === 0) {
+    if (targetKeys === null) return
+    if (targetKeys.length === 0) {
       toast.info(`No active worktrees in ${repoFilter}`)
       return
     }
-    const targeting = targetKeys !== null
     const ok = await confirm({
       action: "sync",
       title: selCount > 0
         ? `Sync ${selCount} selected worktrees`
-        : repoFilter
-          ? `Sync ${repoFilter} (${targetKeys!.length} worktrees)`
-          : "Sync all worktrees",
-      description: targeting
-        ? "Runs sync for each targeted worktree (implies --yes). Same strategy as a single sync: remote rebase by default, local merge with -m."
-        : "Runs sync for every active linked worktree (implies --yes). Same strategy as a single sync: remote rebase by default, local merge with -m.",
+        : `Sync ${repoFilter} (${targetKeys.length} worktrees)`,
+      description:
+        "Runs sync for each targeted worktree (implies --yes). Same strategy as a single sync: remote rebase by default, local merge with -m.",
       destructive: true,
-      confirmLabel: targetKeys ? `Sync ${targetKeys.length}` : "Sync all",
-      details: [scopeDetail("Every active linked worktree")],
+      confirmLabel: `Sync ${targetKeys.length}`,
+      details: [scopeDetail("Selected worktrees")],
       extras: (
         <BulkConfirmExtras
           idPrefix="syncall"
@@ -437,19 +435,6 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
       ...(modelRef.current ? ["--model", modelRef.current] : []),
       ...(effortRef.current ? ["--effort", effortRef.current] : []),
     ]
-    if (!targeting) {
-      try {
-        const { run_id } = await createRun.mutateAsync({
-          command: "sync",
-          args: ["--all", ...extraArgs],
-          confirm: true,
-        })
-        runCreated(run_id, "Sync all")
-      } catch (err) {
-        toast.error(errorText(err))
-      }
-      return
-    }
     for (const key of targetKeys) {
       try {
         const { run_id } = await createRun.mutateAsync({
@@ -467,65 +452,40 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   }
 
   async function handleReviewAll() {
-    const forceAllRef = { current: false }
     const harnessRef = { current: "" }
     const modelRef = { current: "" }
     const effortRef = { current: "" }
     const targetKeys = selCount > 0 ? [...selected].sort() : repoFilter ? scopedActiveKeys : null
-    if (targetKeys !== null && targetKeys.length === 0) {
+    if (targetKeys === null) return
+    if (targetKeys.length === 0) {
       toast.info(`No active worktrees in ${repoFilter}`)
       return
     }
-    const targeting = targetKeys !== null
     const ok = await confirm({
       action: "review",
       title: selCount > 0
         ? `Review ${selCount} selected worktrees`
-        : repoFilter
-          ? `Review ${repoFilter} (${targetKeys!.length} worktrees)`
-          : "Review all worktrees",
-      description: targeting
-        ? "Reviews each targeted worktree (non-TTY). Skips worktrees without a PR/MR, with a live harness, or with unresolved PR comments."
-        : "Reviews every not-reviewed active linked worktree in parallel (non-TTY). Skips worktrees without a PR/MR, with a live harness, or with unresolved PR comments. Reviewed worktrees whose tip moved are reviewed again.",
+        : `Review ${repoFilter} (${targetKeys.length} worktrees)`,
+      description:
+        "Reviews each targeted worktree (non-TTY). Skips worktrees without a PR/MR, with a live harness, or with unresolved PR comments.",
       destructive: true,
-      confirmLabel: targetKeys ? `Review ${targetKeys.length}` : "Review all",
-      details: [scopeDetail("Every active linked worktree")],
+      confirmLabel: `Review ${targetKeys.length}`,
+      details: [scopeDetail("Selected worktrees")],
       extras: (
         <BulkConfirmExtras
           idPrefix="reviewall"
           harnessRef={harnessRef}
           modelRef={modelRef}
           effortRef={effortRef}
-          checkbox={{
-            id: "reviewall-force",
-            label: "Include already-reviewed worktrees",
-            flag: "--force-all",
-            description: "Include already-reviewed and unresolved-comment worktrees too",
-            checkedRef: forceAllRef,
-          }}
         />
       ),
     })
     if (!ok) return
     const extraArgs = [
-      ...(forceAllRef.current ? ["--force-all"] : []),
       ...(harnessRef.current ? ["--harness", harnessRef.current] : []),
       ...(modelRef.current ? ["--model", modelRef.current] : []),
       ...(effortRef.current ? ["--effort", effortRef.current] : []),
     ]
-    if (!targeting) {
-      try {
-        const { run_id } = await createRun.mutateAsync({
-          command: "review",
-          args: ["--all", ...extraArgs],
-          confirm: true,
-        })
-        runCreated(run_id, "Review all")
-      } catch (err) {
-        toast.error(errorText(err))
-      }
-      return
-    }
     for (const key of targetKeys) {
       try {
         const { run_id } = await createRun.mutateAsync({
@@ -547,41 +507,25 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     const modelRef = { current: "" }
     const effortRef = { current: "" }
     const targetKeys = selCount > 0 ? [...selected].sort() : repoFilter ? scopedActiveKeys : null
-    if (targetKeys !== null && targetKeys.length === 0) {
+    if (targetKeys === null) return
+    if (targetKeys.length === 0) {
       toast.info(`No active worktrees in ${repoFilter}`)
       return
     }
-    const targeting = targetKeys !== null
     const ok = await confirm({
       action: "review",
       title: selCount > 0
         ? `Fix PR comments on ${selCount} selected worktrees`
-        : repoFilter
-          ? `Fix PR comments in ${repoFilter} (${targetKeys!.length} worktrees)`
-          : "Fix PR comments on all worktrees",
-      description: targeting
-        ? "Fixes open (not-resolved) PR/MR review comments on each targeted worktree (non-TTY). Validates each finding against the code and PR/MR description, resolves/closes fixed comments, then commits and pushes."
-        : "Fixes open (not-resolved) PR/MR review comments on every active linked worktree with a PR/MR (non-TTY). Validates each finding against the code and PR/MR description, resolves/closes fixed comments (bot comments get a 🚀 reaction), then commits and pushes.",
+        : `Fix PR comments in ${repoFilter} (${targetKeys.length} worktrees)`,
+      description:
+        "Fixes open (not-resolved) PR/MR review comments on each targeted worktree (non-TTY). Validates each finding against the code and PR/MR description, resolves/closes fixed comments, then commits and pushes.",
       destructive: true,
-      confirmLabel: targetKeys ? `Fix ${targetKeys.length}` : "Fix all",
-      details: [scopeDetail("Every active linked worktree with a PR/MR")],
+      confirmLabel: `Fix ${targetKeys.length}`,
+      details: [scopeDetail("Selected worktrees")],
       extras: <BulkConfirmExtras idPrefix="fixall" harnessRef={harnessRef} modelRef={modelRef} effortRef={effortRef} />,
     })
     if (!ok) return
     const harnessArgs = [...(harnessRef.current ? ["--harness", harnessRef.current] : []), ...(modelRef.current ? ["--model", modelRef.current] : []), ...(effortRef.current ? ["--effort", effortRef.current] : [])]
-    if (!targeting) {
-      try {
-        const { run_id } = await createRun.mutateAsync({
-          command: "review",
-          args: ["--all", "--fix-comments", ...harnessArgs],
-          confirm: true,
-        })
-        runCreated(run_id, "Fix all PR comments")
-      } catch (err) {
-        toast.error(errorText(err))
-      }
-      return
-    }
     for (const key of targetKeys) {
       try {
         const { run_id } = await createRun.mutateAsync({
@@ -1061,13 +1005,16 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
               adhocTitle={selCount > 0 ? `Run an adhoc prompt on ${selCount} selected worktrees` : "Run an adhoc prompt (pick worktrees on the Launch tab)"}
               onAdhoc={() => navigate("/launch?mode=adhoc" + (selCount > 0 ? `&ref=${encodeURIComponent([...selected].sort().join("\n"))}` : ""))}
               syncLabel={scopeLabel("Sync")}
-              syncTitle={selCount > 0 ? `Sync ${selCount} selected worktrees` : repoFilter ? `Sync ${repoFilter} active worktrees` : "Sync every active linked worktree"}
+              syncDisabled={!hasBulkScope}
+              syncTitle={selCount > 0 ? `Sync ${selCount} selected worktrees` : repoFilter ? `Sync ${repoFilter} active worktrees` : "Select rows or filter by repo to sync"}
               onSync={() => void handleSyncAll()}
               reviewLabel={scopeLabel("Review")}
-              reviewTitle={selCount > 0 ? `Review ${selCount} selected worktrees` : repoFilter ? `Review ${repoFilter} active worktrees` : "Review every active linked worktree"}
+              reviewDisabled={!hasBulkScope}
+              reviewTitle={selCount > 0 ? `Review ${selCount} selected worktrees` : repoFilter ? `Review ${repoFilter} active worktrees` : "Select rows or filter by repo to review"}
               onReview={() => void handleReviewAll()}
-              fixLabel={selCount > 0 ? `Fix (${selCount})` : repoFilter ? `Fix ${repoFilter} (${scopedActiveKeys.length})` : "Fix all PR comments"}
-              fixTitle={selCount > 0 ? `Fix PR comments on ${selCount} selected worktrees` : repoFilter ? `Fix PR comments on ${repoFilter} active worktrees` : "Fix PR comments on every active linked worktree"}
+              fixLabel={selCount > 0 ? `Fix (${selCount})` : repoFilter ? `Fix ${repoFilter} (${scopedActiveKeys.length})` : "Fix PR comments"}
+              fixDisabled={!hasBulkScope}
+              fixTitle={selCount > 0 ? `Fix PR comments on ${selCount} selected worktrees` : repoFilter ? `Fix PR comments on ${repoFilter} active worktrees` : "Select rows or filter by repo to fix PR comments"}
               onFix={() => void handleFixAll()}
               cleanupLabel={
                 selCount > 0

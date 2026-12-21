@@ -311,7 +311,7 @@ export function Schedules() {
                   required
                   placeholder={
                     form.target_kind === "command"
-                      ? "review --all --yes"
+                      ? "cleanup --merged --yes"
                       : form.target_kind === "flow"
                         ? "template-label"
                         : "action-label"

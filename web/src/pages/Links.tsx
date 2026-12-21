@@ -21,7 +21,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { CheckRow } from "@/components/FieldHelp"
 import { Switch } from "@/components/ui/switch"
 import { useConfirmedRun } from "@/components/RunActions"
 import { getShowWorktree, getVerbose, setShowWorktree as persistShowWorktree } from "@/lib/settings"
@@ -50,7 +49,6 @@ export function Links() {
     persistShowWorktree(value)
   }
   const [refreshing, setRefreshing] = useState(false)
-  const [forceAll, setForceAll] = useState(false)
   const [activeForm, setActiveForm] = useState<null | "set" | "remove" | "register">(
     null,
   )
@@ -67,31 +65,6 @@ export function Links() {
     }
   }
 
-  async function handleReviewAll() {
-    setForceAll(false)
-    await runConfirmed({
-      action: "review",
-      title: "Review all worktrees",
-      description:
-        "Reviews every not-reviewed linked worktree in parallel (non-TTY). Skips worktrees without a PR/MR, with a live harness, or with unresolved PR comments. Reviewed worktrees whose tip moved are reviewed again.",
-      destructive: true,
-      confirmLabel: "Review all",
-      details: [{ label: "Scope", value: "Every linked worktree" }],
-      extras: (
-        <CheckRow
-          id="reviewall-force-links"
-          checked={forceAll}
-          onChange={(v) => setForceAll(v)}
-          label="Include already-reviewed worktrees"
-          flag="--force-all"
-          description="Include already-reviewed and unresolved-comment worktrees too"
-        />
-      ),
-      command: "review",
-      args: ["--all", ...(forceAll ? ["--force-all"] : [])],
-      successMessage: "Review all started",
-    })
-  }
   async function handleCleanupMerged() {
     await runConfirmed({
       action: "cleanup",
@@ -161,9 +134,6 @@ export function Links() {
             </Button>
             <Button variant="outline" size="sm" onClick={() => setActiveForm("register")}>
               <UserPlus aria-hidden /> Register
-            </Button>
-            <Button variant="outline" size="sm" onClick={handleReviewAll}>
-              Review all
             </Button>
             <Button variant="outline" size="sm" onClick={handleCleanupMerged}>
               Cleanup merged

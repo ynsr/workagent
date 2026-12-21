@@ -13,7 +13,7 @@ Applies to `serve` backend passthrough, API contract, and `web/src/` frontend.
 
 ## Serve (`src/workagent/webapp.py`, `web_runs.py`, `web_runs_routes.py`)
 - `create_app` lazy-imports behind `web` extra; guards Host allowlist, JSON-only bodies, Origin==Host. Read endpoints reuse in-process CLI helpers (`/api/status|path|repos|links|doctor|issues|candidates`).
-- Mutations spawn `sys.executable -m workagent` children with `command_argv`-shaped argv (`--yes` on confirm, `--force` on cleanup/register). Registry ≤100 runs, ≤10k lines each; 409 per target key (`review:<ref>`, `sync:all`, `open:<ref>`, `message:<ref>`…). SSE with `Last-Event-ID` replay; cancel SIGTERM→SIGKILL. SPA catch-all serves `web/dist/`.
+- Mutations spawn `sys.executable -m workagent` children with `command_argv`-shaped argv (`--yes` on confirm, `--force` on cleanup/register). Registry ≤100 runs, ≤10k lines each; 409 per target key (`review:<ref>`, `sync:<ref>`, `open:<ref>`, `message:<ref>`…). SSE with `Last-Event-ID` replay; cancel SIGTERM→SIGKILL. SPA catch-all serves `web/dist/`.
 - `confirm:true→--yes`, `force:true→--force`. Error shape `{"error":{"code","message"}}`; exit→state `0 succeeded/1 failed/2 needs_input`.
 - Service lifecycle CLI-only (skipped in web passthrough); `GET /api/service` read-only `{"installed","active","state"}` always 200.
 

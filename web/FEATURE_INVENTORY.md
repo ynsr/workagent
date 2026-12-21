@@ -29,7 +29,7 @@ subcommand. `-q` is deliberately not exposed in the UI (prompt exclusion).
 | `start --plan` | mutating | Implement/Plan segmented toggle (Launch Start form + candidate Start dialog; persisted in `launch.prefs.v1`) | `start` | no | | plan-mode prompt (no implementation, brainstorm via the `brainstorming` skill, write spec+plan MDs, push + open PR/MR, stop); without `--plan` the prompt names existing spec/plan files; flow `start` steps take `plan: true` (ChainEditor checkbox, headless `_pick` + terminal/manual `START_FLAGS`) |
 | `review REF` | mutating | — | `review` | no | parse failure; not a PR/MR ref and no discoverable PR; tracker linked to 2+ repos without `--repo` (#29, exit 2 naming candidates) | repo picker (TTY) |
 | `review --repo/--depth/--harness/--no-tty/--launch/--terminal/--dry-run/--yes/--json` | mutating | `<HarnessPicker>` (Launch Review tab, Dashboard Review-all/Fix-all confirms) | `review` | no | as above | as above (`--terminal` XOR `--launch`, same spawn/lock semantics as `start --terminal`) |
-| `review --then-fix-comments` | mutating | — | `review` | no | with `--fix-comments`/`--all` (2) | chains a fix run after review exit 0 (headless auto; preview/terminal print follow-up); **deprecated: use flows; ignored inside flow templates** |
+| `review --then-fix-comments` | mutating | — | `review` | no | with `--fix-comments` (2) | chains a fix run after review exit 0 (headless auto; preview/terminal print follow-up); **deprecated: use flows; ignored inside flow templates** |
 | `cleanup --merged [--force/--dry-run/--json]` | mutating | — | `cleanup:all` | **yes** (per merged/closed link) | `--merged` w/o `--yes` non-interactive (2); ref given with `--merged` (2) | none — requires `--yes`; skips live-harness/invalid worktrees |
 | `cleanup --released [--yes/--dry-run/--json]` (+ optional ref) | mutating | — | `cleanup:all` (no ref) else `cleanup:<ref>` | **yes** (closes tracker issue only; worktrees/branches/PRs untouched) | `--released` w/o `--yes` non-interactive (2) | closes `done` for links whose branch tip is ancestor of `origin/<release_branch>`; skips deactivated/no-release-branch/unreleased |
 | `open REF` | read-only-ish (OS opener) | — | `open:<ref>` | no | no linked state (2), invalid/missing worktree (1), no opener (1) | none — prints the worktree path |
@@ -49,13 +49,12 @@ subcommand. `-q` is deliberately not exposed in the UI (prompt exclusion).
 | `cd REF` | read-only | `_resolve_session_key` + links | — | no | unknown ref (2), missing worktree (1) | none |
 | `sync [REF] [--no-auto-register]` | mutating | `<HarnessPicker>` (Dashboard Sync confirm) | `sync:<ref>` | yes-ish (rebase/merge + push) | ref resolution; dirty worktree (1); `--no-auto-register` w/o link (2) | conflict: TTY confirm; `--harness`/`--yes` run selected/default harness; unlinked PR/MR auto-registers unless `--no-auto-register` |
 | `sync -m/--merge` / `--rebase` | mutating | `<SyncActionSelect>` (Launch Sync tab), Sync method select (`ChainEditor`), `<BulkConfirmExtras>` | `sync:<ref>` | yes-ish | | `--rebase` is default; mutually exclusive with `--merge` |
-| `sync --harness NAME` | mutating | `<HarnessPicker>` (Dashboard Sync / Sync-all confirms, Launch Sync tab) | `sync:<ref>` | yes-ish | unsupported harness name | launches selected harness on conflicts (default: configured `default_harness`) |
-| `sync --all` | mutating | — | `sync:all` | yes-ish | | implies `--yes` |
+| `sync --harness NAME` | mutating | `<HarnessPicker>` (Dashboard Sync confirm, Launch Sync tab) | `sync:<ref>` | yes-ish | unsupported harness name | launches selected harness on conflicts (default: configured `default_harness`) |
 | `sync --yes/--force/-y` | mutating | — | `sync:<ref>` | yes-ish | | runs configured/selected harness headless on conflicts |
 | `sync --dry-run` | read-only-ish | — | `sync:<ref>` | no | | none |
 | `sync --json` | mutating | — | `sync:<ref>` | yes-ish | | |
 | `prodtest plan REF [--update] [--harness/--launch/--terminal/--no-tty/--dry-run/--yes/--json] [--session-file/--env-file/--extra-prompt]` | mutating | `<HarnessPicker>` (ProdtestLaunch) | `prodtest:<ref>` | no (spawns agent) | no linked state (2), launch+terminal (2) | TTY confirm; non-TTY needs `--yes`; issue-key first, worktree ref as accelerator; `running` status on lock acquire; `worktree_ref` persisted |
-| `prodtest run REF [--fix-mode report-only\|issue\|issue+mr] [--skip-version-gate] [--run-dir] [--launch/--terminal/--no-tty/--dry-run/--yes/--json] [--harness/--session-file/--env-file/--extra-prompt]` / `prodtest run --all` | mutating | `<HarnessPicker>` (ProdtestLaunch) | `prodtest:<ref>` / `prodtest:run-all` | yes (ephemeral checkout run) | no release recorded (2), bad fix-mode (2), held lock (1), ref with --all (2), --run-dir/--session-file with --all (2) | TTY confirm; non-TTY needs `--yes`; per-issue lock + timeout kill; `--all` runs eligible keys sequentially in-process with `skipped:<reason>` rows, continuing past failures; verdict persisted to `run_results` JSON |
+| `prodtest run REF [--fix-mode report-only\|issue\|issue+mr] [--skip-version-gate] [--run-dir] [--launch/--terminal/--no-tty/--dry-run/--yes/--json] [--harness/--session-file/--env-file/--extra-prompt]` | mutating | `<HarnessPicker>` (ProdtestLaunch) | `prodtest:<ref>` | yes (ephemeral checkout run) | no release recorded (2), bad fix-mode (2), held lock (1) | TTY confirm; non-TTY needs `--yes`; per-issue lock + timeout kill; verdict persisted to `run_results` JSON |
 | `prodtest delete REF [--json]` | mutating | — | `config` | yes (row delete) | unknown issue key (2) | Prodtests page per-row Delete |
 | `prodtest cleanup [--yes] [--dry-run] [--json]` | mutating | — | `prodtest:cleanup` | yes (row deletes) | | Prodtests page Cleanup-passed button; drops every `passed` row; non-TTY needs `--yes` (2) |
 | `adhoc REF… --prompt TEXT [--launch/--terminal/--acp] [--harness/--model/--effort] [--extra-prompt] [--env-file] [--session-file] [--continue-run ID] [--follow-up] [--dry-run] [--yes] [--json] [--no-auto-register]` | mutating | `<HarnessPicker>` + `<RunModeSelect>` (Launch Adhoc tab, MessageRowActions adhoc, WorktreeWorkspace Follow-up Composer) | `adhoc:<first-ref>` | no (spawns agent) | no linked state (2), blank prompt (2), launch+terminal+acp XOR (2) | TTY confirm (single prompt when auto-registering PR/MR); non-TTY needs `--yes`; `--continue-run`/`--follow-up` resumes ACP session (`session/load` or transcript-context fallback) and links `continued_from_run_id` |
@@ -160,13 +159,14 @@ flags, `--force`-required conflicts (register), repo-picker aborts.
 ## Concurrency target keys (409 on collision)
 
 - `start` — one agent launch at a time (also protects gitsmith index writes).
-- `review:<ref>` — one review per PR ref; `review:all` for bulk.
-- `prodtest:<ref>` — one prodtest plan/run per issue ref; `prodtest:run-all` for `run --all` (single sequential bulk run in-process).
+- `review:<ref>` — one review per PR ref.
+- `prodtest:<ref>` — one prodtest plan/run per issue ref.
 - `adhoc:<first-ref>` — one adhoc run per first ref.
 - `cleanup:<normalized ref>` — one cleanup per worktree ref; `--merged`
   keys as `cleanup:all` (one bulk sweep at a time).
-- Dashboard toolbar acts on the `?sel=` selection when non-empty (N sequential
-  per-key runs under one confirm), else `--all`/`--merged`; `review --all`
+- Dashboard toolbar acts on the `?sel=` selection or active repo filter (N
+  per-key runs under one confirm); Sync/Review/Fix are disabled when neither
+  is set.
 - `open:<ref>` — one opener spawn per ref (harmless, but keeps the
   registry consistent).
 - `register`, `repo:add`, `repo:remove`, `link:set`, `link:remove` — config

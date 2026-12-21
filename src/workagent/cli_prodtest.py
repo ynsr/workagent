@@ -231,7 +231,6 @@ _LAZY_EXPORTS = {
     "_plan_filename": "cli_prodtest_plan",
     "_FIX_MODES": "cli_prodtest_run",
     "_prodtest_eligibility": "cli_prodtest_run",
-    "_run_all": "cli_prodtest_run",
     "_run_one": "cli_prodtest_run",
     "_run_timeout_s": "cli_prodtest_run",
     "_plan_stored_divergence": "cli_prodtest_checks",

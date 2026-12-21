@@ -66,19 +66,25 @@ describe("ProdtestLaunch harness integration", () => {
     })
   })
 
-  it("emits --harness on prodtest run --all", async () => {
-    const user = userEvent.setup()
+  it("requires a ref and disables Run prodtest when ref is empty", () => {
     renderProdtestLaunch("/prodtest-launch")
+
+    expect(screen.getByRole("button", { name: "Run prodtest" })).toBeDisabled()
+  })
+
+  it("emits --harness on prodtest run", async () => {
+    const user = userEvent.setup()
+    renderProdtestLaunch("/prodtest-launch?ref=IPG-10")
 
     await user.click(screen.getByRole("button", { name: /^Harness, model, and effort/ }))
     await user.click(screen.getByRole("radio", { name: "agy" }))
     await user.keyboard("{Escape}")
-    await user.click(screen.getByRole("button", { name: "Run all prodtests" }))
+    await user.click(screen.getByRole("button", { name: "Run prodtest" }))
     await user.click(screen.getByRole("button", { name: "Launch" }))
 
     expect(mutateAsync).toHaveBeenCalledWith({
       command: "prodtest",
-      args: ["run", "--all", "--harness", "agy"],
+      args: ["run", "IPG-10", "--harness", "agy"],
       confirm: true,
     })
   })

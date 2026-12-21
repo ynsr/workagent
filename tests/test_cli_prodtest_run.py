@@ -192,28 +192,30 @@ def _run_all_links(monkeypatch, links, plan_path="p.yaml"):
     }.get(key))
 
 
-def test_run_all_dry_run_lists_eligible_and_skips(isolated_config, tmp_path, monkeypatch):
-    import json
-    from workagent import cli
+def test_prodtest_eligibility_helper_and_all_flag_rejected(isolated_config, tmp_path, monkeypatch):
+    from workagent import cli, cli_prodtest_run
     plan = tmp_path / "p.yaml"
     plan.write_text("plan_version: 1\n")
     (tmp_path / ".workagent" / "prodtest" / "plans").mkdir(parents=True)
     (tmp_path / ".workagent" / "prodtest" / "plans" / "D.yaml").write_text("plan_version: 1\n")
-    _run_all_links(monkeypatch, {
+    links = {
         "jira:A": {"worktree": str(tmp_path), "issue": "A"},
         "jira:B": {"worktree": str(tmp_path), "issue": "B"},
         "jira:C": {"worktree": str(tmp_path), "issue": "C"},
         "jira:D": {"worktree": str(tmp_path), "issue": "D"},
-    }, plan_path=str(plan))
+    }
+    _run_all_links(monkeypatch, links, plan_path=str(plan))
+
+    eligible, skipped = cli_prodtest_run._prodtest_eligibility(links)
+    assert [row[0] for row in eligible] == ["jira:A", "jira:D"]
+    skipped_by_key = {row["key"]: row["status"] for row in skipped}
+    assert skipped_by_key == {
+        "jira:B": "skipped:no-release",
+        "jira:C": "skipped:no-release",
+    }
+
     r = runner.invoke(cli.app, ["prodtest", "run", "--all", "--dry-run", "--json"])
-    assert r.exit_code == 0, r.output
-    rows = json.loads(r.stdout)["results"]
-    by_key = {row["key"]: row for row in rows}
-    assert by_key["jira:A"]["status"] == "dry-run"
-    assert by_key["jira:B"]["status"] == "skipped:no-release"
-    assert by_key["jira:C"]["status"] == "skipped:no-release"
-    # Empty stored plan_path but a valid canonical on-disk plan → eligible.
-    assert by_key["jira:D"]["status"] == "dry-run"
+    assert r.exit_code == 2, r.output
 
 
 def test_run_all_rejects_ref_and_run_dir(isolated_config, tmp_path, monkeypatch):

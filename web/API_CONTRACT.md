@@ -434,17 +434,14 @@ Response 202: `{"run_id": "abc123"}` — `409 {code:"conflict"}` when
 another run holds the same target key.
 
 ### Target keys (409 collisions)
-`start`, `review:<ref>` / `review:all` (`--all`, plus `--force-all` to
-re-include already-reviewed and unresolved-comment worktrees),
+`start`, `review:<ref>`, `sync:<ref>`,
 `cleanup:<ref>` / `cleanup:all`, `action:<label>:<ref>` / `config` (template CRUD),
 `flow:<template>:<ref>` / `config` (template CRUD, `config show`/`config set`),
-`prodtest:<ref>` / `prodtest:run-all` — one prodtest plan/run per issue ref,
+`prodtest:<ref>` — one prodtest plan/run per issue ref,
 `adhoc:<first-ref>` — one adhoc run per ref. `prodtest plan <ref>` generates
 the plan; `prodtest run <ref>` runs it at its release SHA (issue-key first,
 worktree ref as accelerator); `prodtest list` / `prodtest status <ref>` are
-read endpoints for the pages below. `prodtest run --all` runs every
-released/stored plan sequentially in-process
-(dry-run rows / `skipped:<reason>` / continue-past-failure).
+read endpoints for the pages below.
 `prodtest delete <ref> [--json]` drops one prodtest row; `prodtest cleanup
 [--yes] [--dry-run] [--json]` drops every `passed` row (Prodtests page
 per-row Delete + Cleanup-passed buttons; requires `--yes` non-TTY).
@@ -460,8 +457,7 @@ SHA recorded, awaiting run; `running` = lock held by a live run; `passed` /
 `run_results` (JSON verdict payload). `GET /api/prodtests/{ref}` → one item
 (404 `unknown prodtest item`). `/prodtests` (badge-link target of the
 Dashboard prodtest cell; `?issue=` pre-filters) owns Plan/Run buttons; the
-separate `/prodtest-launch` page owns the plan/run form (empty ref + Run =
-`run --all`). `cleanup <ref> --create-prodtest` keeps the prodtest row while
+separate `/prodtest-launch` page owns the plan/run form (ref required). `cleanup <ref> --create-prodtest` keeps the prodtest row while
 tearing down the worktree; the run-time binding check (not cleanup) catches
 stale plans.
 
