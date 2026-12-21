@@ -373,4 +373,74 @@ describe("WorktreeFeedbackTimeline", () => {
 
     expect(screen.getAllByText("CI cancelled")).toHaveLength(1)
   })
+
+  it("opens a confirmation dialog instead of calling cleanup directly when onCleanup is omitted", async () => {
+    mockTimeline.mockReturnValue({
+      data: {
+        ref: "jira:IPG-146",
+        checks: [],
+        threads: [],
+        events: [],
+        summary: { failing_checks: [], unresolved_threads: 0 },
+      },
+      isLoading: false,
+      isError: false,
+    })
+
+    const entry: WorktreeEntry = {
+      branch: "feat/146",
+      worktree: "/tmp/wt",
+      repo: "/tmp/repo",
+      kanban_column: "ready_to_merge",
+      pr_detail: {
+        number: 146,
+        state: "merged",
+        url: "https://github.com/o/r/pull/146",
+        title: "Merged PR",
+        author: "alice",
+        tool: "gh",
+      },
+    }
+
+    wrap(<WorktreeFeedbackTimeline worktreeKey="jira:IPG-146" entry={entry} />)
+
+    fireEvent.click(screen.getByRole("button", { name: /^Cleanup$/i }))
+    expect(mockMutate).not.toHaveBeenCalled()
+
+    const dialog = await screen.findByRole("alertdialog")
+    expect(dialog).toHaveTextContent("Cleanup jira:IPG-146?")
+    expect(dialog).toHaveTextContent(/Removes the local worktree directory for jira:IPG-146/i)
+
+    const cancelBtn = screen.getByRole("button", { name: /^Cancel$/i })
+    await waitFor(() => {
+      expect(cancelBtn).toHaveFocus()
+    })
+
+    fireEvent.click(cancelBtn)
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument()
+    })
+    expect(mockMutate).not.toHaveBeenCalled()
+
+    // Re-open and confirm
+    fireEvent.click(screen.getByRole("button", { name: /^Cleanup$/i }))
+    const confirmBtn = await screen.findByRole("button", { name: /^Cleanup$/i })
+    fireEvent.click(confirmBtn)
+
+    await waitFor(() => {
+      expect(mockMutate).toHaveBeenCalledTimes(1)
+    })
+    expect(mockMutate).toHaveBeenCalledTimes(1)
+    const callArgs = mockMutate.mock.calls[0] as [
+      { command: string; args: string[]; confirm: boolean },
+      { onSuccess: () => void; onError: (err: unknown) => void },
+    ]
+    expect(callArgs[0]).toEqual({
+      command: "cleanup",
+      args: ["jira:IPG-146"],
+      confirm: true,
+    })
+    expect(typeof callArgs[1].onSuccess).toBe("function")
+    expect(typeof callArgs[1].onError).toBe("function")
+  })
 })

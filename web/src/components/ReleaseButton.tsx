@@ -64,7 +64,7 @@ export function ReleaseButton({ repo, compact }: { repo: string; compact?: boole
         ...(runProdtest ? ["--run-prodtest"] : []),
         ...(noStatus ? ["--no-status"] : []),
       ],
-      successLabel: "released",
+      successLabel: "started",
     })
   }
 

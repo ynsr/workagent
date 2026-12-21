@@ -210,9 +210,9 @@ function ConfirmDialog({
           </div>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel autoFocus={Boolean(pending.destructive)}>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            autoFocus
+            autoFocus={!pending.destructive}
             onClick={handleConfirm}
             className={
               pending.destructive

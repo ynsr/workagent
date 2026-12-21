@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Require confirmation for timeline Cleanup, fix premature release toast, focus Cancel in destructive dialogs, and fix Dashboard toast copy [306]
 - Add release-scoped `prodtest run --repo` validation with deployment pipeline and version gates, per-feature and overall reports, `release --run-prodtest` / Release card toggle, `prodtest_run` flow step, and Prodtests release runs UI [316]
 - Refactor external data caches into persistent SQLite read tables with a background CacheScheduler, /api/caches status and control API, and Cache Status dialog [315]
 - Remove bulk --all flags from review, sync, and prodtest run across CLI, web API, scheduler, and UI (keeping link destroy-deleted --all) [347]

@@ -16,6 +16,16 @@ import { toast } from "sonner"
 import { prUrl, type PrCheckRow, type PrReviewThreadRow, type WorktreeEntry, type WorktreeEventRow } from "@/lib/api"
 import { isFailingCheck, resolveFixCiPrompt } from "@/lib/fixCiPrompt"
 import { useCreateRun, useWorktreeTimeline } from "@/lib/queries"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { errorText } from "@/components/StatusFeedback"
@@ -106,6 +116,7 @@ export function WorktreeFeedbackTimeline({
   const createRun = useCreateRun()
   const [expandedLogId, setExpandedLogId] = useState<number | null>(null)
   const [isFetchingCiLogs, setIsFetchingCiLogs] = useState(false)
+  const [cleanupConfirmOpen, setCleanupConfirmOpen] = useState(false)
 
   const checks: PrCheckRow[] = data?.checks ?? []
   const threads: PrReviewThreadRow[] = data?.threads ?? []
@@ -162,10 +173,15 @@ export function WorktreeFeedbackTimeline({
       onCleanup()
       return
     }
+    setCleanupConfirmOpen(true)
+  }
+
+  const handleConfirmCleanup = () => {
+    setCleanupConfirmOpen(false)
     createRun.mutate(
-      { command: "cleanup", args: [worktreeKey, "--yes"], confirm: true },
+      { command: "cleanup", args: [worktreeKey], confirm: true },
       {
-        onSuccess: () => toast.success("Started Cleanup run"),
+        onSuccess: () => toast.success(`Cleanup ${worktreeKey} started`),
         onError: (err) => toast.error(errorText(err)),
       },
     )
@@ -365,6 +381,29 @@ export function WorktreeFeedbackTimeline({
           </ol>
         </div>
       ) : null}
+
+      <AlertDialog open={cleanupConfirmOpen} onOpenChange={setCleanupConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2">
+              <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-full bg-destructive" />
+              Cleanup {worktreeKey}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Removes the local worktree directory for {worktreeKey}, deletes its local branch, and closes the linked tracker issue.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel autoFocus>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleConfirmCleanup}
+              className="bg-destructive text-white hover:bg-destructive/90"
+            >
+              Cleanup
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   )
 }

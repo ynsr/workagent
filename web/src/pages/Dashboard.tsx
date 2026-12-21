@@ -694,7 +694,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
       try {
         const cmd = opts.action === "deactivate" ? ["deactivate", key] : ["remove", key, ...(opts.hardDelete ? ["--hard-delete"] : [])]
         const { run_id } = await createRun.mutateAsync({ command: "link", args: cmd, confirm: true })
-        runCreated(run_id, opts.action === "deactivate" ? `Deactivated ${key}` : `Deleted ${key} from DB`)
+        runCreated(run_id, opts.action === "deactivate" ? `Deactivate ${key}` : `Delete ${key} from DB`)
       } catch (err) {
         toast.error(errorText(err))
       }
@@ -738,7 +738,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         args: ["reactivate", key],
         confirm: true,
       })
-      runCreated(run_id, `Reactivated ${key}`)
+      runCreated(run_id, `Reactivate ${key}`)
     } catch (err) {
       toast.error(errorText(err))
     }
@@ -751,7 +751,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         args: ["undelete", key],
         confirm: true,
       })
-      runCreated(run_id, `Undeleted ${key}`)
+      runCreated(run_id, `Undelete ${key}`)
     } catch (err) {
       toast.error(errorText(err))
     }
@@ -774,7 +774,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         args: ["destroy-deleted", key],
         confirm: true,
       })
-      runCreated(run_id, `Destroyed ${key}`)
+      runCreated(run_id, `Destroy ${key}`)
       void qc.invalidateQueries({ queryKey: queryKeys.statusAll })
     } catch (err) {
       toast.error(errorText(err))
@@ -870,7 +870,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         confirm: true,
       })
       runId = created.run_id
-      runCreated(runId, "Stale git worktree cleanup started")
+      runCreated(runId, "Stale git worktree cleanup")
       const terminal = await waitForRunTerminal(runId)
       if (!terminal) {
         toast.info("Stale git worktree cleanup still running", {
