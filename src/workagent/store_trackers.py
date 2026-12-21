@@ -482,6 +482,7 @@ def remove_repo_row(path: Path, name: str) -> bool:
         keys = [r[0] for r in conn.execute(
             "SELECT ref_key FROM worktrees WHERE repo_key = ?", (name,))]
         cur = conn.execute("DELETE FROM repos WHERE key_ref = ?", (name,))
+        conn.execute("DELETE FROM release_diff_cache WHERE repo_key = ?", (name,))
         _purge_dependents_conn(conn, keys)
         return cur.rowcount > 0
 

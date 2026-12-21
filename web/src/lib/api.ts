@@ -943,6 +943,47 @@ export const api = {
             body: JSON.stringify(body),
           },
     ),
+
+  /** GET /api/caches — freshness, row counts, and scheduler status for all managed DB caches. */
+  caches: () => request<CachesResponse>("/api/caches"),
+
+  /** POST /api/caches/{name}/refresh — soft-invalidate and enqueue background refresh (202). */
+  refreshCache: (name: string) =>
+    request<CacheActionResponse>(`/api/caches/${encodeURIComponent(name)}/refresh`, {
+      method: "POST",
+    }),
+
+  /** POST /api/caches/{name}/clear — delete rows and enqueue background rebuild (202). */
+  clearCache: (name: string) =>
+    request<CacheActionResponse>(`/api/caches/${encodeURIComponent(name)}/clear`, {
+      method: "POST",
+    }),
+}
+
+export type CacheStatus = "fresh" | "stale" | "refreshing" | "error" | "empty"
+
+export interface CacheEntry {
+  name: string
+  label: string
+  row_count: number
+  updated_at: string | null
+  freshness_threshold_s: number
+  poll_interval_s: number
+  remaining_seconds: number
+  next_refresh_at: string | null
+  status: CacheStatus
+  last_error: string | null
+}
+
+export interface CachesResponse {
+  caches: CacheEntry[]
+}
+
+export interface CacheActionResponse {
+  name: string
+  action: "refresh" | "clear"
+  accepted: boolean
+  deleted?: number
 }
 
 export type ScheduleTargetKind = "flow" | "action" | "command"

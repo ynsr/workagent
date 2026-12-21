@@ -1234,10 +1234,24 @@ def test_change_log_triggers_and_pruning(tmp_path):
         conn.execute("UPDATE pr_review_threads SET resolved = 1 WHERE worktree_ref = 'jira:IPG-1'")
         conn.execute("DELETE FROM pr_review_threads WHERE worktree_ref = 'jira:IPG-1'")
 
+        conn.execute(
+            "INSERT INTO release_caps (cache_key, payload, updated_at) VALUES (?, ?, ?)",
+            ("gh|/tmp/demo|main", "{}", "2026-01-01T00:00:00Z"),
+        )
+        conn.execute("UPDATE release_caps SET payload = '{\"strategy\":[\"ff-push\"]}' WHERE cache_key = 'gh|/tmp/demo|main'")
+        conn.execute("DELETE FROM release_caps WHERE cache_key = 'gh|/tmp/demo|main'")
+
+        conn.execute(
+            "INSERT INTO harness_options (harness, payload, updated_at) VALUES (?, ?, ?)",
+            ("agy", "{}", "2026-01-01T00:00:00Z"),
+        )
+        conn.execute("UPDATE harness_options SET payload = '{\"models\":[]}' WHERE harness = 'agy'")
+        conn.execute("DELETE FROM harness_options WHERE harness = 'agy'")
+
         conn.execute("DELETE FROM worktrees WHERE ref_key = 'jira:IPG-1'")
 
     events = sq.read_change_log(db, after_seq=0, limit=100)
-    assert len(events) == 42
+    assert len(events) == 48
     by_table_op = {(e["table"], e["op"]) for e in events}
     for tbl, _ in sq.CDC_TABLES:
         for op in ("insert", "update", "delete"):
@@ -1246,7 +1260,7 @@ def test_change_log_triggers_and_pruning(tmp_path):
 
     # Pruning keeps at most max_rows newest entries
     deleted = sq.prune_change_log(db, max_rows=5)
-    assert deleted == 37
+    assert deleted == 43
     remaining = sq.read_change_log(db, after_seq=0, limit=100)
     assert len(remaining) == 5
     assert [e["seq"] for e in remaining] == [e["seq"] for e in events[-5:]]

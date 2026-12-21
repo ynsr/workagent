@@ -24,7 +24,8 @@ from .cli_core import (
 # ── candidates ────────────────────────────────────────────────────────
 
 
-def _linked_sets(include_inactive: bool = True, include_deleted: bool = True) -> tuple[set, set, set, set, dict]:
+def _linked_sets(include_inactive: bool = True, include_deleted: bool = True,
+                 *, allow_git: bool = True) -> tuple[set, set, set, set, dict]:
     """Linked URL/branch/path sets shared by the per-source candidate fetchers.
 
     URLs are normalized via `refs.normalize_pr_url` (trailing slash + `.git`
@@ -59,7 +60,7 @@ def _linked_sets(include_inactive: bool = True, include_deleted: bool = True) ->
                 linked_paths.add(str(Path(wt).expanduser().resolve()))
             except OSError:
                 linked_paths.add(wt)
-            if not branch:
+            if not branch and allow_git:
                 live = run_cmd("git", "-C", wt, "branch", "--show-current",
                                check=False)
                 if live and str(live).strip():
@@ -113,9 +114,12 @@ def _fetch_raw_open_prs() -> tuple[list[dict], list[str], bool]:
     return prs, warnings, (any_ok or not attempted)
 
 
-def _filter_unlinked(raw_prs: list[dict]) -> list[dict]:
+def _filter_unlinked(raw_prs: list[dict], *, allow_git: bool = True) -> list[dict]:
     """Drop PR/MRs already linked to a worktree (read-time filtering)."""
-    linked_urls, _, linked_branches, linked_paths, _ = _linked_sets()
+    if allow_git:
+        linked_urls, _, linked_branches, linked_paths, _ = _linked_sets()
+    else:
+        linked_urls, _, linked_branches, linked_paths, _ = _linked_sets(allow_git=False)
     out: list[dict] = []
     for p in raw_prs:
         url = str(p.get("url", ""))
@@ -205,6 +209,49 @@ def _candidate_prs_cached(force: bool = False) -> tuple[list[dict], list[str], b
 
     raw, warnings, served_stale = _refresh()
     return _filter_unlinked(raw), warnings, served_stale
+
+
+def candidate_prs_from_db() -> tuple[list[dict], list[str], str | None, bool, bool]:
+    """Read-only unlinked PR/MR candidates strictly from SQLite (zero CLI calls).
+
+    Returns ``(prs, warnings, updated_at, stale, cold_miss)``.
+    """
+    from . import store_cache as _sc
+    from . import store_sqlite as sq
+
+    db = sq.db_path()
+    cached, fetched_at = sq.get_pr_candidates_cache(db) if db.exists() else ([], None)
+    if fetched_at is None:
+        return [], [], None, True, True
+    stale = not _sc.is_fresh(fetched_at, _prs_cache_ttl())
+    return _filter_unlinked(cached, allow_git=False), [], fetched_at, stale, False
+
+
+def candidate_issues_from_db(
+    days: int = 90,
+    mine: bool = True,
+) -> tuple[list[dict], list[str], str | None, bool, bool]:
+    """Read-only unlinked issue candidates strictly from SQLite (zero CLI calls).
+
+    Returns ``(issues, warnings, updated_at, stale, cold_miss)``.
+    """
+    from . import trackers as _tr
+
+    days = max(1, int(days or _tr._INITIAL_ISSUES_DAYS))
+    _, linked_issue_urls, _, _, links = _linked_sets(allow_git=False)
+    issues, warnings, updated_at, stale, cold_miss = trackers.read_cached_issues(days=days, mine=mine)
+    recent: list[dict] = []
+    for i in issues:
+        key = str(i.get("key", "") or "")
+        if key and refs.matching_issue_keys(key, links):
+            continue
+        url = str(i.get("url", "") or "")
+        if url and refs.normalize_pr_url(url) in linked_issue_urls:
+            continue
+        repo_hint = trackers.default_repo_for_ref(key or url) if (key or url) else ""
+        recent.append({**i, "repo_hint": repo_hint})
+    recent.sort(key=lambda i: str(i.get("created", "")), reverse=True)
+    return recent, warnings, updated_at, stale, cold_miss
 
 
 def _candidate_issues(force: bool = False, days: int = 90,

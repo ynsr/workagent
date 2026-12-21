@@ -372,6 +372,160 @@ def _apply_ci_data(base: dict, data: dict) -> None:
     base["release_ci_url"] = str(data.get("release_ci_url") or "")
 
 
+def fetch_branch_ci_for_repo(
+    repo_name: str,
+    info: dict,
+    default: str,
+    release: str,
+    cached_ci_data: dict | None = None,
+) -> tuple[dict | None, bool]:
+    """Fetch live branch CI for *default* and *release* branches in parallel."""
+    import logging as _logging
+
+    def _safe_branch_ci(branch: str) -> tuple[str | None, str]:
+        from . import refs_ci as _ci
+        tool = str(info.get("tool", "") or "")
+        remote = str(info.get("remote", "") or "")
+        try:
+            ci, ci_url = _ci.fetch_branch_ci(tool, remote, branch, str(info.get("path", "")))
+            return ci, ci_url or ""
+        except Exception as exc:
+            _logging.getLogger(__name__).warning("Branch CI lookup failed for %s/%s: %s", repo_name, branch, exc)
+            return None, ""
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        d_fut = pool.submit(_safe_branch_ci, default)
+        r_fut = pool.submit(_safe_branch_ci, release)
+        d_ci, d_url = d_fut.result()
+        r_ci, r_url = r_fut.result()
+    if d_ci is None and r_ci is None:
+        return None, False
+    is_complete = d_ci is not None and r_ci is not None
+    eff_d_ci, eff_d_url = d_ci, d_url
+    eff_r_ci, eff_r_url = r_ci, r_url
+    if eff_d_ci is None and cached_ci_data is not None:
+        prev_d = str(cached_ci_data.get("default_ci") or "")
+        if prev_d:
+            eff_d_ci = prev_d
+            eff_d_url = str(cached_ci_data.get("default_ci_url") or "")
+    if eff_r_ci is None and cached_ci_data is not None:
+        prev_r = str(cached_ci_data.get("release_ci") or "")
+        if prev_r:
+            eff_r_ci = prev_r
+            eff_r_url = str(cached_ci_data.get("release_ci_url") or "")
+    ci, ci_url = _combine_branch_ci(eff_d_ci, eff_d_url, eff_r_ci, eff_r_url)
+    if ci is None:
+        return None, False
+    return (
+        {
+            "ci": ci,
+            "ci_url": ci_url,
+            "default_ci": eff_d_ci or "",
+            "default_ci_url": eff_d_url,
+            "release_ci": eff_r_ci or "",
+            "release_ci_url": eff_r_url,
+        },
+        is_complete,
+    )
+
+
+def release_status_from_db(repo_name: str) -> tuple[dict, bool]:
+    """Read-only releasability strictly from SQLite (zero git/gh/glab subprocesses).
+
+    Returns ``(payload, cold_miss)``.
+    """
+    import json as _json
+    from . import cache_scheduler as _cs_mod
+    from . import release_lock as _lock
+    from . import store_cache as _sc
+    from . import store_sqlite as _sq
+    from .cli_repo_util import _ci_running_ttl, _ci_ttl
+    from .release_util import worktree_base as _wt_base
+
+    info = store.load_repos().get(repo_name)
+    try:
+        base_dir = str(_wt_base())
+    except Exception:
+        base_dir = ""
+    base: dict = {
+        "repo": repo_name, "path": "", "default_branch": "", "release_branch": "",
+        "diff_count": 0, "behind": 0, "releasable": False, "reason": "", "stale": False,
+        "ci": "", "ci_url": "", "default_ci": "", "default_ci_url": "",
+        "release_ci": "", "release_ci_url": "", "fetched_at": None, "updated_at": None,
+        "refreshing": False, "releasing": False,
+        "dirty": False, "dirty_files": [], "has_remote_diff": True,
+    }
+    if base_dir:
+        try:
+            base["releasing"] = _lock.locked(_lock.lock_path(base_dir, repo_name))
+        except Exception:
+            base["releasing"] = False
+    if not info:
+        base["reason"] = "unknown repo"
+        return base, False
+    default = str(info.get("default_branch", "") or "")
+    release = str(info.get("release_branch", "") or "")
+    base.update(path=str(info.get("path", "")), default_branch=default, release_branch=release)
+    if not release:
+        base["reason"] = "no release branch"
+        return base, False
+    if not default:
+        base["reason"] = "no default branch"
+        return base, False
+    if default == release:
+        base["reason"] = "default and release branch are the same"
+        return base, False
+
+    sched = _cs_mod.get_active_scheduler()
+    is_refreshing = bool(sched and sched.is_refreshing("release_diff_cache", repo_name))
+    force_stale = bool(sched and sched.is_force_stale("release_diff_cache"))
+
+    db = _sq.db_path()
+    entry = _sq.get_release_diff_cache_entry(
+        db, repo_name, default_branch=default, release_branch=release,
+    ) if db.exists() else None
+    branches_match = (
+        entry is not None
+        and (not entry.get("default_branch") or entry.get("default_branch") == default)
+        and (not entry.get("release_branch") or entry.get("release_branch") == release)
+    )
+    if not branches_match or entry is None:
+        base.update(stale=True, refreshing=True, updated_at=None, fetched_at=None)
+        return base, True
+
+    fetched_at = str(entry.get("fetched_at") or "") or None
+    diff_fresh = _sc.is_fresh(fetched_at, _diff_ttl_seconds())
+    ci_stale = False
+    if entry.get("ci_json"):
+        try:
+            parsed_ci = _json.loads(entry["ci_json"])
+            if isinstance(parsed_ci, dict):
+                _apply_ci_data(base, parsed_ci)
+                ci_val = str(parsed_ci.get("ci") or parsed_ci.get("status") or "").lower()
+                ci_thresh = _ci_running_ttl() if ci_val in ("running", "not_started") else _ci_ttl()
+                ci_stale = not _sc.is_fresh(entry.get("ci_fetched_at"), ci_thresh)
+        except Exception:
+            ci_stale = True
+    else:
+        ci_stale = True
+
+    count = int(entry["count"])
+    behind = int(entry.get("behind") or 0)
+    has_remote_diff = bool(entry.get("has_remote_diff", True))
+    base.update(
+        diff_count=count,
+        behind=behind,
+        has_remote_diff=has_remote_diff,
+        releasable=count > 0,
+        reason="" if count > 0 else "already in sync",
+        fetched_at=fetched_at,
+        updated_at=fetched_at,
+        stale=bool(force_stale or not diff_fresh or ci_stale),
+        refreshing=is_refreshing,
+    )
+    return base, False
+
+
 def release_status(repo_name: str, force: bool = False, background: bool = False) -> dict:
     """Read-only releasability for *repo_name* (SWR over release_diff_cache).
 
@@ -618,16 +772,20 @@ def release_status(repo_name: str, force: bool = False, background: bool = False
         return base
     if db is not None:
         try:
+            behind_val = _behind_count(str(info["path"]), default, release)
+            hrd_val = _has_remote_diff(str(info.get("path", "")), default)
             if ci_fetched_live is not None:
                 _sq.set_release_diff_cache(
                     db, repo_name, count,
                     default_branch=default, release_branch=release,
                     ci_json=ci_fetched_live[0], ci_fetched_at=ci_fetched_live[1],
+                    has_remote_diff=hrd_val, behind=behind_val,
                 )
             else:
                 _sq.set_release_diff_cache(
                     db, repo_name, count,
                     default_branch=default, release_branch=release,
+                    has_remote_diff=hrd_val, behind=behind_val,
                 )
             _, fetched_at = _sq.get_release_diff_cache(db, repo_name)
         except Exception as exc:

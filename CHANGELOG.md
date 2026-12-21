@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Refactor external data caches into persistent SQLite read tables with a background CacheScheduler, /api/caches status and control API, and Cache Status dialog [315]
 - Remove bulk --all flags from review, sync, and prodtest run across CLI, web API, scheduler, and UI (keeping link destroy-deleted --all) [347]
 - Overhaul flow run resume semantics (--resume, --from-step) and add command copy/paste in FlowWizard [317]
 - Remove dead then-fix helpers, validate then_fix_comments booleans, tighten use-review-session, and finish gitsmith cleanup [no-issue]

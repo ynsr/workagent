@@ -76,12 +76,15 @@ def _isolate_workagent_env(tmp_path, monkeypatch):
     monkeypatch.setenv("WORKAGENT_CONFIG_DIR", str(cfg))
     monkeypatch.setenv("ANTIGRAVITY_HOME", str(agy))
     monkeypatch.setenv("WORKAGENT_DISABLE_SYSTEMD_ENV", "1")
-    from workagent import swr as _swr
+    monkeypatch.setenv("WORKAGENT_CACHE_SCHEDULER", "0")
+    from workagent import cache_scheduler as _cs, swr as _swr
     _swr.set_background_enabled(False)
+    _cs.set_active_scheduler(None)
     try:
         yield cfg
     finally:
         _swr.set_background_enabled(False)
+        _cs.set_active_scheduler(None)
         os.environ.pop("WORKAGENT_SERVICE", None)
 
 

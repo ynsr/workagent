@@ -216,6 +216,19 @@ def repo_update(
                          (_json3.dumps(ci_ignore_list), name))
         row = conn.execute("SELECT default_branch, release_branch, commands, overlay_buttons, auto_fix_ci, auto_fix_reviews, ci_ignore FROM repos WHERE key_ref = ?",
                            (name,)).fetchone()
+    if ci_ignore_list is not None:
+        try:
+            from . import store_cache as _sc
+            _sc.invalidate_repo_pr_ci_cache(name)
+        except Exception:
+            pass
+        try:
+            from .cache_scheduler import get_active_scheduler as _get_sched
+            sched = _get_sched()
+            if sched is not None:
+                sched.soft_refresh("pr_cache")
+        except Exception:
+            pass
     from .store_trackers import _parse_commands as _pc2
     from .store_trackers import _parse_overlay_buttons as _po2
     from .store_trackers import _parse_ci_ignore as _pci

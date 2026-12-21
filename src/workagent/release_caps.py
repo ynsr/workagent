@@ -15,13 +15,14 @@ import time
 from .errors import HarnessError, run_cmd
 
 def _ttl() -> int:
-    """Fresh TTL for the merge-capability memo (default 10m; WORKAGENT_RELEASE_CAPS_TTL_SECONDS)."""
+    """Freshness threshold for release_caps (default 6h; WORKAGENT_RELEASE_CAPS_TTL_SECONDS)."""
     from .swr import cache_ttl as _cache_ttl
-    return _cache_ttl("WORKAGENT_RELEASE_CAPS_TTL_SECONDS", 600)
+    return _cache_ttl("WORKAGENT_RELEASE_CAPS_TTL_SECONDS", 21600)
 
 
 _CACHE_LOCK = threading.Lock()
 _KEY_LOCKS: dict[tuple[str, str, str], threading.Lock] = {}
+# Retained as a compatibility attribute for tests; persistent storage lives in SQLite release_caps.
 _CACHE: dict[tuple[str, str, str], tuple[float, dict]] = {}
 _AUTH_RE = re.compile(r"401|403|auth|token|unauthorized", re.IGNORECASE)
 
@@ -87,20 +88,41 @@ def _gh_caps(path: str, release_branch: str) -> dict:
 def invalidate(tool: str, path: str, release_branch: str) -> None:
     with _CACHE_LOCK:
         _CACHE.pop((tool, path, release_branch), None)
+    try:
+        from . import store_cache as _sc
+        from . import store_sqlite as _sq
+        _sc.delete_release_caps_entry(
+            _sq.db_path(),
+            _sc.release_caps_key(tool, path, release_branch),
+        )
+    except Exception:
+        pass
 
 
-def get_caps(tool: str, path: str, release_branch: str) -> dict:
+def get_cached_caps(tool: str, path: str, release_branch: str) -> tuple[dict | None, str | None]:
+    """Read-only lookup from SQLite ``release_caps`` (never runs external CLIs)."""
+    try:
+        from . import store_cache as _sc
+        from . import store_sqlite as _sq
+        payload, updated_at = _sc.get_release_caps_entry(
+            _sq.db_path(),
+            _sc.release_caps_key(tool, path, release_branch),
+        )
+        if isinstance(payload, dict):
+            return copy.deepcopy(payload), updated_at
+    except Exception:
+        pass
+    return None, None
+
+
+def refresh_caps(tool: str, path: str, release_branch: str) -> dict:
+    """Probe host CLI for merge capabilities and persist to SQLite ``release_caps``."""
+    from . import store_cache as _sc
+    from . import store_sqlite as _sq
     key = (tool, path, release_branch)
     with _CACHE_LOCK:
-        hit = _CACHE.get(key)
-        if hit and time.monotonic() - hit[0] < _ttl():
-            return copy.deepcopy(hit[1])
         key_lock = _KEY_LOCKS.setdefault(key, threading.Lock())
     with key_lock:
-        with _CACHE_LOCK:
-            hit = _CACHE.get(key)
-            if hit and time.monotonic() - hit[0] < _ttl():
-                return copy.deepcopy(hit[1])
         if tool == "glab":
             method = _glab_merge_method(path)
             strategy = ["gitlab-mr-ff"] if method == "ff" else ["ff-push"]
@@ -116,6 +138,21 @@ def get_caps(tool: str, path: str, release_branch: str) -> dict:
         if not strategy:
             raise HarnessError(f"no merge strategy available for {path}", exit_code=1)
         result = {"strategy": strategy, "raw": raw}
-        with _CACHE_LOCK:
-            _CACHE[key] = (time.monotonic(), copy.deepcopy(result))
+        try:
+            _sc.set_release_caps_entry(
+                _sq.db_path(),
+                _sc.release_caps_key(tool, path, release_branch),
+                result,
+            )
+        except Exception:
+            pass
         return copy.deepcopy(result)
+
+
+def get_caps(tool: str, path: str, release_branch: str, *, force: bool = False) -> dict:
+    from . import store_cache as _sc
+    if not force:
+        cached, updated_at = get_cached_caps(tool, path, release_branch)
+        if cached is not None and _sc.is_fresh(updated_at, _ttl()):
+            return cached
+    return refresh_caps(tool, path, release_branch)

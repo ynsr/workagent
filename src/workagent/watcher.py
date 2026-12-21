@@ -69,33 +69,73 @@ def _refresh_worktree_inputs(
     tool = _tool_for_pr_url(pr_url, cached)
     if not pr_url or not tool:
         return None, "", [], None, []
-    cwd = str(entry.get("repo") or entry.get("worktree") or "").strip() or None
-    try:
-        from . import refs as _refs, refs_ci as _refs_ci
-        ci_state, ci_url, checks = _refs.fetch_ci_details(tool, pr_url, cwd)
-        if ci_state == "failure" and checks:
-            _refs_ci.populate_failing_check_logs(
-                tool, checks, cwd=cwd, fallback_url=ci_url
-            )
-        stats, threads = _refs.fetch_pr_review_details(tool, pr_url, cwd)
-    except Exception as exc:
-        logger.warning("watcher refresh failed for %s (%s): %s", ref_key, pr_url, exc)
-        return None, "", [], None, []
-    try:
-        if ci_state is not None and branch:
-            for c in checks:
-                if not c.get("commit_sha") and head_sha:
-                    c["commit_sha"] = head_sha
-            store.cache_ci_status(branch, ci_state, sha=head_sha or "", ci_url=ci_url,
-                                  repo=str(entry.get("repo") or ""))
-            store.replace_pr_checks(ref_key, checks)
-        if stats is not None and branch:
-            store.cache_review_stats(branch, stats, sha=head_sha or "",
-                                     repo=str(entry.get("repo") or ""))
-            store.replace_pr_review_threads(ref_key, threads)
-    except Exception as exc:
-        logger.warning("watcher refresh persist failed for %s: %s", ref_key, exc)
-    return ci_state, ci_url, checks, stats, threads
+
+    from . import cache_scheduler as _cs_mod, store_cache as _sc
+    sched = _cs_mod.get_active_scheduler()
+    wt_lock = sched.worktree_lock(ref_key) if sched is not None else None
+
+    def _do_refresh() -> tuple[str | None, str, list[dict[str, Any]], dict | None, list[dict[str, Any]]]:
+        # Reuse fresh DB snapshots populated recently by CacheScheduler (avoid duplicate gh/glab calls)
+        if sched is not None and cached:
+            ci_age = _sc.age_seconds(str(cached.get("ci_checked_at") or ""))
+            rev_age = _sc.age_seconds(str(cached.get("reviews_checked_at") or ""))
+            if (
+                ci_age is not None and ci_age < DEFAULT_WATCH_INTERVAL
+                and rev_age is not None and rev_age < DEFAULT_WATCH_INTERVAL
+                and not sched.is_force_stale("pr_checks")
+                and not sched.is_force_stale("pr_review_threads")
+            ):
+                checks_db = store.list_pr_checks(ref_key)
+                threads_db = store.list_pr_review_threads(ref_key)
+                stats_db = (
+                    {
+                        "reviews": int(cached.get("reviews") or 0),
+                        "unresolved": int(cached.get("unresolved") or 0),
+                        "resolved": int(cached.get("resolved") or 0),
+                    }
+                    if all(k in cached for k in ("reviews", "unresolved", "resolved"))
+                    else None
+                )
+                return (
+                    cached.get("ci"),
+                    str(cached.get("ci_url") or ""),
+                    checks_db,
+                    stats_db,
+                    threads_db,
+                )
+
+        cwd = str(entry.get("repo") or entry.get("worktree") or "").strip() or None
+        try:
+            from . import refs as _refs, refs_ci as _refs_ci
+            ci_state, ci_url, checks = _refs.fetch_ci_details(tool, pr_url, cwd)
+            if ci_state == "failure" and checks:
+                _refs_ci.populate_failing_check_logs(
+                    tool, checks, cwd=cwd, fallback_url=ci_url
+                )
+            stats, threads = _refs.fetch_pr_review_details(tool, pr_url, cwd)
+        except Exception as exc:
+            logger.warning("watcher refresh failed for %s (%s): %s", ref_key, pr_url, exc)
+            return None, "", [], None, []
+        try:
+            if ci_state is not None and branch:
+                for c in checks:
+                    if not c.get("commit_sha") and head_sha:
+                        c["commit_sha"] = head_sha
+                store.cache_ci_status(branch, ci_state, sha=head_sha or "", ci_url=ci_url,
+                                      repo=str(entry.get("repo") or ""))
+                store.replace_pr_checks(ref_key, checks)
+            if stats is not None and branch:
+                store.cache_review_stats(branch, stats, sha=head_sha or "",
+                                         repo=str(entry.get("repo") or ""))
+                store.replace_pr_review_threads(ref_key, threads)
+        except Exception as exc:
+            logger.warning("watcher refresh persist failed for %s: %s", ref_key, exc)
+        return ci_state, ci_url, checks, stats, threads
+
+    if wt_lock is not None:
+        with wt_lock:
+            return _do_refresh()
+    return _do_refresh()
 
 
 def compute_nudge_signature(

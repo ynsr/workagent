@@ -93,6 +93,8 @@ export function useServerEvents(): void {
         void qc.invalidateQueries({ queryKey: ["candidates", "issues"] })
         void qc.invalidateQueries({ queryKey: queryKeys.candidatesWorktrees })
         void qc.invalidateQueries({ queryKey: ["release"] })
+        void qc.invalidateQueries({ queryKey: ["harnesses", "options"] })
+        void qc.invalidateQueries({ queryKey: queryKeys.caches })
       }
     }
 
@@ -117,16 +119,28 @@ export function useServerEvents(): void {
           break
         case "pr_cache":
           scheduleInvalidate(queryKeys.statusAll)
+          scheduleInvalidate(queryKeys.caches)
           break
         case "pr_candidates_cache":
           scheduleInvalidate(queryKeys.candidatesPrs)
+          scheduleInvalidate(queryKeys.caches)
           break
         case "issue_cache":
           scheduleInvalidate(["candidates", "issues"])
           scheduleInvalidate(["issues"])
+          scheduleInvalidate(queryKeys.caches)
           break
         case "release_diff_cache":
           scheduleInvalidate(["release"])
+          scheduleInvalidate(queryKeys.caches)
+          break
+        case "release_caps":
+          scheduleInvalidate(["release"])
+          scheduleInvalidate(queryKeys.caches)
+          break
+        case "harness_options":
+          scheduleInvalidate(["harnesses", "options"])
+          scheduleInvalidate(queryKeys.caches)
           break
         case "repos":
           scheduleInvalidate(queryKeys.repos)
@@ -141,6 +155,7 @@ export function useServerEvents(): void {
           break
         case "pr_checks":
         case "pr_review_threads":
+          scheduleInvalidate(queryKeys.caches)
           if (payload.row_key) {
             scheduleInvalidate(queryKeys.worktreeTimeline(payload.row_key))
           } else {

@@ -89,8 +89,8 @@ def test_env_sourced_cache_expires_after_ttl(monkeypatch, tmp_path):
 
 
 def test_options_cache_returns_isolated_deepcopy_and_falls_back_on_error(monkeypatch):
-    web_runs_routes._OPTIONS_CACHE.clear()
     from types import SimpleNamespace
+    import pytest
     from workagent import backend
 
     class _FakeHarness:
@@ -112,13 +112,25 @@ def test_options_cache_returns_isolated_deepcopy_and_falls_back_on_error(monkeyp
     fake = _FakeHarness()
     monkeypatch.setattr(backend, "_load_harnesses", lambda: None)
     monkeypatch.setitem(backend.HARNESSES, "fake_acp", fake)
+
+    # Cold DB read never probes synchronously
+    cold_body, cold_cached, _ = web_runs_routes._cached_harness_options("fake_acp")
+    assert cold_cached is False and fake.calls == 0 and cold_body["models"] == []
+
+    # Background refresh populates SQLite
+    web_runs_routes.refresh_harness_options_to_db("fake_acp")
+    assert fake.calls == 1
+
     body1, cached1, warn1 = web_runs_routes._cached_harness_options("fake_acp")
-    assert cached1 is False and warn1 is None
+    assert cached1 is True and warn1 is None
     body1["models"].append({"id": "mutated", "name": "Mutated"})
     body2, cached2, _ = web_runs_routes._cached_harness_options("fake_acp")
     assert cached2 is True
     assert len(body2["models"]) == 1
-    # Refresh fails -> falls back to last-known cached options with warning
-    body3, cached3, warn3 = web_runs_routes._cached_harness_options("fake_acp", refresh=True)
+
+    # Failed refresh raises to caller and preserves last-known cached DB row
+    with pytest.raises(RuntimeError, match="acp crashed"):
+        web_runs_routes.refresh_harness_options_to_db("fake_acp")
+    body3, cached3, _ = web_runs_routes._cached_harness_options("fake_acp")
+    assert cached3 is True
     assert len(body3["models"]) == 1
-    assert warn3 is not None and "acp crashed" in warn3

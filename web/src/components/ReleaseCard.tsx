@@ -64,25 +64,14 @@ export function ReleaseCard({ repoFilter = "" }: { repoFilter?: string } = {}) {
     if (!branchedNames.length) return
     setRefreshing(true)
     try {
-      const settled = await Promise.allSettled(
-        branchedNames.map(async (name) => ({
-          name,
-          fresh: await api.releaseStatus(name, { force: true }),
-        })),
-      )
-      const errors: string[] = []
-      for (const r of settled) {
-        if (r.status === "fulfilled") {
-          qc.setQueryData(queryKeys.release(r.value.name), r.value.fresh)
-        } else {
-          errors.push(errorText(r.reason))
-        }
-      }
-      if (errors.length === 0) {
-        toast.success("Release status refreshed")
-      } else {
-        toast.error(errors[0])
-      }
+      await Promise.all([
+        api.refreshCache("release_diff_cache"),
+        api.refreshCache("release_caps"),
+      ])
+      void qc.invalidateQueries({ queryKey: queryKeys.caches })
+      toast.success("Release status refresh queued")
+    } catch (err) {
+      toast.error(errorText(err))
     } finally {
       setRefreshing(false)
     }
