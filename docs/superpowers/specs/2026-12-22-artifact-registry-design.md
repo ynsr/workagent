@@ -24,14 +24,15 @@ Provide a persistent, versioned artifact registry for storing prod test plans, d
   - `update` writes `.versions/v<current_version + 1>` and increments `current_version`. Existing versions are never overwritten or deleted on update.
   - Reads default to `current_version` with optional `--version <N>` (CLI) / `?version=<N>` (API).
 - **Atomicity & error cleanup**:
-  - Write new snapshot bytes to a temporary file inside `<config_dir>/artifacts/<art_id>/.versions/`, flush/fsync, and atomically move into place with `os.replace()`.
-  - Insert/update SQLite rows inside a transaction; if the DB transaction fails, unlink the newly written snapshot file (and remove the empty artifact directory on a failed `add`).
+  - Write new snapshot bytes to a unique temporary file inside `<config_dir>/artifacts/<art_id>/.versions/` (e.g. `.tmp-<uuid>`), then flush and fsync.
+  - On `update`, start a `BEGIN IMMEDIATE` SQLite transaction to serialize concurrent writers, read/increment `current_version`, and insert the new `artifact_versions` row before calling `os.replace(tmp, .versions/v<N>)`. If the transaction fails, unlink only that unique temp file (never a committed `.versions/v<N>`).
+  - On `add`, insert the `artifacts` and `artifact_versions` rows inside a transaction before moving the unique temp file into `.versions/v1`; on DB failure, unlink the unique temp file and remove the empty artifact directory.
   - On `delete`, delete the SQLite row first (`artifact_versions` cascades), then remove `<config_dir>/artifacts/<art_id>/` via `shutil.rmtree(..., ignore_errors=True)`.
 - **Path-traversal protection**: Resolve snapshot paths strictly inside `<config_dir>/artifacts/<art_id>/.versions/` before read or unlink.
 
 ### 2.2 Validation Rules
 - **Size cap**: Hard limit of `10 * 1024 * 1024` bytes (10 MiB) per snapshot version, enforced before writing on both CLI (`exit 2`) and REST API (`HTTP 413`).
-- **Filename validation**: Basename only, non-empty, max 255 characters. Reject `/`, `\`, `..`, NUL bytes (`\x00`), and ASCII control characters (`0x00`–`0x1f`, `0x7f`).
+- **Filename validation**: Basename only, non-empty, max 255 characters. Reject `/`, `\`, exact `.` and `..`, NUL bytes (`\x00`), and ASCII control characters (`0x00`–`0x1f`, `0x7f`). (Substrings like `v1..v2.md` are allowed.)
 - **Kind enum**: Closed set `spec | plan | prodtest | doc | other`.
   - Default when omitted: `prodtest` if `prodtest_ref` is non-empty, otherwise `doc`.
   - Invalid kind → `exit 2` (CLI) / `HTTP 400` (API).
@@ -105,16 +106,16 @@ When `--worktree` or `--prodtest` is omitted on `add` (and as scoping fallback f
 1. **Worktree ref**:
    1. Explicit `--worktree <ref>`
    2. `WORKAGENT_WORKTREE_REF` environment variable
-   3. Longest-prefix match of `Path.cwd().resolve()` against registered `worktrees.path` rows in `state.db`
+   3. Longest path-boundary match of `Path.cwd().resolve()` against non-deleted registered `worktrees.path` rows (`deleted_at = ''`) in `state.db`, matching `cwd == wt_path or cwd.is_relative_to(wt_path)` after resolving both paths (not raw string prefix matching, which would false-match `/wt/foo-bar` against `/wt/foo`). Returns `worktrees.ref_key` (matching `WorktreeWorkspace.tsx`'s `refKey`).
    4. Empty string `""` (unscoped global artifact)
 2. **Prodtest ref**:
    1. Explicit `--prodtest <ref>`
    2. `WORKAGENT_PRODTEST_REF` environment variable
    3. Empty string `""`
 
-Propagate these environment variables at launch time:
-- `src/workagent/cli_harness.py`: export `WORKAGENT_WORKTREE_REF` when launching harness runs in a worktree.
-- `src/workagent/cli_prodtest_plan.py` and `src/workagent/cli_prodtest_run.py`: export `WORKAGENT_PRODTEST_REF` when launching prodtest runs.
+Propagate these environment variables at launch time (saving and restoring `os.environ` in a `finally:` block, matching the existing `WORKAGENT_PARENT_RUN_ID` pattern):
+- `src/workagent/cli_harness.py` (`_run_harness`): `_run_harness()` does not take a `worktree_ref` parameter; derive `WORKAGENT_WORKTREE_REF` from `run_key` / `result` / `detect_worktree_ref(worktree)` and export it when launching harness runs in a worktree.
+- `src/workagent/cli_prodtest_plan.py` and `src/workagent/cli_prodtest_run.py` (`_run_one`): export `WORKAGENT_PRODTEST_REF` before calling `_run_harness`.
 
 ### 3.2 Subcommands
 
@@ -155,11 +156,11 @@ Propagate these environment variables at launch time:
 Mounted inside `webapp.create_app()`.
 
 ### 4.1 JSON-Only Middleware Compatibility
-`webapp.py`'s HTTP middleware requires `Content-Type: application/json` on all non-GET requests with bodies (CSRF protection). Accordingly, `POST /api/artifacts` and `PUT /api/artifacts/{art_id}` accept JSON bodies containing either:
+`webapp.py`'s HTTP middleware requires `Content-Type: application/json` on all non-GET requests with bodies (CSRF protection). Accordingly, `POST /api/artifacts` and `PUT /api/artifacts/{art_id}` accept JSON bodies containing **exactly one** of (neither or both → `HTTP 400`):
 - `"content": "<utf-8 string>"`, or
 - `"content_base64": "<base64-encoded bytes>"`
 
-alongside metadata fields (`filename`, `kind`, `worktree_ref`, `prodtest_ref`, `mime_type`, `note`). Both enforce the 10 MiB decoded byte cap (`HTTP 413`).
+alongside metadata fields (`filename`, `kind`, `worktree_ref`, `prodtest_ref`, `mime_type`, `note`). Decode `content_base64` with `validate=True` (`HTTP 400` on invalid base64) after enforcing a pre-decode length check (`ceil(10 MiB / 3) * 4`) to avoid memory spikes; both paths enforce the 10 MiB decoded byte cap (`HTTP 413`).
 
 ### 4.2 Endpoints
 | Method | Path | Query / Body | Response |
@@ -167,12 +168,14 @@ alongside metadata fields (`filename`, `kind`, `worktree_ref`, `prodtest_ref`, `
 | `GET` | `/api/artifacts` | `?worktree_ref=&prodtest_ref=&kind=&name=` | `200 {"artifacts": [ArtifactSummary, ...]}` |
 | `POST` | `/api/artifacts` | JSON `{filename, content\|content_base64, kind?, worktree_ref?, prodtest_ref?, mime_type?, note?}` | `201 {"artifact": ArtifactSummary}` |
 | `GET` | `/api/artifacts/{art_id}` | — | `200 {"artifact": ArtifactSummary, "versions": [ArtifactVersion, ...]}` |
-| `GET` | `/api/artifacts/{art_id}/content` | `?version=<N>&download=<0\|1>` | `200` raw bytes + `Content-Type: <mime_type>`, `X-Content-Type-Options: nosniff`, `Content-Disposition: inline\|attachment; filename="..."` |
+| `GET` | `/api/artifacts/{art_id}/content` | `?version=<N>&download=<0\|1>` | `200` raw bytes + `Content-Type: <mime_type>`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Content-Disposition: inline\|attachment; ...` |
 | `PUT` | `/api/artifacts/{art_id}` | JSON `{content\|content_base64, filename?, kind?, worktree_ref?, prodtest_ref?, mime_type?, note?}` | `200 {"artifact": ArtifactSummary, "version": ArtifactVersion}` |
 | `DELETE` | `/api/artifacts/{art_id}` | — | `200 {"deleted": "<art_id>"}` |
 
-- `Content-Disposition` uses `attachment` when `download=1` or for non-previewable binary types (`application/octet-stream`, etc.); otherwise `inline`.
-- Standard error shape: `{"error": {"code": "<code_str>", "message": "<msg>"}}` with status codes `400` (validation/invalid kind/bad filename/bad base64), `404` (unknown artifact or version), `413` (exceeds 10 MiB).
+- `Content-Disposition` uses `attachment` when `download=1`, for active document types (`text/html`, `application/xhtml+xml`), or for non-previewable binary types (`application/octet-stream`, etc.); otherwise `inline`. Format filenames safely per RFC 6266 / RFC 5987 (ASCII-safe quoted `filename="..."` fallback escaping/stripping `"` and non-ASCII, plus `filename*=UTF-8''<percent-encoded>` when needed) to prevent header injection and `UnicodeEncodeError` in ASGI/uvicorn.
+- `Content-Security-Policy: default-src 'none'; sandbox` is always set on `/api/artifacts/{art_id}/content` so inline SVG or active content opened directly in a browser tab cannot execute scripts in the `workagent` origin.
+- `?version=` returns `HTTP 400` when non-integer or `< 1`, and `HTTP 404` when a valid integer `>= 1` does not exist.
+- Standard error shape: `{"error": {"code": "<code_str>", "message": "<msg>"}}` with status codes `400` (validation/invalid kind/bad filename/bad base64/invalid version/missing or duplicate content field), `404` (unknown artifact or version), `413` (exceeds 10 MiB).
 
 ### 4.3 JSON Shapes
 ```json
@@ -236,9 +239,9 @@ Author `skills/using-workagent/SKILL.md` in this repository with YAML frontmatte
 ## 7. Verification Strategy
 
 - **Backend unit & integration tests**:
-  - `tests/test_store_artifacts.py`: ID generation, atomic writes, append-only `v1..vN`, 10 MiB cap, filename traversal rejection, MIME detection, kind defaults/validation, delete cleanup, and rollback on DB failure.
+  - `tests/test_store_artifacts.py`: ID generation, atomic writes, append-only `v1..vN`, concurrent `update` safety, 10 MiB cap, filename traversal rejection (allowing `v1..v2.md`), path-boundary `detect_worktree_ref` (ignoring soft-deleted rows), MIME detection, kind defaults/validation, delete cleanup, and rollback on DB failure.
   - `tests/test_cli_artifact.py`: `add`/`list`/`read`/`update`/`delete` with `--json` and stdin `-`, auto-detection from `WORKAGENT_WORKTREE_REF`/`WORKAGENT_PRODTEST_REF`/`cwd`, ambiguity handling on filename read, non-TTY `--yes` gate, and **survival across `workagent cleanup --hard-delete`**.
-  - `tests/test_webapp_artifacts.py`: all REST endpoints (`GET/POST/PUT/DELETE`), base64 binary upload/download, `Content-Disposition` + `X-Content-Type-Options: nosniff`, `400`/`404`/`413` error shapes.
+  - `tests/test_webapp_artifacts.py`: all REST endpoints (`GET/POST/PUT/DELETE`), base64 binary upload/download, `content`/`content_base64` exclusivity & invalid/oversized base64 rejection, `?version=` `400` vs `404`, `Content-Disposition` (RFC 6266/5987, forced `attachment` for HTML/XHTML) + `X-Content-Type-Options: nosniff` + `Content-Security-Policy: default-src 'none'; sandbox`, and `400`/`404`/`413` error shapes.
   - Existing gates: `tests/test_cli_help.py`, `tests/test_webapp_data.py`, `tests/test_store_sqlite.py`.
 - **Frontend tests & gates**:
   - `ArtifactList.test.tsx`, `ArtifactReaderDialog.test.tsx` (Markdown GFM tables/code, expand toggle, version switcher, text/image/binary modes, no raw `<button>` or hex), updated `WorktreeWorkspace.test.tsx`, `Prodtests.test.tsx`, and `useServerEvents.test.ts`.
