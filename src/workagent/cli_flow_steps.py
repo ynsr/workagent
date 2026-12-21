@@ -260,7 +260,7 @@ def run_review_step(key: str, config: dict, fix_comments: bool,
         if fb:
             config = {**config, "repo": fb}
     fix = bool(fix_comments or config.get("fix_comments", False))
-    if not fix and "then_fix_comments" not in config:
+    if not fix and config.get("then_fix_comments") is None:
         config = {**config, "then_fix_comments": True}
     elif fix and "then_fix_comments" in config:
         config = {k: v for k, v in config.items() if k != "then_fix_comments"}

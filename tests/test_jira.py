@@ -4,7 +4,7 @@ import json
 import os
 import subprocess
 
-from workagent import cli, gitwt, refs
+from workagent import cli, gitsmith, refs
 from workagent.errors import HarnessError
 
 
@@ -48,9 +48,9 @@ def test_existing_branch_resumes(monkeypatch, tmp_path):
         if "--resume" in args_list:
             return {"worktree_path": "/wt", "branch": "feat/1--x", "action": "resumed"}
         raise HarnessError("error: branch 'feat/1--x' already exists locally — use --resume")
-    monkeypatch.setattr(gitwt, "_run_start", fake_run)
-    monkeypatch.setattr(gitwt, "_ensure_upstream", lambda result, base: None)
-    out = gitwt.start_worktree(_repo_with_branch(tmp_path, "feat/1--x"),
+    monkeypatch.setattr(gitsmith, "_run_start", fake_run)
+    monkeypatch.setattr(gitsmith, "_ensure_upstream", lambda result, base: None)
+    out = gitsmith.start_worktree(_repo_with_branch(tmp_path, "feat/1--x"),
                                branch="feat/1--x", base="main")
     assert out["resumed"] is True and out["branch"] == "feat/1--x"
     assert any("--resume" in c for c in calls)
@@ -59,9 +59,9 @@ def test_existing_branch_resumes(monkeypatch, tmp_path):
 def test_unrelated_error_still_raises(monkeypatch, tmp_path):
     def fake_run(args_list, repo):
         raise HarnessError("error: something entirely different broke")
-    monkeypatch.setattr(gitwt, "_run_start", fake_run)
+    monkeypatch.setattr(gitsmith, "_run_start", fake_run)
     try:
-        gitwt.start_worktree(_repo_with_branch(tmp_path, "feat/1--x"),
+        gitsmith.start_worktree(_repo_with_branch(tmp_path, "feat/1--x"),
                              branch="feat/1--x", base="main")
     except HarnessError:
         return
@@ -88,9 +88,9 @@ def test_upstream_repair_without_network(tmp_path):
     subprocess.run(["git", "-C", str(wt), "config", "branch.feat/x.merge", "refs/heads/main"],
                    check=True)
     result = {"worktree_path": str(wt), "branch": "feat/x"}
-    gitwt._ensure_upstream(result, "main")
+    gitsmith._ensure_upstream(result, "main")
     assert result.get("upstream_fixed") is True
-    assert gitwt._read_upstream(str(wt), "feat/x") == "origin/feat/x"
+    assert gitsmith._read_upstream(str(wt), "feat/x") == "origin/feat/x"
 
 
 def test_start_dry_run_jira(isolated_config, tmp_path, monkeypatch):
@@ -120,12 +120,12 @@ def test_fetch_base_runs_before_create(monkeypatch, tmp_path):
         if args[:2] == ("git", "rev-parse"):
             return "abc"
         return ""
-    monkeypatch.setattr(gitwt, "require_git_wt", lambda: "gitsmith")
-    monkeypatch.setattr(gitwt, "run_cmd", fake_run_cmd)
-    monkeypatch.setattr(gitwt, "_run_start",
+    monkeypatch.setattr(gitsmith, "require_gitsmith", lambda: "gitsmith")
+    monkeypatch.setattr(gitsmith, "run_cmd", fake_run_cmd)
+    monkeypatch.setattr(gitsmith, "_run_start",
                         lambda args, repo: {"worktree_path": "/wt", "branch": "feat/1--x"})
-    monkeypatch.setattr(gitwt, "_ensure_upstream", lambda result, base: None)
-    gitwt.start_worktree(_repo_with_branch(tmp_path, "feat/1--x"),
+    monkeypatch.setattr(gitsmith, "_ensure_upstream", lambda result, base: None)
+    gitsmith.start_worktree(_repo_with_branch(tmp_path, "feat/1--x"),
                          issue="1", slug="x", base="main")
     fetch = [c for c in calls if c[:3] == ["git", "fetch", "origin"]]
     assert fetch and fetch[0] == ["git", "fetch", "origin",
@@ -141,13 +141,13 @@ def test_fetch_base_failure_still_creates(monkeypatch, tmp_path):
         if args[:3] == ("git", "fetch", "origin"):
             raise HarnessError("offline")
         return ""
-    monkeypatch.setattr(gitwt, "require_git_wt", lambda: "gitsmith")
-    monkeypatch.setattr(gitwt, "run_cmd", fake_run_cmd)
-    monkeypatch.setattr(gitwt, "_run_start",
+    monkeypatch.setattr(gitsmith, "require_gitsmith", lambda: "gitsmith")
+    monkeypatch.setattr(gitsmith, "run_cmd", fake_run_cmd)
+    monkeypatch.setattr(gitsmith, "_run_start",
                         lambda args, repo: {"worktree_path": "/wt", "branch": "feat/1--x"})
-    monkeypatch.setattr(gitwt, "_ensure_upstream", lambda result, base: None)
+    monkeypatch.setattr(gitsmith, "_ensure_upstream", lambda result, base: None)
     monkeypatch.setattr("workagent.cli_core.eprint", lambda m: notes.append(m))
-    out = gitwt.start_worktree(_repo_with_branch(tmp_path, "feat/1--x"),
+    out = gitsmith.start_worktree(_repo_with_branch(tmp_path, "feat/1--x"),
                                issue="1", slug="x", base="main")
     assert out["branch"] == "feat/1--x"
     assert any("main" in n for n in notes)

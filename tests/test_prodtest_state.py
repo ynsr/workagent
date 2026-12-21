@@ -95,7 +95,7 @@ def test_cli_destroy_refuses_prodtest_blocked(tmp_path, monkeypatch, isolated_co
                                      "repo": str(repo), "worktree": str(wt)})
     sq.upsert_prodtest(db, "IPG-9", status="pending_prodtest")
     store.soft_delete_worktree("jira:IPG-9")
-    monkeypatch.setattr(cc.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cc.gitsmith, "cleanup_worktree",
                         lambda *a, **k: {"ok": True})
     import workagent.cli as _cli
     monkeypatch.setattr(_cli, "run_cmd", lambda *a, **k: "")

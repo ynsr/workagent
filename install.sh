@@ -39,6 +39,9 @@ if ! command -v gitsmith &>/dev/null; then
   if [ -d "$DIR/../gitsmith" ] && command -v uv &>/dev/null; then
     uv tool install --force --editable "$DIR/../gitsmith" \
       || echo "warning: could not install gitsmith from $DIR/../gitsmith — install it manually: uv tool install git+https://github.com/ynsr/gitsmith.git"
+  elif [ -d "$DIR/../gitsmith" ] && command -v pipx &>/dev/null; then
+    pipx install --force --editable "$DIR/../gitsmith" \
+      || echo "warning: could not install gitsmith from $DIR/../gitsmith — install it manually: pipx install git+https://github.com/ynsr/gitsmith.git"
   elif command -v uv &>/dev/null; then
     uv tool install --force "git+https://github.com/ynsr/gitsmith.git" \
       || echo "warning: could not install gitsmith — workagent start/review need it: uv tool install git+https://github.com/ynsr/gitsmith.git"

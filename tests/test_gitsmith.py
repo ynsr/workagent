@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from workagent import gitwt
+from workagent import gitsmith
 from workagent.errors import HarnessError
 
 
@@ -42,7 +42,7 @@ def test_ensure_local_branch_materializes_remote_only(tmp_path):
     _git("branch", "-D", "chore/remote-only", cwd=repo)  # now remote-only
     assert not _has_branch(repo, "chore/remote-only")
 
-    gitwt._ensure_local_branch(repo, "chore/remote-only")
+    gitsmith._ensure_local_branch(repo, "chore/remote-only")
 
     assert _has_branch(repo, "chore/remote-only")
     upstream = subprocess.run(["git", "config", "branch.chore/remote-only.merge"],
@@ -58,7 +58,7 @@ def test_ensure_local_branch_keeps_existing_local(tmp_path):
                             cwd=str(repo), capture_output=True, text=True,
                             check=True).stdout
 
-    gitwt._ensure_local_branch(repo, "feat/local")
+    gitsmith._ensure_local_branch(repo, "feat/local")
 
     after = subprocess.run(["git", "rev-parse", "refs/heads/feat/local"],
                            cwd=str(repo), capture_output=True, text=True,
@@ -69,7 +69,7 @@ def test_ensure_local_branch_keeps_existing_local(tmp_path):
 def test_ensure_local_branch_missing_everywhere(tmp_path):
     repo = _origin_clone(tmp_path)
     with pytest.raises(HarnessError) as excinfo:
-        gitwt._ensure_local_branch(repo, "nope/x")
+        gitsmith._ensure_local_branch(repo, "nope/x")
     assert "not found locally or as origin/nope/x" in str(excinfo.value)
 
 
@@ -92,7 +92,7 @@ def test_ensure_local_branch_fetches_stale_mirror(tmp_path):
          "refs/remotes/origin/feat/stale-mirror"],
         cwd=str(repo), capture_output=True, check=False).returncode != 0
 
-    gitwt._ensure_local_branch(repo, "feat/stale-mirror")
+    gitsmith._ensure_local_branch(repo, "feat/stale-mirror")
 
     assert _has_branch(repo, "feat/stale-mirror")
 
@@ -103,7 +103,7 @@ def test_start_worktree_skips_branch_ensure_when_asked(tmp_path, monkeypatch):
     Regression: `_fan_out_related` passes the just-created feature branch,
     which cannot exist in the related repo yet — `_ensure_local_branch`
     errored "not found locally or as origin/<branch>" instead of letting
-    `git-wt start --branch` create it via `worktree add -b`.
+    `gitsmith wt start --branch` create it via `worktree add -b`.
     """
     from unittest.mock import patch
 
@@ -121,10 +121,10 @@ def test_start_worktree_skips_branch_ensure_when_asked(tmp_path, monkeypatch):
     import pytest as _pytest
     from workagent.errors import HarnessError as _HE
     with _pytest.raises(_HE, match="not found locally"):
-        gitwt._ensure_local_branch(sibling, "feat/fresh--x")
+        gitsmith._ensure_local_branch(sibling, "feat/fresh--x")
 
     # ... but start_worktree(ensure_branch=False) skips that check and
-    # defers to git-wt, which creates the missing branch itself.
+    # defers to gitsmith, which creates the missing branch itself.
     seen = {}
 
     def fake_run_start(args, repo):
@@ -139,10 +139,10 @@ def test_start_worktree_skips_branch_ensure_when_asked(tmp_path, monkeypatch):
                  capture_output=True)
         return {"worktree_path": str(wt), "branch": "feat/fresh--x"}
 
-    monkeypatch.setattr(gitwt, "_run_start", fake_run_start)
-    monkeypatch.setattr(gitwt, "_fetch_base", lambda *a, **k: None)
-    monkeypatch.setattr(gitwt, "_ensure_upstream", lambda *a, **k: None)
-    out = gitwt.start_worktree(sibling, branch="feat/fresh--x", base="main",
+    monkeypatch.setattr(gitsmith, "_run_start", fake_run_start)
+    monkeypatch.setattr(gitsmith, "_fetch_base", lambda *a, **k: None)
+    monkeypatch.setattr(gitsmith, "_ensure_upstream", lambda *a, **k: None)
+    out = gitsmith.start_worktree(sibling, branch="feat/fresh--x", base="main",
                                ensure_branch=False)
     assert out["branch"] == "feat/fresh--x"
     assert "--base" in seen["args"] and "main" in seen["args"]
@@ -150,7 +150,7 @@ def test_start_worktree_skips_branch_ensure_when_asked(tmp_path, monkeypatch):
 def test_ensure_upstream_drops_legacy_fake_ref(tmp_path):
     """A local-only update-ref origin/<branch> is dropped, not kept.
 
-    Regression: old git-wt creates fabricated refs/remotes/origin/<branch>;
+    Regression: old gitsmith/git-wt creates fabricated refs/remotes/origin/<branch>;
     keeping it shadows the real remote and breaks git's tracking check
     ("starting point ... is not a branch"). Plain config states the intent.
     """
@@ -163,10 +163,10 @@ def test_ensure_upstream_drops_legacy_fake_ref(tmp_path):
     _git("config", "branch.feat/fake.merge", "refs/heads/feat/fake", cwd=wt)
 
     result = {"worktree_path": str(wt), "branch": "feat/fake"}
-    gitwt._ensure_upstream(result, "main")
+    gitsmith._ensure_upstream(result, "main")
 
     assert result.get("upstream_fixed") is True
-    assert gitwt._read_upstream(str(wt), "feat/fake") == "origin/feat/fake"
+    assert gitsmith._read_upstream(str(wt), "feat/fake") == "origin/feat/fake"
     assert subprocess.run(
         ["git", "rev-parse", "--verify", "--quiet",
          "refs/remotes/origin/feat/fake"],
@@ -175,9 +175,9 @@ def test_ensure_upstream_drops_legacy_fake_ref(tmp_path):
 
 def test_start_args_prefers_issue_slug_over_link(tmp_path):
     """Issue #243: when issue/slug are already resolved, pass --issue/--slug
-    instead of --link so git-wt doesn't re-fetch via legacy `jira-cli`."""
+    instead of --link so gitsmith doesn't re-fetch via legacy `jira-cli`."""
     repo = tmp_path / "proj"
-    args = gitwt._start_args(
+    args = gitsmith._start_args(
         repo,
         branch=None,
         issue="IPG-1132",
@@ -192,7 +192,7 @@ def test_start_args_prefers_issue_slug_over_link(tmp_path):
     assert "--base" in args and "develop" in args
 
     # Fallback to --link only when neither branch nor issue/slug is given.
-    link_only = gitwt._start_args(
+    link_only = gitsmith._start_args(
         repo, branch=None, issue=None, slug=None,
         link="https://github.com/o/r/issues/22", base=None,
     )
@@ -200,7 +200,7 @@ def test_start_args_prefers_issue_slug_over_link(tmp_path):
     assert "--link" in link_only and "https://github.com/o/r/issues/22" in link_only
 
     # --branch takes precedence over issue, slug, and link when all are given.
-    branch_wins = gitwt._start_args(
+    branch_wins = gitsmith._start_args(
         repo,
         branch="feat/custom",
         issue="IPG-1132",

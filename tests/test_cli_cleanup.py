@@ -150,7 +150,7 @@ def test_cleanup_resolves_by_branch(isolated_config, tmp_path, monkeypatch):
 def test_cleanup_fuzzy_branch_match(isolated_config, monkeypatch):
     store.record_link("jira:IPG-981", {"issue": "IPG-981", "worktree": "/tmp/wt",
                                        "branch": "feat/IPG-981--x", "repo": "/tmp/proj"})
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree", lambda *a, **k: {"ok": True})
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree", lambda *a, **k: {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: None)
     r = _invoke("cleanup", "IPG-981", "--dry-run", "--json")
@@ -168,7 +168,7 @@ def test_cleanup_merged_loop(isolated_config, monkeypatch):
         lambda key, entry, refresh_pr=False: {"pr_data": {"state":
             "MERGED" if entry.get("branch") == "feat/1" else "OPEN"}})
     cleaned = []
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda repo, branch, **k: cleaned.append(branch) or {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: None)
@@ -190,7 +190,7 @@ def test_cleanup_merged_loop_soft_deletes_by_default(isolated_config, monkeypatc
         cli, "_status_cells",
         lambda key, entry, refresh_pr=False: {"pr_data": {"state": "MERGED"}})
     cleaned = []
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda repo, branch, **k: cleaned.append(branch) or {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: None)
@@ -219,7 +219,7 @@ def test_cleanup_merge_only_merges_without_teardown(isolated_config, monkeypatch
                         lambda url, cwd: {"state": "open"})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: None)
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("no teardown")))
     r = _invoke("cleanup", "jira:IPG-30", "--merge-only", "--json")
     assert r.exit_code == 0, r.output
@@ -252,7 +252,7 @@ def test_cleanup_merged_skips_live_harness_and_invalid(isolated_config,
                         lambda key: {"harness": "omp", "pid": 1}
                         if key == "jira:IPG-3" else None)
     cleaned = []
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda repo, branch, **k: cleaned.append(branch) or {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: None)
@@ -276,7 +276,7 @@ def test_cleanup_merged_requires_yes_noninteractive(isolated_config, monkeypatch
     assert "jira:IPG-1" in store.load_links()
     # --dry-run previews without --yes and without acting.
     acted = []
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda *a, **k: acted.append(1) or {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: None)
@@ -303,7 +303,7 @@ def test_cleanup_merges_open_pr_first(isolated_config, tmp_path, monkeypatch):
                                      "branch": "feat/9", "repo": "/tmp/proj",
                                      "pr_url": "https://github.com/o/r/pull/9"})
     calls = []
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda *a, **k: calls.append("cleanup") or {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: calls.append("close"))
@@ -360,7 +360,7 @@ def test_cleanup_picks_latest_open_pr(isolated_config, monkeypatch, capsys):
     store.record_link("jira:IPG-12", {"issue": "IPG-12", "worktree": "/tmp/wt",
                                       "branch": "feat/12", "repo": "/tmp/proj",
                                       "pr_url": "https://github.com/o/r/pull/1"})
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda *a, **k: {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: None)
@@ -399,7 +399,7 @@ def test_cleanup_force_conflict_leaves_pr_open_keeps_remote(isolated_config, mon
     store.record_link("jira:IPG-13", {"issue": "IPG-13", "worktree": "/tmp/wt",
                                       "branch": "feat/13", "repo": "/tmp/proj",
                                       "pr_url": "https://github.com/o/r/pull/13"})
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda *a, **k: {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     closed = []
@@ -451,7 +451,7 @@ def test_cleanup_unknown_pr_state_closes_without_merge(isolated_config, monkeypa
                                       "branch": "feat/10", "repo": "/tmp/proj",
                                       "pr_url": "https://github.com/o/r/pull/10"})
     calls = []
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda *a, **k: {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: calls.append("close"))
@@ -482,7 +482,7 @@ def test_cleanup_hard_delete_removes_harness_transcripts(isolated_config, monkey
     sq.insert_run(db, "start", ["jira:IPG-11"], 0,
                   worktree_ref="jira:IPG-11", file_path=str(transcript),
                   session_type="start")
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda *a, **k: {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: None)
@@ -586,7 +586,7 @@ def test_cleanup_merged_state_skips_remote_close(isolated_config, monkeypatch, c
                                       "branch": "feat/11", "repo": "/tmp/proj",
                                       "pr_url": "https://github.com/o/r/pull/11"})
     calls = []
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda *a, **k: {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: calls.append("close"))
@@ -697,13 +697,13 @@ def test_cleanup_repairs_stale_repo_from_live_worktree(isolated_config, tmp_path
     seen = {}
     import workagent.cli_cleanup as _cc
     monkeypatch.setattr(_cc, "_repo_tool", lambda repo: None)
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda repo, branch, **k: seen.setdefault("repo", str(repo)) or {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     def close(parsed, url, force, cwd=None):
         seen["cwd"] = cwd
         # Worktree must still exist at close time: the close runs BEFORE
-        # git-wt teardown (IPG-953: close-after-teardown ran glab from a
+        # gitsmith teardown (IPG-953: close-after-teardown ran glab from a
         # deleted cwd and failed with "no git remote points to a known host").
         seen["wt_alive_at_close"] = Path(cwd).is_dir()
     monkeypatch.setattr(cli, "_close_pr", close)
@@ -811,7 +811,7 @@ def test_destroy_deleted_tears_down_files(isolated_config, tmp_path, monkeypatch
                                      "deleted_at": "2026-01-01T00:00:00+00:00"})
     import workagent.cli_cleanup as _cc
     import workagent.cli as _cli
-    monkeypatch.setattr(_cc.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(_cc.gitsmith, "cleanup_worktree",
                         lambda *a, **k: (wt.rmdir(), {"ok": True})[1])
     seen = []
     monkeypatch.setattr(_cli, "run_cmd",
@@ -829,7 +829,7 @@ def test_cleanup_same_run_merge_skips_backstop_push(isolated_config, monkeypatch
     store.record_link("jira:IPG-132", {"issue": "IPG-132", "worktree": "/tmp/wt",
                                        "branch": "feat/132--x", "repo": "/tmp/proj",
                                        "pr_url": "https://github.com/o/r/pull/132"})
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda *a, **k: {"ok": True})
     monkeypatch.setattr(cli, "_status_cells",
                         lambda key, entry, refresh_pr=False: {"pr_data": {"state": "OPEN"}})
@@ -941,7 +941,7 @@ def test_cleanup_external_merge_deletes_remote(isolated_config, monkeypatch):
     store.record_link("jira:IPG-124", {"issue": "IPG-124", "worktree": "/tmp/wt",
                                        "branch": "feat/124--x", "repo": "/tmp/proj",
                                        "pr_url": "https://github.com/o/r/pull/124"})
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda *a, **k: {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: None)
@@ -1017,7 +1017,7 @@ def test_cleanup_same_run_merge_race_counts_as_deleted(isolated_config, monkeypa
     store.record_link("jira:IPG-127", {"issue": "IPG-127", "worktree": "/tmp/wt",
                                        "branch": "feat/127--x", "repo": "/tmp/proj",
                                        "pr_url": "https://github.com/o/r/pull/127"})
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda *a, **k: {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: None)
@@ -1088,7 +1088,7 @@ def test_cleanup_head_verify_failure_keeps_remote(isolated_config, monkeypatch, 
     store.record_link("jira:IPG-129", {"issue": "IPG-129", "worktree": "/tmp/wt",
                                        "branch": "feat/129--x", "repo": "/tmp/proj",
                                        "pr_url": "https://github.com/o/r/pull/129"})
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda *a, **k: {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: None)
@@ -1119,7 +1119,7 @@ def test_cleanup_head_mismatch_keeps_remote(isolated_config, monkeypatch):
     store.record_link("jira:IPG-130", {"issue": "IPG-130", "worktree": "/tmp/wt",
                                        "branch": "feat/130--x", "repo": "/tmp/proj",
                                        "pr_url": "https://github.com/o/r/pull/130"})
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree",
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree",
                         lambda *a, **k: {"ok": True})
     monkeypatch.setattr(cli, "_close_issue", lambda *a, **k: None)
     monkeypatch.setattr(cli, "_close_pr", lambda *a, **k: None)

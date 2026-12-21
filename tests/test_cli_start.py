@@ -31,15 +31,15 @@ def test_start_dry_run(isolated_config, tmp_path, monkeypatch):
     assert store.load_links() == {}
 
 
-def test_start_passes_github_issue_url_to_git_wt(isolated_config, tmp_path, monkeypatch):
-    """Shorthand refs must reach git-wt --link as full issue URLs (issue #22)."""
+def test_start_passes_github_issue_url_to_gitsmith(isolated_config, tmp_path, monkeypatch):
+    """Shorthand refs must reach gitsmith --link as full issue URLs (issue #22)."""
     repo_dir = tmp_path / "proj"
     repo_dir.mkdir()
     worktree = tmp_path / "wt"
     worktree.mkdir()
     _start_mocks(monkeypatch, repo_dir)
     calls = {}
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: calls.update(kw) or {"worktree_path": str(worktree),
                                                               "branch": "feat/22--add-login"})
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
@@ -57,7 +57,7 @@ def test_start_plan_flag_threads_plan_mode(isolated_config, tmp_path, monkeypatc
     worktree = tmp_path / "wt"
     worktree.mkdir()
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(worktree),
                                             "branch": "feat/22--add-login"})
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
@@ -82,7 +82,7 @@ def test_start_reuses_linked_worktree(isolated_config, tmp_path, monkeypatch):
     worktree = tmp_path / "wt"
     worktree.mkdir()
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: (_ for _ in ()).throw(AssertionError("must reuse, not start")))
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
     store.record_link("github:o/r#22", {"worktree": str(worktree), "branch": "b",
@@ -100,7 +100,7 @@ def test_start_jira_suffixes_key_with_repo(isolated_config, tmp_path, monkeypatc
     worktree.mkdir()
     _start_mocks(monkeypatch, repo_dir)
     calls = {}
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: calls.update({"repo": repo}) or {"worktree_path": str(worktree),
                                                                            "branch": "feat/IPG-1011--x"})
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
@@ -117,7 +117,7 @@ def test_start_jira_reuses_bare_legacy_row(isolated_config, tmp_path, monkeypatc
     worktree = tmp_path / "wt"
     worktree.mkdir()
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: (_ for _ in ()).throw(AssertionError("must reuse, not start")))
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
     store.record_link("jira:IPG-1011", {"worktree": str(worktree), "branch": "b",
@@ -129,13 +129,13 @@ def test_start_jira_reuses_bare_legacy_row(isolated_config, tmp_path, monkeypatc
 
 def test_start_jira_explicit_repo_reuses_bare_legacy_row(isolated_config, tmp_path, monkeypatch):
     """Repro: `start IPG --repo <same path>` with a bare legacy row reused,
-    never git-wt --resume + UNIQUE(repo_key, branch) crash (runs/4b7ccb75783d)."""
+    never gitsmith --resume + UNIQUE(repo_key, branch) crash (runs/4b7ccb75783d)."""
     repo_dir = tmp_path / "proj"
     repo_dir.mkdir()
     worktree = tmp_path / "wt"
     worktree.mkdir()
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: (_ for _ in ()).throw(AssertionError("must reuse, not start")))
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
     store.record_link("jira:IPG-1011", {"worktree": str(worktree), "branch": "b",
@@ -153,7 +153,7 @@ def test_start_repo_name_matching_linked_path_reuses(isolated_config, tmp_path, 
     worktree = tmp_path / "wt"
     worktree.mkdir()
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: (_ for _ in ()).throw(AssertionError("must reuse, not start")))
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
     monkeypatch.setattr(store, "load_repos",
@@ -175,7 +175,7 @@ def test_start_repo_name_for_other_path_still_fails(isolated_config, tmp_path, m
     worktree = tmp_path / "wt"
     worktree.mkdir()
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: (_ for _ in ()).throw(AssertionError("must not start")))
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
     monkeypatch.setattr(store, "load_repos",
@@ -198,7 +198,7 @@ def test_start_jira_two_variants_need_repo(isolated_config, tmp_path, monkeypatc
     wt2 = tmp_path / "wt2"
     wt2.mkdir()
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: (_ for _ in ()).throw(AssertionError("must not start")))
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
     store.record_link("jira:IPG-1011@saman-ipg", {"worktree": str(wt1), "branch": "b1",
@@ -224,7 +224,7 @@ def test_start_base_existing_branch_reuses_branch(isolated_config, tmp_path, mon
         calls["repo"] = repo
         return {"worktree_path": str(worktree), "branch": kw["branch"]}
 
-    monkeypatch.setattr(cli.gitwt, "start_worktree", fake_start_worktree)
+    monkeypatch.setattr(cli.gitsmith, "start_worktree", fake_start_worktree)
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
     r = runner.invoke(cli.app, ["start", "o/r#22", "--base", "chore/IPG-978--cicd", "--launch", "--json"])
     assert r.exit_code == 0, r.output
@@ -251,7 +251,7 @@ def test_start_from_worktree_continues_on_current_branch(isolated_config, tmp_pa
         calls.update(kw)
         return {"worktree_path": str(worktree), "branch": kw["branch"]}
 
-    monkeypatch.setattr(cli.gitwt, "start_worktree", fake_start_worktree)
+    monkeypatch.setattr(cli.gitsmith, "start_worktree", fake_start_worktree)
     prompts = []
     monkeypatch.setattr(cli.backend, "prompt_for_issue",
                         lambda title, body, ref, worktree="", branch="", **kw: prompts.append((worktree, branch)))
@@ -276,7 +276,7 @@ def test_start_base_default_branch_still_creates_new_branch(isolated_config, tmp
         calls.update(kw)
         return {"worktree_path": "/tmp/wt", "branch": "feat/22--add-login"}
 
-    monkeypatch.setattr(cli.gitwt, "start_worktree", fake_start_worktree)
+    monkeypatch.setattr(cli.gitsmith, "start_worktree", fake_start_worktree)
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
     r = runner.invoke(cli.app, ["start", "o/r#22", "--base", "main", "--launch", "--json"])
     assert r.exit_code == 0, r.output
@@ -291,7 +291,7 @@ def test_start_preview_prints_command_and_skips_launch(isolated_config, tmp_path
     worktree = tmp_path / "wt"
     worktree.mkdir()
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(worktree),
                                             "branch": "feat/22--add-login"})
     launched = []
@@ -311,7 +311,7 @@ def test_start_terminal_xor_launch(isolated_config, tmp_path, monkeypatch):
     repo_dir = tmp_path / "proj"
     repo_dir.mkdir()
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": "/tmp/wt",
                                             "branch": "feat/22--x"})
     r = runner.invoke(cli.app, ["start", "o/r#22", "--launch", "--terminal",
@@ -330,7 +330,7 @@ def test_start_terminal_claims_lock_and_persists_preview(isolated_config, tmp_pa
     worktree.mkdir()
     store_sqlite.init_db(store_sqlite.db_path())
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(worktree),
                                             "branch": "feat/22--x"})
     spawned = []
@@ -365,7 +365,7 @@ def test_start_preview_persists_run_row(isolated_config, tmp_path, monkeypatch):
     worktree.mkdir()
     store_sqlite.init_db(store_sqlite.db_path())
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(worktree),
                                             "branch": "feat/22--add-login"})
     launched = []
@@ -396,7 +396,7 @@ def test_start_preview_tty_lands_shell_in_worktree(isolated_config, tmp_path, mo
     worktree = tmp_path / "wt"
     worktree.mkdir()
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(worktree),
                                             "branch": "feat/22--add-login"})
     monkeypatch.setattr("sys.stdin", types.SimpleNamespace(isatty=lambda: True))
@@ -429,7 +429,7 @@ def test_start_refused_while_harness_live(isolated_config, tmp_path, monkeypatch
     monkeypatch.setattr(cli.store, "active_harness",
                         lambda key: {"harness": "omp", "pid": 99999, "started_at": 1.0})
     launched = []
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": "/tmp/wt", "branch": "feat/22--add-login"})
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: launched.append(a))
     r = runner.invoke(cli.app, ["start", "o/r#22", "--launch", "--json"])
@@ -489,7 +489,7 @@ def test_start_preview_not_guarded_when_busy(isolated_config, tmp_path, monkeypa
     monkeypatch.setattr(cli.store, "active_harness",
                         lambda key: {"harness": "omp", "pid": 99999, "started_at": 1.0})
     launched = []
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": "/tmp/wt", "branch": "feat/22--add-login"})
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: launched.append(a))
     r = runner.invoke(cli.app, ["start", "o/r#22", "--json"])
@@ -826,7 +826,7 @@ def test_start_accepts_pr_ref(isolated_config, tmp_path, monkeypatch):
     monkeypatch.setattr(cli.refs, "fetch_pr_info",
                         lambda parsed, cwd=None: {"title": "T", "body": "B",
                                                   "head_ref": "feat/88"})
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(worktree),
                                             "branch": "feat/88"})
     monkeypatch.setattr(cli.backend, "prompt_for_issue", lambda *a, **k: "PROMPT")
@@ -927,7 +927,7 @@ def test_start_register_only_skips_harness(tmp_path, monkeypatch, isolated_confi
     monkeypatch.setattr(cli.trackers, "resolve_repo_for_ref",
                         lambda *a, **k: (repo, "main", "github:o/r", "ok"))
     monkeypatch.setattr(cli.refs, "fetch_issue", lambda *a, **k: {"title": "Register me", "body": ""})
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda *a, **k: {"worktree_path": str(wt), "branch": "feat/99--register-me"})
     monkeypatch.setattr(cli.repos, "register_repo", lambda *a, **k: None)
     launched = []
@@ -957,7 +957,7 @@ def test_start_reuses_mr_registered_worktree_by_branch_key(isolated_config, tmp_
         "branch": "IPG-1163--branchless-rollback-docs",
         "repo": str(repo_dir),
     })
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("must reuse, not start")))
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
 
@@ -982,7 +982,7 @@ def test_start_reuses_branch_key_dry_run_without_issue_or_pr(isolated_config, tm
         "branch": "feat/local-branch",
         "repo": str(repo_dir),
     })
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("must reuse, not start")))
 
     r = runner.invoke(cli.app, ["start", key, "--dry-run", "--json"])
@@ -1122,7 +1122,7 @@ def test_start_branch_key_terminal_mode(isolated_config, tmp_path, monkeypatch):
         "branch": "IPG-1163--branchless-rollback-docs",
         "repo": str(repo_dir),
     })
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("must reuse, not start")))
     captured: dict = {}
 

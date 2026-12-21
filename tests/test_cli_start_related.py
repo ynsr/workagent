@@ -26,7 +26,7 @@ def _start(isolated_config, tmp_path, monkeypatch, args):
         created.append((str(repo), kw.get("issue"), kw.get("slug")))
         return {"worktree_path": str(wt), "branch": "feat/IPG-1011--x"}
 
-    monkeypatch.setattr(cli.gitwt, "start_worktree", fake_start)
+    monkeypatch.setattr(cli.gitsmith, "start_worktree", fake_start)
     prompts = []
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
     orig = cli.backend.prompt_for_issue
@@ -83,7 +83,7 @@ def test_fanout_skips_branch_ensure_for_new_branch(isolated_config, tmp_path, mo
         wt.mkdir(exist_ok=True)
         return {"worktree_path": str(wt), "branch": kw.get("branch", "")}
 
-    monkeypatch.setattr(cli.gitwt, "start_worktree", fake_start)
+    monkeypatch.setattr(cli.gitsmith, "start_worktree", fake_start)
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
     r = runner.invoke(cli.app, ["start", "IPG-1011", "--launch", "--json",
                                 "--repo", str(repo_dir), "--related-repo", "other"])
@@ -108,7 +108,7 @@ def test_start_related_same_as_main_is_usage_error(isolated_config, tmp_path, mo
     repo_dir = tmp_path / "proj"
     repo_dir.mkdir(exist_ok=True)
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(tmp_path / "wt"),
                                             "branch": "feat/IPG-1011--x"})
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
@@ -131,7 +131,7 @@ def test_start_dry_run_plans_children_without_creating(isolated_config, tmp_path
     other = tmp_path / "other"
     other.mkdir(exist_ok=True)
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: (_ for _ in ()).throw(
                             AssertionError("dry-run must not create")))
     r = runner.invoke(cli.app, ["start", "IPG-1011", "--dry-run", "--json",
@@ -148,7 +148,7 @@ def test_start_headless_suffix_conditional_on_changes(isolated_config, tmp_path,
     worktree = tmp_path / "wt"
     worktree.mkdir(exist_ok=True)
     _start_mocks(monkeypatch, repo_dir)
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(worktree),
                                             "branch": "feat/IPG-1011--x"})
     prompts = []
@@ -182,7 +182,7 @@ def _start_hosted(isolated_config, tmp_path, monkeypatch, issue_ref, related_nam
         created.append((str(repo), str(wt)))
         return {"worktree_path": str(wt), "branch": branch_name}
 
-    monkeypatch.setattr(cli.gitwt, "start_worktree", fake_start)
+    monkeypatch.setattr(cli.gitsmith, "start_worktree", fake_start)
     prompts = []
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
     orig = cli.backend.prompt_for_issue

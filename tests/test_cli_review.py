@@ -109,7 +109,7 @@ def test_review_preview_prints_command_and_skips_launch(isolated_config, tmp_pat
                         lambda tid, explicit, cwd, depth=7, yes=False, persist=True: (repo_dir, "recorded"))
     monkeypatch.setattr(cli.repos, "default_branch", lambda repo: "main")
     monkeypatch.setattr(cli.refs, "fetch_pr_info", lambda parsed, cwd=None: {"head_ref": "feat/33"})
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(worktree),
                                             "branch": "feat/33"})
     launched = []
@@ -138,7 +138,7 @@ def test_review_preview_persists_run_row(isolated_config, tmp_path, monkeypatch)
                         lambda tid, explicit, cwd, depth=7, yes=False, persist=True: (repo_dir, "recorded"))
     monkeypatch.setattr(cli.repos, "default_branch", lambda repo: "main")
     monkeypatch.setattr(cli.refs, "fetch_pr_info", lambda parsed, cwd=None: {"head_ref": "feat/33"})
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(worktree),
                                             "branch": "feat/33"})
     launched = []
@@ -169,7 +169,7 @@ def test_review_preview_tty_lands_shell_in_worktree(isolated_config, tmp_path, m
                         lambda tid, explicit, cwd, depth=7, yes=False, persist=True: (repo_dir, "recorded"))
     monkeypatch.setattr(cli.repos, "default_branch", lambda repo: "main")
     monkeypatch.setattr(cli.refs, "fetch_pr_info", lambda parsed, cwd=None: {"head_ref": "feat/33"})
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(worktree),
                                             "branch": "feat/33"})
     monkeypatch.setattr("sys.stdin", types.SimpleNamespace(isatty=lambda: True))
@@ -207,7 +207,7 @@ def test_review_reuses_existing_worktree_by_branch(isolated_config, tmp_path, mo
                         lambda tid, explicit, cwd, depth=7, yes=False, persist=True: (repo_dir, "recorded"))
     monkeypatch.setattr(cli.repos, "default_branch", lambda repo: "main")
     started = []
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: started.append(kw) or {"worktree_path": "SHOULD-NOT-HAPPEN",
                                                                   "branch": kw.get("branch")})
     from workagent import cli_validate as _cv_reuse
@@ -268,49 +268,24 @@ def test_review_use_review_session_requires_fix_comments(isolated_config):
 
 
 def test_then_fix_comments_rejects_fix_comments_combo(isolated_config):
-    """--then-fix-comments chains its own fix: combining with --fix-comments is usage error."""
+    """--then-fix-comments appends fix instructions: combining with --fix-comments is usage error."""
     r = runner.invoke(cli.app, ["review", "o/r#1", "--then-fix-comments", "--fix-comments"])
     assert r.exit_code == 2, r.output
     assert "--then-fix-comments cannot be used with --fix-comments" in r.stderr
 
 
 def test_then_fix_comments_rejects_all_combo(isolated_config):
-    """--then-fix-comments is per-PR: --all fan-out cannot chain per child."""
+    """--then-fix-comments is per-PR: --all fan-out cannot use it."""
     r = runner.invoke(cli.app, ["review", "--all", "--then-fix-comments"])
     assert r.exit_code == 2, r.output
     assert "--all" in r.stderr
 
 
-def test_then_fix_headless_chains_child_on_success(monkeypatch):
-    """Headless _run_then_fix spawns the fix child; non-zero propagates."""
-    from workagent import cli_review as _r
-    calls: list = []
-    class _Proc:
-        returncode = 0
-    monkeypatch.setattr(_r.subprocess, "run", lambda argv: (calls.append(argv), _Proc())[1])
-    _r._run_then_fix("k", "https://github.com/o/r/pull/1", "omp", False, None, None, True, True, False)
-    assert len(calls) == 1
-    assert "--fix-comments" in calls[0]
-    assert "--then-fix-comments" not in calls[0]
-
-
-def test_then_fix_preview_prints_hint_not_spawn(monkeypatch, capsys):
-    """Preview/terminal never spawns: prints the manual follow-up instead."""
-    from workagent import cli_review as _r
-    def _boom(argv):
-        raise AssertionError("preview must not spawn a child")
-    monkeypatch.setattr(_r.subprocess, "run", _boom)
-    _r._run_then_fix("k", "https://github.com/o/r/pull/1", "omp", False, None, None, True, False, False)
-    assert "then-fix" in capsys.readouterr().err
-
-
-def test_then_fix_interactive_hint_prints_followup(capsys):
-    """Interactive (execvp, never returns) hint carries the manual command."""
-    from workagent import cli_review as _r
-    _r._print_then_fix_hint("https://github.com/o/r/pull/1", "omp", False)
-    err = capsys.readouterr().err
-    assert "then-fix: after the review yields, run:" in err
-    assert "--fix-comments" in err
+def test_use_review_session_rejects_then_fix_comments_without_fix_comments(isolated_config):
+    """--use-review-session is only valid with --fix-comments, not --then-fix-comments."""
+    r = runner.invoke(cli.app, ["review", "o/r#1", "--then-fix-comments", "--use-review-session"])
+    assert r.exit_code == 2, r.output
+    assert "--use-review-session requires --fix-comments" in r.stderr
 
 def test_run_harness_derives_fix_comments_type(isolated_config, tmp_path, monkeypatch):
     """_run_harness with command=review + fix marker inserts fix_comments type."""
@@ -750,7 +725,7 @@ def test_review_marks_reviewed_with_tip(isolated_config, tmp_path, monkeypatch):
     monkeypatch.setattr(cli.repos, "default_branch", lambda repo: "main")
     monkeypatch.setattr(cli.repos, "branch_tip", lambda wt: "abc123")
     monkeypatch.setattr(cli.refs, "fetch_pr_info", lambda parsed, cwd=None: {"head_ref": "feat/33"})
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(worktree),
                                             "branch": "feat/33"})
     launched = []
@@ -847,7 +822,7 @@ def test_review_new_pr_keys_row_by_branch(isolated_config, tmp_path, monkeypatch
     monkeypatch.setattr(cli.repos, "default_branch", lambda repo: "main")
     monkeypatch.setattr(cli.repos, "branch_tip", lambda wt: "abc123")
     monkeypatch.setattr(cli.refs, "fetch_pr_info", lambda parsed, cwd=None: {"head_ref": "feat/77"})
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(worktree),
                                             "branch": "feat/77"})
     from workagent import cli_validate as _cv_newpr
@@ -904,7 +879,7 @@ def test_review_same_branch_other_repo_creates_own_row(isolated_config, tmp_path
     monkeypatch.setattr(cli.refs, "fetch_pr_info", lambda parsed, cwd=None: {"head_ref": "feat/IPG-1002--x"})
     new_wt = tmp_path / "wt-projectx"
     new_wt.mkdir()
-    monkeypatch.setattr(cli.gitwt, "start_worktree",
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
                         lambda repo, **kw: {"worktree_path": str(new_wt),
                                             "branch": "feat/IPG-1002--x"})
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
@@ -944,7 +919,7 @@ def test_review_different_branch_same_ticket_other_repo_creates_own_worktree(iso
         started.append(kw)
         return {"worktree_path": str(new_wt),
                 "branch": "feat/IPG-1054--disable-fibonacci-cooldown-keep-constant"}
-    monkeypatch.setattr(cli.gitwt, "start_worktree", fake_start)
+    monkeypatch.setattr(cli.gitsmith, "start_worktree", fake_start)
     monkeypatch.setattr(cli.backend, "launch", lambda *a, **k: 0)
     url = "https://git.example.com/server/projectx/-/merge_requests/1791"
     r = runner.invoke(cli.app, ["review", url, "--no-tty", "--json"])
@@ -1104,7 +1079,7 @@ def test_review_all_preview_records_harness_name(isolated_config, monkeypatch):
 def test_ensure_branch_worktree_replaces_existing_path_collision(isolated_config, monkeypatch):
     """When a review worktree is created on a path that previously had another (e.g. soft-deleted)
     branch row, it must not crash on UNIQUE constraint failed: worktrees.path (issue #119)."""
-    from workagent import cli_review as _cr, store_sqlite as sq, gitwt
+    from workagent import cli_review as _cr, store_sqlite as sq, gitsmith
     db = sq.db_path()
     sq.init_db(db)
     repo_dir = store.config_dir() / "rulesmith"
@@ -1118,8 +1093,8 @@ def test_ensure_branch_worktree_replaces_existing_path_collision(isolated_config
     })
     store.soft_delete_worktree("feat/old")
 
-    # Mock gitwt.start_worktree to return the worktree path on the new branch
-    monkeypatch.setattr(gitwt, "start_worktree", lambda repo, branch, base: {
+    # Mock gitsmith.start_worktree to return the worktree path on the new branch
+    monkeypatch.setattr(gitsmith, "start_worktree", lambda repo, branch, base: {
         "worktree_path": str(repo_dir),
         "branch": branch,
     })

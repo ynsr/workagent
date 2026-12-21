@@ -87,6 +87,12 @@ def test_run_review_step_defaults_then_fix_comments_on(monkeypatch):
     monkeypatch.setattr(fs, "_flow_repo", lambda key, cfg: "")
     fs.run_review_step("k", {}, False, False, lambda *a, **k: {}, lambda *a, **k: {})
     assert seen[-1].get("then_fix_comments") is True
+    fs.run_review_step("k", {"then_fix_comments": None}, False, False, lambda *a, **k: {}, lambda *a, **k: {})
+    assert seen[-1].get("then_fix_comments") is True
+    manual_argv: list[list[str]] = []
+    fs.run_review_step("k", {"then_fix_comments": None, "preview": True}, False, False,
+                       lambda *a, **k: {}, lambda cmd, argv: manual_argv.append(argv) or {})
+    assert "--then-fix-comments" in manual_argv[-1]
     fs.run_review_step("k", {"then_fix_comments": False}, False, False, lambda *a, **k: {}, lambda *a, **k: {})
     assert seen[-1].get("then_fix_comments") is False
     fs.run_review_step("k", {"then_fix_comments": True}, True, False, lambda *a, **k: {}, lambda *a, **k: {})

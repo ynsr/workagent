@@ -9,7 +9,7 @@
 
 ## Architecture & Data Flow
 CLI owns logic; web (`serve`) reuses in-process helpers and spawns `python -m workagent` children. No logic in frontend.
-Chain: `refs.parse_ref` → `repos.resolve_repo` (`--repo` or origin-remote → tracker) → `gitwt` branch `feat/<KEY>--<slug>` + worktree → `store.record_link` → prompt build → `backend.get_harness().command_argv` → preview|headless (`--launch`)|terminal (`--terminal`)|ACP (`--acp`) → transcript `runs/<harness>/<branch>/<action>/<id>.jsonl` → `runs` row `running→finished/failed/preview` → `status`/`candidates` cells via SWR → web `Registry` row `db-<id>` survives restart.
+Chain: `refs.parse_ref` → `repos.resolve_repo` (`--repo` or origin-remote → tracker) → `gitsmith` branch `feat/<KEY>--<slug>` + worktree → `store.record_link` → prompt build → `backend.get_harness().command_argv` → preview|headless (`--launch`)|terminal (`--terminal`)|ACP (`--acp`) → transcript `runs/<harness>/<branch>/<action>/<id>.jsonl` → `runs` row `running→finished/failed/preview` → `status`/`candidates` cells via SWR → web `Registry` row `db-<id>` survives restart.
 Flows wrap steps as child runs (`flow_id`/`parent_run_id`/`step_index`). Release ends squash-merge via MR auto-merge ff-only.
 
 Key modules (`src/workagent/`):
@@ -17,7 +17,7 @@ Key modules (`src/workagent/`):
 |---|---|
 | Entry/shared | `__main__.py`→`cli.main`, `cli.py` (Typer root), `cli_core.py` (`app`, `EXIT_OK=0/GENERAL=1/USAGE=2`, Rich vs `--json/--csv`), `errors.py` (`HarnessError`, `run_cmd`) |
 | Core actions | `cli_start.py`, `cli_review.py`, `cli_sync.py`, `cli_cleanup*.py`, `cli_release.py` + `repos_release.py`/`release_*.py`, `cli_flow*.py`/`flow_*.py`, `cli_action.py` |
-| Resolve | `refs.py` (`parse_ref`/`normalize_pr_url`/`fetch_*`), `refs_ci.py`/`refs_reviews.py`, `repos.py`, `trackers.py`, `worktrees.py`, `gitwt.py`, `pick.py` |
+| Resolve | `refs.py` (`parse_ref`/`normalize_pr_url`/`fetch_*`), `refs_ci.py`/`refs_reviews.py`, `repos.py`, `trackers.py`, `worktrees.py`, `gitsmith.py`, `pick.py` |
 | Harness | `backend.py` (`HARNESSES{agy,omp}`, `run_blocking_cmd`, `exec_tty`, `VERDICT_SUFFIX`), `acp_harness.py`/`agy_harness.py`, `cli_harness.py`, `sync.py` |
 | Store | `store.py` facade, `store_sqlite.py` (`state.db` WAL, `~50 migrate_*`), `store_links.py`/`store_trackers.py`/`store_flows.py`/`store_custom_actions.py`/`store_messages.py`/`store_timeline.py` |
 | Web | `webapp.py` (`create_app`, guard middleware, SSE/CDC), `web_args.py` (`SPECS`/`VAL_FLAGS`), `web_runs.py` (`Registry`), `web_runs_routes.py`, `run_store.py`, `cdc.py`, `swr.py`, `scheduler.py`, `watcher.py` |

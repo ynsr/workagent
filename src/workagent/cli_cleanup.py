@@ -13,7 +13,7 @@ from typing import Optional
 
 import typer
 
-from . import backend, gitwt, refs, repos, store, trackers, worktrees
+from . import backend, gitsmith, refs, repos, store, trackers, worktrees
 from . import sync as sync_mod
 from .cli_core import (
     EXIT_GENERAL,
@@ -491,7 +491,7 @@ def _merge_only_one(key: str, entry: dict, force: bool, json_output: bool,
     """Squash-merge the open PR/MR for *key*; tear nothing down.
 
     Shared resolution/startup with _cleanup_one up to PR dispatch, then
-    stops: no issue close, no git-wt cleanup, no branch delete, no row
+    stops: no issue close, no gitsmith wt cleanup, no branch delete, no row
     change. Conflicted/blocked PRs fail closed (exit 1) unless --force.
     """
     from . import cli as _cli  # shim: tests patch cli.*
@@ -589,7 +589,7 @@ def _cleanup_one(key: str, entry: dict, force: bool, yes: bool,
                  dry_run: bool, json_output: bool, squash: bool = True,
                  merge: bool | None = None, hard_delete: bool = False,
                  recovery=None) -> dict:
-    """Clean one linked worktree: merge open PR/MR, git-wt cleanup, close + drop link.
+    """Clean one linked worktree: merge open PR/MR, gitsmith wt cleanup, close + drop link.
 
     Shared by `cleanup <ref>` (after confirmation) and the `cleanup --merged`
     loop (after the merged/live-harness/validity gates). The caller owns ref
@@ -666,7 +666,7 @@ def _cleanup_one(key: str, entry: dict, force: bool, yes: bool,
     state_norm = (state or "").lower()
     # Remote close BEFORE local teardown: host-CLI calls run with cwd
     # inside the live worktree (its origin remote is authoritative). After
-    # git-wt removes the worktree the cwd no longer exists and glab falls
+    # gitsmith removes the worktree the cwd no longer exists and glab falls
     # back to the server cwd — an unrelated checkout — failing with
     # "no git remote points to a known host" (IPG-953). Merge failures
     # raise BEFORE teardown — nothing is torn down on a failed merge.
@@ -736,7 +736,7 @@ def _cleanup_one(key: str, entry: dict, force: bool, yes: bool,
                           "  Re-run with the branch deleted manually once confirmed.",
                           EXIT_GENERAL)
                 raise
-    # git-wt only removes the local branch (delete_branch=False below):
+    # gitsmith only removes the local branch (delete_branch=False below):
     # remote deletion is workagent's call. Rule 1: delete the remote branch
     # iff the PR/MR merged with this branch as its source (merged here, or
     # already-merged for this branch, verified via head_ref) AND the source
@@ -819,7 +819,7 @@ def _cleanup_one(key: str, entry: dict, force: bool, yes: bool,
         cleanup = {"actions": [], "skipped": "main-repo"}
     else:
         wt_existed = bool(wt_path is not None and wt_path.exists())
-        cleanup = gitwt.cleanup_worktree(repo, branch, delete_branch=False,
+        cleanup = gitsmith.cleanup_worktree(repo, branch, delete_branch=False,
                                          force=force, yes=yes)
         if wt_existed and wt_path is not None and not wt_path.exists():
             removed.append(f"worktree dir {wt_raw}")

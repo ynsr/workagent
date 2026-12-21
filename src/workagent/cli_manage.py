@@ -653,7 +653,7 @@ def link_destroy_deleted(
 ) -> None:
     """Permanently destroy soft-deleted rows: worktree dir + local branch + row.
 
-    Tears down surviving local state (git-wt cleanup + branch -D) then drops
+    Tears down surviving local state (gitsmith wt cleanup + branch -D) then drops
     the row. Runs are purged with it. Remote branches are NOT touched.
     """
     from . import cli_cleanup as _cleanup

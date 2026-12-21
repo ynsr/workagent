@@ -134,12 +134,19 @@ def validate_template(steps: list[dict] | str,
     for i, k in enumerate(kinds):
         if k != "review":
             continue
+        cfg = steps[i].get("config") or {}
+        then_fix = cfg.get("then_fix_comments", True)
+        if then_fix is None:
+            then_fix = True
+        elif not isinstance(then_fix, bool):
+            raise HarnessError(
+                f"'then_fix_comments' must be a boolean, got {then_fix!r}",
+                exit_code=2)
         rest = kinds[i + 1:]
         if "cleanup" not in rest:
             continue
         span = kinds[i + 1:i + 1 + rest.index("cleanup")]
-        cfg = steps[i].get("config") or {}
-        if not bool(cfg.get("then_fix_comments", True)) and "fix_comments" not in span:
+        if not then_fix and "fix_comments" not in span:
             raise HarnessError(
                 "review…cleanup requires 'fix_comments' between them "
                 "(or enable 'then_fix_comments' on the review step)",

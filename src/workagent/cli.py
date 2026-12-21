@@ -18,7 +18,7 @@ from typing import Optional
 
 import typer
 
-from . import __version__, backend, gitwt, refs, repos, store, trackers, worktrees
+from . import __version__, backend, gitsmith, refs, repos, store, trackers, worktrees
 from . import completions as _completions
 from . import doctor as _doctor
 from . import sync as sync_mod

@@ -60,7 +60,7 @@ def test_destroy_deleted_removes_scoped_session_dir_files_and_worktree_dir(
     """Destroy removes the linked worktree dir, DB rows, and unrecorded files in session_dir."""
     import subprocess
     from workagent import cli_cleanup_gc as gc
-    from workagent import gitwt, store, store_sqlite as sq
+    from workagent import gitsmith, store, store_sqlite as sq
 
     db = sq.db_path()
     sq.init_db(db)
@@ -97,7 +97,7 @@ def test_destroy_deleted_removes_scoped_session_dir_files_and_worktree_dir(
         metadata={"session_dir": str(session_dir), "branch_path": "feat-10"},
     )
     store.soft_delete_worktree("jira:IPG-10")
-    monkeypatch.setattr(gitwt, "cleanup_worktree", lambda *a, **k: {})
+    monkeypatch.setattr(gitsmith, "cleanup_worktree", lambda *a, **k: {})
 
     rows = gc.destroy_deleted(["jira:IPG-10"])
 
@@ -118,7 +118,7 @@ def test_destroy_deleted_never_deletes_main_repo_folder(
     """Hard cleanup / destroy must never delete a main repo folder, registered repo, ancestor, or symlink."""
     import subprocess
     from workagent import cli_cleanup_gc as gc
-    from workagent import gitwt, repos, store, store_sqlite as sq
+    from workagent import gitsmith, repos, store, store_sqlite as sq
 
     db = sq.db_path()
     sq.init_db(db)
@@ -142,8 +142,8 @@ def test_destroy_deleted_never_deletes_main_repo_folder(
     symlink_to_repo = tmp_path / "repo-symlink"
     symlink_to_repo.symlink_to(repo)
 
-    gitwt_called = []
-    monkeypatch.setattr(gitwt, "cleanup_worktree", lambda *a, **k: gitwt_called.append((a, k)) or {})
+    gitsmith_called = []
+    monkeypatch.setattr(gitsmith, "cleanup_worktree", lambda *a, **k: gitsmith_called.append((a, k)) or {})
 
     cases = [
         ("branch:main-direct", str(repo), str(repo), "main"),
@@ -159,7 +159,7 @@ def test_destroy_deleted_never_deletes_main_repo_folder(
         err = capsys.readouterr().err
         assert "refusing to delete main repo folder" in err, key
 
-    assert not gitwt_called
+    assert not gitsmith_called
     assert repo.is_dir() and (repo / "README.md").is_file()
     assert reg_repo.is_dir() and (reg_repo / "keep.txt").is_file()
     assert parent_dir.is_dir()
@@ -208,10 +208,10 @@ def test_destroy_deleted_does_not_rmtree_unscoped_session_dir(
 def test_cleanup_hard_delete_refuses_main_repo_folder(
     tmp_path, monkeypatch, isolated_config, capsys
 ):
-    """cleanup --hard-delete must not call gitwt.cleanup_worktree on a main repo folder."""
+    """cleanup --hard-delete must not call gitsmith.cleanup_worktree on a main repo folder."""
     import subprocess
     from workagent import cli_cleanup as cc
-    from workagent import gitwt, store, store_sqlite as sq
+    from workagent import gitsmith, store, store_sqlite as sq
 
     db = sq.db_path()
     sq.init_db(db)
@@ -227,8 +227,8 @@ def test_cleanup_hard_delete_refuses_main_repo_folder(
     entry = {"branch": "main", "repo": str(repo), "worktree": str(repo)}
     store.record_link("branch:main", entry)
 
-    gitwt_called = []
-    monkeypatch.setattr(gitwt, "cleanup_worktree", lambda *a, **k: gitwt_called.append((a, k)) or {})
+    gitsmith_called = []
+    monkeypatch.setattr(gitsmith, "cleanup_worktree", lambda *a, **k: gitsmith_called.append((a, k)) or {})
 
     res = cc._cleanup_one(
         "branch:main", entry, force=True, yes=True, dry_run=False,
@@ -237,7 +237,7 @@ def test_cleanup_hard_delete_refuses_main_repo_folder(
 
     assert res["status"] == "cleaned"
     assert res["cleanup"]["skipped"] == "main-repo"
-    assert not gitwt_called
+    assert not gitsmith_called
     assert repo.is_dir() and (repo / "README.md").is_file()
     assert "refusing to delete main repo folder" in capsys.readouterr().err
 
@@ -249,7 +249,7 @@ def test_empty_worktree_path_with_main_repo_branch_refuses_cleanup(
     import subprocess
     from workagent import cli_cleanup as cc
     from workagent import cli_cleanup_gc as gc
-    from workagent import gitwt, store, store_sqlite as sq
+    from workagent import gitsmith, store, store_sqlite as sq
 
     db = sq.db_path()
     sq.init_db(db)
@@ -262,8 +262,8 @@ def test_empty_worktree_path_with_main_repo_branch_refuses_cleanup(
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
     subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True)
 
-    gitwt_called = []
-    monkeypatch.setattr(gitwt, "cleanup_worktree", lambda *a, **k: gitwt_called.append((a, k)) or {})
+    gitsmith_called = []
+    monkeypatch.setattr(gitsmith, "cleanup_worktree", lambda *a, **k: gitsmith_called.append((a, k)) or {})
 
     # 1. destroy_deleted / _teardown_local with empty worktree_path
     store.record_link("branch:main-gc", {"branch": "main", "repo": str(repo), "worktree": ""})
@@ -282,7 +282,7 @@ def test_empty_worktree_path_with_main_repo_branch_refuses_cleanup(
     assert res["status"] == "cleaned"
     assert res["cleanup"]["skipped"] == "main-repo"
     assert "refusing to delete main repo folder" in capsys.readouterr().err
-    assert not gitwt_called
+    assert not gitsmith_called
     assert repo.is_dir() and (repo / "README.md").is_file()
 
 

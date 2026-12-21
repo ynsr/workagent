@@ -79,7 +79,7 @@ def test_cleanup_hard_delete_report_includes_cascades_and_transcripts(
             wt.rmdir()
         return {"actions": ["removed worktree"]}
 
-    monkeypatch.setattr(cli.gitwt, "cleanup_worktree", _fake_cleanup)
+    monkeypatch.setattr(cli.gitsmith, "cleanup_worktree", _fake_cleanup)
     monkeypatch.setattr(cli, "run_cmd", lambda *a, **k: "")
 
     r = _invoke("cleanup", "jira:IPG-211", "--hard-delete", "--yes", "--json")

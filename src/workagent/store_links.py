@@ -467,7 +467,7 @@ def gc_soft_deleted(path: Path, retention_days: int = SOFT_DELETE_RETENTION_DAYS
     """Hard-delete rows soft-deleted longer than *retention_days* ago.
 
     Returns [{ref_key, path, branch, repo}] for rows the caller must tear
-    down on disk (git-wt cleanup) before dropping. Row deletion happens
+    down on disk (gitsmith wt cleanup) before dropping. Row deletion happens
     here — the worktree row takes its runs along (v26 FK cascade) and its
     flows/message links/parent labels with it — and disk teardown is the
     caller's job so this stays a pure DB function.
