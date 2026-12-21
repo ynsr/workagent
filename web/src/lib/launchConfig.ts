@@ -84,12 +84,11 @@ export const SYNC_ACTION_OPTIONS: readonly { value: SyncAction; label: string; h
 ]
 
 /** Prodtest action selector (Prodtest Launch page): Plan (generate the plan
- * via the harness agent) vs Run (execute the stored plan at its release SHA;
- * empty ref runs every released plan via `prodtest run --all`). */
+ * via the harness agent) vs Run (execute the stored plan at its release SHA). */
 export type ProdtestAction = "plan" | "run"
 export const PRODTEST_ACTION_OPTIONS: readonly { value: ProdtestAction; label: string; hint: string }[] = [
   { value: "plan", label: "Plan", hint: "prodtest plan — generate the plan for this ref via the harness agent" },
-  { value: "run", label: "Run", hint: "prodtest run — run this ref at its release SHA (empty ref runs --all)" },
+  { value: "run", label: "Run", hint: "prodtest run — run this ref at its release SHA" },
 ]
 export interface LaunchForm {
   ref: string

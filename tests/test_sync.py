@@ -512,37 +512,9 @@ def test_sync_conflict_without_harness_flags_reports_conflict(
     assert launched  # --yes auto-launches the harness non-interactively
 
 
-def test_sync_all_continues_after_failure(isolated_config, tmp_path,
-                                          monkeypatch):
-    from workagent import cli, store
-    wt1 = tmp_path / "wt1"; wt2 = tmp_path / "wt2"
-    _cli_link(isolated_config, tmp_path, monkeypatch, cli, store, wt1)
-    wt2.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["git", "init", "-q", str(wt2)], check=True,
-                   capture_output=True)
-    store.record_link("jira:IPG-932", {"issue": "IPG-932",
-                                       "worktree": str(wt2),
-                                       "branch": "feat/IPG-932--y",
-                                       "repo": str(tmp_path / "proj")})
-    calls = []
-    monkeypatch.setattr(cli.sync_mod, "pull_branch", lambda wt, br: "up-to-date")
-    monkeypatch.setattr(cli.sync_mod, "local_merge",
-                        lambda wt, db: calls.append(str(wt))
-                        or ({"status": "conflict", "conflicts": ["x.txt"]}
-                            if "wt1" in str(wt)
-                            else {"status": "merged", "conflicts": []}))
-    monkeypatch.setattr(cli.sync_mod, "auto_resolve_changelog",
-                        lambda wt, c: False)
-    monkeypatch.setattr(cli, "_run_harness", lambda *a, **k: None)
-    monkeypatch.setattr(cli.sync_mod, "push", lambda wt, br: None)
+def test_sync_all_flag_is_usage_error(isolated_config):
     r = cli_test_invoke("sync", "--all", "--merge", "--yes", "--json")
-    assert r.exit_code == 0
-    import json as _json
-    out = _json.loads(r.stdout)
-    assert isinstance(out, list) and len(out) == 2
-    assert out[0]["result"] == "conflict-harness"
-    assert out[1]["result"] == "merged"
-    assert wt2.name in calls[-1]  # second session still synced
+    assert r.exit_code == 2, r.output
 
 
 # ── pull_rebased: local twin of a server-side rebase ──────────────────

@@ -179,14 +179,9 @@ def test_sync_dirty_abort_names_merge_in_progress(
 
 
 
-def test_sync_all_missing_worktree_skipped(isolated_config, tmp_path, monkeypatch):
-    repo_dir = tmp_path / "proj"
-    _link_session(repo_dir, tmp_path / "missing", monkeypatch)
-    monkeypatch.setattr(cli, "_repo_tool", lambda repo: None)
+def test_sync_all_flag_rejected(isolated_config):
     r = _invoke("sync", "--all", "--yes", "--json")
-    assert r.exit_code == 0
-    out = json.loads(r.stdout)
-    assert out[0]["result"] == "missing-worktree"
+    assert r.exit_code == 2, r.output
 
 
 def test_sync_rebase_failure_falls_back_to_local_rebase_harness(

@@ -129,8 +129,7 @@ same key. Registered worktrees work with `status`, `sync`, `cd`, and
 
 `workagent sync <ref>` brings a worktree branch up to date with its base
 branch. Refs resolve fuzzily (worktree key, issue number, branch/worktree
-substring) like `cleanup`; no ref picks interactively (or `--all` for
-every worktree, confirmed one by one).
+substring) like `cleanup`; no ref picks interactively.
 
 - Default: remote rebase — `gh pr update-branch --rebase` or
   `glab mr rebase`; the host merges server-side, then the worktree is
@@ -143,9 +142,7 @@ every worktree, confirmed one by one).
   origin (also after harness-resolved conflicts).
 - Any other conflict lists the files; `--harness` (or `--yes`/`--force`)
   launches the coding agent to resolve and push — `--yes` runs it
-  non-interactively (`omp -p --auto-approve`). `--all` syncs every
-  worktree with the same auto-harness behavior and continues with the
-  remaining worktrees when one fails.
+  non-interactively (`omp -p --auto-approve`).
 - Dirty worktrees abort (exit `1`); `--dry-run` previews; `--json` for
   scripting.
 

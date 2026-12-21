@@ -105,56 +105,82 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe("Dashboard bulk confirm harness", () => {
-  it("forwards --harness from Sync all confirm dialog", async () => {
+  const ONE_WORKTREE = {
+    "jira:IPG-1": {
+      issue: "IPG-1",
+      repo: "alpha",
+      branch: "feat/IPG-1",
+      worktree: "/tmp/wt-1",
+      wt_valid: true,
+    },
+  }
+
+  it("disables Sync, Review, and Fix PR comments when no rows are selected and no repo filter is set", async () => {
     const user = userEvent.setup()
     renderDashboard()
 
     await user.click(screen.getByRole("button", { name: "Bulk actions" }))
-    await user.click(screen.getByRole("button", { name: "Sync all" }))
+    expect(screen.getByRole("button", { name: "Sync" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Review" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Fix PR comments" })).toBeDisabled()
+  })
+
+  it("forwards --harness from Sync confirm dialog for selected rows", async () => {
+    mockStatusAll.mockReturnValue(ONE_WORKTREE)
+    const user = userEvent.setup()
+    renderDashboard()
+
+    await user.click(screen.getAllByRole("checkbox", { name: "Select jira:IPG-1" })[0]!)
+    await user.click(screen.getByRole("button", { name: "Bulk actions" }))
+    await user.click(screen.getByRole("button", { name: "Sync (1)" }))
     await user.click(screen.getByRole("button", { name: /^Harness, model, and effort/ }))
     await user.click(screen.getByRole("radio", { name: "omp" }))
     await user.keyboard("{Escape}")
-    await user.click(screen.getByRole("button", { name: "Sync all" }))
+    await user.click(screen.getByRole("button", { name: "Sync 1" }))
 
     expect(mutateAsync).toHaveBeenCalledWith({
       command: "sync",
-      args: ["--all", "--harness", "omp"],
+      args: ["jira:IPG-1", "--harness", "omp"],
       confirm: true,
     })
   })
 
-  it("forwards --harness from Review all confirm dialog", async () => {
+  it("forwards --harness from Review confirm dialog for selected rows", async () => {
+    mockStatusAll.mockReturnValue(ONE_WORKTREE)
     const user = userEvent.setup()
     renderDashboard()
 
+    await user.click(screen.getAllByRole("checkbox", { name: "Select jira:IPG-1" })[0]!)
     await user.click(screen.getByRole("button", { name: "Bulk actions" }))
-    await user.click(screen.getByRole("button", { name: "Review all" }))
+    await user.click(screen.getByRole("button", { name: "Review (1)" }))
     await user.click(screen.getByRole("button", { name: /^Harness, model, and effort/ }))
     await user.click(screen.getByRole("radio", { name: "agy" }))
     await user.keyboard("{Escape}")
-    await user.click(screen.getByRole("button", { name: "Review all" }))
+    await user.click(screen.getByRole("button", { name: "Review 1" }))
 
     expect(mutateAsync).toHaveBeenCalledWith({
       command: "review",
-      args: ["--all", "--harness", "agy"],
+      args: ["jira:IPG-1", "--harness", "agy"],
       confirm: true,
     })
   })
 
-  it("forwards --harness from Fix all PR comments confirm dialog", async () => {
+  it("forwards --harness from Fix PR comments confirm dialog for selected rows", async () => {
+    mockStatusAll.mockReturnValue(ONE_WORKTREE)
     const user = userEvent.setup()
     renderDashboard()
 
+    await user.click(screen.getAllByRole("checkbox", { name: "Select jira:IPG-1" })[0]!)
     await user.click(screen.getByRole("button", { name: "Bulk actions" }))
-    await user.click(screen.getByRole("button", { name: "Fix all PR comments" }))
+    await user.click(screen.getByRole("button", { name: "Fix (1)" }))
     await user.click(screen.getByRole("button", { name: /^Harness, model, and effort/ }))
     await user.click(screen.getByRole("radio", { name: "omp" }))
     await user.keyboard("{Escape}")
-    await user.click(screen.getByRole("button", { name: "Fix all" }))
+    await user.click(screen.getByRole("button", { name: "Fix 1" }))
 
     expect(mutateAsync).toHaveBeenCalledWith({
       command: "review",
-      args: ["--all", "--fix-comments", "--harness", "omp"],
+      args: ["jira:IPG-1", "--fix-comments", "--harness", "omp"],
       confirm: true,
     })
   })
@@ -174,12 +200,14 @@ describe("Dashboard bulk confirm harness", () => {
     expect(trigger).toHaveFocus()
   })
 
-  it("does not execute Sync all immediately — opens confirm dialog first", async () => {
+  it("does not execute Sync immediately — opens confirm dialog first", async () => {
+    mockStatusAll.mockReturnValue(ONE_WORKTREE)
     const user = userEvent.setup()
     renderDashboard()
 
+    await user.click(screen.getAllByRole("checkbox", { name: "Select jira:IPG-1" })[0]!)
     await user.click(screen.getByRole("button", { name: "Bulk actions" }))
-    await user.click(screen.getByRole("button", { name: "Sync all" }))
+    await user.click(screen.getByRole("button", { name: "Sync (1)" }))
 
     expect(mutateAsync).not.toHaveBeenCalled()
     expect(screen.getByRole("alertdialog")).toBeInTheDocument()

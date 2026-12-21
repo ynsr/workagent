@@ -49,16 +49,6 @@ _RRULE_DAY_TO_CRON: dict[str, int] = {
 
 STARTER_TEMPLATES: list[dict[str, Any]] = [
     {
-        "id": "daily-unreviewed-pr-review",
-        "name": "Daily unreviewed PR review",
-        "description": "Review all open unreviewed PRs/MRs every weekday morning.",
-        "cron_expr": "0 9 * * 1-5",
-        "timezone": "UTC",
-        "target_kind": "command",
-        "target_label": "review --all --yes",
-        "args_json": "{}",
-    },
-    {
         "id": "daily-merged-worktree-cleanup",
         "name": "Daily merged worktree cleanup",
         "description": "Clean up merged worktrees every evening.",
@@ -66,16 +56,6 @@ STARTER_TEMPLATES: list[dict[str, Any]] = [
         "timezone": "UTC",
         "target_kind": "command",
         "target_label": "cleanup --merged --yes",
-        "args_json": "{}",
-    },
-    {
-        "id": "post-release-prodtest-sweep",
-        "name": "Post-release prodtest sweep",
-        "description": "Run pending production test plans every 6 hours.",
-        "cron_expr": "0 */6 * * *",
-        "timezone": "UTC",
-        "target_kind": "command",
-        "target_label": "prodtest run --all --yes",
         "args_json": "{}",
     },
 ]

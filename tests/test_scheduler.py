@@ -173,7 +173,7 @@ def test_webapp_schedule_endpoints(isolated_config, tmp_path):
             "cron_expr": "0 9 * * 1-5",
             "timezone": "UTC",
             "target_kind": "command",
-            "target_label": "review --all --yes",
+            "target_label": "cleanup --merged --yes",
         },
         headers=headers,
     )
@@ -185,7 +185,8 @@ def test_webapp_schedule_endpoints(isolated_config, tmp_path):
     assert r.status_code == 200
     body = r.json()
     assert len(body["schedules"]) == 1
-    assert len(body["starters"]) == 3
+    assert len(body["starters"]) == 1
+    assert body["starters"][0]["id"] == "daily-merged-worktree-cleanup"
 
     # Patch
     r = client.patch(f"/api/schedules/{sid}", json={"enabled": False}, headers=headers)

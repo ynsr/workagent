@@ -74,7 +74,6 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
 
   const refValue = form.ref.trim()
   const repoNames = useMemo(() => (repos ?? []).map((r) => r.name), [repos])
-  const isRunAll = form.prodtestAction === "run" && !refValue
   const worktreeKeys = useMemo(() => {
     const keys = Object.keys(links?.worktrees ?? {})
     keys.sort()
@@ -82,7 +81,7 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
   }, [links])
 
   function buildArgs(): string[] {
-    const args = isRunAll ? ["run", "--all"] : [form.prodtestAction, refValue]
+    const args = [form.prodtestAction, refValue]
     if (form.harness.trim()) args.push("--harness", form.harness.trim())
     args.push(...runModeArgs(form.runMode))
     if (form.runMode === "headless") args.push("--no-tty")
@@ -92,18 +91,17 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
   }
 
   async function handleSubmit() {
-    if (!refValue && !isRunAll) return
+    if (!refValue) return
     const ok = await confirm({
       action: "prodtest",
-      title: isRunAll ? "Run all prodtests" : `Launch prodtest ${form.prodtestAction}`,
-      description: isRunAll
-        ? "Runs every stored prodtest plan with a recorded release (non-TTY)."
-        : form.prodtestAction === "plan"
+      title: `Launch prodtest ${form.prodtestAction}`,
+      description:
+        form.prodtestAction === "plan"
           ? "Generates the prodtest plan for the issue."
           : "Runs the stored prodtest plan in an ephemeral read-only checkout at its release SHA (non-TTY).",
       confirmLabel: "Launch",
       details: [
-        { label: "Ref", value: refValue || "(all)", mono: true },
+        { label: "Ref", value: refValue, mono: true },
         { label: "Flags", value: buildArgs().join(" ") },
       ],
     })
@@ -131,21 +129,21 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
       <Card className={embedded ? "border-0 shadow-none" : "mx-auto max-w-2xl"}>
         <CardHeader>
           <CardTitle>Plan or run the prodtest</CardTitle>
-          <CardDescription>Issue key, OWNER/REPO#22, or a worktree ref — generate the plan or run it at its release SHA. Empty ref + Run = run --all.</CardDescription>
+          <CardDescription>Issue key, OWNER/REPO#22, or a worktree ref — generate the plan or run it at its release SHA.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-5">
           <div className="grid gap-2">
-            <Label htmlFor="ptl-ref">Issue ref (empty = run --all)</Label>
+            <Label htmlFor="ptl-ref">Issue ref</Label>
             <SearchableSelect
               id="ptl-ref"
               value={form.ref}
               options={worktreeKeys}
               onChange={(v) => update("ref", v.trim())}
-              placeholder="Pick a linked worktree, or type IPG-932 / OWNER/REPO#22… (empty = run --all)"
+              placeholder="Pick a linked worktree, or type IPG-932 / OWNER/REPO#22…"
               allowCustom
             />
             <p className="text-xs text-muted-foreground">
-              Pick a current worktree or type any ref; free text is kept. Empty ref + Run runs all released plans.
+              Pick a current worktree or type any ref; free text is kept.
             </p>
           </div>
           <div className="grid gap-2">
@@ -189,16 +187,14 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
           <div className="flex gap-2">
             <Button
               onClick={() => void handleSubmit()}
-              disabled={submitting || (!refValue && !isRunAll)}
+              disabled={submitting || !refValue}
               title={
-                isRunAll
-                  ? "Runs every stored prodtest plan with a recorded release (prodtest run --all), sequentially — leave the ref empty only for this bulk run"
-                  : form.prodtestAction === "plan"
-                    ? "Generates the prodtest plan for this ref via the harness agent (prodtest plan REF)"
-                    : "Runs the stored prodtest plan for this ref at its release SHA (prodtest run REF)"
+                form.prodtestAction === "plan"
+                  ? "Generates the prodtest plan for this ref via the harness agent (prodtest plan REF)"
+                  : "Runs the stored prodtest plan for this ref at its release SHA (prodtest run REF)"
               }
             >
-              {submitting ? "Launching…" : isRunAll ? "Run all prodtests" : `${form.prodtestAction === "plan" ? "Plan" : "Run"} prodtest`}
+              {submitting ? "Launching…" : `${form.prodtestAction === "plan" ? "Plan" : "Run"} prodtest`}
             </Button>
           </div>
         </CardContent>

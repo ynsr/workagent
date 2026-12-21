@@ -35,7 +35,7 @@ _complete_refs = _COMP["refs"]
 @_catch_harness_errors
 def sync_cmd(
     ref: Optional[str] = typer.Argument(None, autocompletion=_complete_refs,
-                                        help="Issue/PR ref or worktree key (omit: interactive pick, or --all)."),
+                                        help="Issue/PR ref or worktree key (omit: interactive pick)."),
     merge: bool = typer.Option(False, "-m", "--merge", help="Merge locally in the worktree instead of the default remote rebase. The branch is pushed to origin afterwards."),
     rebase: bool = typer.Option(False, "--rebase", help="Rebase via remote host (default). Mutually exclusive with -m/--merge."),
     harness: Optional[str] = typer.Option(None, "--harness", help="On unresolvable conflicts, launch the coding harness in the worktree."),
@@ -43,7 +43,6 @@ def sync_cmd(
     run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal (default: derived from --launch/--terminal/--acp)."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered; non-ACP harnesses pass --model through when supported)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered; non-ACP harnesses pass --effort through when supported)."),
-    all_sessions: bool = typer.Option(False, "--all", help="Sync every linked worktree (confirmed one by one)."),
     yes: bool = typer.Option(False, "--yes", "--force", "-y", help="Skip confirmations."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show what would run without touching anything."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
@@ -63,7 +62,6 @@ def sync_cmd(
     Example:
       workagent sync IPG-929
       workagent sync IPG-929 --merge
-      workagent sync --all --dry-run
     """
     from . import cli as _cli  # shim: tests patch cli._sync_one
     if merge and rebase:
@@ -73,10 +71,6 @@ def sync_cmd(
     if not isinstance(session_file, str):
         session_file = None
     links = store.load_links()
-    if all_sessions:
-        links = store.load_links(include_inactive=True)
-    if session_file and all_sessions:
-        _fail("--session-file cannot be used with --all (one transcript per worktree — omit it and each conflict launch gets its own file)", EXIT_USAGE)
     if ref:
         try:
             key, _entry, parsed_any = worktrees.resolve_any(ref, links)
@@ -94,34 +88,26 @@ def sync_cmd(
             keys = [key]
         else:
             _fail(f"no linked state for {ref}", EXIT_USAGE)
-    elif all_sessions:
-        keys = list(links)
     else:
         if not links:
             _fail("no linked worktrees", EXIT_USAGE)
         if not sys.stdin.isatty():
-            _fail("no ref given and stdin is not a TTY — pass a ref or --all",
+            _fail("no ref given and stdin is not a TTY — pass a ref",
                   EXIT_USAGE)
         keys = [worktrees.pick_worktree("sync", list(links), links)]
     results = []
     for k in keys:
         entry = links[k]
-        if all_sessions and entry.get("active", 1) == 0:
-            eprint(f"{k}: deactivated — skipping")
-            results.append({"key": k, "status": "skipped:deactivated"})
-            continue
         eprint(f"syncing {k} …")
-        if not all_sessions and not yes and not dry_run and sys.stdin.isatty():
+        if not yes and not dry_run and sys.stdin.isatty():
             if not typer.confirm(f"sync {k} ({entry.get('branch', '?')})?"):
                 _fail("aborted", EXIT_USAGE)
         results.append(_cli._sync_one(k, entry, merge=merge,
-                                 harness=harness, yes=yes or all_sessions,
+                                 harness=harness, yes=yes,
                                  dry_run=dry_run, json_output=json_output,
                                  session_file=session_file, extra_prompt=extra_prompt,
                                  env_file=env_file, acp=acp, run_mode=run_mode,
                                  model=model, effort=effort))
-        if all_sessions and result_failed(results[-1]):
-            eprint(f"{k}: sync failed — continuing with remaining worktrees (--all)")
     if json_output:
         out = results[0] if len(results) == 1 and ref else results
         print(json.dumps(out, indent=2, ensure_ascii=False))

@@ -112,21 +112,9 @@ def test_record_link_preserves_soft_deleted(isolated_config, tmp_path, monkeypat
     deleted = store.load_links(include_inactive=True, include_deleted=True)
     assert deleted["jira:IPG-929"]["deleted_at"]
 
-def test_sync_all_skips_deactivated(isolated_config, tmp_path, monkeypatch):
-    from workagent import cli
-    repo_dir = tmp_path / "proj"
-    wt_dir = tmp_path / "wt"
-    wt_dir.mkdir()
-    _link_session(repo_dir, wt_dir, monkeypatch)
-    import json as _j0
-    _pre = _invoke("link", "deactivate", "jira:IPG-929")
-    assert _pre.exit_code == 0, _pre.output
-    monkeypatch.setattr(cli.repos, "default_branch", lambda repo: "main")
+def test_sync_all_rejected_for_deactivated(isolated_config):
     r = _invoke("sync", "--all", "--yes", "--json")
-    assert r.exit_code == 0, r.output
-    import json as _j
-    end = r.output.rindex(chr(10)+']') + 2
-    assert _j.loads(r.output[:end])[0]["status"] == "skipped:deactivated"
+    assert r.exit_code == 2, r.output
 
 def test_record_link_preserves_deactivated(isolated_config, tmp_path, monkeypatch):
     """A link write after deactivation must not purge the inactive row (restart-safe)."""
