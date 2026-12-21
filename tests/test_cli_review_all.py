@@ -43,7 +43,7 @@ def test_review_all_spawns_parallel_children(isolated_config, tmp_path, monkeypa
     assert len(spawns) == 2
     for argv in spawns:
         assert argv[:3] == [cli.sys.executable, "-m", "workagent"]
-        assert "--no-tty" in argv and "--post-comments" in argv
+        assert "--no-tty" in argv
     out = json.loads(r.stdout)
     assert sorted(e["key"] for e in out) == ["jira:A-1", "jira:B-2"]
     assert all(e["exit_code"] == 0 for e in out)
@@ -78,7 +78,7 @@ def test_review_all_sequential_waits_one_by_one(isolated_config, tmp_path, monke
     assert [e[0] for e in events] == ["spawn", "wait", "spawn", "wait"]
     for kind, argv in events:
         if kind == "spawn":
-            assert "--fix" in argv and "--post-comments" in argv and "--no-tty" in argv
+            assert "--fix" in argv and "--no-tty" in argv
     out = json.loads(r.stdout)
     assert all(e["exit_code"] == 3 for e in out)  # child rc surfaced in summary
 
@@ -171,7 +171,7 @@ def test_review_all_dry_run_prints_plan_without_spawning(isolated_config,
         assert row["pr_url"].startswith("https://github.com/o/r/pull/")
         assert "-m workagent review" in row["command"]
         assert row["pr_url"] in row["command"]
-        assert "--no-tty" in row["command"] and "--post-comments" in row["command"]
+        assert "--no-tty" in row["command"]
 
 
 def test_review_all_preview_prints_commands_without_spawning(isolated_config,
@@ -202,7 +202,7 @@ def test_review_all_preview_prints_commands_without_spawning(isolated_config,
     assert [e["key"] for e in out] == ["jira:A-1"]
     assert out[0]["exit_code"] == ""
     assert "-m workagent review https://github.com/o/r/pull/1" in out[0]["command"]
-    assert "--no-tty" in out[0]["command"] and "--post-comments" in out[0]["command"]
+    assert "--no-tty" in out[0]["command"]
 
 
 def test_review_launch_failure_clears_reviewed(isolated_config, tmp_path,
@@ -285,15 +285,15 @@ def test_review_fix_without_all_is_usage_error():
     assert "--fix requires --all" in r.stderr
 
 
-def test_review_fix_comments_rejects_fix_and_post_comments():
-    """Issue #32: --fix-comments is exclusive with --fix/--post-comments."""
+def test_review_fix_comments_rejects_fix():
+    """Issue #32: --fix-comments is exclusive with --fix."""
     r = runner.invoke(cli.app, ["review", "--all", "--fix", "--fix-comments"])
     assert r.exit_code == 2
     assert "--fix cannot be used with --fix-comments" in r.stderr
 
 
 def test_review_all_fix_comments_reaches_child_argv(isolated_config, tmp_path, monkeypatch):
-    """Issue #32: review --all --fix-comments spawns fix-children (no post-comments)."""
+    """Issue #32: review --all --fix-comments spawns fix-children."""
     links = {
         "jira:A-1": {"branch": "feat/a", "worktree": str(tmp_path / "a"),
                      "pr_url": "https://github.com/o/r/pull/1"},
@@ -317,7 +317,7 @@ def test_review_all_fix_comments_reaches_child_argv(isolated_config, tmp_path, m
     r = runner.invoke(cli.app, ["review", "--all", "--fix-comments", "--launch", "--json"])
     assert r.exit_code == 0, r.output
     assert seen and "--fix-comments" in seen[0]
-    assert "--post-comments" not in seen[0] and "--fix" not in seen[0]
+    assert "--fix" not in seen[0]
 
 
 def test_review_all_forwards_harness_to_children(isolated_config, tmp_path, monkeypatch):

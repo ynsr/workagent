@@ -504,7 +504,7 @@ def test_cli_adhoc_acp_does_not_collide_with_launch(tmp_path, isolated_config, m
 def test_cli_review_child_argv_forwards_acp_model_effort():
     from workagent import cli_review
     argv = cli_review._child_argv("github:o/r#1", fix=False, harness="omp",
-                                  post_comments=False, acp=True, run_mode="acp",
+                                  acp=True, run_mode="acp",
                                   model="m1", effort="high")
     assert "--acp" in argv
     assert "--model" in argv and "m1" in argv

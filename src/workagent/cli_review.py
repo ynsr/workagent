@@ -311,7 +311,7 @@ def _apply_fix_session(result: dict, review_key: str, fix_comments: bool,
 
 
 def _child_argv(pr: str, fix: bool = False, harness: "str | None" = None,
-                post_comments: bool = False, acp: bool = False,
+                acp: bool = False,
                 run_mode: "str | None" = None, model: "str | None" = None,
                 effort: "str | None" = None) -> list[str]:
     """Child review argv for --all fan-out and then-fix chaining."""
@@ -326,8 +326,8 @@ def _child_argv(pr: str, fix: bool = False, harness: "str | None" = None,
         argv += ["--model", model]
     if effort:
         argv += ["--effort", effort]
-    if post_comments:
-        return argv + ["--post-comments"] + (["--fix"] if fix else [])
+    if fix:
+        argv += ["--fix"]
     return argv
 
 
@@ -698,7 +698,6 @@ def review(
     sequential: bool = typer.Option(False, "--sequential", help="With --all: review one-by-one instead of in parallel."),
     fix: bool = typer.Option(False, "--fix", help="With --all: children auto-fix identified issues after yielding."),
     force_all: bool = typer.Option(False, "--force-all", help="With --all: include already-reviewed and unresolved-comment worktrees too (still needs a PR/MR)."),
-    post_comments: bool = typer.Option(False, "--post-comments", hidden=True, help="Append the auto-comment prompt segment (set by --all)."),
     fix_comments: bool = typer.Option(False, "--fix-comments", help="Fix open PR/MR review comments instead of reviewing: validate each finding, apply, resolve/close, commit and push."),
     then_fix_comments: bool = typer.Option(False, "--then-fix-comments", help="Append the fix-comments instruction to the review prompt so the harness fixes comments after reviewing."),
     use_review_session: bool = typer.Option(False, "--use-review-session", help="With --fix-comments or --then-fix-comments: continue the latest review session instead of starting a fresh fix session."),
@@ -732,8 +731,6 @@ def review(
         _fail("--then-fix-comments cannot be used with --fix-comments (it already chains a fix after the review)", EXIT_USAGE)
     if then_fix_comments and all_wts:
         _fail("--then-fix-comments cannot be used with --all (chain per-PR instead: review <pr> --then-fix-comments)", EXIT_USAGE)
-    if post_comments and fix_comments:
-        _fail("--post-comments cannot be used with --fix-comments", EXIT_USAGE)
     if use_review_session and not (fix_comments or then_fix_comments):
         _fail("--use-review-session requires --fix-comments or --then-fix-comments", EXIT_USAGE)
     if ref is None and not all_wts:
@@ -748,7 +745,6 @@ def review(
 
         def _all_child_argv(pr: str) -> list[str]:
             argv = _child_argv(pr, fix=fix, harness=harness,
-                               post_comments=(not fix_comments),
                                acp=acp, run_mode=run_mode,
                                model=model, effort=effort)
             # --all children always need these flags, independent of the
@@ -777,8 +773,7 @@ def review(
                     child_env["WORKAGENT_PARENT_RUN_ID"] = parent_rid
                 if step_index is not None:
                     child_env["WORKAGENT_STEP_INDEX"] = str(step_index)
-            # Child stdout/stderr inherit ours; the --post-comments child
-            # appends the auto-comment segment to its review prompt.
+            # Child stdout/stderr inherit ours; review children auto-post comments.
             if child_env is not None:
                 return subprocess.Popen(_all_child_argv(pr), cwd=cwd, env=child_env)
             return subprocess.Popen(_all_child_argv(pr), cwd=cwd)
@@ -942,7 +937,6 @@ def review(
                 prompt = backend.prompt_for_review(
                     pr_url, worktree=worktree, branch=branch,
                     harness=harness_name,
-                    post_comments=bool(post_comments),
                     auto_fix=bool(fix),
                     prodtest_plan_changed=_mr_touches_prodtest_plan(pr_url, str(repo_dir)),
                     then_fix_comments=bool(then_fix_comments),
@@ -1019,7 +1013,6 @@ def review(
         prompt = backend.prompt_for_review(
             pr_url, worktree=worktree, branch=branch,
             harness=harness_name,
-            post_comments=bool(post_comments),
             auto_fix=bool(fix),
             prodtest_plan_changed=_mr_touches_prodtest_plan(pr_url, str(repo_dir)),
             then_fix_comments=bool(then_fix_comments),

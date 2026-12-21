@@ -492,6 +492,132 @@ def test_gh_bot_comment_resolved_marker():
     assert not refs._gh_bot_comment_resolved("# Code Review: ok\nStatus: RESOLVED extra")
     assert not refs._gh_bot_comment_resolved("")
 
+
+def test_fetch_pr_comment_stats_gh_rocket_reaction(monkeypatch):
+    """Bot comments with a ROCKET reaction count as resolved."""
+    def fake_run(*a, **k):
+        if "graphql" in a:
+            return json.dumps({"data": {"repository": {"pullRequest": {
+                "reviewThreads": {"nodes": []}}}}})
+        return json.dumps({"comments": [
+            {"body": "# Code Review: resolved by reaction",
+             "reactionGroups": [{"content": "ROCKET", "users": {"totalCount": 1}}]},
+            {"body": "# Code Review: thumbs up only",
+             "reactionGroups": [{"content": "THUMBS_UP", "users": {"totalCount": 1}}]},
+            {"body": "# Code Review: zero rockets",
+             "reactionGroups": [{"content": "ROCKET", "users": {"totalCount": 0}}]},
+        ]})
+    monkeypatch.setattr(refs, "run_cmd", fake_run)
+    assert refs.fetch_pr_comment_stats(
+        "gh", "https://github.com/o/r/pull/9", "/repo") == {
+            "reviews": 3, "unresolved": 2, "resolved": 1}
+
+
+def test_fetch_pr_comment_stats_gh_review_rocket_reaction(monkeypatch):
+    """GitHub PR reviews starting with `# Code Review` honor ROCKET reactions."""
+    def fake_run(*a, **k):
+        if "graphql" in a:
+            return json.dumps({"data": {"repository": {"pullRequest": {
+                "reviewThreads": {"nodes": []},
+                "reviews": {"nodes": [
+                    {"id": "PRR_1", "body": "# Code Review\nFindings...",
+                     "author": {"login": "bot"},
+                     "reactions": {"totalCount": 1}},
+                    {"id": "PRR_2", "body": "# Code Review\nOpen findings...",
+                     "author": {"login": "bot"},
+                     "reactions": {"totalCount": 0}},
+                    {"id": "PRR_3", "body": "LGTM",
+                     "author": {"login": "human"},
+                     "reactions": {"totalCount": 0}},
+                ]},
+            }}}})
+        return json.dumps({"comments": []})
+    monkeypatch.setattr(refs, "run_cmd", fake_run)
+    stats, threads = refs.fetch_pr_review_details(
+        "gh", "https://github.com/o/r/pull/339", "/repo")
+    assert stats == {"reviews": 2, "unresolved": 1, "resolved": 1}
+    by_id = {t["thread_id"]: t for t in threads}
+    assert by_id["PRR_1"]["is_bot"] and by_id["PRR_1"]["resolved"]
+    assert by_id["PRR_2"]["is_bot"] and not by_id["PRR_2"]["resolved"]
+    assert "PRR_3" not in by_id
+
+
+def test_has_rocket_reaction_ignores_unfiltered_total_count():
+    """Generic helper must not treat unfiltered reactions.totalCount as rocket."""
+    from workagent import refs_reviews
+    assert not refs_reviews._has_rocket_reaction({"reactions": {"totalCount": 1}})
+    assert refs_reviews._has_rocket_reaction({"reactions": {"rocket": 1}})
+    assert refs_reviews._has_rocket_reaction({"reactions": {"ROCKET": 2}})
+    # Malformed non-int totalCount in reactionGroups must not raise.
+    assert not refs_reviews._has_rocket_reaction(
+        {"reactionGroups": [{"content": "ROCKET", "users": {"totalCount": "bad"}}]})
+    assert not refs_reviews._has_rocket_reaction(
+        {"reactionGroups": [{"content": "ROCKET", "users": {"totalCount": True}}]})
+
+
+def test_glab_award_lookup_cap_warns_once(monkeypatch, capsys):
+    """Hitting _MAX_GLAB_AWARD_LOOKUPS logs a single warning to stderr."""
+    from workagent import refs_reviews
+    lookups = [0]
+    monkeypatch.setattr(refs, "run_cmd", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not call API")))
+    assert not refs_reviews._glab_note_has_rocket("git.example.com", "g/p", "7", {"id": 1, "body": "x"}, "/repo", lookups)
+    assert not refs_reviews._glab_note_has_rocket("git.example.com", "g/p", "7", {"id": 2, "body": "x"}, "/repo", lookups)
+    err = capsys.readouterr().err
+    assert err.count("award_emoji lookup cap (20) reached") == 1
+
+
+def test_fetch_pr_comment_stats_glab_rocket_award_emoji(monkeypatch):
+    """GitLab bot notes with a rocket award emoji (inline or API) count as resolved."""
+    def fake_run(*a, **k):
+        api = a[2] if len(a) > 2 else ""
+        if "/notes/11/award_emoji" in api:
+            return json.dumps([{"name": "rocket"}])
+        if "/notes/12/award_emoji" in api:
+            return json.dumps([{"name": "thumbsup"}])
+        return json.dumps([
+            {"resolved": False, "notes": [
+                {"id": 10, "body": "# Code Review: inline rocket", "resolved": False,
+                 "resolvable": True, "award_emoji": [{"name": "rocket"}]}]},
+            {"resolved": False, "notes": [
+                {"id": 11, "body": "# Code Review: api rocket", "resolved": False,
+                 "resolvable": True}]},
+            {"resolved": False, "notes": [
+                {"id": 12, "body": "# Code Review: no rocket", "resolved": False,
+                 "resolvable": True}]},
+            # Inline diff note must ignore award_emoji / rocket reactions.
+            {"resolved": False, "notes": [
+                {"id": 13, "body": "# Code Review: inline diff", "resolved": False,
+                 "resolvable": True, "type": "DiffNote",
+                 "position": {"new_path": "a.py", "new_line": 10},
+                 "award_emoji": [{"name": "rocket"}]}]},
+        ])
+    monkeypatch.setattr(refs, "run_cmd", fake_run)
+    assert refs.fetch_pr_comment_stats(
+        "glab", "https://git.example.com/g/p/-/merge_requests/7", "/repo") == {
+            "reviews": 4, "unresolved": 2, "resolved": 2}
+
+
+def test_fetch_pr_comment_stats_glab_non_resolvable_bot_note(monkeypatch):
+    """Non-resolvable top-level GitLab bot notes must check rocket/marker, not default to resolved."""
+    def fake_run(*a, **k):
+        api = a[2] if len(a) > 2 else ""
+        if "/notes/20/award_emoji" in api:
+            return json.dumps([{"name": "rocket"}])
+        if "/notes/21/award_emoji" in api:
+            return json.dumps([])
+        return json.dumps([
+            {"resolved": False, "notes": [
+                {"id": 20, "body": "# Code Review: resolved by api rocket",
+                 "resolvable": False}]},
+            {"resolved": False, "notes": [
+                {"id": 21, "body": "# Code Review: still open",
+                 "resolvable": False}]},
+        ])
+    monkeypatch.setattr(refs, "run_cmd", fake_run)
+    assert refs.fetch_pr_comment_stats(
+        "glab", "https://git.example.com/g/p/-/merge_requests/7", "/repo") == {
+            "reviews": 2, "unresolved": 1, "resolved": 1}
+
 def test_fetch_pr_comment_stats_glab(monkeypatch):
     """Issue #28: glab counts # Code Review notes + discussion resolution.
     A bot `# Code Review` note counts as resolved when natively resolved

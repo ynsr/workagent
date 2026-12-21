@@ -18,7 +18,7 @@ description: Use when starting or resuming work on an issue or PR/MR in a workag
 Work on `{{ISSUE_REF}}` inside `{{WORKTREE}}` (and any `{{RELATED_WORKTREES}}` when cross-repo changes apply).
 
 - If `{{PLAN_MODE}}` is `true`:
-  - No implementation. Use the `brainstorming` skill to brainstorm and grill the user against the request/prompt.
+  - No implementation. Use the `brainstorming` and `grilling` skills against the request/prompt.
   - Write the spec and plan Markdown files, commit, push to `origin/{{BRANCH}}`, open a PR/MR to the default branch, and stop.
 - Otherwise:
   - If any spec/plan files exist in the worktree or repo, read and use them before implementing.

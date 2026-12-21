@@ -18,14 +18,89 @@ from .refs import _GITHUB_PR, _GITLAB_MR
 _STATUS_RESOLVED_RE = re.compile(r"Status:\s+RESOLVED", re.IGNORECASE)
 
 
-def _bot_comment_resolved(body: str) -> bool:
-    """True when a bot `# Code Review` comment is marked resolved.
+def _has_rocket_reaction(obj: dict) -> bool:
+    """True when a comment/note carries a rocket (🚀) reaction/award emoji."""
+    if not isinstance(obj, dict):
+        return False
+    groups = obj.get("reactionGroups")
+    if isinstance(groups, list):
+        for g in groups:
+            if not isinstance(g, dict):
+                continue
+            if str(g.get("content") or "").upper() == "ROCKET":
+                users = g.get("users")
+                count = users.get("totalCount") if isinstance(users, dict) else 0
+                if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+                    return True
+    reactions = obj.get("reactions")
+    if isinstance(reactions, dict):
+        if reactions.get("rocket") or reactions.get("ROCKET"):
+            return True
+    elif isinstance(reactions, list):
+        for r in reactions:
+            if isinstance(r, dict) and str(r.get("content") or r.get("name") or "").upper() == "ROCKET":
+                return True
+    awards = obj.get("award_emoji")
+    if isinstance(awards, list):
+        for e in awards:
+            if isinstance(e, dict) and str(e.get("name") or "").lower() == "rocket":
+                return True
+    return False
 
-    Plain PR/MR comments carry no reliable resolution state across hosts, so
-    by convention a bot review comment whose second non-empty line (directly
-    below the `# Code Review` header) matches `Status:\\s+RESOLVED`
-    (case-insensitive) counts as resolved; anything else is unresolved.
-    This rule applies to both GitHub and GitLab.
+
+_MAX_GLAB_AWARD_LOOKUPS = 20
+
+
+def _is_inline_glab_note(note: dict) -> bool:
+    """True when a GitLab note is an inline diff comment rather than top-level."""
+    return bool(note.get("position")) or note.get("type") == "DiffNote"
+
+
+def _glab_note_has_rocket(host: str, path: str, iid: str, note: dict,
+                          cwd: str | None,
+                          lookups_left: list[int] | None = None) -> bool:
+    """True when a top-level GitLab MR note has a `rocket` award emoji."""
+    if not isinstance(note, dict) or _is_inline_glab_note(note):
+        return False
+    if _has_rocket_reaction(note):
+        return True
+    note_id = note.get("id")
+    if not note_id:
+        return False
+    if lookups_left is not None:
+        if lookups_left[0] <= 0:
+            if lookups_left[0] == 0:
+                print(
+                    f"warning: GitLab award_emoji lookup cap ({_MAX_GLAB_AWARD_LOOKUPS}) reached "
+                    f"for {path}!{iid}; remaining bot notes treated as unresolved",
+                    file=sys.stderr,
+                )
+                lookups_left[0] = -1
+            return False
+        lookups_left[0] -= 1
+    api = (f"projects/{quote(path, safe='')}/merge_requests/{iid}"
+           f"/notes/{note_id}/award_emoji?per_page=100")
+    try:
+        try:
+            out = run_cmd("glab", "api", api, "--hostname", host, cwd=cwd)
+        except HarnessError:
+            out = run_cmd("glab", "api", api, cwd=cwd)
+        items = json.loads(out or "[]")
+    except (HarnessError, json.JSONDecodeError):
+        return False
+    if not isinstance(items, list):
+        return False
+    return any(isinstance(e, dict) and str(e.get("name") or "").lower() == "rocket"
+               for e in items)
+
+
+def _bot_comment_resolved(body: str) -> bool:
+    """True when a bot `# Code Review` comment carries legacy `Status: RESOLVED`.
+
+    Plain PR/MR comments carry no reliable resolution state across hosts;
+    current convention marks resolved bot comments with a 🚀 (`rocket`)
+    reaction, with legacy second-line `Status:\\s+RESOLVED` (case-insensitive)
+    still accepted for older comments.
     """
     lines = [ln.strip() for ln in str(body or "").splitlines() if ln.strip()]
     return len(lines) >= 2 and bool(_STATUS_RESOLVED_RE.fullmatch(lines[1]))
@@ -54,7 +129,7 @@ def _review_comments_gh_details(pr_url: str, cwd: str | None) -> tuple[dict, lis
     bot_resolved = 0
     for idx, c in enumerate(bot_objs):
         body = str(c.get("body") or "")
-        is_res = _bot_comment_resolved(body)
+        is_res = _bot_comment_resolved(body) or _has_rocket_reaction(c)
         if is_res:
             bot_resolved += 1
         author = (c.get("author") or {}).get("login") if isinstance(c.get("author"), dict) else str(c.get("author") or "")
@@ -75,14 +150,44 @@ def _review_comments_gh_details(pr_url: str, cwd: str | None) -> tuple[dict, lis
         raise HarnessError(f"not a GitHub PR URL: {pr_url}")
     query = ('{repository(owner:"%s",name:"%s"){pullRequest(number:%d)'
              '{reviewThreads(first:100){nodes{id isResolved '
-             'comments(first:1){nodes{body path line author{login}}}}}}}}'
+             'comments(first:1){nodes{body path line author{login}}}}}'
+             'reviews(first:100){nodes{id body author{login} '
+             'reactions(content:ROCKET){totalCount}}}}}}'
              % (owner, name, number))
     tout = run_cmd("gh", "api", "graphql", "-f", f"query={query}", cwd=cwd)
     try:
-        nodes = (json.loads(tout or "{}").get("data", {}).get("repository", {})
-                 .get("pullRequest", {}).get("reviewThreads", {}).get("nodes") or [])
+        pr_node = (json.loads(tout or "{}").get("data", {}).get("repository", {})
+                   .get("pullRequest", {}) or {})
+        nodes = ((pr_node.get("reviewThreads") or {}).get("nodes") or [])
+        review_nodes = ((pr_node.get("reviews") or {}).get("nodes") or [])
     except json.JSONDecodeError:
         raise HarnessError(f"cannot parse gh output for {pr_url}")
+    for idx, rv in enumerate(review_nodes):
+        if not isinstance(rv, dict):
+            continue
+        rbody = str(rv.get("body") or "")
+        if not rbody.lstrip().startswith("# Code Review"):
+            continue
+        reviews += 1
+        r_reactions = rv.get("reactions") if isinstance(rv.get("reactions"), dict) else {}
+        r_count = r_reactions.get("totalCount")
+        has_rocket = _has_rocket_reaction(rv) or (
+            isinstance(r_count, int) and not isinstance(r_count, bool) and r_count > 0)
+        is_res = _bot_comment_resolved(rbody) or has_rocket
+        if is_res:
+            bot_resolved += 1
+        else:
+            bot_unresolved += 1
+        author = (rv.get("author") or {}).get("login") if isinstance(rv.get("author"), dict) else ""
+        threads.append({
+            "thread_id": str(rv.get("id") or f"gh-review-{idx + 1}"),
+            "author": str(author or ""),
+            "file": "",
+            "line": None,
+            "body": rbody[:2000],
+            "resolved": is_res,
+            "is_bot": True,
+        })
     thread_unresolved = 0
     thread_resolved = 0
     for idx, n in enumerate(nodes):
@@ -136,6 +241,7 @@ def _review_comments_glab_details(pr_url: str, cwd: str | None) -> tuple[dict, l
     unresolved = 0
     resolved = 0
     threads: list[dict] = []
+    lookups_left = [_MAX_GLAB_AWARD_LOOKUPS]
     for idx, disc in enumerate(data or []):
         if not isinstance(disc, dict):
             continue
@@ -145,10 +251,13 @@ def _review_comments_glab_details(pr_url: str, cwd: str | None) -> tuple[dict, l
         reviews += len(bot)
         if bot:
             bot_resolvable = [n for n in bot if (n or {}).get("resolvable")]
-            native = disc.get("resolved") is True or all(
-                (n or {}).get("resolved") for n in bot_resolvable)
-            bodies = [str((n or {}).get("body") or "") for n in bot]
-            is_res = bool(native or all(_bot_comment_resolved(b) for b in bodies))
+            native = disc.get("resolved") is True or (
+                bool(bot_resolvable) and all(
+                    (n or {}).get("resolved") for n in bot_resolvable))
+            is_res = bool(native or all(
+                _bot_comment_resolved(str((n or {}).get("body") or ""))
+                or _glab_note_has_rocket(host, path, iid, n, cwd, lookups_left)
+                for n in bot))
             if is_res:
                 resolved += 1
             else:
