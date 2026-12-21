@@ -560,11 +560,17 @@ def test_fetch_pr_comment_stats_glab_rocket_award_emoji(monkeypatch):
             {"resolved": False, "notes": [
                 {"id": 12, "body": "# Code Review: no rocket", "resolved": False,
                  "resolvable": True}]},
+            # Inline diff note must ignore award_emoji / rocket reactions.
+            {"resolved": False, "notes": [
+                {"id": 13, "body": "# Code Review: inline diff", "resolved": False,
+                 "resolvable": True, "type": "DiffNote",
+                 "position": {"new_path": "a.py", "new_line": 10},
+                 "award_emoji": [{"name": "rocket"}]}]},
         ])
     monkeypatch.setattr(refs, "run_cmd", fake_run)
     assert refs.fetch_pr_comment_stats(
         "glab", "https://git.example.com/g/p/-/merge_requests/7", "/repo") == {
-            "reviews": 3, "unresolved": 1, "resolved": 2}
+            "reviews": 4, "unresolved": 2, "resolved": 2}
 
 def test_fetch_pr_comment_stats_glab(monkeypatch):
     """Issue #28: glab counts # Code Review notes + discussion resolution.

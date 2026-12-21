@@ -51,10 +51,17 @@ def _has_rocket_reaction(obj: dict) -> bool:
 _MAX_GLAB_AWARD_LOOKUPS = 20
 
 
+def _is_inline_glab_note(note: dict) -> bool:
+    """True when a GitLab note is an inline diff comment rather than top-level."""
+    return bool(note.get("position")) or note.get("type") == "DiffNote"
+
+
 def _glab_note_has_rocket(host: str, path: str, iid: str, note: dict,
                           cwd: str | None,
                           lookups_left: list[int] | None = None) -> bool:
-    """True when a GitLab MR note has a `rocket` award emoji."""
+    """True when a top-level GitLab MR note has a `rocket` award emoji."""
+    if not isinstance(note, dict) or _is_inline_glab_note(note):
+        return False
     if _has_rocket_reaction(note):
         return True
     note_id = note.get("id")
