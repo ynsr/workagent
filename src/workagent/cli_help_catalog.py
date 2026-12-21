@@ -74,7 +74,7 @@ GROUP_META: dict[str, GroupMeta] = {
 
 _TOP_HELP_META: dict[str, HelpMeta] = {
     "start": HelpMeta(
-        summary="Create/reuse a git-wt worktree from an issue and launch the harness.",
+        summary="Create/reuse a gitsmith worktree from an issue and launch the harness.",
         panel="Core Lifecycle",
         safety=("mutates-local", "invokes-harness"),
         required="<ref> (issue key, URL, OWNER/REPO#NUM, or bare number)",

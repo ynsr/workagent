@@ -33,21 +33,21 @@ if [ -z "$VERSION" ]; then
 fi
 echo "==> Installing workagent ${VERSION}..."
 
-# Bootstrap git-wt from the vendored snapshot when it's missing from PATH.
-if ! command -v git-wt &>/dev/null; then
-  if [ -d "$DIR/vendored/git-wt" ]; then
-    echo "==> git-wt not found; installing from vendored/git-wt..."
-    if command -v uv &>/dev/null; then
-      uv tool install --force "$DIR/vendored/git-wt"
-    elif command -v pipx &>/dev/null; then
-      pipx install --force "$DIR/vendored/git-wt"
-    else
-      echo "error: need pipx or uv to install vendored/git-wt"
-      exit 1
-    fi
+# Ensure gitsmith is installed on PATH (workagent shells out to `gitsmith wt`).
+if ! command -v gitsmith &>/dev/null; then
+  echo "==> gitsmith not found on PATH; attempting to install..."
+  if [ -d "$DIR/../gitsmith" ] && command -v uv &>/dev/null; then
+    uv tool install --force --editable "$DIR/../gitsmith" \
+      || echo "warning: could not install gitsmith from $DIR/../gitsmith — install it manually: uv tool install git+https://github.com/ynsr/gitsmith.git"
+  elif command -v uv &>/dev/null; then
+    uv tool install --force "git+https://github.com/ynsr/gitsmith.git" \
+      || echo "warning: could not install gitsmith — workagent start/review need it: uv tool install git+https://github.com/ynsr/gitsmith.git"
+  elif command -v pipx &>/dev/null; then
+    pipx install --force "git+https://github.com/ynsr/gitsmith.git" \
+      || echo "warning: could not install gitsmith — workagent start/review need it: pipx install git+https://github.com/ynsr/gitsmith.git"
   else
-    echo "warning: git-wt not on PATH and vendored/git-wt missing."
-    echo "         workagent start/review need it: install git-wt first."
+    echo "warning: gitsmith not on PATH."
+    echo "         workagent start/review need it: uv tool install git+https://github.com/ynsr/gitsmith.git"
   fi
 fi
 
@@ -175,7 +175,7 @@ if command -v cli-hub &>/dev/null; then
   REPO="$(git -C "$DIR" remote get-url origin 2>/dev/null || true)"
   cli-hub register workagent \
     --version "$VERSION" \
-    --description "Launch AI agent harnesses in git-wt worktrees from issue/PR links" \
+    --description "Launch AI agent harnesses in gitsmith worktrees from issue/PR links" \
     --group "git" \
     --source-path "$DIR" \
     ${REPO:+--repo "$REPO"} \

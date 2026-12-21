@@ -1,4 +1,4 @@
-"""workagent CLI — launch AI agent harnesses in git-wt worktrees from issue/PR links.
+"""workagent CLI — launch AI agent harnesses in gitsmith worktrees from issue/PR links.
 
 stdout carries ONLY command output; every log/progress/confirmation line
 goes to stderr.

@@ -279,7 +279,7 @@ def _teardown_local(key: str, branch: str, repo_str: str, worktree_path: str = "
             if wt is not None and not wt.exists() and wt_existed:
                 result["worktree_removed"] = True
         except HarnessError as e:
-            eprint(f"warning: git-wt cleanup failed for {key}: {e}")
+            eprint(f"warning: gitsmith wt cleanup failed for {key}: {e}")
         try:
             _cli.run_cmd("git", "-C", str(repo), "branch", "-D", branch)
             result["local_branch_deleted"] = True

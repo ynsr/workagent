@@ -120,7 +120,7 @@ def test_fetch_base_runs_before_create(monkeypatch, tmp_path):
         if args[:2] == ("git", "rev-parse"):
             return "abc"
         return ""
-    monkeypatch.setattr(gitwt, "require_git_wt", lambda: "git-wt")
+    monkeypatch.setattr(gitwt, "require_git_wt", lambda: "gitsmith")
     monkeypatch.setattr(gitwt, "run_cmd", fake_run_cmd)
     monkeypatch.setattr(gitwt, "_run_start",
                         lambda args, repo: {"worktree_path": "/wt", "branch": "feat/1--x"})
@@ -141,7 +141,7 @@ def test_fetch_base_failure_still_creates(monkeypatch, tmp_path):
         if args[:3] == ("git", "fetch", "origin"):
             raise HarnessError("offline")
         return ""
-    monkeypatch.setattr(gitwt, "require_git_wt", lambda: "git-wt")
+    monkeypatch.setattr(gitwt, "require_git_wt", lambda: "gitsmith")
     monkeypatch.setattr(gitwt, "run_cmd", fake_run_cmd)
     monkeypatch.setattr(gitwt, "_run_start",
                         lambda args, repo: {"worktree_path": "/wt", "branch": "feat/1--x"})

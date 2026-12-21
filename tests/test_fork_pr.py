@@ -125,7 +125,7 @@ def test_gitwt_ensure_local_branch_fetches_pr_ref_and_skips_upstream(tmp_path, m
 
     # start_worktree with set_upstream=False skips _ensure_upstream
     called_upstream = []
-    monkeypatch.setattr(gitwt, "require_git_wt", lambda: "git-wt")
+    monkeypatch.setattr(gitwt, "require_git_wt", lambda: "gitsmith")
     monkeypatch.setattr(gitwt, "_fetch_base", lambda repo, base: None)
     monkeypatch.setattr(gitwt, "_run_start", lambda args, repo: {"worktree_path": str(work), "branch": "pr/50--main"})
     monkeypatch.setattr(gitwt, "_repair_path_mismatch", lambda *a, **k: None)

@@ -13,10 +13,10 @@ subcommand. `-q` is deliberately not exposed in the UI (prompt exclusion).
 
 | Command | Class | Core function (read-only reuse) | Target key | Destructive | Exit-2 sites | stdin prompts |
 |---|---|---|---|---|---|---|
-| `start REF` | mutating | — | `start` (per server) | no (spawns agent) | `refs.parse_ref` failure; no linked repo + non-TTY; tracker linked to 2+ repos without `--repo` (#29, exit 2 naming candidates); missing git-wt | repo picker (TTY); tracker y/N |
+| `start REF` | mutating | — | `start` (per server) | no (spawns agent) | `refs.parse_ref` failure; no linked repo + non-TTY; tracker linked to 2+ repos without `--repo` (#29, exit 2 naming candidates); missing gitsmith | repo picker (TTY); tracker y/N |
 | `start --repo NAME` | mutating | — | `start` | no | as above | tracker y/N when repo unlinked (TTY) |
 | `start --depth N` | mutating | — | `start` | no | | |
-| `start --base BR` | mutating | — | `start` | no | unknown branch → git-wt error (exit 1) | repo-on-X note (TTY, no `--yes`) |
+| `start --base BR` | mutating | — | `start` | no | unknown branch → gitsmith error (exit 1) | repo-on-X note (TTY, no `--yes`) |
 | `start --harness NAME` | mutating | `<HarnessPicker>` (Launch, StartForm) | `start` | no | unsupported harness name | default `agy` (`agy-guard`); supports `agy`, `omp` |
 | `start/review/sync/action/prodtest/flow --acp/--model/--effort` + `GET /api/harnesses/{name}/options` + `POST /api/runs/{id}/input` (issue #112) | mutating | `<RunModeSelect>` (4 modes) + `<HarnessPicker>` (ACP discovery, 10-min TTL) + `<AcpTranscript>`/`<QuestionCard>` (RunDetail) | per-command | no (spawns agent) | unknown harness (404 options); probe failure → `warning` + disabled model/effort rows | `--acp` runs via ACP stdio (`AcpHarness.launch_acp`); questions surface as `pending_question`, answered via `input.jsonl` |
 | `start --no-tty` | mutating | — | `start` | no | | none — headless mode (`agy-guard --dangerously-skip-permissions --output-format stream-json -p=<prompt>` or `omp -p --auto-approve`, `backend.command_argv(no_tty=True)`); the web UI sends it only with `--launch` (Run agent now), so preview `harness_command` stays interactive (`agy-guard -i=<prompt>` or `omp`) |
@@ -72,7 +72,7 @@ subcommand. `-q` is deliberately not exposed in the UI (prompt exclusion).
 | `link undelete REF [--json]` | mutating | — | `link:undelete` | no (clears deleted_at) | no worktree link (2) | none |
 | `link gc [--dry-run] [--json]` | mutating | — | `link:gc` | no (purges rows soft-deleted >7d: worktree dir + local branch + row) | | none |
 | `link prune-worktrees [--repo NAME\|PATH] [--min-age-days N] [--dry-run] [--force] [--yes] [--json]` | mutating | `prune_stale_worktrees` (git worktree remove/prune for untracked stale worktrees) | `link:prune-worktrees` | **yes** (untracked stale git worktrees; tracked/dirty/locked untouched unless `--force`) | — | Deleted table "Prune stale worktrees" button, confirm dialog |
-| `link destroy-deleted [REF] [--all] [--dry-run] [--json] [--yes]` | mutating | `destroy_deleted` (git-wt cleanup + branch -D + row drop) | `link:destroy-deleted` | **yes** (worktree dir + local branch + row and its runs; remote branches untouched; irreversible) | no link/no ref (2) | none — Deleted table per-row trash icon + Destroy (N) selection button, irreversible custom confirm dialog |
+| `link destroy-deleted [REF] [--all] [--dry-run] [--json] [--yes]` | mutating | `destroy_deleted` (gitsmith wt cleanup + branch -D + row drop) | `link:destroy-deleted` | **yes** (worktree dir + local branch + row and its runs; remote branches untouched; irreversible) | no link/no ref (2) | none — Deleted table per-row trash icon + Destroy (N) selection button, irreversible custom confirm dialog |
 | `link purge-orphans [--dry-run] [--json]` | mutating | `purge_orphans` (dangling runs/flows/messages/parents + harness transcripts) | `link:purge-orphans` | no (removes records whose worktree row is gone; prodtest ledger rows keep their ref) | | none — also runs in serve startup maintenance |
 | `link list [--worktree] [--refresh-pr] [--json/--csv] [--include-deleted]` | read-only | `store.load_config()["trackers"]` + `_enrich_entry` | — | no | | none |
 | `tracker add KEY [--vendor] [--remote-url] [--fetch/--no-fetch] [--json]` | mutating | — | `config` | no (trackers table write) | `--vendor` outside the jira/github enum (2) | none — vendor/URL derive from the key when blank |
@@ -159,7 +159,7 @@ flags, `--force`-required conflicts (register), repo-picker aborts.
 
 ## Concurrency target keys (409 on collision)
 
-- `start` — one agent launch at a time (also protects git-wt index writes).
+- `start` — one agent launch at a time (also protects gitsmith index writes).
 - `review:<ref>` — one review per PR ref; `review:all` for bulk.
 - `prodtest:<ref>` — one prodtest plan/run per issue ref; `prodtest:run-all` for `run --all` (single sequential bulk run in-process).
 - `adhoc:<first-ref>` — one adhoc run per first ref.
