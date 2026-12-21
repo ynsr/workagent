@@ -440,7 +440,7 @@ def prompt_for_review(pr_url: str, worktree: str = "", branch: str = "", *,
 
     skill = _prompts.skill_ref("workagent-review", harness)
     reviewing_prs_unattended_skill = _prompts.skill_ref("reviewing-prs-unattended", harness)
-    parts: list[str] = [f"Use {skill} skill on {pr_url}. Review the PR/MR using the {reviewing_prs_unattended_skill} skill."]
+    parts: list[str] = [f"Use {skill} and {reviewing_prs_unattended_skill} skills on {pr_url} to review the PR/MR."]
     wb = _worktree_branch_lines(worktree, branch)
     if wb:
         parts.append(wb)
@@ -455,7 +455,7 @@ def prompt_for_review(pr_url: str, worktree: str = "", branch: str = "", *,
     if then_fix_comments:
         fix_skill = _prompts.skill_ref("workagent-fix-comments", harness)
         receiving_code_review_skill = _prompts.skill_ref("receiving-code-review", harness)
-        fix_parts: list[str] = [f"Use {fix_skill} skill on {pr_url}. Use {receiving_code_review_skill} skill before implementing any feedback."]
+        fix_parts: list[str] = [f"Use {fix_skill} and {receiving_code_review_skill} skills on {pr_url} to fix the PR comments and review findings."]
         if (prodtest_warning or "").strip():
             fix_parts.append(prodtest_warning.strip())
         fix_body = "\n\n".join(fix_parts)
@@ -479,7 +479,8 @@ def prompt_for_fix_comments(pr_url: str, worktree: str = "", branch: str = "", *
     from . import prompts as _prompts
 
     skill = _prompts.skill_ref("workagent-fix-comments", harness)
-    parts: list[str] = [f"Use {skill} skill on {pr_url}."]
+    receiving_code_review_skill = _prompts.skill_ref("receiving-code-review", harness)
+    parts: list[str] = [f"Use {skill} and {receiving_code_review_skill} skills on {pr_url} to fix the PR comments and review findings."]
     wb = _worktree_branch_lines(worktree, branch)
     if wb:
         parts.append(wb)
