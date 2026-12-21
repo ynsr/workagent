@@ -1769,6 +1769,52 @@ def test_get_run_includes_spawned_runs_for_orchestrator(isolated_config, tmp_pat
     assert by_id[f"db-{child2_id}"]["harness_name"] == "agy"
 
 
+def test_get_run_dedupes_spawned_runs_by_step_index(isolated_config, tmp_path):
+    """Flow steps sharing the same step_index collapse to the latest run (#350)."""
+    from fastapi.testclient import TestClient
+    from workagent import store_sqlite as sq, webapp
+
+    db = sq.db_path()
+    sq.init_db(db)
+    parent_id = sq.insert_run(
+        db, "flow", ["run", "workagent_start_to_cleanup", "github:o/r#315"], 0,
+        harness_name="gmd", state="finished",
+    )
+    # Three runs all claiming step_index=0 (e.g. inherited WORKAGENT_STEP_INDEX).
+    sq.insert_run(
+        db, "start", ["github:o/r#315"], 2,
+        harness_name="agy", state="failed",
+        parent_run_id=parent_id, step_index=0,
+    )
+    sq.insert_run(
+        db, "start", ["github:o/r#315"], 0,
+        harness_name="gmd", state="finished",
+        parent_run_id=parent_id, step_index=0,
+    )
+    latest_start_id = sq.insert_run(
+        db, "start", ["github:o/r#315"], 0,
+        harness_name="gmd", state="finished",
+        parent_run_id=parent_id, step_index=0,
+    )
+    review_id = sq.insert_run(
+        db, "review", ["github:o/r#315"], 0,
+        harness_name="gmd", state="finished",
+        parent_run_id=parent_id, step_index=1,
+    )
+
+    client = TestClient(webapp.create_app(tmp_path, "127.0.0.1", 8000, {"127.0.0.1", "testserver"}))
+    res = client.get(f"/api/runs/db-{parent_id}")
+    assert res.status_code == 200, res.text
+    spawned = res.json().get("spawned_runs")
+    assert isinstance(spawned, list) and len(spawned) == 2
+    assert spawned[0]["id"] == f"db-{latest_start_id}"
+    assert spawned[0]["step_index"] == 0
+    assert spawned[0]["harness_name"] == "gmd"
+    assert spawned[0]["state"] == "succeeded"
+    assert spawned[1]["id"] == f"db-{review_id}"
+    assert spawned[1]["step_index"] == 1
+
+
 def test_create_run_appends_no_tty_for_headless_prodtest_and_start(isolated_config, tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from workagent import web_runs_routes, webapp
