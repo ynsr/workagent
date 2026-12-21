@@ -262,7 +262,7 @@ def test_doctor_inspects_agy_guard_and_omp():
     res = doctor.check()
     assert "agy-guard" in res["tools"]
     assert "omp" in res["tools"]
-    assert "git-wt" in res["tools"]
+    assert "gitsmith" in res["tools"]
 
 
 def test_agy_command_argv_attaches_prompt_with_equals():

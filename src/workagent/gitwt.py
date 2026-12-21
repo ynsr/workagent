@@ -1,4 +1,4 @@
-"""git-wt subprocess wrapper — harness shells out to git-wt, never imports it."""
+"""gitsmith wt subprocess wrapper — harness shells out to gitsmith, never imports it."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from .errors import HarnessError, run_cmd
 
 
 def require_git_wt() -> str:
-    if shutil.which("git-wt") is None:
-        raise HarnessError("`git-wt` not found on PATH (https://github.com/ynsr/cli-agents-config)")
-    return "git-wt"
+    if shutil.which("gitsmith") is None:
+        raise HarnessError("`gitsmith` not found on PATH (https://github.com/ynsr/gitsmith)")
+    return "gitsmith"
 
 
 def start_worktree(repo: Path, branch: str | None = None, issue: str | None = None,
@@ -23,10 +23,10 @@ def start_worktree(repo: Path, branch: str | None = None, issue: str | None = No
                    pr_number: str | None = None,
                    pr_remote: str = "origin",
                    set_upstream: bool = True) -> dict:
-    """Create a worktree via `git-wt start --json`. Never fails on existing state.
+    """Create a worktree via `gitsmith wt start --json`. Never fails on existing state.
 
-    If the branch/worktree already exists, falls back to `git-wt start --resume`
-    (branch name extracted from git-wt's error message) and continues.
+    If the branch/worktree already exists, falls back to `gitsmith wt start --resume`
+    (branch name extracted from gitsmith's error message) and continues.
     After creation/resume, verifies the worktree upstream points at the feature
     branch — never the base/default branch — and repairs it if needed.
     Returns parsed result (with an extra `resumed: True` flag on fallback).
@@ -34,12 +34,12 @@ def start_worktree(repo: Path, branch: str | None = None, issue: str | None = No
     `ensure_branch=False` skips the pre-flight `_ensure_local_branch` check:
     for creating a *new* branch via `--branch` (e.g. related-repo fan-out
     passes the just-created main-repo branch), where the branch is expected
-    NOT to exist in this repo yet — `git-wt start` creates it via
+    NOT to exist in this repo yet — `gitsmith wt start` creates it via
     `worktree add -b`. Keep the default True when checking out an existing
     branch (PR/MR source, --base branch mode).
     """
     require_git_wt()
-    _ = depth  # git-wt owns fetch depth today; kept for CLI compatibility
+    _ = depth  # gitsmith owns fetch depth today; kept for CLI compatibility
     if branch and ensure_branch:
         _ensure_local_branch(repo, branch, pr_number=pr_number,
                              pr_remote=pr_remote)
@@ -77,7 +77,7 @@ def _fetch_base(repo: Path, base: str | None) -> None:
 def _ensure_local_branch(repo: Path, branch: str,
                          pr_number: str | None = None,
                          pr_remote: str = "origin") -> None:
-    """Make sure ``--branch <branch>`` names a local branch git-wt can check out.
+    """Make sure ``--branch <branch>`` names a local branch gitsmith can check out.
 
     When *pr_number* is set (external contributor fork PR — Topology B),
     fetches ``refs/pull/<pr_number>/head`` directly into ``refs/heads/<branch>``
@@ -119,7 +119,7 @@ def _resume_existing(repo: Path, branch: str, base: str | None) -> dict:
     """Resume an existing branch; prune/recreate when worktree metadata is stale."""
     try:
         result = _run_start(
-            ["git-wt", "start", "--json", "--repo", str(repo), "--resume", branch],
+            ["gitsmith", "wt", "start", "--json", "--repo", str(repo), "--resume", branch],
             repo,
         )
         result["resumed"] = True
@@ -130,7 +130,7 @@ def _resume_existing(repo: Path, branch: str, base: str | None) -> dict:
     run_cmd("git", "-C", str(repo), "worktree", "prune", check=False)
     try:
         result = _run_start(
-            ["git-wt", "start", "--json", "--repo", str(repo), "--resume", branch],
+            ["gitsmith", "wt", "start", "--json", "--repo", str(repo), "--resume", branch],
             repo,
         )
         result["resumed"] = True
@@ -144,7 +144,7 @@ def _resume_existing(repo: Path, branch: str, base: str | None) -> dict:
         import shutil
         shutil.rmtree(wt_path)
     result = _run_start(
-        ["git-wt", "start", "--json", "--repo", str(repo), "--resume", branch],
+        ["gitsmith", "wt", "start", "--json", "--repo", str(repo), "--resume", branch],
         repo,
     )
     result["resumed"] = True
@@ -178,7 +178,7 @@ def _is_git_worktree(path: Path) -> bool:
 
 def _start_args(repo: Path, branch: str | None, issue: str | None, slug: str | None,
                 link: str | None, base: str | None) -> list[str]:
-    args = ["git-wt", "start", "--json", "--repo", str(repo)]
+    args = ["gitsmith", "wt", "start", "--json", "--repo", str(repo)]
     if branch:
         args += ["--branch", branch]
     elif issue or slug:
@@ -198,11 +198,11 @@ def _run_start(args: list[str], repo: Path) -> dict:
     try:
         return json.loads(out or "{}")
     except json.JSONDecodeError:
-        raise HarnessError(f"cannot parse git-wt output: {out!r}")
+        raise HarnessError(f"cannot parse gitsmith output: {out!r}")
 
 
 def _extract_existing_branch(message: str) -> str | None:
-    """Pull the branch name out of git-wt's 'already exists' error."""
+    """Pull the branch name out of gitsmith's 'already exists' error."""
     import re
     m = re.search(r"branch '([^']+)' already exists", message)
     if m:
@@ -272,7 +272,7 @@ def _slugify(text: str, max_len: int = 50) -> str:
 
 def cleanup_worktree(repo: Path, branch: str, delete_branch: bool = True,
                      force: bool = False, yes: bool = False) -> dict:
-    args = ["git-wt", "cleanup", "--json", "--repo", str(repo), "--branch", branch]
+    args = ["gitsmith", "wt", "cleanup", "--json", "--repo", str(repo), "--branch", branch]
     if delete_branch:
         args.append("--delete-branch")
     if force:
@@ -283,4 +283,4 @@ def cleanup_worktree(repo: Path, branch: str, delete_branch: bool = True,
     try:
         return json.loads(out or "{}")
     except json.JSONDecodeError:
-        raise HarnessError(f"cannot parse git-wt output: {out!r}")
+        raise HarnessError(f"cannot parse gitsmith output: {out!r}")

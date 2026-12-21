@@ -1,7 +1,7 @@
 # Repository Guidelines
 
 ## Project Overview
-`workagent` sits above `git-wt`: parse issue/PR ref → create/reuse worktree → record issue↔PR↔worktree link → exec AI harness (`agy-guard` default, `omp`) with issue summary. Commands: `start`/`review`/`sync`/`cleanup`/`release`/`repo`/`link`/`status`/`candidates`/`flow`/`action`/`serve`.
+`workagent` sits above `gitsmith`: parse issue/PR ref → create/reuse worktree → record issue↔PR↔worktree link → exec AI harness (`agy-guard` default, `omp`) with issue summary. Commands: `start`/`review`/`sync`/`cleanup`/`release`/`repo`/`link`/`status`/`candidates`/`flow`/`action`/`serve`.
 
 ## Routing — read before editing here
 - Backend (`src/workagent/**`: tracker/repo, status/CI, Jira transitions, flows, completion) → [`src/workagent/AGENTS.md`](src/workagent/AGENTS.md) (glob-scoped; also linked as `.agents/rules/backend.md`)
@@ -30,7 +30,6 @@ State: `~/.config/workagent/` (`WORKAGENT_CONFIG_DIR` override): `config.json` +
 - `web/src/`: Vite React TS frontend; colocated `*.test.{ts,tsx}`; build → `web/dist/` (served by `serve` catch-all).
 - `docs/superpowers/plans/`+`specs/`: per-feature design history; check before touching area.
 - `docs/caches.md`: cache architecture audit; `web/API_CONTRACT.md`: HTTP/SSE ground truth; `web/FEATURE_INVENTORY.md`: per-command matrix.
-- `vendored/git-wt/`: vendored worktree tool (sync via `sync-git-wt.sh`).
 
 ## Development Commands
 ```bash

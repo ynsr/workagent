@@ -294,7 +294,7 @@ the runs-table row id (`file_path` resolved through the `runs/` → legacy
 ### `GET /api/doctor`
 ```json
 {"status": "ok", "live_hash": "…", "recorded_hash": "…",
- "tools": {"git-wt": true, "agy-guard": true, "omp": true, "gh": true,
+ "tools": {"gitsmith": true, "agy-guard": true, "omp": true, "gh": true,
             "glab": true, "jira": true}, "receipt": "/home/x/.local/share/…"}
 ```
 

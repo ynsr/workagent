@@ -1,4 +1,4 @@
-"""git-wt wrapper helpers exercised against real git (no git-wt binary needed)."""
+"""gitsmith wt wrapper helpers exercised against real git (no gitsmith binary needed)."""
 
 from __future__ import annotations
 
@@ -185,6 +185,7 @@ def test_start_args_prefers_issue_slug_over_link(tmp_path):
         link="https://tribe.jibit.cloud/browse/IPG-1132",
         base="develop",
     )
+    assert args[:4] == ["gitsmith", "wt", "start", "--json"]
     assert "--link" not in args
     assert "--issue" in args and "IPG-1132" in args
     assert "--slug" in args and "add-login" in args
@@ -195,6 +196,7 @@ def test_start_args_prefers_issue_slug_over_link(tmp_path):
         repo, branch=None, issue=None, slug=None,
         link="https://github.com/o/r/issues/22", base=None,
     )
+    assert link_only[:4] == ["gitsmith", "wt", "start", "--json"]
     assert "--link" in link_only and "https://github.com/o/r/issues/22" in link_only
 
     # --branch takes precedence over issue, slug, and link when all are given.

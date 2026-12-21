@@ -1,11 +1,11 @@
 # workagent
 
-Launch AI agent harnesses in git-wt worktrees from issue/PR links.
+Launch AI agent harnesses in gitsmith worktrees from issue/PR links.
 
 ## Introduction
 
-`workagent` sits above `git-wt`: it resolves a GitHub issue or PR/MR link into a
-worktree (via `git-wt start`), records the issue↔PR↔worktree link, then execs
+`workagent` sits above `gitsmith`: it resolves a GitHub issue or PR/MR link into a
+worktree (via `gitsmith wt start`), records the issue↔PR↔worktree link, then execs
 the configured AI harness (`omp` in v1) with the issue summary + description as
 the initial prompt. `review` and `cleanup` close the loop.
 
@@ -22,11 +22,12 @@ too).
 
 Uses `uv tool install` when available, falls back to `pipx install`; writes
 the install receipt (`~/.local/share/workagent/install-receipt.json`),
-bootstraps `git-wt` from the vendored snapshot when missing, symlinks
+checks for `gitsmith` on PATH (installing from a sibling checkout or
+`https://github.com/ynsr/gitsmith` when missing), symlinks
 compact harness skills from `docs/skills/workagent-*` into
 `~/.agents/skills/` and `~/.gemini/skills/` (see `docs/skills/README.md`),
 registers with cli-hub when present, and self-checks via `workagent doctor`. Requires
-`git-wt` and `omp` on PATH, plus `gh`/`glab` for tracker access.
+`gitsmith` and `omp` on PATH, plus `gh`/`glab` for tracker access.
 
 While iterating from a checkout, use `uv tool install --force .` (or
 `pipx install --force .`) to re-sync the installed copy after edits —
@@ -106,7 +107,7 @@ worktree links, `pr_cache.json` PR-status cache). Override with
 ## Registering existing worktrees
 
 Worktrees created outside `workagent start` (plain `git worktree add`,
-`git-wt start` run by hand) can be adopted:
+`gitsmith wt start` run by hand) can be adopted:
 
 ```bash
 workagent register ~/dev/worktrees/projectx/feat/IPG-999--fix-thing
@@ -267,12 +268,15 @@ linger enabled. `./uninstall.sh` reverses the unit first
 Details: `web/API_CONTRACT.md` (HTTP/SSE API), `web/FEATURE_INVENTORY.md`
 
 
-## Vendored tooling
+## Worktree tooling
 
-`vendored/git-wt/` carries the git-wt source snapshot (no nested `.git` — this
-repo has exactly one `.git`, at the root). Canonical git-wt development stays
-in `cli-agents-config/tools/git-wt`; see `vendored/git-wt/VENDORED.md`.
-Install it with `pipx install ./vendored/git-wt`.
+Worktree lifecycle commands shell out to the standalone
+[`gitsmith`](https://github.com/ynsr/gitsmith) CLI (`gitsmith wt start|cleanup|list|finish`).
+Install it with:
+
+```bash
+uv tool install git+https://github.com/ynsr/gitsmith.git
+```
 
 ## Caveats
 
@@ -287,7 +291,7 @@ Install it with `pipx install ./vendored/git-wt`.
 ## How It Works
 
 1. `start <issue>` → resolve repo (picker below, or `--repo`) → fetch
-   title/body via `gh`/`glab`/`jira` → `git-wt start --link/--issue` →
+   title/body via `gh`/`glab`/`jira` → `gitsmith wt start --link/--issue` →
 2. `review <PR>` → fetch head ref → worktree on that branch → exec `omp`
    with the pr-reviewer prompt. A worktree key/issue ref resolves to that
    worktree's recorded PR/MR.
@@ -295,5 +299,5 @@ Install it with `pipx install ./vendored/git-wt`.
    default branch locally (`--merge`, push with `--push`); see "Sync".
 4. `cleanup <ref>` → look up link (exact key, else substring match over
    keys/worktrees/branches; interactive pick on ambiguity) →
-   `git-wt cleanup --delete-branch` → close issue/PR (an already-closed
+   `gitsmith wt cleanup --delete-branch` → close issue/PR (an already-closed
    PR/MR is not an error) → drop link.

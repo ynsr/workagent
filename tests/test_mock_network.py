@@ -24,7 +24,7 @@ def test_network_guard_passes_git_through():
     sentinel = object()
     guard = network_guard(lambda *a, **k: sentinel)
     assert guard(["git", "status"], capture_output=True) is sentinel
-    assert guard(["git-wt", "start"], capture_output=True) is sentinel
+    assert guard(["gitsmith", "wt", "start"], capture_output=True) is sentinel
 
 
 def test_network_guard_matches_basename():
