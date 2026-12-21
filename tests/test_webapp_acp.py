@@ -65,6 +65,7 @@ def test_harness_options_non_acp_supported_false(client, monkeypatch):
 
 def test_harness_options_acp_probe_ok(client, monkeypatch):
     import workagent.backend as b
+    from workagent import web_runs_routes
     from workagent.acp_harness import HarnessOptions
 
     class _Acp:
@@ -80,6 +81,9 @@ def test_harness_options_acp_probe_ok(client, monkeypatch):
                                   current_model="m1", current_effort="hi")
 
     monkeypatch.setattr(b, "HARNESSES", {"fakeacp": _Acp()})
+    # Background refresh populates SQLite harness_options
+    web_runs_routes.refresh_harness_options_to_db("fakeacp")
+    # GET reads strictly from SQLite
     r = client.get("/api/harnesses/fakeacp/options")
     assert r.status_code == 200, r.text
     body = r.json()
@@ -87,11 +91,14 @@ def test_harness_options_acp_probe_ok(client, monkeypatch):
     assert body["models"] == [{"id": "m1", "name": "M1"}]
     assert body["model_efforts"] == {"m1": [{"id": "hi", "name": "High"}]}
     assert body["current_model"] == "m1"
-    assert body["cached"] is False
+    assert body["cached"] is True
+    assert body["stale"] is False
 
 
 def test_harness_options_probe_error_warns(client, monkeypatch):
+    import pytest
     import workagent.backend as b
+    from workagent import web_runs_routes
 
     class _Broken:
         name = "broken"
@@ -103,15 +110,21 @@ def test_harness_options_probe_error_warns(client, monkeypatch):
             raise RuntimeError("no agent binary")
 
     monkeypatch.setattr(b, "HARNESSES", {"broken": _Broken()})
+    sched = client.app.state.cache_scheduler
+    monkeypatch.setattr(sched, "enqueue_key_refresh", lambda name, key, fn: True)
     r = client.get("/api/harnesses/broken/options")
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["supported"] is True
-    assert "warning" in body
+    assert body["stale"] is True
+    assert body["refreshing"] is True
+    with pytest.raises(RuntimeError, match="no agent binary"):
+        web_runs_routes.refresh_harness_options_to_db("broken")
 
 
 def test_harness_options_cached_second_hit(client, monkeypatch):
     import workagent.backend as b
+    from workagent import web_runs_routes
     from workagent.acp_harness import HarnessOptions
 
     calls = []
@@ -127,9 +140,18 @@ def test_harness_options_cached_second_hit(client, monkeypatch):
             return HarnessOptions(models=[{"id": "m", "name": "M"}])
 
     monkeypatch.setattr(b, "HARNESSES", {"slowacp": _Acp()})
+    sched = client.app.state.cache_scheduler
+    monkeypatch.setattr(sched, "enqueue_key_refresh", lambda name, key, fn: True)
+    # Cold miss returns cached=False without probing synchronously
     assert client.get("/api/harnesses/slowacp/options").json()["cached"] is False
+    assert len(calls) == 0
+    # Background refresh populates DB once
+    web_runs_routes.refresh_harness_options_to_db("slowacp")
+    assert len(calls) == 1
+    # Subsequent GETs serve from DB with zero probes
     second = client.get("/api/harnesses/slowacp/options").json()
     assert second["cached"] is True
+    assert second["models"] == [{"id": "m", "name": "M"}]
     assert len(calls) == 1
 
 
@@ -255,19 +277,25 @@ def test_harness_options_refresh_bypasses_cache(client, monkeypatch):
                                   efforts=[], current_model=f"m{n}", current_effort="")
 
     monkeypatch.setattr(backend, "HARNESSES", {"omp": _Acp()})
+    web_runs_routes.refresh_harness_options_to_db("omp")
     r1 = client.get("/api/harnesses/omp/options")
-    assert r1.status_code == 200 and r1.json()["cached"] is False and r1.json()["models"][0]["id"] == "m1"
-    r2 = client.get("/api/harnesses/omp/options")
-    assert r2.status_code == 200 and r2.json()["cached"] is True and r2.json()["models"][0]["id"] == "m1"
-    r3 = client.get("/api/harnesses/omp/options?refresh=1")
-    assert r3.status_code == 200 and r3.json()["cached"] is False and r3.json()["models"][0]["id"] == "m2"
+    assert r1.status_code == 200 and r1.json()["cached"] is True and r1.json()["models"][0]["id"] == "m1"
+    enqueued = []
+    sched = client.app.state.cache_scheduler
+    monkeypatch.setattr(sched, "enqueue_key_refresh", lambda name, key, fn: enqueued.append((name, key)) or True)
+    # ?refresh=1 is non-blocking: returns existing cached data immediately and enqueues background refresh
+    r2 = client.get("/api/harnesses/omp/options?refresh=1")
+    assert r2.status_code == 200 and r2.json()["cached"] is True and r2.json()["refreshing"] is True
+    assert ("harness_options", "omp") in enqueued
+    # After background refresh completes, next GET returns m2
+    web_runs_routes.refresh_harness_options_to_db("omp")
+    r3 = client.get("/api/harnesses/omp/options")
+    assert r3.status_code == 200 and r3.json()["cached"] is True and r3.json()["models"][0]["id"] == "m2"
 
 
 def test_harness_options_uses_fallback_on_probe_error(client, monkeypatch):
-    from workagent import backend, web_runs_routes
+    from workagent import backend, store_cache, web_runs_routes
     from workagent.acp_harness import HarnessOptions
-
-    web_runs_routes._OPTIONS_CACHE.clear()
 
     class _AcpWithFallback:
         name = "agy"
@@ -288,25 +316,27 @@ def test_harness_options_uses_fallback_on_probe_error(client, monkeypatch):
             )
 
     monkeypatch.setattr(backend, "HARNESSES", {"agy": _AcpWithFallback()})
+    sched = client.app.state.cache_scheduler
+    monkeypatch.setattr(sched, "enqueue_key_refresh", lambda name, key, fn: True)
     r = client.get("/api/harnesses/agy/options")
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["supported"] is True
     assert body["fallback"] is True
     assert body["cached"] is False
-    assert "option probe failed" in body["warning"]
+    assert body["refreshing"] is True
     assert body["models"] == [{"id": "gemini-4-neon", "name": "Gemini 4 Neon"}]
     assert body["efforts"] == [{"id": "medium", "name": "Medium"}]
     assert body["current_model"] == "gemini-4-neon"
     assert body["current_effort"] == "medium"
-    assert "agy" not in web_runs_routes._OPTIONS_CACHE
+    from workagent import store_sqlite as sq
+    assert store_cache.get_harness_options_entry(sq.db_path(), "agy") == (None, None)
 
 
 def test_harness_options_uses_fallback_on_empty_discovery(client, monkeypatch):
-    from workagent import backend, web_runs_routes
+    import pytest
+    from workagent import backend, store_cache, store_sqlite as sq, web_runs_routes
     from workagent.acp_harness import HarnessOptions
-
-    web_runs_routes._OPTIONS_CACHE.clear()
 
     class _AcpEmpty:
         name = "agy"
@@ -327,14 +357,18 @@ def test_harness_options_uses_fallback_on_empty_discovery(client, monkeypatch):
             )
 
     monkeypatch.setattr(backend, "HARNESSES", {"agy": _AcpEmpty()})
+    sched = client.app.state.cache_scheduler
+    monkeypatch.setattr(sched, "enqueue_key_refresh", lambda name, key, fn: True)
     r = client.get("/api/harnesses/agy/options")
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["fallback"] is True
     assert body["cached"] is False
-    assert "no models" in body["warning"]
+    assert body["refreshing"] is True
     assert body["models"] == [{"id": "gemini-4-neon", "name": "Gemini 4 Neon"}]
-    assert "agy" not in web_runs_routes._OPTIONS_CACHE
+    with pytest.raises(RuntimeError, match="no models"):
+        web_runs_routes.refresh_harness_options_to_db("agy")
+    assert store_cache.get_harness_options_entry(sq.db_path(), "agy") == (None, None)
 
 
 def test_run_input_enforces_pending_question_and_qid(client, monkeypatch, tmp_path, isolated_config):
@@ -663,7 +697,9 @@ def test_harness_options_empty_models_prefers_stale_cache_over_fallback(client, 
         "current_model": "cached-model",
         "current_effort": "high",
     }
-    web_runs_routes._OPTIONS_CACHE["agy"] = (0.0, stale_body)
+    import pytest
+    from workagent import store_cache, store_sqlite as sq
+    store_cache.set_harness_options_entry(sq.db_path(), "agy", stale_body)
 
     class EmptyModelsHarness:
         name = "agy"
@@ -684,12 +720,18 @@ def test_harness_options_empty_models_prefers_stale_cache_over_fallback(client, 
             )
 
     monkeypatch.setattr(backend, "HARNESSES", {"agy": EmptyModelsHarness()})
+    sched = client.app.state.cache_scheduler
+    monkeypatch.setattr(sched, "enqueue_key_refresh", lambda name, key, fn: True)
     r = client.get("/api/harnesses/agy/options?refresh=1")
     assert r.status_code == 200, r.text
     data = r.json()
     assert data["cached"] is True
+    assert data["refreshing"] is True
     assert data["models"] == [{"id": "cached-model", "name": "Cached Model"}]
-    assert "no models" in data["warning"]
+    with pytest.raises(RuntimeError, match="no models"):
+        web_runs_routes.refresh_harness_options_to_db("agy")
+    # Existing DB row must be preserved intact on empty discovery error
+    assert store_cache.get_harness_options_entry(sq.db_path(), "agy")[0]["models"] == [{"id": "cached-model", "name": "Cached Model"}]
 
 
 def test_harness_options_empty_models_with_efforts_uses_fallback_when_no_cache(client, monkeypatch):

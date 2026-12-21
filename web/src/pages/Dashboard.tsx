@@ -349,13 +349,10 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   async function handleRefreshPr() {
     setRefreshingPr(true)
     try {
-      const fresh = await qc.fetchQuery({
-        queryKey: [...queryKeys.statusAll, true],
-        queryFn: () => api.statusAll({ includeInactive: true, includeDeleted: true, refresh: true }),
-        staleTime: 0,
-      })
-      qc.setQueryData([...queryKeys.statusAll, false], fresh)
-      toast.success("PR status re-queried")
+      await api.refreshCache("pr_cache")
+      void qc.invalidateQueries({ queryKey: queryKeys.caches })
+      void qc.invalidateQueries({ queryKey: queryKeys.statusAll })
+      toast.success("PR status refresh queued")
     } catch (err) {
       toast.error(errorText(err))
     } finally {

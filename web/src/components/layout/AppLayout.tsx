@@ -15,6 +15,7 @@ import {
   ShieldAlert,
   SquareTerminal,
 } from "@/components/ui/icon"
+import { CacheStatusDialog, CacheStatusTrigger } from "@/components/CacheStatusDialog"
 import { CommandPalette } from "@/components/CommandPalette"
 import { RunWatcher } from "@/components/RunWatcher"
 import { useServerEvents } from "@/hooks/useServerEvents"
@@ -101,10 +102,12 @@ function Sidebar({
   collapsed,
   onToggle,
   onOpenPalette,
+  onOpenCaches,
 }: {
   collapsed: boolean;
   onToggle: () => void;
   onOpenPalette: () => void;
+  onOpenCaches: () => void;
 }) {
   return (
     <aside className={cn("fixed inset-y-0 left-0 z-40 hidden flex-col border-r bg-sidebar text-sidebar-foreground lg:flex", collapsed ? "w-16" : "w-64")}>
@@ -119,7 +122,7 @@ function Sidebar({
           </div>
         )}
       </div>
-      <div className={cn("px-3 pb-2", collapsed && "flex justify-center")}>
+      <div className={cn("space-y-1.5 px-3 pb-2", collapsed && "flex flex-col items-center")}>
         <button
           type="button"
           onClick={onOpenPalette}
@@ -140,6 +143,7 @@ function Sidebar({
             </>
           )}
         </button>
+        <CacheStatusTrigger collapsed={collapsed} onOpen={onOpenCaches} />
       </div>
       <nav className="flex-1 space-y-3 overflow-y-auto px-3 py-2" aria-label="Primary">
         {NAV_TOP_GROUPS.map((group, index) => (
@@ -257,7 +261,13 @@ function BottomNav() {
   )
 }
 
-function MobileHeader({ onOpenPalette }: { onOpenPalette: () => void }) {
+function MobileHeader({
+  onOpenPalette,
+  onOpenCaches,
+}: {
+  onOpenPalette: () => void
+  onOpenCaches: () => void
+}) {
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between gap-2.5 border-b bg-background/95 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 lg:hidden">
       <div className="flex items-center gap-2.5">
@@ -276,6 +286,7 @@ function MobileHeader({ onOpenPalette }: { onOpenPalette: () => void }) {
           <Search aria-hidden className="size-3.5" />
           <span>Search</span>
         </button>
+        <CacheStatusTrigger compact onOpen={onOpenCaches} />
         <NavLink
           to="/settings"
           aria-label="Settings"
@@ -326,6 +337,7 @@ function Footer() {
 export function AppLayout() {
   useServerEvents()
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [cachesOpen, setCachesOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(() => {
     try {
       return localStorage.getItem(SIDEBAR_KEY) === "1";
@@ -347,9 +359,18 @@ export function AppLayout() {
     <div className="min-h-svh bg-background">
       <RunWatcher />
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
-      <Sidebar collapsed={collapsed} onToggle={toggle} onOpenPalette={() => setPaletteOpen(true)} />
+      <CacheStatusDialog open={cachesOpen} onOpenChange={setCachesOpen} />
+      <Sidebar
+        collapsed={collapsed}
+        onToggle={toggle}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onOpenCaches={() => setCachesOpen(true)}
+      />
       <div className={cn("flex min-h-svh flex-col", collapsed ? "lg:pl-16" : "lg:pl-64")}>
-        <MobileHeader onOpenPalette={() => setPaletteOpen(true)} />
+        <MobileHeader
+          onOpenPalette={() => setPaletteOpen(true)}
+          onOpenCaches={() => setCachesOpen(true)}
+        />
         <NetworkBanner />
         <main className="w-full max-w-none flex-1 min-w-0 overflow-x-clip px-4 pt-6 pb-28 lg:px-8 lg:pb-8">
           <Outlet />

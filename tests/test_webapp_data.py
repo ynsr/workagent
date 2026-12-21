@@ -26,32 +26,48 @@ from tests.webapp_helpers import (
 )
 
 def test_api_issues_missing_cli(client, monkeypatch):
-    """200 + warning field even when the tracker CLIs are missing."""
+    """GET /api/issues reads strictly from SQLite (never invokes tracker CLIs synchronously)."""
+    called = []
 
     def boom(*a, **k):
+        called.append(a)
         raise HarnessError("command not found")
 
     monkeypatch.setattr(trackers, "run_cmd", boom)
+    sched = client.app.state.cache_scheduler
+    monkeypatch.setattr(sched, "enqueue_key_refresh", lambda name, key, fn: True)
     r = client.get("/api/issues")
     assert r.status_code == 200
     body = r.json()
     assert body["issues"] == []
-    assert body["warning"]
+    assert body["stale"] is True
+    assert body["refreshing"] is True
+    assert body["updated_at"] is None
+    assert called == []
 
 
 def test_api_issues_force_bypasses_cache(client, monkeypatch):
-    """?force=true reaches list_my_issues with force=True (live re-fetch)."""
-    seen = {}
+    """?force=true is a non-blocking alias that enqueues a background refresh."""
+    enqueued: list[tuple[str, str]] = []
+    sched = client.app.state.cache_scheduler
+    monkeypatch.setattr(
+        sched,
+        "enqueue_key_refresh",
+        lambda name, key, fn: enqueued.append((name, key)) or True,
+    )
 
-    def fake(warnings, force=False, days=90, mine=True):
-        seen.update(force=force, days=days, mine=mine)
-        return []
+    r1 = client.get("/api/issues")
+    assert r1.status_code == 200
+    assert r1.json()["issues"] == []
+    assert r1.json()["refreshing"] is True
+    assert ("issue_cache", "90d:mine") in enqueued
 
-    monkeypatch.setattr(trackers, "list_my_issues", fake)
-    assert client.get("/api/issues").json()["issues"] == []
-    assert seen == {"force": False, "days": 90, "mine": True}
-    assert client.get("/api/issues?force=true").json()["issues"] == []
-    assert seen["force"] is True
+    enqueued.clear()
+    r2 = client.get("/api/issues?force=true")
+    assert r2.status_code == 200
+    assert r2.json()["issues"] == []
+    assert r2.json()["refreshing"] is True
+    assert ("issue_cache", "90d:mine") in enqueued
 def test_release_status_endpoint(client, monkeypatch):
     """GET /api/release/status returns the release_status shape."""
     from workagent import repos as _repos
@@ -68,20 +84,29 @@ def test_release_status_endpoint(client, monkeypatch):
 
 
 def test_api_issues_selection_params_requery(client, monkeypatch):
-    """?days=&mine= reach list_my_issues — selections outside the initial
-    superset requery under their own cache key."""
-    seen = {}
-
-    def fake(warnings, force=False, days=90, mine=True):
-        seen.update(force=force, days=days, mine=mine)
-        return []
-
-    monkeypatch.setattr(trackers, "list_my_issues", fake)
-    assert client.get("/api/candidates/issues?days=365&mine=false").json()["issues"] == []
-    assert seen == {"force": False, "days": 365, "mine": False}
+    """?days=&mine= enqueue background refresh under their parameterized cache key."""
+    enqueued: list[tuple[str, str]] = []
+    sched = client.app.state.cache_scheduler
+    monkeypatch.setattr(
+        sched,
+        "enqueue_key_refresh",
+        lambda name, key, fn: enqueued.append((name, key)) or True,
+    )
+    r = client.get("/api/candidates/issues?days=365&mine=false")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["issues"] == []
+    assert body["stale"] is True
+    assert body["refreshing"] is True
+    assert ("issue_cache", "365d:all") in enqueued
 
 
 def test_api_issues_jira_ok(client, monkeypatch, tmp_path):
+    """GET /api/issues serves persisted Jira issues from SQLite with zero CLI calls."""
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
     cfg = tmp_path / "config.yml"
     cfg.write_text("server: https://jira.example.com\n")
     monkeypatch.setattr(refs, "_JIRA_CONFIGS", (cfg,))
@@ -93,26 +118,39 @@ def test_api_issues_jira_ok(client, monkeypatch, tmp_path):
                             "created": "2026-09-20T10:00:00.000+0000"}])
 
     monkeypatch.setattr(trackers, "run_cmd", fake)
+    # Populate DB via background/CLI refresh path first
+    warnings: list[str] = []
+    trackers.list_my_issues(warnings, force=True, days=90, mine=True)
+    assert any("gh" in w for w in warnings)
+
+    # Now Web GET must serve from DB without calling run_cmd at all
+    monkeypatch.setattr(trackers, "run_cmd", lambda *a, **k: (_ for _ in ()).throw(AssertionError("CLI called on GET")))
+    sched = client.app.state.cache_scheduler
+    monkeypatch.setattr(sched, "enqueue_key_refresh", lambda name, key, fn: True)
     body = client.get("/api/issues").json()
     assert body["issues"][0]["key"] == "jira:IPG-981"
     assert body["issues"][0]["url"] == "https://jira.example.com/browse/IPG-981"
-    assert "gh" in body["warning"]
+    assert body["updated_at"] is not None
 
 
 def test_candidates_exclude_linked(client, monkeypatch, tmp_path):
-    _register_repo(tmp_path)
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    repo = _register_repo(tmp_path)
     store.record_link("github:o/r#1",
-                      {"pr_url": "https://github.com/o/r/pull/1"})
-    monkeypatch.setattr(cli, "_repo_tool", lambda path: "gh")
-    monkeypatch.setattr(cli.refs, "fetch_open_prs", lambda tool, cwd: [
-        {"number": 1, "title": "linked", "branch": "feat/1",
+                      {"pr_url": "https://github.com/o/r/pull/1", "repo": str(repo)})
+    sq.set_pr_candidates_cache(db, [
+        {"key": "github:o/r#1", "repo": "o/r", "number": 1, "title": "linked", "branch": "feat/1",
          "updated": "2026-09-20T10:00:00Z",
          "url": "https://github.com/o/r/pull/1", "state": "OPEN"},
-        {"number": 2, "title": "open", "branch": "feat/2",
+        {"key": "github:o/r#2", "repo": "o/r", "number": 2, "title": "open", "branch": "feat/2",
          "updated": "2026-09-21T10:00:00Z",
          "url": "https://github.com/o/r/pull/2", "state": "OPEN"},
     ])
-    monkeypatch.setattr(trackers, "list_my_issues", lambda *a, **k: [])
+    sq.set_issue_cache(db, "jira:mine90", [])
+    sq.set_issue_cache(db, "github:mine90", [])
     body = client.get("/api/candidates").json()
     assert [p["url"] for p in body["prs"]] == ["https://github.com/o/r/pull/2"]
     assert body["prs"][0]["key"] == "github:o/r#2"
@@ -120,59 +158,63 @@ def test_candidates_exclude_linked(client, monkeypatch, tmp_path):
 
 
 def test_candidates_issues_initial_superset_window(client, monkeypatch, tmp_path):
-    """The initial (assigned/created, 90d) slice is served in full — only
-    selections outside it (e.g. Last year) requery the tracker."""
+    """The initial (assigned/created, 90d) slice is served from SQLite sorted newest-first."""
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
     _register_repo(tmp_path)
-    monkeypatch.setattr(cli, "_repo_tool", lambda path: None)
-    monkeypatch.setattr(cli.refs, "fetch_open_prs", lambda tool, cwd: [])
-    monkeypatch.setattr(trackers, "list_my_issues", lambda *a, **k: [
+    sq.set_pr_candidates_cache(db, [])
+    sq.set_issue_cache(db, "jira:mine90", [
         _issue_row(80, "jira:IPG-OLD"),
         _issue_row(20, "jira:IPG-MID"),
         _issue_row(2, "jira:IPG-NEW"),
     ])
+    sq.set_issue_cache(db, "github:mine90", [])
     body = client.get("/api/candidates").json()
     assert [i["key"] for i in body["issues"]] == ["jira:IPG-NEW", "jira:IPG-MID", "jira:IPG-OLD"]
 
 
 def test_candidates_shape_and_warnings(client, monkeypatch, tmp_path):
     _register_repo(tmp_path)
-    monkeypatch.setattr(cli, "_repo_tool", lambda path: "gh")
-
-    def boom(tool, cwd):
-        raise HarnessError("gh pr list failed: auth")
-
-    monkeypatch.setattr(cli.refs, "fetch_open_prs", boom)
-    monkeypatch.setattr(trackers, "list_my_issues", lambda *a, **k: [])
+    sched = client.app.state.cache_scheduler
+    monkeypatch.setattr(sched, "soft_refresh", lambda name: True)
+    monkeypatch.setattr(sched, "enqueue_key_refresh", lambda name, key, fn: True)
     body = client.get("/api/candidates").json()
-    assert set(body) == {"prs", "issues", "worktrees", "warnings"}
+    assert set(body) == {"prs", "issues", "worktrees", "warnings", "updated_at", "stale", "refreshing"}
     assert body["prs"] == [] and body["issues"] == []
     assert body["worktrees"] == []
-    assert any("proj" in w for w in body["warnings"])
+    assert body["stale"] is True
+    assert body["refreshing"] is True
 
 
 def test_candidates_per_source_endpoints(client, monkeypatch, tmp_path):
-    """Per-tab endpoints return their slice; tabs load independently."""
-    _register_repo(tmp_path)
+    """Per-tab endpoints return their slice from SQLite with freshness metadata."""
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    repo = _register_repo(tmp_path)
     store.record_link("github:o/r#1",
-                      {"pr_url": "https://github.com/o/r/pull/1"})
-    monkeypatch.setattr(cli, "_repo_tool", lambda path: "gh")
-    monkeypatch.setattr(cli.refs, "fetch_open_prs", lambda tool, cwd: [
-        {"number": 1, "title": "linked", "branch": "feat/1",
+                      {"pr_url": "https://github.com/o/r/pull/1", "repo": str(repo)})
+    sq.set_pr_candidates_cache(db, [
+        {"key": "github:o/r#1", "repo": "o/r", "number": 1, "title": "linked", "branch": "feat/1",
          "updated": "2026-09-20T10:00:00Z",
          "url": "https://github.com/o/r/pull/1", "state": "OPEN"},
-        {"number": 2, "title": "open", "branch": "feat/2",
+        {"key": "github:o/r#2", "repo": "o/r", "number": 2, "title": "open", "branch": "feat/2",
          "updated": "2026-09-21T10:00:00Z",
          "url": "https://github.com/o/r/pull/2", "state": "OPEN"},
     ])
-    monkeypatch.setattr(trackers, "list_my_issues", lambda *a, **k: [
+    sq.set_issue_cache(db, "jira:mine90", [
         _issue_row(2, "jira:IPG-NEW"),
     ])
+    sq.set_issue_cache(db, "github:mine90", [])
     prs = client.get("/api/candidates/prs").json()
-    assert set(prs) == {"prs", "warnings", "stale"}
-    assert prs["stale"] is False  # empty cache → live fetch, nothing stale
+    assert set(prs) == {"prs", "warnings", "stale", "updated_at", "refreshing"}
+    assert prs["stale"] is False
     assert [p["url"] for p in prs["prs"]] == ["https://github.com/o/r/pull/2"]
     issues = client.get("/api/candidates/issues").json()
-    assert set(issues) == {"issues", "warnings"}
+    assert set(issues) == {"issues", "warnings", "stale", "updated_at", "refreshing"}
     assert [i["key"] for i in issues["issues"]] == ["jira:IPG-NEW"]
     wts = client.get("/api/candidates/worktrees").json()
     assert set(wts) == {"worktrees", "warnings"}
@@ -780,7 +822,7 @@ def test_api_worktree_timeline_and_status_fields(client, tmp_path):
 
 
 def test_api_worktree_timeline_fetch_logs_populates_gitlab_and_github(client, tmp_path, monkeypatch):
-    """GET /api/worktrees/{ref}/timeline?fetch_logs=true fetches 50-line job logs for GitLab & GitHub."""
+    """GET /api/worktrees/{ref}/timeline reads strictly from SQLite; ?fetch_logs=true enqueues background refresh."""
     from workagent import refs, store, store_sqlite as sq, store_timeline as tl
 
     db = sq.db_path()
@@ -803,43 +845,43 @@ def test_api_worktree_timeline_fetch_logs_populates_gitlab_and_github(client, tm
     })
     tl.replace_pr_checks(db, "jira:IPG-200", [
         {"name": "test", "commit_sha": "aaa", "status": "failed", "conclusion": "failure",
-         "url": "https://git.jibit.cloud/server/projectx/-/jobs/194493", "log_tail": ""},
+         "url": "https://git.jibit.cloud/server/projectx/-/jobs/194493",
+         "log_tail": "\n".join(f"gl-line-{i}" for i in range(11, 61))},
     ])
     tl.replace_pr_checks(db, "github:o/r#201", [
         {"name": "pytest", "commit_sha": "bbb", "status": "completed", "conclusion": "failure",
-         "url": "https://github.com/o/r/actions/runs/500/job/600", "log_tail": ""},
+         "url": "https://github.com/o/r/actions/runs/500/job/600",
+         "log_tail": "\n".join(f"gh-line-{i}" for i in range(11, 61))},
     ])
 
-    def fake_run_cmd(*args, **kwargs):
-        if args[0] == "glab" and "jobs/194493/trace" in args[2]:
-            return "\n".join(f"gl-line-{i}" for i in range(1, 61))
-        if args[0] == "gh" and args[1] == "run":
-            return "\n".join(f"gh-line-{i}" for i in range(1, 61))
-        return ""
-
-    monkeypatch.setattr(refs, "run_cmd", fake_run_cmd)
+    called = []
+    monkeypatch.setattr(refs, "run_cmd", lambda *a, **k: called.append(a))
+    enqueued = []
+    sched = client.app.state.cache_scheduler
+    monkeypatch.setattr(sched, "enqueue_key_refresh", lambda name, key, fn: enqueued.append((name, key)) or True)
 
     r_gl = client.get("/api/worktrees/jira:IPG-200/timeline?fetch_logs=true")
     assert r_gl.status_code == 200, r_gl.text
+    assert r_gl.json()["refreshing"] is True
     gl_tail = r_gl.json()["checks"][0]["log_tail"]
     assert len(gl_tail.splitlines()) == 50
     assert gl_tail.splitlines()[0] == "gl-line-11"
     assert gl_tail.splitlines()[-1] == "gl-line-60"
-    # Persisted to SQLite
-    assert tl.list_pr_checks(db, "jira:IPG-200")[0]["log_tail"] == gl_tail
+    assert ("pr_checks", "jira:IPG-200") in enqueued
 
     r_gh = client.get("/api/worktrees/github:o%2Fr%23201/timeline?fetch_logs=true")
     assert r_gh.status_code == 200, r_gh.text
+    assert r_gh.json()["refreshing"] is True
     gh_tail = r_gh.json()["checks"][0]["log_tail"]
     assert len(gh_tail.splitlines()) == 50
-    assert gh_tail.splitlines()[0] == "gh-line-11"
-    assert gh_tail.splitlines()[-1] == "gh-line-60"
+    assert ("pr_checks", "github:o/r#201") in enqueued
+    assert called == []
 
 
 def test_api_worktree_timeline_fetch_logs_ghes_and_persistence_fallback(
     client, tmp_path, monkeypatch
 ):
-    """GHES PR URLs resolve to gh and persistence failures still return normalized PrCheckRow dicts."""
+    """GET /api/worktrees/{ref}/timeline never blocks on external CLIs even with ?fetch_logs=true."""
     from workagent import refs, store, store_sqlite as sq
 
     db = sq.db_path()
@@ -853,39 +895,20 @@ def test_api_worktree_timeline_fetch_logs_ghes_and_persistence_fallback(
         "pr_url": "https://ghe.example.com/org/repo/pull/12",
     })
 
-    seen_tools = []
-
-    def fake_ci_details(tool, pr_url, cwd):
-        seen_tools.append((tool, pr_url))
-        return (
-            "failure",
-            "https://ghe.example.com/org/repo/actions/runs/10/job/20",
-            [{"name": "test", "commit_sha": "abc", "status": "completed", "conclusion": "failure", "url": ""}],
-        )
-
-    def fake_run_cmd(*args, **kwargs):
-        if args[0] == "gh" and args[1] == "run":
-            return "FAILED test_ghes"
-        return ""
-
-    monkeypatch.setattr(refs, "fetch_ci_details", fake_ci_details)
-    monkeypatch.setattr(refs, "run_cmd", fake_run_cmd)
-    monkeypatch.setattr(
-        store,
-        "replace_pr_checks",
-        lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("db locked")),
-    )
+    called = []
+    monkeypatch.setattr(refs, "fetch_ci_details", lambda *a, **k: called.append(a))
+    monkeypatch.setattr(refs, "run_cmd", lambda *a, **k: called.append(a))
+    enqueued = []
+    sched = client.app.state.cache_scheduler
+    monkeypatch.setattr(sched, "enqueue_key_refresh", lambda name, key, fn: enqueued.append((name, key)) or True)
 
     r = client.get("/api/worktrees/github:org%2Frepo%2312/timeline?fetch_logs=true")
     assert r.status_code == 200, r.text
-    assert seen_tools == [("gh", "https://ghe.example.com/org/repo/pull/12")]
-    checks = r.json()["checks"]
-    assert len(checks) == 1
-    assert checks[0]["id"] == 1
-    assert checks[0]["worktree_ref"] == "github:org/repo#12"
-    assert checks[0]["updated_at"]
-    assert checks[0]["url"] == "https://ghe.example.com/org/repo/actions/runs/10/job/20"
-    assert checks[0]["log_tail"] == "FAILED test_ghes"
+    body = r.json()
+    assert body["checks"] == []
+    assert body["refreshing"] is True
+    assert ("pr_checks", "github:org/repo#12") in enqueued
+    assert called == []
 
 
 def test_api_prodtest_plan_endpoint(client, tmp_path):

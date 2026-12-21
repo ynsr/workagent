@@ -113,12 +113,12 @@ def load_disabled_tracker_domains() -> list[str]:
     return sorted({str(d).lower().strip().lstrip(".") for d in raw if str(d).strip()})
 
 
-HARNESS_OPTIONS_CACHE_TTL_S = 600
+HARNESS_OPTIONS_CACHE_TTL_S = 86400
 HARNESS_OPTIONS_PROBE_TIMEOUT_S = 15
 
 
 def harness_options_ttl_s() -> int:
-    """Shared TTL for in-memory and file harness-options caches (default 600s)."""
+    """Freshness threshold for SQLite harness_options cache (default 24h; WORKAGENT_OPTIONS_TTL_SECONDS)."""
     from .swr import cache_ttl as _cache_ttl
     return _cache_ttl("WORKAGENT_OPTIONS_TTL_SECONDS", HARNESS_OPTIONS_CACHE_TTL_S)
 
@@ -155,26 +155,17 @@ def _harness_options_cache_path() -> Path:
 
 
 def save_harness_options_cache(harness_name: str, payload: dict) -> None:
-    """Persist discovered harness model/effort options for fast CLI pre-flight checks."""
+    """Persist discovered harness options to SQLite ``harness_options`` table."""
     if not harness_name or not isinstance(payload, dict):
         return
     try:
-        path = _harness_options_cache_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path.parent / (path.name + ".lock"), "w") as lock:
-            def _update() -> None:
-                try:
-                    data = _read_json(path, {})
-                    if not isinstance(data, dict):
-                        data = {}
-                except Exception:
-                    data = {}
-                data[harness_name] = {
-                    "updated_at": time.time(),
-                    "model_efforts": payload.get("model_efforts") or {},
-                }
-                _atomic_replace(path, data)
-            _locked(lock, _update)
+        from . import store_cache as _sc
+        from . import store_sqlite as _sq
+        db = _sq.db_path()
+        existing, _ = _sc.get_harness_options_entry(db, harness_name)
+        merged: dict = dict(existing) if isinstance(existing, dict) else {}
+        merged.update(payload)
+        _sc.set_harness_options_entry(db, harness_name, merged)
     except Exception:
         pass
 
@@ -184,22 +175,26 @@ _DEFAULT_OPTIONS_TTL = object()
 
 def load_harness_options_cache(harness_name: str,
                                max_age_s: float | None | object = _DEFAULT_OPTIONS_TTL) -> dict | None:
-    """Load cached harness options entry if present and within *max_age_s*."""
+    """Load cached harness options from SQLite ``harness_options`` (non-expiring when max_age_s=None)."""
     if not harness_name:
         return None
     try:
-        data = _read_json(_harness_options_cache_path(), {})
+        from . import store_cache as _sc
+        from . import store_sqlite as _sq
+        db = _sq.db_path()
+        payload, updated_at = _sc.get_harness_options_entry(db, harness_name)
     except Exception:
         return None
-    entry = data.get(harness_name) if isinstance(data, dict) else None
-    if not isinstance(entry, dict):
+    if not isinstance(payload, dict):
         return None
     eff_max_age = harness_options_ttl_s() if max_age_s is _DEFAULT_OPTIONS_TTL else max_age_s
     if eff_max_age is not None:
-        updated_at = entry.get("updated_at")
-        if not isinstance(updated_at, (int, float)) or (time.time() - updated_at) > eff_max_age:
+        age = _sc.age_seconds(updated_at)
+        if age is None or age > float(eff_max_age):
             return None
-    return entry
+    out = dict(payload)
+    out["updated_at"] = updated_at
+    return out
 
 
 def cached_model_efforts(harness_name: str, model: str,

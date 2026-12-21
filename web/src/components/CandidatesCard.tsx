@@ -121,21 +121,13 @@ export function CandidatesCard({
   async function handleRefresh() {
     setRefreshing(true)
     try {
-      const [freshPrs, freshBaseIssues, freshWts, freshBroadIssues] = await Promise.all([
-        api.candidatesPrs({ force: true }),
-        api.candidatesIssues({ force: true, days: 90, mine: true }),
-        api.candidatesWorktrees(),
-        needsBroad
-          ? api.candidatesIssues({ force: true, days: broadRange, mine: broadMine })
-          : Promise.resolve(null),
+      await Promise.all([
+        api.refreshCache("pr_candidates_cache"),
+        api.refreshCache("issue_cache"),
       ])
-      qc.setQueryData(queryKeys.candidatesPrs, freshPrs)
-      qc.setQueryData(queryKeys.candidatesIssues(false, 90, true), freshBaseIssues)
-      qc.setQueryData(queryKeys.candidatesWorktrees, freshWts)
-      if (needsBroad && freshBroadIssues) {
-        qc.setQueryData(queryKeys.candidatesIssues(false, broadRange, broadMine), freshBroadIssues)
-      }
-      toast.success("Candidates re-fetched live")
+      void qc.invalidateQueries({ queryKey: queryKeys.candidatesWorktrees })
+      void qc.invalidateQueries({ queryKey: queryKeys.caches })
+      toast.success("Candidates refresh queued")
     } catch (err) {
       toast.error(errorText(err))
     } finally {

@@ -284,3 +284,45 @@ Commits on `main` after the audit that touch caching; each was checked against t
 
 ### Still open (verified on `main` @ `7a0220a`)
 `watcher.py` still reads `store.load_pr_cache().get(branch)` (bare key); `swr.py` footguns and `_BACKGROUND_ENABLED` absent; `pr_cache` fresh-TTL constants still unused; `issue_cache` / `pr_candidates_cache` issues; permanent `_NO_TOOL_DIRS` / `_DB_CACHE`; `_INIT_CACHE` PRAGMA cost.
+
+---
+
+## 7. Persistent DB Cache & Background Scheduler Refactor (2026-12-21, #315)
+
+Issue [#315](https://github.com/ynsr/workagent/issues/315) replaced ad-hoc TTL/SWR and in-memory caches with a persistent SQLite read model managed by a single background `CacheScheduler`, strictly decoupling all Web GET endpoints from external CLI and network-git subprocesses.
+
+### Managed Persistent Tables (8)
+
+All eight external data caches now live in `state.db` as non-expiring read tables with CDC triggers (`change_log`) pushing updates over `GET /api/events`:
+
+| Cache Name | Table | Scope / Key | Default Poll | Default Freshness |
+|---|---|---|---|---|
+| `pr_cache` | `pr_cache` | `repo\x1fbranch` (open/merged PR metadata, CI, reviews, issue status) | 5m | 10m |
+| `pr_checks` | `pr_checks` | Per-worktree check snapshots & failing log tails | 5m | 10m |
+| `pr_review_threads` | `pr_review_threads` | Per-worktree review thread snapshots | 5m | 10m |
+| `issue_cache` | `issue_cache` | `(source, scope, days)` issue lists | 30m | 1h |
+| `pr_candidates_cache` | `pr_candidates_cache` | Unlinked open PR/MR list (`prs`) | 5m | 10m |
+| `release_diff_cache` | `release_diff_cache` | Composite PK `(repo_key, default_branch, release_branch)` + `has_remote_diff`, `behind`, branch CI | 30m | 1h |
+| `release_caps` | `release_caps` | `(platform, repo_path, branch)` PR-requirement & merge capabilities (migrated from in-memory `_CACHE`) | 10m | 10m |
+| `harness_options` | `harness_options` | `harness` model/effort options (migrated from `_OPTIONS_CACHE` + `harness_options_cache.json`) | 1h | 1h |
+
+- **Non-expiring reads**: Rows are never silently discarded on expiry; freshness is tracked via `updated_at`, `stale`, and `refreshing` indicators.
+- **Error preservation**: Transient refresh failures record `last_error` in the scheduler without overwriting good rows or bumping `updated_at`.
+- **Invalidation & pruning**: `repo update --ci-ignore` invalidates cached CI fields for that repo; `repo remove` prunes matching `release_diff_cache` rows.
+
+### Background `CacheScheduler` (`src/workagent/cache_scheduler.py`)
+
+- Started automatically by `workagent serve` (disable with `WORKAGENT_CACHE_SCHEDULER=0`, used by test fixtures).
+- Single-flight per-cache coalescing prevents duplicate concurrent refreshes.
+- Override intervals via `WORKAGENT_CACHE_<NAME>_POLL_SECONDS` and `WORKAGENT_CACHE_<NAME>_FRESH_SECONDS`.
+- CLI commands remain short-lived and continue to read from SQLite with synchronous live fetch on miss or `--refresh-pr` / `--force`.
+
+### Decoupled Web GETs & `/api/caches` API
+
+- All Web GET endpoints (`/api/status`, `/api/candidates*`, `/api/issues`, `/api/release/status`, `/api/harnesses/{name}/options`) read strictly from SQLite and local non-network git metadata—zero synchronous `gh`, `glab`, `jira`, `git fetch`, or ACP probe subprocesses.
+- Legacy `?force=true`, `?refresh=true`, `?refresh=1`, and `?fetch_logs=true` query parameters remain accepted as deprecated non-blocking compatibility aliases that enqueue a background refresh and return cached rows immediately.
+- New cache management endpoints:
+  - `GET /api/caches`: returns live status snapshots (`row_count`, `updated_at`, `freshness_threshold_s`, `poll_interval_s`, `remaining_seconds`, `next_refresh_at`, `status`, `last_error`) for all 8 caches.
+  - `POST /api/caches/{name}/refresh`: returns `202` and triggers a soft background refresh (keeps existing rows visible).
+  - `POST /api/caches/{name}/clear`: returns `202`, deletes cached rows (coupled with `pr_checks` when clearing `pr_checks` / `pr_cache`), and queues a repopulation refresh.
+- The Web UI exposes a **Cache Status** dialog (`CacheStatusDialog`) accessible from the sidebar/header with live per-second freshness countdowns, error details, and **Refresh now** / **Clear** actions, while Dashboard, Candidates, and Release manual refresh buttons trigger `POST /api/caches/{name}/refresh`.

@@ -691,3 +691,37 @@ Read-only endpoints (all GET, no confirm):
 - `POST /api/schedules/{id}/run` — trigger a schedule immediately via the run registry and record `last_run_at`, `next_run_at`, and `last_run_id`. Destructive targets require `{"confirm": true}` (`400 confirm_required` otherwise); serve-loop dispatches launch through the run registry (`--yes` appended for `start/review/cleanup/sync/release` unless already present).
 - RRULE subset: `FREQ` (`HOURLY/DAILY/WEEKLY/MONTHLY`), `INTERVAL` (`=1` for non-`HOURLY`), `BYMINUTE`/`BYHOUR`/`BYDAY` (weekly)/`BYMONTHDAY` (monthly). `INTERVAL>1` for `DAILY/WEEKLY/MONTHLY` and any other key (`COUNT`/`UNTIL`/`DTSTART`/…) are `400` — bounded/anchored rules must not silently run forever. A failed `next_run_after` recompute keeps the old `next_run_at` and surfaces `status: error` (no silent wedge).
 - CLI parity: `workagent schedule add|list|update|remove|run-due` mirrored in `web_args.py` (`schedule:run-due` target key, `confirm_subs: ("run-due",)`).
+
+---
+
+## Persistent DB Caches & Background Refresh Scheduler (#315)
+
+All Web `GET` endpoints (`/api/status`, `/api/issues`, `/api/candidates*`, `/api/release/status`, `/api/worktrees/{ref}/timeline`, `/api/harnesses/{name}/options`) read strictly from SQLite without blocking on external CLIs (`gh`, `glab`, `jira`, `git fetch`, ACP probes). Responses carry freshness metadata (`updated_at`, `stale`, `refreshing`). Existing `?force=true` / `?refresh=true` / `?refresh=1` / `?fetch_logs=true` query parameters are retained as deprecated non-blocking compatibility aliases that enqueue a single-flight background refresh and return immediately from SQLite.
+
+### `GET /api/caches`
+Returns freshness, row counts, and scheduler status for all 8 managed SQLite cache tables (`pr_cache`, `pr_checks`, `pr_review_threads`, `issue_cache`, `pr_candidates_cache`, `release_diff_cache`, `release_caps`, `harness_options`):
+```json
+{
+  "caches": [
+    {
+      "name": "pr_cache",
+      "label": "PR Status",
+      "row_count": 12,
+      "updated_at": "2026-12-21T20:00:00+00:00",
+      "freshness_threshold_s": 600,
+      "poll_interval_s": 300,
+      "remaining_seconds": 420,
+      "next_refresh_at": "2026-12-21T20:05:00+00:00",
+      "status": "fresh",
+      "last_error": null
+    }
+  ]
+}
+```
+`status` is `"fresh" | "stale" | "refreshing" | "error" | "empty"`. `remaining_seconds` is `max(0, freshness_threshold_s - age_s)` (`0` when stale, empty, or soft-invalidated).
+
+### `POST /api/caches/{name}/refresh` → `202 Accepted`
+Soft reset: marks the cache soft-stale in memory (keeping existing DB rows intact so the UI keeps displaying data while refreshing) and enqueues a single-flight background refresh. Returns `{"name": "<name>", "action": "refresh", "accepted": true}` (`404` for unknown cache name).
+
+### `POST /api/caches/{name}/clear` → `202 Accepted`
+Hard reset: deletes all rows from the cache table and immediately enqueues a single-flight background refresh. Returns `{"name": "<name>", "action": "clear", "deleted": <int>, "accepted": true}` (`404` for unknown cache name).

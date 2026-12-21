@@ -237,12 +237,14 @@ class LoginIn(BaseModel):
 def create_app(static_dir: Path, host: str, port: int,
                allowed_hosts: list[str],
                enable_watcher: bool | None = None,
-               watch_interval: float = 60.0) -> FastAPI:
+               watch_interval: float = 60.0,
+               enable_cache_scheduler: bool | None = None) -> FastAPI:
     from . import swr as _swr
     _swr.set_background_enabled(True)
     from .cdc import CdcHub
     from . import watcher as _watcher
     from .scheduler import SchedulerLoop
+    from .cache_scheduler import build_default_scheduler, set_active_scheduler
 
     cdc_hub = CdcHub()
     if enable_watcher is None:
@@ -251,12 +253,22 @@ def create_app(static_dir: Path, host: str, port: int,
         )
     else:
         watch_enabled = bool(enable_watcher)
+    if enable_cache_scheduler is None:
+        cache_sched_enabled = os.environ.get("WORKAGENT_CACHE_SCHEDULER", "1").strip().lower() not in (
+            "0", "false", "no", "off",
+        )
+    else:
+        cache_sched_enabled = bool(enable_cache_scheduler)
     scheduler_loop = SchedulerLoop()
+    cache_scheduler = build_default_scheduler()
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI):
+        set_active_scheduler(cache_scheduler)
         cdc_hub.start()
         scheduler_loop.start()
+        if cache_sched_enabled:
+            cache_scheduler.start()
         maint_stop = threading.Event()
         def _periodic_maintenance() -> None:
             interval = _maintenance_interval_seconds()
@@ -278,6 +290,8 @@ def create_app(static_dir: Path, host: str, port: int,
             yield
         finally:
             maint_stop.set()
+            cache_scheduler.stop()
+            set_active_scheduler(None)
             scheduler_loop.stop()
             if watcher_stop is not None:
                 watcher_stop.set()
@@ -290,6 +304,7 @@ def create_app(static_dir: Path, host: str, port: int,
             cdc_hub.stop()
 
     app = FastAPI(title="workagent", docs_url=None, redoc_url=None, lifespan=_lifespan)
+    app.state.cache_scheduler = cache_scheduler
     registry = Registry()
     scheduler_loop._dispatcher = _schedule_dispatcher(registry)
     try:
@@ -448,30 +463,39 @@ def create_app(static_dir: Path, host: str, port: int,
                include_deleted: bool = False):
         links = store.load_links(include_inactive=include_inactive, include_deleted=include_deleted)
         runs_by_key, flows_by_key = _runs_and_flows_by_worktree()
+        if refresh:
+            # Deprecated non-blocking compatibility alias: enqueue background refresh
+            cache_scheduler.soft_refresh("pr_cache")
         if not ref:
-            _fetch_origins(links, refresh)
-            return {
-                k: _enrich_entry(
+            out: dict[str, dict] = {}
+            for k, v in links.items():
+                row = _enrich_entry(
                     k,
                     v,
-                    refresh,
+                    False,
                     active_runs=runs_by_key.get(k, []),
                     active_flows=flows_by_key.get(k, []),
+                    read_only=True,
                 )
-                for k, v in links.items()
-            }
+                if refresh:
+                    row["refreshing"] = True
+                out[k] = row
+            return out
         resolved = worktrees.resolve_worktree(ref, links)
         if resolved is None:
             raise HTTPException(404, f"no linked state for {ref}")
         key = worktrees.pick_worktree(ref, resolved, links)
-        _fetch_origins({key: links[key]}, refresh)
-        return _session_detail(
+        detail = _session_detail(
             key,
             links[key],
-            refresh=refresh,
+            refresh=False,
             active_runs=runs_by_key.get(key, []),
             active_flows=flows_by_key.get(key, []),
+            read_only=True,
         )
+        if refresh:
+            detail["refreshing"] = True
+        return detail
 
     @app.get("/api/worktrees/{ref:path}/timeline")
     def worktree_timeline(ref: str, limit: int = 100, fetch_logs: bool = False):
@@ -480,99 +504,39 @@ def create_app(static_dir: Path, host: str, port: int,
         if resolved is None:
             raise HTTPException(404, f"no linked state for {ref}")
         key = worktrees.pick_worktree(ref, resolved, links)
-        checks = store.list_pr_checks(key)
+        refreshing = cache_scheduler.is_refreshing("pr_checks", key)
         if fetch_logs:
-            from . import refs as _refs, refs_ci as _refs_ci, store_timeline as _tl
+            # Non-blocking: enqueue single-flight background CI refresh for this worktree
+            from . import cache_scheduler as _cs_mod
             entry = links[key]
-            branch = str(entry.get("branch") or "")
-            repo = str(entry.get("repo") or "")
-            cwd = repo or str(entry.get("worktree") or "") or None
-            cached = store.lookup_pr_cache(branch, repo) if branch else None
-            pr_url = str(entry.get("pr_url") or "").strip()
-            if not pr_url.startswith("http"):
-                pr_url = str((cached or {}).get("url") or (cached or {}).get("pr_url") or "").strip()
-            tool = _refs_ci.infer_pr_tool(pr_url, cached)
-            changed = False
-            failing_now = [c for c in checks if _tl.is_failing_check(c)]
-            ci_url = str((cached or {}).get("ci_url") or "")
-            if not failing_now and pr_url and tool:
-                ci_state, fetched_ci_url, fresh_checks = _refs.fetch_ci_details(tool, pr_url, cwd)
-                if ci_state is not None:
-                    tip = str((cached or {}).get("branch_tip") or "")
-                    for c in fresh_checks:
-                        if not c.get("commit_sha") and tip:
-                            c["commit_sha"] = tip
-                    checks = fresh_checks
-                    ci_url = fetched_ci_url or ci_url
-                    changed = True
-                    if branch:
-                        store.cache_ci_status(
-                            branch,
-                            ci_state,
-                            sha=tip,
-                            ci_url=ci_url,
-                            repo=repo,
-                        )
-            if checks:
-                before = [
-                    (str(c.get("url") or ""), str(c.get("log_tail") or ""))
-                    for c in checks
-                ]
-                _refs_ci.populate_failing_check_logs(
-                    tool, checks, cwd=cwd, fallback_url=ci_url
-                )
-                after = [
-                    (str(c.get("url") or ""), str(c.get("log_tail") or ""))
-                    for c in checks
-                ]
-                if after != before:
-                    changed = True
-            if changed:
-                def _normalize_fallback_checks(raw_checks: list[dict]) -> list[dict]:
-                    now_iso = _tl._now_iso()
-                    return [
-                        {
-                            "id": int(c.get("id") or (idx + 1)),
-                            "worktree_ref": str(c.get("worktree_ref") or key),
-                            "name": str(c.get("name") or ""),
-                            "commit_sha": str(c.get("commit_sha") or ""),
-                            "status": str(c.get("status") or ""),
-                            "conclusion": str(c.get("conclusion") or ""),
-                            "url": str(c.get("url") or ""),
-                            "log_tail": str(c.get("log_tail") or ""),
-                            "updated_at": str(c.get("updated_at") or now_iso),
-                        }
-                        for idx, c in enumerate(raw_checks)
-                        if isinstance(c, dict)
-                    ]
-
-                has_named_checks = any(
-                    isinstance(c, dict) and str(c.get("name") or "").strip()
-                    for c in checks
-                )
-                try:
-                    written = store.replace_pr_checks(key, checks)
-                    if written or not has_named_checks:
-                        checks = store.list_pr_checks(key)
-                    else:
-                        logger.warning(
-                            "Failed to persist pr_checks for %s (replace_pr_checks returned 0)",
-                            key,
-                        )
-                        checks = _normalize_fallback_checks(checks)
-                except Exception as exc:
-                    logger.warning("Failed to persist pr_checks for %s: %s", key, exc)
-                    checks = _normalize_fallback_checks(checks)
+            cache_scheduler.enqueue_key_refresh(
+                "pr_checks",
+                key,
+                lambda: _cs_mod.refresh_worktree_pr_cache(
+                    cache_scheduler, key, entry,
+                    refresh_pr=False, refresh_ci=True, refresh_reviews=False, refresh_issue=False,
+                    forced=True,
+                ),
+            )
+            refreshing = True
+        checks = store.list_pr_checks(key)
         threads = store.list_pr_review_threads(key)
         events = store.list_worktree_events(key, limit=limit)
         from . import store_timeline
         failing_checks = store_timeline.failing_check_names(checks)
         unresolved_threads = sum(1 for t in threads if not t.get("resolved"))
+        timestamps = [
+            str(item.get("updated_at") or "")
+            for item in (*checks, *threads)
+            if item.get("updated_at")
+        ]
         return {
             "ref": key,
             "checks": checks,
             "threads": threads,
             "events": events,
+            "updated_at": max(timestamps) if timestamps else None,
+            "refreshing": refreshing,
             "summary": {
                 "failing_checks": failing_checks,
                 "unresolved_threads": unresolved_threads,
@@ -1135,43 +1099,130 @@ def create_app(static_dir: Path, host: str, port: int,
             return {"installed": installed, "active": False,
                     "state": f"unknown: {e}"}
 
+    @app.get("/api/caches")
+    def caches_list() -> dict:
+        """Status snapshot for all managed persistent DB caches."""
+        return {"caches": cache_scheduler.status_snapshot()}
+
+    @app.post("/api/caches/{name}/refresh", status_code=202)
+    def caches_refresh(name: str) -> dict:
+        """Soft reset: mark cache stale (keeping rows intact) and enqueue refresh."""
+        if not cache_scheduler.has_cache(name):
+            raise ApiError("not_found", f"unknown cache: {name!r}", 404)
+        cache_scheduler.soft_refresh(name)
+        return {"name": name, "action": "refresh", "accepted": True}
+
+    @app.post("/api/caches/{name}/clear", status_code=202)
+    def caches_clear(name: str) -> dict:
+        """Hard reset: delete all rows in cache table and enqueue immediate refresh."""
+        if not cache_scheduler.has_cache(name):
+            raise ApiError("not_found", f"unknown cache: {name!r}", 404)
+        deleted = cache_scheduler.clear_and_refresh(name)
+        return {"name": name, "action": "clear", "deleted": deleted, "accepted": True}
+
     @app.get("/api/issues")
     def my_issues(force: bool = False, days: int = 90, mine: bool = True) -> dict:
-        """Issues for the user's (window, scope) selection (mine =
-        assigned/created by me; 200 + warning even when the tracker CLIs
-        are missing — read-only, never raises)."""
+        """Read-only issues from SQLite ``issue_cache`` (zero sync CLI calls)."""
         days = max(1, min(365, int(days or 90)))
-        warnings: list[str] = []
-        return {"issues": trackers_mod.list_my_issues(warnings, force=force,
-                                                      days=days, mine=mine),
-                "warning": "; ".join(warnings) or None}
+        rows, warnings, updated_at, stale, cold_miss = trackers_mod.read_cached_issues(
+            days=days, mine=mine,
+        )
+        key = f"{days}d:{'mine' if mine else 'all'}"
+        refreshing = cache_scheduler.is_refreshing("issue_cache", key)
+        if force or cold_miss:
+            cache_scheduler.enqueue_key_refresh(
+                "issue_cache",
+                key,
+                lambda: trackers_mod.list_my_issues([], force=True, days=days, mine=mine),
+            )
+            refreshing = True
+            stale = True
+        return {
+            "issues": rows,
+            "warning": "; ".join(warnings) or None,
+            "updated_at": updated_at,
+            "stale": stale,
+            "refreshing": refreshing,
+        }
 
     @app.get("/api/candidates")
     def candidates(force: bool = False, days: int = 90, mine: bool = True) -> dict:
-        """Unlinked open PR/MRs + issues for the user's (window, scope)
-        selection + unregistered on-disk worktrees; read-only."""
+        """Read-only unlinked PR/MRs + issues from SQLite + unregistered worktrees."""
         days = max(1, min(365, int(days or 90)))
-        out = _candidates(force=force, days=days, mine=mine)
-        return {"prs": out["prs"], "issues": out["issues"],
-                "worktrees": out["worktrees"], "warnings": out["warnings"]}
+        from . import cli_candidates as _cand
+        prs, pr_warnings, pr_updated, pr_stale, pr_miss = _cand.candidate_prs_from_db()
+        issues, iss_warnings, iss_updated, iss_stale, iss_miss = _cand.candidate_issues_from_db(
+            days=days, mine=mine,
+        )
+        pr_refreshing = cache_scheduler.is_refreshing("pr_candidates_cache")
+        if force or pr_miss:
+            cache_scheduler.soft_refresh("pr_candidates_cache")
+            pr_refreshing = True
+            pr_stale = True
+        iss_key = f"{days}d:{'mine' if mine else 'all'}"
+        iss_refreshing = cache_scheduler.is_refreshing("issue_cache", iss_key)
+        if force or iss_miss:
+            cache_scheduler.enqueue_key_refresh(
+                "issue_cache",
+                iss_key,
+                lambda: trackers_mod.list_my_issues([], force=True, days=days, mine=mine),
+            )
+            iss_refreshing = True
+            iss_stale = True
+        timestamps = [ts for ts in (pr_updated, iss_updated) if ts]
+        return {
+            "prs": prs,
+            "issues": issues,
+            "worktrees": _cand._scan_worktrees(),
+            "warnings": pr_warnings + iss_warnings,
+            "updated_at": max(timestamps) if timestamps else None,
+            "stale": bool(pr_stale or iss_stale),
+            "refreshing": bool(pr_refreshing or iss_refreshing),
+        }
 
     @app.get("/api/candidates/prs")
     def candidates_prs(force: bool = False) -> dict:
-        """Unlinked open PR/MRs: fresh cache serves instantly; expired cache
-        serves stale rows (`stale: True`) while one background thread
-        revalidates; empty cache or `force=true` fetches live. Read-only."""
+        """Read-only unlinked open PR/MRs from SQLite ``pr_candidates_cache``."""
         from . import cli_candidates as _cand
-        prs, warnings, stale = _cand._candidate_prs_cached(force=force)
-        return {"prs": prs, "warnings": warnings, "stale": stale}
+        prs, warnings, updated_at, stale, cold_miss = _cand.candidate_prs_from_db()
+        refreshing = cache_scheduler.is_refreshing("pr_candidates_cache")
+        if force or cold_miss:
+            cache_scheduler.soft_refresh("pr_candidates_cache")
+            refreshing = True
+            stale = True
+        return {
+            "prs": prs,
+            "warnings": warnings,
+            "updated_at": updated_at,
+            "stale": stale,
+            "refreshing": refreshing,
+        }
 
     @app.get("/api/candidates/issues")
     def candidates_issues(force: bool = False, days: int = 90, mine: bool = True) -> dict:
-        """Issues for the user's (window, scope) selection (served by
-        variant cache key; out-of-superset selections requery). Read-only."""
+        """Read-only unlinked issues from SQLite ``issue_cache``."""
         days = max(1, min(365, int(days or 90)))
         from . import cli_candidates as _cand
-        issues, warnings = _cand._candidate_issues(force=force, days=days, mine=mine)
-        return {"issues": issues, "warnings": warnings}
+        issues, warnings, updated_at, stale, cold_miss = _cand.candidate_issues_from_db(
+            days=days, mine=mine,
+        )
+        key = f"{days}d:{'mine' if mine else 'all'}"
+        refreshing = cache_scheduler.is_refreshing("issue_cache", key)
+        if force or cold_miss:
+            cache_scheduler.enqueue_key_refresh(
+                "issue_cache",
+                key,
+                lambda: trackers_mod.list_my_issues([], force=True, days=days, mine=mine),
+            )
+            refreshing = True
+            stale = True
+        return {
+            "issues": issues,
+            "warnings": warnings,
+            "updated_at": updated_at,
+            "stale": stale,
+            "refreshing": refreshing,
+        }
 
     @app.get("/api/candidates/worktrees")
     def candidates_worktrees() -> dict:
@@ -1181,10 +1232,21 @@ def create_app(static_dir: Path, host: str, port: int,
 
     @app.get("/api/release/status")
     def release_status(name: str = "", force: bool = False) -> dict:
-        """Releasability for one repo; serves fresh cache instantly, revalidates
-        stale rows in the background, or fetches live when `force=true`."""
-        from . import repos as _repos
-        return _repos.release_status(name, force=force, background=not force)
+        """Read-only releasability from SQLite ``release_diff_cache`` (zero sync CLIs)."""
+        from . import cache_scheduler as _cs_mod
+        from . import repos_release as _rr
+        body, cold_miss = _rr.release_status_from_db(name)
+        if (force or cold_miss) and body.get("default_branch") and body.get("release_branch"):
+            info = store.load_repos().get(name)
+            if isinstance(info, dict):
+                cache_scheduler.enqueue_key_refresh(
+                    "release_diff_cache",
+                    name,
+                    lambda: _cs_mod.refresh_single_release_repo(name, info),
+                )
+                body["refreshing"] = True
+                body["stale"] = True
+        return body
 
     @app.get("/api/events")
     async def events_stream(request: Request, last_event_id: int | None = None):

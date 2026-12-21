@@ -157,12 +157,16 @@ describe("useServerEvents", () => {
         es.emit("change", { seq: 9, table: "repos", row_key: "demo", op: "update", created_at: 9 })
         es.emit("change", { seq: 10, table: "trackers", row_key: "jira:IPG", op: "update", created_at: 10 })
         es.emit("change", { seq: 11, table: "pr_checks", row_key: "jira:IPG-1", op: "insert", created_at: 11 })
+        es.emit("change", { seq: 12, table: "release_caps", row_key: "gh:/r:main", op: "update", created_at: 12 })
+        es.emit("change", { seq: 13, table: "harness_options", row_key: "agy", op: "update", created_at: 13 })
         vi.advanceTimersByTime(200)
       })
       expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.candidatesPrs })
       expect(spy).toHaveBeenCalledWith({ queryKey: ["candidates", "issues"] })
       expect(spy).toHaveBeenCalledWith({ queryKey: ["issues"] })
       expect(spy).toHaveBeenCalledWith({ queryKey: ["release"] })
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["harnesses", "options"] })
+      expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.caches })
       expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.repos })
       expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.trackers })
       expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.trackerDomains })
@@ -227,8 +231,9 @@ describe("useServerEvents", () => {
       act(() => {
         vi.advanceTimersByTime(500)
       })
-      expect(spy).toHaveBeenCalledTimes(1)
+      expect(spy).toHaveBeenCalledTimes(2)
       expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.statusAll })
+      expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.caches })
     } finally {
       vi.useRealTimers()
     }

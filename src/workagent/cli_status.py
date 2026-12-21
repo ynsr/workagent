@@ -813,14 +813,100 @@ def _colorize_session(row: dict) -> dict:
     return out
 
 
+def _pr_cells_from_db(entry: dict) -> dict:
+    """Read-only PR/commits cells strictly from SQLite pr_cache (zero subprocesses)."""
+    branch = str(entry.get("branch", "") or "")
+    repo = str(entry.get("repo", "") or "")
+    wt = str(entry.get("worktree", "") or "")
+    cells: dict = {
+        "commits": "-", "ab": None, "pr": "-", "pr_data": None,
+        "base_branch": None, "_tip": None, "_tool": None,
+        "_checked_at": None, "_stale": True,
+    }
+    if wt and not Path(wt).exists():
+        cells["commits"] = "gone"
+    cached = store.lookup_pr_cache(branch, repo) if branch else None
+    if cached:
+        pr = cached.get("pr")
+        base_branch = cached.get("base_branch") or ""
+        cells["_tool"] = cached.get("tool")
+        cells["_tip"] = cached.get("branch_tip")
+        cells["_checked_at"] = str(cached.get("checked_at") or "") or None
+        freshness = _pr_freshness(cached)
+        cells["_stale"] = freshness != "fresh"
+        if "behind" in cached or "ahead" in cached:
+            ab = {"behind": int(cached.get("behind") or 0),
+                  "ahead": int(cached.get("ahead") or 0)}
+            if cells["commits"] != "gone":
+                cells["commits"] = _fmt_counts(ab)
+            cells["ab"] = ab
+        cells.update(pr=_fmt_pr(pr), pr_data=pr, base_branch=base_branch or None)
+    return _seed_recorded_pr(cells, entry)
+
+
+def _status_cells_from_db(
+    key: str,
+    entry: dict,
+    *,
+    active_runs: list[dict] | None = None,
+) -> dict:
+    """Read-only status cells strictly from SQLite (zero git/gh/glab/jira calls)."""
+    from . import cache_scheduler as _cs_mod
+    accel = active_cache_fields(active_runs)
+    branch = str(entry.get("branch", "") or "")
+    repo = str(entry.get("repo", "") or "")
+    cached = store.lookup_pr_cache(branch, repo) if branch else None
+    cells = _pr_cells_from_db(entry)
+    pr = cells.get("pr_data")
+    if pr and pr.get("url") and cached:
+        cells["ci"] = cached.get("ci")
+        cells["ci_url"] = cached.get("ci_url") or ""
+        if all(k in cached for k in ("reviews", "unresolved", "resolved")):
+            cells["reviews_detail"] = {
+                "reviews": int(cached.get("reviews") or 0),
+                "unresolved": int(cached.get("unresolved") or 0),
+                "resolved": int(cached.get("resolved") or 0),
+            }
+        else:
+            cells["reviews_detail"] = None
+    else:
+        cells["ci"] = None
+        cells["ci_url"] = ""
+        cells["reviews_detail"] = None
+    cells["reviews"] = _fmt_reviews(cells["reviews_detail"])
+    cells["issue_status"] = (cached.get("issue_status") or None) if (cached and "issue_status" in cached) else None
+    cells["prodtest_detail"] = _prodtest_cell(entry)
+    cells["prodtest"] = _fmt_prodtest(cells["prodtest_detail"])
+    cells["failing_checks"] = _failing_checks_cell(key)
+    cells["unresolved_threads"] = _unresolved_threads_cell(key, cells["reviews_detail"])
+
+    sched = _cs_mod.get_active_scheduler()
+    is_refreshing = bool(sched and sched.is_refreshing("pr_cache", key))
+    force_stale = bool(sched and sched.is_force_stale("pr_cache"))
+    pr_fresh = _pr_freshness(cached, accelerate="pr" in accel) == "fresh" if cached else False
+    ci_fresh = (
+        True if not (pr and pr.get("url"))
+        else (_ci_freshness(cached, accelerate="ci" in accel) == "fresh" if cached else False)
+    )
+    cells["updated_at"] = cells.get("_checked_at")
+    cells["stale"] = bool(force_stale or not pr_fresh or not ci_fresh)
+    cells["refreshing"] = is_refreshing
+    return cells
+
+
 def _enrich_entry(
     key: str,
     entry: dict,
     refresh: bool,
     active_runs: list[dict] | None = None,
     active_flows: list[dict] | None = None,
+    *,
+    read_only: bool = False,
 ) -> dict:
-    cells = _status_cells(key, entry, refresh, active_runs=active_runs)
+    if read_only:
+        cells = _status_cells_from_db(key, entry, active_runs=active_runs)
+    else:
+        cells = _status_cells(key, entry, refresh, active_runs=active_runs)
     out = {**entry, "harness": _harness_cell(key, entry.get("worktree", "")),
            "commits": cells["commits"], "pr": cells["pr"],
            "ci": cells["ci"], "ci_url": cells["ci_url"],
@@ -833,6 +919,10 @@ def _enrich_entry(
            "reviews_detail": cells["reviews_detail"],
            "failing_checks": cells["failing_checks"],
            "unresolved_threads": cells["unresolved_threads"]}
+    if read_only:
+        out["updated_at"] = cells.get("updated_at")
+        out["stale"] = bool(cells.get("stale", False))
+        out["refreshing"] = bool(cells.get("refreshing", False))
     out.update(_delivery_status(key, out, active_runs=active_runs, active_flows=active_flows))
     return out
 
@@ -843,8 +933,13 @@ def _session_detail(
     refresh: bool,
     active_runs: list[dict] | None = None,
     active_flows: list[dict] | None = None,
+    *,
+    read_only: bool = False,
 ) -> dict:
-    cells = _status_cells(key, entry, refresh, active_runs=active_runs)
+    if read_only:
+        cells = _status_cells_from_db(key, entry, active_runs=active_runs)
+    else:
+        cells = _status_cells(key, entry, refresh, active_runs=active_runs)
     detail = {"key": key, **entry,
               "harness": _harness_cell(key, entry.get("worktree", "")),
               "commits": cells["commits"],
@@ -860,6 +955,10 @@ def _session_detail(
               "prodtest_detail": cells["prodtest_detail"],
               "wt_valid": worktrees.is_valid_worktree(entry.get("worktree", "")),
               "issue_url": refs.issue_url(key, entry.get("issue"))}
+    if read_only:
+        detail["updated_at"] = cells.get("updated_at")
+        detail["stale"] = bool(cells.get("stale", False))
+        detail["refreshing"] = bool(cells.get("refreshing", False))
     if not cells["pr_data"]:
         detail["create_hint"] = _create_hint(entry)
     detail.update(_delivery_status(key, detail, active_runs=active_runs, active_flows=active_flows))

@@ -547,8 +547,8 @@ def test_fetch_origins_dedupes_per_repo(tmp_path, monkeypatch):
 
 
 def test_status_endpoint_refresh_fetches(client, isolated_config, tmp_path, monkeypatch):
-    """/api/status?refresh=true triggers an origin fetch (ref path fetches
-    only that repo); plain GET does not."""
+    """/api/status?refresh=true is non-blocking (never runs git fetch synchronously)
+    and enqueues a background pr_cache refresh via the CacheScheduler."""
     wt = tmp_path / "wt"; wt.mkdir()
     store.record_link("jira:IPG-929", {"issue": "IPG-929", "worktree": str(wt),
                                        "branch": "feat/IPG-929--x",
@@ -556,13 +556,20 @@ def test_status_endpoint_refresh_fetches(client, isolated_config, tmp_path, monk
     git_calls = []
     monkeypatch.setattr(cli, "run_cmd",
                         lambda *a, **k: git_calls.append(a) or "")
+    triggered: list[str] = []
+    from workagent import cache_scheduler
+
+    monkeypatch.setattr(cache_scheduler.CacheScheduler, "soft_refresh", lambda self, name: triggered.append(name))
     r = client.get("/api/status", params={"refresh": True})
     assert r.status_code == 200, r.text
-    assert [a for a in git_calls if "fetch" in a]  # fetched for the ref's repo
+    assert not [a for a in git_calls if "fetch" in a]
+    assert "pr_cache" in triggered
     git_calls.clear()
+    triggered.clear()
     r = client.get("/api/status")
     assert r.status_code == 200, r.text
-    assert not [a for a in git_calls if "fetch" in a]  # no fetch without refresh
+    assert not [a for a in git_calls if "fetch" in a]
+    assert not triggered
 
 
 def test_resume_run_unknown_is_404_not_500(client):

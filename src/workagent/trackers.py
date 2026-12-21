@@ -984,3 +984,76 @@ def list_my_issues(warnings: list[str] | None = None,
         for w in warn:
             print(f"warning: {w}", file=sys.stderr)
     return rows
+
+
+def read_cached_issues(
+    days: int = _INITIAL_ISSUES_DAYS,
+    mine: bool = True,
+) -> tuple[list[dict], list[str], str | None, bool, bool]:
+    """Read-only lookup from SQLite ``issue_cache`` (zero external CLI calls).
+
+    Returns ``(rows, warnings, updated_at, stale, cold_miss)``.
+    ``cold_miss`` is True when at least one enabled source has no row yet for
+    ``(days, mine)``.
+    """
+    from . import store_cache as _sc
+    from . import store_sqlite as sq
+
+    days = max(1, int(days or _INITIAL_ISSUES_DAYS))
+    warn: list[str] = []
+    live = _enabled_sources(warn)
+    db = sq.db_path()
+    rows: list[dict] = []
+    timestamps: list[str] = []
+    cold_miss = False
+    any_stale = False
+    threshold_s = _cache_ttl_seconds()
+
+    for source in ("jira", "github"):
+        if source not in live:
+            continue
+        key = _cache_key(source, days, mine)
+        cached, fetched_at = sq.get_issue_cache(db, key) if db.exists() else ([], None)
+        if fetched_at is None:
+            cold_miss = True
+            any_stale = True
+            continue
+        rows.extend(cached)
+        timestamps.append(fetched_at)
+        if not _sc.is_fresh(fetched_at, threshold_s):
+            any_stale = True
+
+    updated_at = max(timestamps) if timestamps else None
+    return rows, warn, updated_at, (any_stale or cold_miss), cold_miss
+
+
+def refresh_issues_if_stale(
+    warnings: list[str] | None = None,
+    *,
+    days: int = _INITIAL_ISSUES_DAYS,
+    mine: bool = True,
+    max_age_s: int | None = None,
+) -> list[dict]:
+    """Refresh enabled issue sources for *(days, mine)* when missing or older than *max_age_s*."""
+    from . import store_cache as _sc
+    from . import store_sqlite as sq
+
+    days = max(1, int(days or _INITIAL_ISSUES_DAYS))
+    warn = warnings if warnings is not None else []
+    live = _enabled_sources(warn)
+    db = sq.db_path()
+    threshold = _cache_ttl_seconds() if max_age_s is None else int(max_age_s)
+    rows: list[dict] = []
+    for source, fn in (
+        ("jira", lambda w: _jira_my_issues(w, days, mine)),
+        ("github", lambda w: _gh_my_issues(w, days, mine)),
+    ):
+        if source not in live:
+            continue
+        key = _cache_key(source, days, mine)
+        cached, fetched_at = sq.get_issue_cache(db, key) if db.exists() else ([], None)
+        if fetched_at is not None and _sc.is_fresh(fetched_at, threshold):
+            rows.extend(cached)
+            continue
+        rows.extend(_cached_source(source, fn, warn, True, key))
+    return rows

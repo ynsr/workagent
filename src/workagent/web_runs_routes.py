@@ -529,62 +529,109 @@ def _fallback_options_body(name: str, harness, warning: str) -> dict | None:
     return body
 
 
-def _cached_harness_options(name: str, refresh: bool = False) -> tuple[dict, bool, str | None]:
-    """ACP-discovered model/effort options (WORKAGENT_OPTIONS_TTL_SECONDS, default 10m).
+def refresh_harness_options_to_db(name: str) -> dict:
+    """Probe harness options via ACP/CLI and persist to SQLite ``harness_options``.
 
-    Returns (body, cached, warning). Unknown harness raises ApiError 404;
-    non-ACP harnesses return supported:False without probing.
+    Never overwrites valid cached rows with empty models on error or empty discovery.
+    Raises RuntimeError on probe failure so CacheScheduler can record ``last_error``.
     """
     import copy
     from . import backend as _backend
+    from . import store_cache as _sc
+    from . import store_sqlite as _sq
+
     _backend._load_harnesses()
     harness = _backend.HARNESSES.get(name)
     if harness is None:
         raise ApiError("not_found", f"unknown harness: {name!r}", 404)
     if not (getattr(harness, "supports_model_options", False) or getattr(harness, "supports_acp", False)):
-        return ({"harness": name, "supported": False,
-                "models": [], "efforts": [], "model_efforts": {},
-                "current_model": "", "current_effort": ""}, False, None)
-    ttl = _options_ttl_s()
+        return {
+            "harness": name, "supported": False,
+            "models": [], "efforts": [], "model_efforts": {},
+            "current_model": "", "current_effort": "",
+        }
     with _OPTIONS_LOCK:
-        hit = _OPTIONS_CACHE.get(name)
-        if not refresh and hit is not None and time.monotonic() - hit[0] < ttl:
-            return (copy.deepcopy(hit[1]), True, None)
         key_lock = _OPTIONS_KEY_LOCKS.setdefault(name, threading.Lock())
     with key_lock:
-        with _OPTIONS_LOCK:
-            hit = _OPTIONS_CACHE.get(name)
-            if not refresh and hit is not None and time.monotonic() - hit[0] < ttl:
-                return (copy.deepcopy(hit[1]), True, None)
-        try:
-            opts = harness.discover_options()
-        except Exception as exc:
-            if hit is not None:
-                fallback = copy.deepcopy(hit[1])
-                fallback["warning"] = f"option probe failed: {exc}"
-                return (fallback, True, str(exc))
-            fb_body = _fallback_options_body(name, harness, f"option probe failed: {exc}")
-            if fb_body is not None:
-                return (fb_body, False, str(exc))
-            body = {"harness": name, "supported": True,
-                    "models": [], "efforts": [], "model_efforts": {},
-                    "current_model": "", "current_effort": "",
-                    "warning": f"option probe failed: {exc}"}
-            return (body, False, str(exc))
+        opts = harness.discover_options()
         body = _options_to_body(name, opts)
         if not body["models"]:
-            if hit is not None:
-                fallback = copy.deepcopy(hit[1])
-                fallback["warning"] = "option probe returned no models"
-                return (fallback, True, "option probe returned no models")
-            fb_body = _fallback_options_body(
-                name, harness, "option probe returned no models; using fallback options"
+            raise RuntimeError("option probe returned no models")
+        _sc.set_harness_options_entry(_sq.db_path(), name, body)
+        return copy.deepcopy(body)
+
+
+def _cached_harness_options(name: str, refresh: bool = False) -> tuple[dict, bool, str | None]:
+    """Read-only harness options from SQLite ``harness_options`` (zero sync probes).
+
+    Returns ``(body, cached, warning)`` with ``updated_at``, ``stale``, and
+    ``refreshing`` metadata. On cold miss or ``refresh=True``, enqueues a
+    single-flight background probe via ``CacheScheduler`` and returns immediately.
+    """
+    import copy
+    from . import backend as _backend
+    from . import cache_scheduler as _cs_mod
+    from . import store_cache as _sc
+    from . import store_sqlite as _sq
+
+    _backend._load_harnesses()
+    harness = _backend.HARNESSES.get(name)
+    if harness is None:
+        raise ApiError("not_found", f"unknown harness: {name!r}", 404)
+    if not (getattr(harness, "supports_model_options", False) or getattr(harness, "supports_acp", False)):
+        return (
+            {
+                "harness": name, "supported": False,
+                "models": [], "efforts": [], "model_efforts": {},
+                "current_model": "", "current_effort": "",
+                "updated_at": None, "stale": False, "refreshing": False,
+            },
+            False,
+            None,
+        )
+
+    db = _sq.db_path()
+    payload, updated_at = _sc.get_harness_options_entry(db, name) if db.exists() else (None, None)
+    ttl = int(_options_ttl_s())
+    sched = _cs_mod.get_active_scheduler()
+    is_refreshing = bool(sched and sched.is_refreshing("harness_options", name))
+    force_stale = bool(sched and sched.is_force_stale("harness_options"))
+
+    def _enqueue() -> None:
+        if sched is not None:
+            sched.enqueue_key_refresh(
+                "harness_options",
+                name,
+                lambda: refresh_harness_options_to_db(name),
             )
-            if fb_body is not None:
-                return (fb_body, False, "option probe returned no models")
-        with _OPTIONS_LOCK:
-            _OPTIONS_CACHE[name] = (time.monotonic(), copy.deepcopy(body))
-        return (copy.deepcopy(body), False, None)
+
+    if payload is not None:
+        body = copy.deepcopy(payload)
+        stale = bool(force_stale or not _sc.is_fresh(updated_at, ttl))
+        if refresh:
+            _enqueue()
+            is_refreshing = True
+            stale = True
+        body["updated_at"] = updated_at
+        body["stale"] = stale
+        body["refreshing"] = is_refreshing
+        return (body, True, None)
+
+    # Cold miss: enqueue background probe, return fallback or empty immediately
+    _enqueue()
+    fb_body = _fallback_options_body(name, harness, "refreshing harness options in background")
+    if fb_body is not None:
+        fb_body["updated_at"] = None
+        fb_body["stale"] = True
+        fb_body["refreshing"] = True
+        return (fb_body, False, fb_body.get("warning"))
+    body = {
+        "harness": name, "supported": True,
+        "models": [], "efforts": [], "model_efforts": {},
+        "current_model": "", "current_effort": "",
+        "updated_at": None, "stale": True, "refreshing": True,
+    }
+    return (body, False, None)
 
 
 

@@ -82,12 +82,23 @@ CREATE TABLE IF NOT EXISTS pr_candidates_cache (
   source TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL,
   fetched_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS release_diff_cache (
-  repo_key TEXT PRIMARY KEY NOT NULL, count INTEGER NOT NULL,
+  repo_key TEXT NOT NULL, count INTEGER NOT NULL,
   fetched_at TEXT NOT NULL,
   default_branch TEXT NOT NULL DEFAULT '',
   release_branch TEXT NOT NULL DEFAULT '',
   ci_json TEXT NOT NULL DEFAULT '',
-  ci_fetched_at TEXT NOT NULL DEFAULT '');
+  ci_fetched_at TEXT NOT NULL DEFAULT '',
+  has_remote_diff INTEGER NOT NULL DEFAULT 1,
+  behind INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (repo_key, default_branch, release_branch));
+CREATE TABLE IF NOT EXISTS release_caps (
+  cache_key TEXT PRIMARY KEY NOT NULL,
+  payload TEXT NOT NULL,
+  updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS harness_options (
+  harness TEXT PRIMARY KEY NOT NULL,
+  payload TEXT NOT NULL,
+  updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS custom_actions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT UNIQUE NOT NULL,
   name TEXT NOT NULL, icon TEXT NOT NULL DEFAULT 'Zap',
@@ -438,6 +449,8 @@ CDC_TABLES: tuple[tuple[str, str], ...] = (
     ("trackers", "key_ref"),
     ("pr_checks", "worktree_ref"),
     ("pr_review_threads", "worktree_ref"),
+    ("release_caps", "cache_key"),
+    ("harness_options", "harness"),
 )
 
 _CDC_TRIGGER_NAMES: frozenset[str] = frozenset(
@@ -2566,6 +2579,8 @@ _REQUIRED_COLS = {
     "issue_cache": ("source", "payload", "fetched_at"),
     "pr_candidates_cache": ("source", "payload", "fetched_at"),
     "release_diff_cache": ("repo_key", "count", "fetched_at"),
+    "release_caps": ("cache_key", "payload", "updated_at"),
+    "harness_options": ("harness", "payload", "updated_at"),
 }
 
 
@@ -2658,15 +2673,58 @@ def _file_sig(path: Path) -> tuple[int, int] | None:
 
 
 def _migrate_release_diff_cache(conn) -> None:
-    """Idempotently add branch-key and branch-CI columns to release_diff_cache."""
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(release_diff_cache)")}
-    if not cols:
+    """Idempotently rebuild release_diff_cache to composite PK with has_remote_diff and behind."""
+    info = list(conn.execute("PRAGMA table_info(release_diff_cache)"))
+    if not info:
         return
-    for col in ("default_branch", "release_branch", "ci_json", "ci_fetched_at"):
-        if col not in cols:
-            conn.execute(
-                f"ALTER TABLE release_diff_cache ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"
-            )
+    cols = {r[1] for r in info}
+    pk_cols = tuple(r[1] for r in sorted((r for r in info if r[5] > 0), key=lambda r: r[5]))
+    needs_rebuild = (
+        pk_cols != ("repo_key", "default_branch", "release_branch")
+        or not {"default_branch", "release_branch", "ci_json", "ci_fetched_at", "has_remote_diff", "behind"} <= cols
+    )
+    if not needs_rebuild:
+        return
+    conn.execute("DROP TABLE IF EXISTS release_diff_cache_new")
+    conn.execute(
+        "CREATE TABLE release_diff_cache_new ("
+        "  repo_key TEXT NOT NULL, count INTEGER NOT NULL, fetched_at TEXT NOT NULL,"
+        "  default_branch TEXT NOT NULL DEFAULT '', release_branch TEXT NOT NULL DEFAULT '',"
+        "  ci_json TEXT NOT NULL DEFAULT '', ci_fetched_at TEXT NOT NULL DEFAULT '',"
+        "  has_remote_diff INTEGER NOT NULL DEFAULT 1, behind INTEGER NOT NULL DEFAULT 0,"
+        "  PRIMARY KEY (repo_key, default_branch, release_branch))"
+    )
+    sel_default = "default_branch" if "default_branch" in cols else "''"
+    sel_release = "release_branch" if "release_branch" in cols else "''"
+    sel_ci_json = "ci_json" if "ci_json" in cols else "''"
+    sel_ci_at = "ci_fetched_at" if "ci_fetched_at" in cols else "''"
+    sel_remote_diff = "has_remote_diff" if "has_remote_diff" in cols else "1"
+    sel_behind = "behind" if "behind" in cols else "0"
+    conn.execute(
+        "INSERT OR REPLACE INTO release_diff_cache_new"
+        " (repo_key, count, fetched_at, default_branch, release_branch, ci_json, ci_fetched_at, has_remote_diff, behind)"
+        f" SELECT repo_key, count, fetched_at, {sel_default}, {sel_release},"
+        f" {sel_ci_json}, {sel_ci_at}, {sel_remote_diff}, {sel_behind}"
+        " FROM release_diff_cache"
+    )
+    conn.execute("DROP TABLE release_diff_cache")
+    conn.execute("ALTER TABLE release_diff_cache_new RENAME TO release_diff_cache")
+
+
+def _migrate_persistent_caches(conn) -> None:
+    """Idempotently create release_caps and harness_options persistent cache tables."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS release_caps ("
+        "  cache_key TEXT PRIMARY KEY NOT NULL,"
+        "  payload TEXT NOT NULL,"
+        "  updated_at TEXT NOT NULL)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS harness_options ("
+        "  harness TEXT PRIMARY KEY NOT NULL,"
+        "  payload TEXT NOT NULL,"
+        "  updated_at TEXT NOT NULL)"
+    )
 
 
 def _schema_current(path: Path) -> bool:
@@ -2752,8 +2810,14 @@ def _schema_current(path: Path) -> bool:
             return False
         if "release_diff_cache" not in tables:
             return False
-        rdcols = {r[1] for r in conn.execute("PRAGMA table_info(release_diff_cache)")}
-        if not {"default_branch", "release_branch", "ci_json", "ci_fetched_at"} <= rdcols:
+        rdinfo = list(conn.execute("PRAGMA table_info(release_diff_cache)"))
+        rdcols = {r[1] for r in rdinfo}
+        if not {"default_branch", "release_branch", "ci_json", "ci_fetched_at", "has_remote_diff", "behind"} <= rdcols:
+            return False
+        rdpk = tuple(r[1] for r in sorted((r for r in rdinfo if r[5] > 0), key=lambda r: r[5]))
+        if rdpk != ("repo_key", "default_branch", "release_branch"):
+            return False
+        if not {"release_caps", "harness_options"} <= tables:
             return False
         if "custom_actions" not in tables:
             return False
@@ -2898,6 +2962,7 @@ def init_db(path: Path, defer_backfill: bool = False) -> Path:
                 _migrate_schedules(conn)
                 _migrate_runs_telemetry(conn)
                 _migrate_release_diff_cache(conn)
+                _migrate_persistent_caches(conn)
                 _migrate_change_log(conn)
                 _migrate_run_events(conn)
                 _migrate_backfill_parent_worktree_ref(conn)
@@ -3398,16 +3463,34 @@ def clear_pr_candidates_cache(path: Path) -> None:
         conn.execute("DELETE FROM pr_candidates_cache")
 
 
-def get_release_diff_cache_entry(path: Path, repo_key: str) -> dict | None:
+def get_release_diff_cache_entry(
+    path: Path,
+    repo_key: str,
+    *,
+    default_branch: str = "",
+    release_branch: str = "",
+) -> dict | None:
     """Full cached release_diff_cache row or None on miss."""
     init_db(path)
     try:
         with connect(path) as conn:
-            row = conn.execute(
-                "SELECT count, fetched_at, default_branch, release_branch, ci_json, ci_fetched_at"
-                " FROM release_diff_cache WHERE repo_key = ?",
-                (repo_key,),
-            ).fetchone()
+            row = None
+            if default_branch or release_branch:
+                row = conn.execute(
+                    "SELECT count, fetched_at, default_branch, release_branch,"
+                    " ci_json, ci_fetched_at, has_remote_diff, behind"
+                    " FROM release_diff_cache"
+                    " WHERE repo_key = ? AND default_branch = ? AND release_branch = ?",
+                    (repo_key, default_branch, release_branch),
+                ).fetchone()
+            if row is None:
+                row = conn.execute(
+                    "SELECT count, fetched_at, default_branch, release_branch,"
+                    " ci_json, ci_fetched_at, has_remote_diff, behind"
+                    " FROM release_diff_cache WHERE repo_key = ?"
+                    " ORDER BY fetched_at DESC LIMIT 1",
+                    (repo_key,),
+                ).fetchone()
     except Exception:
         return None
     if row is None:
@@ -3419,6 +3502,8 @@ def get_release_diff_cache_entry(path: Path, repo_key: str) -> dict | None:
         "release_branch": str(row[3] or ""),
         "ci_json": str(row[4] or ""),
         "ci_fetched_at": str(row[5] or ""),
+        "has_remote_diff": bool(row[6]),
+        "behind": int(row[7]),
     }
 
 
@@ -3439,39 +3524,42 @@ def set_release_diff_cache(
     release_branch: str = "",
     ci_json: str | None = None,
     ci_fetched_at: str | None = None,
+    has_remote_diff: bool | None = None,
+    behind: int | None = None,
 ) -> None:
-    """Upsert cached release diff count (and optional branch/CI fields)."""
+    """Upsert cached release diff count (and optional branch/CI/behind/has_remote_diff fields)."""
     from datetime import datetime, timezone
     init_db(path)
     now_iso = datetime.now(timezone.utc).isoformat()
+    hrd_ins = 1 if has_remote_diff is None else (1 if has_remote_diff else 0)
+    beh_ins = 0 if behind is None else int(behind)
+    hrd_upd = "excluded.has_remote_diff" if has_remote_diff is not None else "release_diff_cache.has_remote_diff"
+    beh_upd = "excluded.behind" if behind is not None else "release_diff_cache.behind"
     with connect(path) as conn:
         if ci_json is not None or ci_fetched_at is not None:
             conn.execute(
                 "INSERT INTO release_diff_cache"
-                " (repo_key, count, fetched_at, default_branch, release_branch, ci_json, ci_fetched_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)"
-                " ON CONFLICT(repo_key) DO UPDATE SET"
+                " (repo_key, count, fetched_at, default_branch, release_branch,"
+                "  ci_json, ci_fetched_at, has_remote_diff, behind)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT(repo_key, default_branch, release_branch) DO UPDATE SET"
                 " count=excluded.count, fetched_at=excluded.fetched_at,"
-                " default_branch=excluded.default_branch, release_branch=excluded.release_branch,"
-                " ci_json=excluded.ci_json, ci_fetched_at=excluded.ci_fetched_at",
+                " ci_json=excluded.ci_json, ci_fetched_at=excluded.ci_fetched_at,"
+                f" has_remote_diff={hrd_upd}, behind={beh_upd}",
                 (repo_key, int(count), now_iso, default_branch, release_branch,
-                 ci_json or "", ci_fetched_at or ""),
+                 ci_json or "", ci_fetched_at or "", hrd_ins, beh_ins),
             )
         else:
             conn.execute(
                 "INSERT INTO release_diff_cache"
-                " (repo_key, count, fetched_at, default_branch, release_branch)"
-                " VALUES (?, ?, ?, ?, ?)"
-                " ON CONFLICT(repo_key) DO UPDATE SET"
+                " (repo_key, count, fetched_at, default_branch, release_branch,"
+                "  has_remote_diff, behind)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT(repo_key, default_branch, release_branch) DO UPDATE SET"
                 " count=excluded.count, fetched_at=excluded.fetched_at,"
-                " default_branch=excluded.default_branch, release_branch=excluded.release_branch,"
-                " ci_json=CASE WHEN release_diff_cache.release_branch != excluded.release_branch"
-                " OR release_diff_cache.default_branch != excluded.default_branch"
-                " THEN '' ELSE release_diff_cache.ci_json END,"
-                " ci_fetched_at=CASE WHEN release_diff_cache.release_branch != excluded.release_branch"
-                " OR release_diff_cache.default_branch != excluded.default_branch"
-                " THEN '' ELSE release_diff_cache.ci_fetched_at END",
-                (repo_key, int(count), now_iso, default_branch, release_branch),
+                f" has_remote_diff={hrd_upd}, behind={beh_upd}",
+                (repo_key, int(count), now_iso, default_branch, release_branch,
+                 hrd_ins, beh_ins),
             )
 
 

@@ -7,10 +7,11 @@ import { FixDefaultDialog, ReleaseCard } from "@/components/ReleaseCard"
 import { ConfirmProvider } from "@/lib/confirm"
 import type { ReleaseStatus, RunLine } from "@/lib/api"
 
-const { mutateAsync, mockRun, mockReleaseStatus, mockToastSuccess, mockToastError, mockConfig, mockRepos, mockStatuses } = vi.hoisted(() => ({
+const { mutateAsync, mockRun, mockReleaseStatus, mockRefreshCache, mockToastSuccess, mockToastError, mockConfig, mockRepos, mockStatuses } = vi.hoisted(() => ({
   mutateAsync: vi.fn(() => Promise.resolve({ run_id: "run-1" })),
   mockRun: vi.fn(() => Promise.resolve({ state: "succeeded", lines: [] as RunLine[] })),
   mockReleaseStatus: vi.fn(),
+  mockRefreshCache: vi.fn((name: string) => Promise.resolve({ name, action: "refresh", accepted: true })),
   mockToastSuccess: vi.fn(),
   mockToastError: vi.fn(),
   mockConfig: {
@@ -27,7 +28,7 @@ const { mutateAsync, mockRun, mockReleaseStatus, mockToastSuccess, mockToastErro
 
 vi.mock("@/lib/api", async () => {
   const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api")
-  return { ...actual, api: { ...actual.api, run: mockRun, releaseStatus: mockReleaseStatus } }
+  return { ...actual, api: { ...actual.api, run: mockRun, releaseStatus: mockReleaseStatus, refreshCache: mockRefreshCache } }
 })
 
 vi.mock("sonner", () => ({
@@ -39,6 +40,7 @@ vi.mock("@/lib/queries", () => ({
     harnessOptions: (name: string) => ["harnesses", "options", name],
     release: (name: string) => ["release", name],
     repos: ["repos"],
+    caches: ["caches"],
   },
   useConfig: () => ({ data: mockConfig }),
   useCreateRun: () => ({ mutateAsync }),
@@ -77,6 +79,8 @@ beforeEach(() => {
   mockToastSuccess.mockClear()
   mockToastError.mockClear()
   mockReleaseStatus.mockReset()
+  mockRefreshCache.mockReset()
+  mockRefreshCache.mockResolvedValue({ name: "release_diff_cache", action: "refresh", accepted: true })
 })
 
 afterEach(cleanup)
@@ -202,35 +206,36 @@ describe("ReleaseCard manual Refresh", () => {
     expect(screen.getByRole("button", { name: /Refresh/i })).toBeInTheDocument()
   })
 
-  it("updates fulfilled repos in cache even when another repo refresh fails", async () => {
+  it("queues background refresh for release caches and reports errors", async () => {
     const user = userEvent.setup()
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const setSpy = vi.spyOn(qc, "setQueryData")
     mockRepos.value = [
       { name: "alpha", path: "/repos/alpha", release_branch: "release" },
       { name: "beta", path: "/repos/beta", release_branch: "release" },
     ]
-    const alphaFresh: ReleaseStatus = { ...STATUS, repo: "alpha", diff_count: 7 }
     mockStatuses.value = {
       alpha: { ...STATUS, repo: "alpha", diff_count: 1 },
       beta: { ...STATUS, repo: "beta", diff_count: 1 },
     }
-    mockReleaseStatus.mockImplementation(async (name: string) => {
-      if (name === "alpha") return alphaFresh
-      throw new Error("beta offline")
+    mockRefreshCache.mockImplementation((name: string) => {
+      if (name === "release_diff_cache") {
+        return Promise.resolve({ name, action: "refresh", accepted: true })
+      }
+      return Promise.reject(new Error("beta offline"))
     })
     renderCard(qc)
 
     await user.click(screen.getByRole("button", { name: /Refresh/i }))
 
-    expect(setSpy).toHaveBeenCalledWith(["release", "alpha"], alphaFresh)
+    expect(mockRefreshCache).toHaveBeenCalledWith("release_diff_cache")
+    expect(mockRefreshCache).toHaveBeenCalledWith("release_caps")
     expect(mockToastError).toHaveBeenCalledWith("beta offline")
     expect(mockToastSuccess).not.toHaveBeenCalled()
   })
 })
 
 describe("ReleaseCard repoFilter", () => {
-  it("shows only the selected repo and refreshes only that repo", async () => {
+  it("shows only the selected repo and queues release cache refresh", async () => {
     const user = userEvent.setup()
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     mockRepos.value = [
@@ -241,7 +246,6 @@ describe("ReleaseCard repoFilter", () => {
       alpha: { ...STATUS, repo: "alpha" },
       beta: { ...STATUS, repo: "beta" },
     }
-    mockReleaseStatus.mockResolvedValue({ ...STATUS, repo: "alpha" })
 
     render(
       <MemoryRouter>
@@ -257,8 +261,9 @@ describe("ReleaseCard repoFilter", () => {
     expect(screen.queryByText("beta")).toBeNull()
 
     await user.click(screen.getByRole("button", { name: /Refresh/i }))
-    expect(mockReleaseStatus).toHaveBeenCalledTimes(1)
-    expect(mockReleaseStatus).toHaveBeenCalledWith("alpha", { force: true })
+    expect(mockRefreshCache).toHaveBeenCalledWith("release_diff_cache")
+    expect(mockRefreshCache).toHaveBeenCalledWith("release_caps")
+    expect(mockToastSuccess).toHaveBeenCalledWith("Release status refresh queued")
   })
 
   it("shows a repo-scoped empty state when selected repo has no release branch", () => {

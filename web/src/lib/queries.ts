@@ -39,6 +39,7 @@ export const queryKeys = {
   candidatesWorktrees: ["candidates", "worktrees"] as const,
   release: (name: string) => ["release", name] as const,
   harnessOptions: (name: string) => ["harnesses", "options", name] as const,
+  caches: ["caches"] as const,
 }
 
 /** Stale-while-revalidate: cached rows render instantly; a background
@@ -455,4 +456,39 @@ export function invalidateAfterRun(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: queryKeys.prodtests })
   void qc.invalidateQueries({ queryKey: ["release"] })
   void qc.invalidateQueries({ queryKey: ["worktree", "timeline"] })
+  void qc.invalidateQueries({ queryKey: queryKeys.caches })
+}
+
+export function useCaches(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.caches,
+    queryFn: api.caches,
+    enabled,
+    staleTime: 5_000,
+    refetchInterval: (query) => {
+      const list = query.state.data?.caches ?? []
+      return list.some((c) => c.status === "refreshing") ? 5_000 : 30_000
+    },
+    refetchIntervalInBackground: false,
+  })
+}
+
+export function useRefreshCache() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (name: string) => api.refreshCache(name),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.caches })
+    },
+  })
+}
+
+export function useClearCache() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (name: string) => api.clearCache(name),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.caches })
+    },
+  })
 }
