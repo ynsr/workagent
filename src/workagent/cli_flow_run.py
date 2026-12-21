@@ -77,6 +77,10 @@ def _run_release_step(*a, **k):
     return _seam("_run_release_step")(*a, **k)
 
 
+def _run_prodtest_run_step(*a, **k):
+    return _seam("_run_prodtest_run_step")(*a, **k)
+
+
 def _run_repo_command(*a, **k):
     return _seam("_run_repo_command")(*a, **k)
 
@@ -167,6 +171,8 @@ def _step_command_info(kind: str, flow_key: str,
         return "cleanup", ([flow_key] if flow_key else []), "cleanup"
     if kind == "release":
         return "release", ([flow_key] if flow_key else []), "release"
+    if kind == "prodtest_run":
+        return "prodtest", (["run", "--repo", flow_key] if flow_key else ["run"]), "prodtest_run"
     return f"flow step {kind}", [kind, flow_key or ""], "flow"
 
 
@@ -657,6 +663,20 @@ def flow_run(
                     elif kind == "release":
                         snap = (store.get_flow(fid, include_deleted_worktrees=True) or {}).get("repo_snapshot") or {}
                         outcome = _run_release_step(snap, config, json_output)
+                        if isinstance(outcome, dict) and outcome.get("pinned_sha"):
+                            updated_snap = {
+                                **(snap if isinstance(snap, dict) else {}),
+                                "last_release": {
+                                    "pinned_sha": str(outcome.get("pinned_sha") or ""),
+                                    "old_tip": str(outcome.get("old_tip") or ""),
+                                    "mr_url": str(outcome.get("mr_url") or ""),
+                                    "released_issues": list(outcome.get("released_issues") or []),
+                                },
+                            }
+                            store.update_flow(fid, repo_snapshot=updated_snap)
+                    elif kind == "prodtest_run":
+                        snap = (store.get_flow(fid, include_deleted_worktrees=True) or {}).get("repo_snapshot") or {}
+                        outcome = _run_prodtest_run_step(snap, config, json_output)
                     else:  # pragma: no cover — validate_template guards kinds
                         raise HarnessError(f"unknown step kind {kind!r}",
                                            exit_code=2)

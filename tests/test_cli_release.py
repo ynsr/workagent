@@ -1385,3 +1385,37 @@ def test_merge_pinned_gh_squash_auto_merge_still_enabled_fails_closed(monkeypatc
     assert "never squash" in capsys.readouterr().err
     assert any("--disable-auto" in c for c in calls)
     assert not any("--merge" in c for c in calls)
+
+
+@pytest.mark.parametrize("pt_status", ["passed", "skipped", "failed", "blocked"])
+def test_run_release_with_run_prodtest_chains_and_records_summary(monkeypatch, pt_status):
+    """release --run-prodtest runs release prodtests after merge and attaches summary."""
+    from workagent import prodtest_release as _pr
+    rel = _flow_registry(monkeypatch)
+    monkeypatch.setattr(rel.repos, "validate_release", lambda *a, **k: _valid_ctx())
+    monkeypatch.setattr(rel, "_find_or_open_mr", lambda *a, **k: "http://mr/1")
+    monkeypatch.setattr(rel, "_wait_mr_mergeable",
+                        lambda *a, **k: {"state": "opened", "mergeable": "mergeable", "squash": False})
+    monkeypatch.setattr(rel_gates, "run_local_gate", lambda *a, **k: None)
+    monkeypatch.setattr(rel_gates, "run_ci_gate", lambda *a, **k: None)
+    monkeypatch.setattr(rel, "_merge_pinned", lambda *a, **k: "gitlab-mr-ff")
+    monkeypatch.setattr(rel, "_prodtest_post_release", lambda *a, **k: None)
+    captured = {}
+
+    def _fake_pt(repo, **kw):
+        captured["repo"] = repo
+        captured.update(kw)
+        return {"status": pt_status, "release_run_id": 7}
+
+    monkeypatch.setattr(_pr, "run_release_prodtests", _fake_pt)
+    out = rel.run_release(
+        "rx", yes=True, dry_run=False, json_output=True, checks="none",
+        run_prodtest=True, prodtest_fix_mode="report-only", deploy_timeout="15m",
+    )
+    assert out["merged"] is True
+    assert out["prodtest"]["status"] == pt_status
+    assert captured["repo"] == "rx"
+    assert captured["release_sha"] == _valid_ctx()["pinned_sha"]
+    assert captured["mr_url"] == "http://mr/1"
+    assert captured["deploy_timeout"] == "15m"
+

@@ -29,6 +29,8 @@ export const queryKeys = {
   prodtests: ["prodtests"] as const,
   prodtestDetail: (ref: string) => ["prodtests", "detail", ref] as const,
   prodtestPlan: (issueKey: string) => ["prodtests", "plan", issueKey] as const,
+  prodtestReleases: (repo?: string) => ["prodtests", "releases", repo ?? ""] as const,
+  prodtestReleaseDetail: (runId: number) => ["prodtests", "release", runId] as const,
   runs: ["runs"] as const,
   run: (id: string) => ["runs", "detail", id] as const,
   candidates: (days?: number, mine?: boolean) => ["candidates", days ?? 90, mine ?? true] as const,
@@ -218,6 +220,21 @@ export function useProdtestPlan(issueKey: string | null) {
     queryKey: queryKeys.prodtestPlan(issueKey ?? ""),
     queryFn: () => api.prodtestPlan(issueKey ?? ""),
     enabled: !!issueKey,
+  })
+}
+
+export function useProdtestReleases(repo?: string) {
+  return useQuery({
+    queryKey: queryKeys.prodtestReleases(repo),
+    queryFn: () => api.prodtestReleases(repo),
+  })
+}
+
+export function useProdtestReleaseDetail(runId: number | null) {
+  return useQuery({
+    queryKey: queryKeys.prodtestReleaseDetail(runId ?? 0),
+    queryFn: () => api.prodtestReleaseDetail(runId ?? 0),
+    enabled: runId !== null && runId > 0,
   })
 }
 
@@ -454,6 +471,7 @@ export function invalidateAfterRun(qc: QueryClient): void {
   void qc.invalidateQueries({ queryKey: queryKeys.candidatesWorktrees })
   void qc.invalidateQueries({ queryKey: ["candidates", "issues"] })
   void qc.invalidateQueries({ queryKey: queryKeys.prodtests })
+  void qc.invalidateQueries({ queryKey: ["prodtests", "releases"] })
   void qc.invalidateQueries({ queryKey: ["release"] })
   void qc.invalidateQueries({ queryKey: ["worktree", "timeline"] })
   void qc.invalidateQueries({ queryKey: queryKeys.caches })

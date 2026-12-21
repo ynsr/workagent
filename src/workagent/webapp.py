@@ -775,6 +775,28 @@ def create_app(static_dir: Path, host: str, port: int,
         """All prodtest items, newest first (Prodtests page source). Always 200."""
         return {"prodtests": store.list_prodtests()}
 
+    @app.get("/api/prodtest-releases")
+    def prodtest_releases_list(repo: str | None = None, limit: int = 20) -> dict:
+        """Recent release-scoped prodtest runs, newest first. Always 200."""
+        return {"releases": store.list_prodtest_release_runs(repo_key=repo or None, limit=limit)}
+
+    @app.get("/api/prodtest-releases/{run_id}")
+    def prodtest_release_detail(run_id: int) -> dict:
+        """One release-scoped prodtest run + redacted overall-report.md content."""
+        from pathlib import Path as _P
+        from . import prodtest_redact as _red
+        row = store.get_prodtest_release_run(run_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"unknown prodtest release run: {run_id}")
+        report_md = ""
+        rf = str(row.get("report_file") or "")
+        if rf and _P(rf).is_file():
+            try:
+                report_md = _red.redact(_P(rf).read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                report_md = ""
+        return {**row, "overall_report_md": report_md}
+
 
     @app.get("/api/prodtests/{issue_key:path}/plan")
     def prodtest_plan_view(issue_key: str) -> dict:

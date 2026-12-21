@@ -27,11 +27,11 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { copyToClipboard, downloadText, relativeDate, toCsv } from "@/lib/format"
-import { useCreateRun, useProdtests } from "@/lib/queries"
+import { useCreateRun, useProdtestReleaseDetail, useProdtestReleases, useProdtests } from "@/lib/queries"
 import { useConfirm } from "@/lib/confirm"
 import { getVerbose } from "@/lib/settings"
 import { toast } from "sonner"
-import type { ProdtestRow } from "@/lib/api"
+import type { ProdtestReleaseRunRow, ProdtestRow } from "@/lib/api"
 
 export interface ProdtestFilters {
   q: string
@@ -84,6 +84,7 @@ const STATUS_TONE: Record<string, string> = {
   passed: "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
   failed: "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300",
   blocked: "border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300",
+  skipped: "border-zinc-500/40 bg-zinc-500/10 text-zinc-700 dark:text-zinc-300",
 }
 
 /** Verified against src/workagent/cli_prodtest_{plan,run,checks}.py + cli_release.py:
@@ -106,6 +107,7 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   const [params, setParams] = useSearchParams()
   const [launchOpen, setLaunchOpen] = useState(initialLaunchOpen)
   const [previewIssue, setPreviewIssue] = useState<string | null>(null)
+  const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(null)
   useEffect(() => {
     setLaunchOpen(initialLaunchOpen)
   }, [initialLaunchOpen])
@@ -113,6 +115,9 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   const [q, setQ] = useState("")
   const [status, setStatus] = useState("")
   const { data, isPending, isFetching, isError, error, refetch } = useProdtests()
+  const { data: releaseData } = useProdtestReleases()
+  const { data: releaseDetail } = useProdtestReleaseDetail(selectedReleaseId)
+  const releaseRuns: ProdtestReleaseRunRow[] = releaseData?.releases ?? []
   const confirm = useConfirm()
   const createRun = useCreateRun()
 
@@ -399,6 +404,128 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
           )}
         </CardContent>
       </Card>
+      {releaseRuns.length > 0 ? (
+        <Card className="mt-4">
+          <CardHeader>
+            <CardTitle>Release validation runs</CardTitle>
+            <CardDescription>
+              Multi-feature post-release prodtest runs with deployment pipeline and version gates.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Repo</TableHead>
+                  <TableHead>Release</TableHead>
+                  <TableHead>Pipeline</TableHead>
+                  <TableHead>Version</TableHead>
+                  <TableHead>Features</TableHead>
+                  <TableHead>Overall</TableHead>
+                  <TableHead>Started</TableHead>
+                  <TableHead className="text-right">Report</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {releaseRuns.map((rr) => {
+                  const passed = rr.feature_results.filter((f) => f.status === "passed").length
+                  const failed = rr.feature_results.filter((f) => f.status === "failed").length
+                  const blocked = rr.feature_results.filter((f) => f.status === "blocked").length
+                  const vgStatus = typeof rr.version_gate?.status === "string" ? rr.version_gate.status : "—"
+                  return (
+                    <TableRow key={rr.id}>
+                      <TableCell className="font-mono text-[13px]">{rr.repo_key}</TableCell>
+                      <TableCell className="font-mono text-[13px]" title={rr.release_sha}>
+                        {rr.release_branch} @ {rr.release_sha.slice(0, 7)}
+                      </TableCell>
+                      <TableCell className="text-[13px]">{rr.pipeline_status || "—"}</TableCell>
+                      <TableCell className="text-[13px]">{vgStatus}</TableCell>
+                      <TableCell className="font-mono text-[13px]">
+                        {rr.feature_results.length === 0
+                          ? "0"
+                          : `${passed}P / ${failed}F / ${blocked}B`}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className={STATUS_TONE[rr.status] ?? ""}>
+                          {rr.status}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-[13px] text-muted-foreground">
+                        {rr.started_at ? relativeDate(rr.started_at) : "—"}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button variant="ghost" size="sm" onClick={() => setSelectedReleaseId(rr.id)}>
+                          Report
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      ) : null}
+      <LaunchDrawer
+        open={selectedReleaseId !== null}
+        onClose={() => setSelectedReleaseId(null)}
+        title={
+          releaseDetail
+            ? `Release Prodtest — ${releaseDetail.repo_key} @ ${releaseDetail.release_sha.slice(0, 7)}`
+            : "Release Prodtest Report"
+        }
+        description="Deployment gates, per-feature verdicts, and redacted overall report."
+      >
+        {releaseDetail ? (
+          <div className="grid gap-4">
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <Badge variant="outline" className={STATUS_TONE[releaseDetail.status] ?? ""}>
+                {releaseDetail.status}
+              </Badge>
+              <span className="text-muted-foreground">
+                Pipeline: <span className="font-mono text-foreground">{releaseDetail.pipeline_status || "—"}</span>
+              </span>
+              <span className="text-muted-foreground">
+                Version:{" "}
+                <span className="font-mono text-foreground">
+                  {typeof releaseDetail.version_gate?.status === "string" ? releaseDetail.version_gate.status : "—"}
+                </span>
+              </span>
+            </div>
+            {releaseDetail.feature_results.length > 0 ? (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Feature</TableHead>
+                    <TableHead>Risk</TableHead>
+                    <TableHead>Status</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {releaseDetail.feature_results.map((f) => (
+                    <TableRow key={f.issue_key}>
+                      <TableCell className="font-mono text-[13px]">{f.issue_key}</TableCell>
+                      <TableCell className="text-[13px]">{f.plan_risk ? f.plan_risk : "—"}</TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className={STATUS_TONE[f.status] ?? ""}>
+                          {f.status}
+                        </Badge>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            ) : null}
+            {releaseDetail.report_content ? (
+              <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap rounded-md border border-border bg-muted/40 p-3 font-mono text-xs">
+                {releaseDetail.report_content}
+              </pre>
+            ) : (
+              <p className="text-sm text-muted-foreground">No overall report file recorded.</p>
+            )}
+          </div>
+        ) : null}
+      </LaunchDrawer>
       <LaunchDrawer
         open={launchOpen}
         onClose={() => {

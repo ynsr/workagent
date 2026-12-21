@@ -407,14 +407,15 @@ describe("ChainEditor step harness", () => {
 })
 
 describe("ChainEditor then_fix_comments and insert-between", () => {
-  it("picks default step kind following start -> sync -> review -> fix_comments -> cleanup -> release", () => {
+  it("picks default step kind following start -> sync -> review -> fix_comments -> cleanup -> release -> prodtest_run", () => {
     expect(defaultStepKindForInsert(undefined, "review")).toBe("sync")
     expect(defaultStepKindForInsert("review", undefined)).toBe("fix_comments")
     expect(defaultStepKindForInsert("start", "review")).toBe("sync")
     expect(defaultStepKindForInsert("review", "cleanup")).toBe("fix_comments")
     expect(defaultStepKindForInsert("fix_comments", "release")).toBe("cleanup")
     expect(defaultStepKindForInsert("cleanup", undefined)).toBe("release")
-    expect(defaultStepKindForInsert("release", undefined)).toBe("cleanup")
+    expect(defaultStepKindForInsert("release", undefined)).toBe("prodtest_run")
+    expect(defaultStepKindForInsert("prodtest_run", undefined)).toBe("cleanup")
     expect(defaultStepKindForInsert(undefined, "start")).toBe("cleanup")
     expect(defaultStepKindForInsert("review", "fix_comments")).toBe("cleanup")
     expect(defaultStepKindForInsert("action", undefined)).toBe("cleanup")

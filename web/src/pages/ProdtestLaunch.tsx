@@ -46,6 +46,9 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
   })
   const [submitting, setSubmitting] = useState(false)
   const [prefillChecked, setPrefillChecked] = useState(false)
+  const [runScope, setRunScope] = useState<"issue" | "release">(() => (params.get("repo") ? "release" : "issue"))
+  const [deployTimeout, setDeployTimeout] = useState("20m")
+  const [skipVersionGate, setSkipVersionGate] = useState(false)
 
   function update<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
     setForm((f) => ({ ...f, [key]: value }))
@@ -73,6 +76,9 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
   }, [prefillChecked, refParam, links])
 
   const refValue = form.ref.trim()
+  const repoValue = form.repo.trim()
+  const isReleaseRun = form.prodtestAction === "run" && runScope === "release"
+  const canSubmit = isReleaseRun ? Boolean(repoValue) : Boolean(refValue)
   const repoNames = useMemo(() => (repos ?? []).map((r) => r.name), [repos])
   const worktreeKeys = useMemo(() => {
     const keys = Object.keys(links?.worktrees ?? {})
@@ -81,7 +87,15 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
   }, [links])
 
   function buildArgs(): string[] {
-    const args = [form.prodtestAction, refValue]
+    const args = isReleaseRun
+      ? ["run", "--repo", repoValue]
+      : [form.prodtestAction, refValue]
+    if (isReleaseRun && deployTimeout.trim() && deployTimeout.trim() !== "20m") {
+      args.push("--deploy-timeout", deployTimeout.trim())
+    }
+    if (form.prodtestAction === "run" && skipVersionGate) {
+      args.push("--skip-version-gate")
+    }
     if (form.harness.trim()) args.push("--harness", form.harness.trim())
     args.push(...runModeArgs(form.runMode))
     if (form.runMode === "headless") args.push("--no-tty")
@@ -91,17 +105,23 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
   }
 
   async function handleSubmit() {
-    if (!refValue) return
+    if (!canSubmit) return
     const ok = await confirm({
       action: "prodtest",
-      title: `Launch prodtest ${form.prodtestAction}`,
+      title: isReleaseRun
+        ? `Validate release prodtests for ${repoValue}`
+        : `Launch prodtest ${form.prodtestAction}`,
       description:
         form.prodtestAction === "plan"
           ? "Generates the prodtest plan for the issue."
-          : "Runs the stored prodtest plan in an ephemeral read-only checkout at its release SHA (non-TTY).",
+          : isReleaseRun
+            ? "Verifies the release pipeline and deployed version, then runs all matching feature prodtest plans sequentially."
+            : "Runs the stored prodtest plan in an ephemeral read-only checkout at its release SHA (non-TTY).",
       confirmLabel: "Launch",
       details: [
-        { label: "Ref", value: refValue, mono: true },
+        isReleaseRun
+          ? { label: "Repo", value: repoValue, mono: true }
+          : { label: "Ref", value: refValue, mono: true },
         { label: "Flags", value: buildArgs().join(" ") },
       ],
     })
@@ -132,32 +152,84 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
           <CardDescription>Issue key, OWNER/REPO#22, or a worktree ref — generate the plan or run it at its release SHA.</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-5">
-          <div className="grid gap-2">
-            <Label htmlFor="ptl-ref">Issue ref</Label>
-            <SearchableSelect
-              id="ptl-ref"
-              value={form.ref}
-              options={worktreeKeys}
-              onChange={(v) => update("ref", v.trim())}
-              placeholder="Pick a linked worktree, or type IPG-932 / OWNER/REPO#22…"
-              allowCustom
-            />
-            <p className="text-xs text-muted-foreground">
-              Pick a current worktree or type any ref; free text is kept.
-            </p>
-          </div>
+          {form.prodtestAction === "run" ? (
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant={runScope === "issue" ? "default" : "outline"}
+                onClick={() => setRunScope("issue")}
+              >
+                Single issue
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={runScope === "release" ? "default" : "outline"}
+                onClick={() => setRunScope("release")}
+              >
+                Release (all plans for repo)
+              </Button>
+            </div>
+          ) : null}
+          {!isReleaseRun ? (
+            <div className="grid gap-2">
+              <Label htmlFor="ptl-ref">Issue ref</Label>
+              <SearchableSelect
+                id="ptl-ref"
+                value={form.ref}
+                options={worktreeKeys}
+                onChange={(v) => update("ref", v.trim())}
+                placeholder="Pick a linked worktree, or type IPG-932 / OWNER/REPO#22…"
+                allowCustom
+              />
+              <p className="text-xs text-muted-foreground">
+                Pick a current worktree or type any ref; free text is kept.
+              </p>
+            </div>
+          ) : null}
           <div className="grid gap-2">
             <Label htmlFor="ptl-repo">
-              <FieldHelp label="Repository" flag="--repo" description="Registered name, local path, or clone URL. Optional — the CLI resolves from the linked worktree or tracker." />
+              <FieldHelp
+                label={isReleaseRun ? "Repository (required)" : "Repository"}
+                flag="--repo"
+                description={
+                  isReleaseRun
+                    ? "Server-deployed repository with a configured release branch."
+                    : "Registered name, local path, or clone URL. Optional — the CLI resolves from the linked worktree or tracker."
+                }
+              />
             </Label>
             <SearchableSelect
               value={form.repo}
               options={repoNames}
               onChange={(v) => update("repo", v)}
-              placeholder="Select a repo… (optional)"
+              placeholder={isReleaseRun ? "Select a repo…" : "Select a repo… (optional)"}
               allowCustom
             />
           </div>
+          {isReleaseRun ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-1.5">
+                <Label htmlFor="ptl-deploy-timeout">Deploy timeout</Label>
+                <Input
+                  id="ptl-deploy-timeout"
+                  value={deployTimeout}
+                  onChange={(e) => setDeployTimeout(e.target.value)}
+                  placeholder="20m"
+                />
+              </div>
+              <label className="flex items-center gap-2 self-end pb-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={skipVersionGate}
+                  onChange={(e) => setSkipVersionGate(e.target.checked)}
+                  className="size-4 accent-current"
+                />
+                Skip deployed version gate
+              </label>
+            </div>
+          ) : null}
           <div className="flex flex-wrap gap-x-6 gap-y-3">
             <RunModeSelect idPrefix="ptl" value={form.runMode} onChange={(v) => update("runMode", v)} harness={form.harness} />
             <ProdtestActionSelect idPrefix="ptl" value={form.prodtestAction} onChange={(v) => update("prodtestAction", v)} />
@@ -187,14 +259,16 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
           <div className="flex gap-2">
             <Button
               onClick={() => void handleSubmit()}
-              disabled={submitting || !refValue}
+              disabled={submitting || !canSubmit}
               title={
                 form.prodtestAction === "plan"
                   ? "Generates the prodtest plan for this ref via the harness agent (prodtest plan REF)"
-                  : "Runs the stored prodtest plan for this ref at its release SHA (prodtest run REF)"
+                  : isReleaseRun
+                    ? "Verifies release deployment and runs all matching prodtest plans (prodtest run --repo REPO)"
+                    : "Runs the stored prodtest plan for this ref at its release SHA (prodtest run REF)"
               }
             >
-              {submitting ? "Launching…" : `${form.prodtestAction === "plan" ? "Plan" : "Run"} prodtest`}
+              {submitting ? "Launching…" : isReleaseRun ? "Run release prodtests" : `${form.prodtestAction === "plan" ? "Plan" : "Run"} prodtest`}
             </Button>
           </div>
         </CardContent>
