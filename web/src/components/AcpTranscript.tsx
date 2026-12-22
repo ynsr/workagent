@@ -34,17 +34,17 @@ function isToolExpanded(status?: string): boolean {
 function toolIcon(kind?: string): string {
   switch ((kind ?? "").trim().toLowerCase()) {
     case "read":
-      return "📖"
+      return "Read"
     case "edit":
     case "write":
-      return "✏️"
+      return "Edit"
     case "execute":
     case "bash":
-      return "⚡"
+      return "Run"
     case "search":
-      return "🔍"
+      return "Search"
     default:
-      return "⚙"
+      return "Tool"
   }
 }
 
@@ -103,7 +103,7 @@ function BlockView({ block, override, onToggle }: { block: AcpBlock; override?: 
     case "question":
       return (
         <div className="rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5" data-testid="acp-question">
-          <span className="text-sky-700 dark:text-sky-300">❓ {block.text}</span>
+          <span className="text-sky-700 dark:text-sky-300">{block.text}</span>
         </div>
       )
     case "turn_end":

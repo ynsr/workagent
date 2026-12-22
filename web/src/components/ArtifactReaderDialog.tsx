@@ -171,7 +171,7 @@ export function ArtifactReaderDialog({
             <div className="flex items-center gap-2">
               <DialogTitle className="truncate font-mono">{filename || "Artifact"}</DialogTitle>
               {activeArtifact ? (
-                <Badge variant="outline" className="text-[10px] uppercase">
+                <Badge variant="outline" className="text-[10px]">
                   {activeArtifact.kind}
                 </Badge>
               ) : null}

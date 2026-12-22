@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { Copy, Download, Pencil, Play, Trash2, Zap } from "@/components/ui/icon"
+import { Copy, Download, Lock, Pencil, Play, Trash2, Zap } from "@/components/ui/icon"
 import { ActionIcon } from "@/components/ActionIcon"
 import { ActionFormCard } from "@/components/ActionForm"
 import { ImmediateRunDialog, ImmediateRunForm } from "@/components/ImmediateRunForm"
@@ -241,7 +241,10 @@ export function Actions() {
                             <Button variant="ghost" size="sm" className="size-7 px-1" title={`Move ${a.name} up`} aria-label={`Move ${a.name} up`} onClick={() => void handleMove(a, -1)}>▲</Button>
                             <Button variant="ghost" size="sm" className="size-7 px-1" title={`Move ${a.name} down`} aria-label={`Move ${a.name} down`} onClick={() => void handleMove(a, 1)}>▼</Button>
                             <Button variant="ghost" size="sm" className="size-7 px-1" title={a.protected ? `Unprotect ${a.name}` : `Protect ${a.name}`} aria-label={a.protected ? `Unprotect ${a.name}` : `Protect ${a.name}`} onClick={() => void handleToggle(a, "protected")}>
-                              {a.protected ? "🔒" : "🔓"}
+                              <Lock
+                                aria-hidden
+                                className={a.protected ? "size-3.5 text-foreground" : "size-3.5 text-muted-foreground/50"}
+                              />
                             </Button>
                             <Button variant="ghost" size="sm" className="size-7 px-1" title={a.dedicated_top_bar ? `Remove top-bar button for ${a.name}` : `Add top-bar button for ${a.name}`} aria-label={a.dedicated_top_bar ? `Remove top-bar button for ${a.name}` : `Add top-bar button for ${a.name}`} onClick={() => void handleToggle(a, "dedicated_top_bar")}>
                               {a.dedicated_top_bar ? "★" : "☆"}

@@ -108,7 +108,7 @@ export function ArtifactList({ worktreeRef, prodtestRef, onSelect }: ArtifactLis
           >
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <Badge variant={KIND_VARIANT[art.kind] ?? "outline"} className="text-[10px] uppercase">
+                <Badge variant={KIND_VARIANT[art.kind] ?? "outline"} className="text-[10px]">
                   {art.kind}
                 </Badge>
                 <Button

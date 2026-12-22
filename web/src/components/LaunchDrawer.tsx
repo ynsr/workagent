@@ -150,7 +150,7 @@ export function LaunchDrawer({
       open={open}
       onBackdropClick={onClose}
       backdropTestId="launch-drawer-backdrop"
-      backdropClassName="fixed inset-0 bg-black/50 backdrop-blur-[1px] motion-reduce:transition-none"
+      backdropClassName="fixed inset-0 bg-black/50 motion-reduce:transition-none"
       panelRef={panelRef}
       panelClassName={cn(
         "relative z-10 flex h-full w-full max-w-2xl flex-col border-l bg-background text-foreground shadow-xl outline-none motion-reduce:transition-none",

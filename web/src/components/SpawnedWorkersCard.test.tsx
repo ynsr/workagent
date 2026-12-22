@@ -52,8 +52,8 @@ describe("SpawnedWorkersCard", () => {
 
     expect(screen.getByText("2 workers")).toBeInTheDocument()
     expect(screen.getByTestId("worker-spinner")).toBeInTheDocument()
-    expect(screen.getByText("OMP")).toBeInTheDocument()
-    expect(screen.getByText("AGY")).toBeInTheDocument()
+    expect(screen.getByText("omp")).toBeInTheDocument()
+    expect(screen.getByText("agy")).toBeInTheDocument()
     expect(screen.getByText("feat/201-auth")).toBeInTheDocument()
     expect(screen.getByText("feat/202-billing")).toBeInTheDocument()
     expect(screen.getByText("→")).toBeInTheDocument()

@@ -426,6 +426,9 @@ export function StatusTable({
                   <TableHead className="w-20 text-center">Reviews</TableHead>
                   <TableHead className="w-20 text-center">Prodtest</TableHead>
                   <TableHead>Added</TableHead>
+                  <TableHead className="w-24 text-right">
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -550,11 +553,13 @@ export function StatusTable({
                           <ProdtestCell entry={entry} />
                         </TableCell>
                         <TableCell
-                          className="whitespace-nowrap text-[13px] text-muted-foreground"
+                          className="whitespace-nowrap text-[13px] tabular-nums text-muted-foreground"
                           title={exactDateTime(entry.added_at) || "first-seen stamp missing"}
                         >
                           {relativeDate(entry.added_at)}
-                          <span className="pointer-events-none absolute inset-y-1 right-1 hidden items-center justify-end gap-0.5 rounded-md border bg-card/95 px-1 shadow-sm backdrop-blur transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 [@media(hover:hover)]:flex [@media(hover:hover)]:opacity-0 [@media(hover:none)]:flex">
+                        </TableCell>
+                        <TableCell className="w-24 text-right" onClick={(e) => e.stopPropagation()}>
+                          <span className="inline-flex items-center justify-end gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
                             <RowActions
                               worktreeKey={key}
                               entry={entry}
@@ -568,7 +573,7 @@ export function StatusTable({
                       </TableRow>
                       <TableRow className="hover:bg-transparent">
                         <TableCell
-                          colSpan={11}
+                          colSpan={12}
                           className={detailOpen ? "py-1" : "border-0 !p-0"}
                         >
                           <DetailReveal open={detailOpen}>
