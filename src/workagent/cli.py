@@ -126,6 +126,7 @@ from .cli_cleanup import (  # noqa: F401  (test compatibility)
     cleanup,
 )
 from . import cli_message  # noqa: F401  (registers `message`)
+from . import cli_artifact  # noqa: F401  (registers `artifact`)
 from . import cli_orchestrate  # noqa: F401  (registers `orchestrate`)
 from . import cli_schedule  # noqa: F401  (registers `schedule`)
 

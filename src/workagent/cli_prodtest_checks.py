@@ -314,6 +314,10 @@ def _run_validated(store_key: str, entry: dict, plan_file: Path | None, release_
                     "fix_mode": fix_mode}
     eprint(f"run dir: {out_dir}  release: {release_sha}")
     from .errors import HarnessTimeout as _HarnessTimeout
+    import os as _os
+    _prev_pt_env = _os.environ.get("WORKAGENT_PRODTEST_REF")
+    if store_key:
+        _os.environ["WORKAGENT_PRODTEST_REF"] = str(store_key)
     try:
         _run_harness_guarded(harness_name, prompt, worktree, repo or worktree,
                              no_tty, launch, result, json_output, terminal,
@@ -327,6 +331,12 @@ def _run_validated(store_key: str, entry: dict, plan_file: Path | None, release_
                         fix_mode, out_dir, timeout_s, result, timed_out=True)
         _fail(f"prodtest run timed out after {timeout_s}s (budget + gate + slack); "
               f"marked BLOCKED", 1)
+    finally:
+        if store_key:
+            if _prev_pt_env is None:
+                _os.environ.pop("WORKAGENT_PRODTEST_REF", None)
+            else:
+                _os.environ["WORKAGENT_PRODTEST_REF"] = _prev_pt_env
     if is_exec_mode(launch, acp, run_mode) and no_tty and not terminal:
         _finish_run(store_key, entry, plan_file, release_sha, issue_url,
                     fix_mode, out_dir, timeout_s, result)

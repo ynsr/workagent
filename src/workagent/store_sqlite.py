@@ -241,6 +241,33 @@ CREATE TABLE IF NOT EXISTS schedules (
   created_at TEXT NOT NULL,
   modified_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(enabled, next_run_at);
+CREATE TABLE IF NOT EXISTS artifacts (
+  id TEXT PRIMARY KEY NOT NULL,
+  filename TEXT NOT NULL,
+  worktree_ref TEXT NOT NULL DEFAULT '',
+  prodtest_ref TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'doc',
+  mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  current_version INTEGER NOT NULL DEFAULT 1,
+  sha256 TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_artifacts_worktree ON artifacts(worktree_ref);
+CREATE INDEX IF NOT EXISTS idx_artifacts_prodtest ON artifacts(prodtest_ref);
+CREATE INDEX IF NOT EXISTS idx_artifacts_kind ON artifacts(kind);
+CREATE INDEX IF NOT EXISTS idx_artifacts_updated ON artifacts(updated_at DESC);
+CREATE TABLE IF NOT EXISTS artifact_versions (
+  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  filename TEXT NOT NULL,
+  mime_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  rel_path TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (artifact_id, version));
 """
 
 
@@ -498,6 +525,7 @@ CDC_TABLES: tuple[tuple[str, str], ...] = (
     ("pr_review_threads", "worktree_ref"),
     ("release_caps", "cache_key"),
     ("harness_options", "harness"),
+    ("artifacts", "id"),
 )
 
 _CDC_TRIGGER_NAMES: frozenset[str] = frozenset(
@@ -550,6 +578,41 @@ def _migrate_schedules(conn) -> None:
     )
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(enabled, next_run_at)"
+    )
+
+
+def _migrate_artifacts(conn) -> None:
+    """Create artifacts and artifact_versions tables + indexes (no FK cascade on refs)."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS artifacts ("
+        "id TEXT PRIMARY KEY NOT NULL, "
+        "filename TEXT NOT NULL, "
+        "worktree_ref TEXT NOT NULL DEFAULT '', "
+        "prodtest_ref TEXT NOT NULL DEFAULT '', "
+        "kind TEXT NOT NULL DEFAULT 'doc', "
+        "mime_type TEXT NOT NULL DEFAULT 'application/octet-stream', "
+        "size_bytes INTEGER NOT NULL DEFAULT 0, "
+        "current_version INTEGER NOT NULL DEFAULT 1, "
+        "sha256 TEXT NOT NULL DEFAULT '', "
+        "created_at TEXT NOT NULL, "
+        "updated_at TEXT NOT NULL)"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_artifacts_worktree ON artifacts(worktree_ref)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_artifacts_prodtest ON artifacts(prodtest_ref)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_artifacts_kind ON artifacts(kind)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_artifacts_updated ON artifacts(updated_at DESC)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS artifact_versions ("
+        "artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE, "
+        "version INTEGER NOT NULL, "
+        "filename TEXT NOT NULL, "
+        "mime_type TEXT NOT NULL, "
+        "size_bytes INTEGER NOT NULL, "
+        "sha256 TEXT NOT NULL, "
+        "rel_path TEXT NOT NULL, "
+        "note TEXT NOT NULL DEFAULT '', "
+        "created_at TEXT NOT NULL, "
+        "PRIMARY KEY (artifact_id, version))"
     )
 
 
@@ -3011,6 +3074,7 @@ def init_db(path: Path, defer_backfill: bool = False) -> Path:
                 _migrate_runs_telemetry(conn)
                 _migrate_release_diff_cache(conn)
                 _migrate_persistent_caches(conn)
+                _migrate_artifacts(conn)
                 _migrate_change_log(conn)
                 _migrate_run_events(conn)
                 _migrate_backfill_parent_worktree_ref(conn)

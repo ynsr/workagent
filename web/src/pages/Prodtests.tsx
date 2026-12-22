@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { useListHotkeys } from "@/hooks/useHotkeys"
-import { Copy, Download, FlaskConical } from "@/components/ui/icon"
+import { Copy, Download, FileText, FlaskConical } from "@/components/ui/icon"
+import { ArtifactList } from "@/components/ArtifactList"
+import { ArtifactReaderDialog } from "@/components/ArtifactReaderDialog"
 import { LaunchDrawer } from "@/components/LaunchDrawer"
 import { ProdtestPlanViewer } from "@/components/ProdtestPlanViewer"
 import { ProdtestLaunch } from "@/pages/ProdtestLaunch"
@@ -31,7 +33,7 @@ import { useCreateRun, useProdtestReleaseDetail, useProdtestReleases, useProdtes
 import { useConfirm } from "@/lib/confirm"
 import { getVerbose } from "@/lib/settings"
 import { toast } from "sonner"
-import type { ProdtestReleaseRunRow, ProdtestRow } from "@/lib/api"
+import type { Artifact, ProdtestReleaseRunRow, ProdtestRow } from "@/lib/api"
 
 export interface ProdtestFilters {
   q: string
@@ -107,6 +109,8 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   const [params, setParams] = useSearchParams()
   const [launchOpen, setLaunchOpen] = useState(initialLaunchOpen)
   const [previewIssue, setPreviewIssue] = useState<string | null>(null)
+  const [artifactsIssue, setArtifactsIssue] = useState<string | null>(null)
+  const [activeArtifact, setActiveArtifact] = useState<Artifact | null>(null)
   const [selectedReleaseId, setSelectedReleaseId] = useState<number | null>(null)
   useEffect(() => {
     setLaunchOpen(initialLaunchOpen)
@@ -384,6 +388,15 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setArtifactsIssue(r.issue_key)}
+                          aria-label={`Artifacts for ${r.issue_key}`}
+                        >
+                          <FileText className="mr-1 size-3.5" aria-hidden />
+                          Artifacts
+                        </Button>
                         <Button variant="ghost" size="sm" onClick={() => navigate(`/prodtest-launch?ref=${encodeURIComponent(r.issue_key)}`)}>
                           Open
                         </Button>
@@ -545,6 +558,21 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
       >
         {previewIssue ? <ProdtestPlanViewer issueKey={previewIssue} /> : null}
       </LaunchDrawer>
+      <LaunchDrawer
+        open={artifactsIssue !== null}
+        onClose={() => setArtifactsIssue(null)}
+        title={artifactsIssue ? `Artifacts — ${artifactsIssue}` : "Artifacts"}
+        description="Persistent versioned artifacts linked to this prodtest item."
+      >
+        {artifactsIssue ? (
+          <ArtifactList prodtestRef={artifactsIssue} onSelect={setActiveArtifact} />
+        ) : null}
+      </LaunchDrawer>
+      <ArtifactReaderDialog
+        artifact={activeArtifact}
+        open={activeArtifact !== null}
+        onOpenChange={(open) => !open && setActiveArtifact(null)}
+      />
     </div>
   )
 }

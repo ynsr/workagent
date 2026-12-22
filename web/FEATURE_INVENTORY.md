@@ -200,3 +200,8 @@ API passes `--yes` only when the request carries `confirm: true`
 - `schedule` (`add|list|update|remove|run-due`) — `run-due` requires `confirm: true` (`schedule:run-due` target key); CRUD endpoints live under `/api/schedules` and the `Schedules` tab of Automation Library (`/library`).
 
 - Cache controls (#171): `GET /api/candidates/prs?force=true` and `GET /api/release/status?name=<repo>&force=true` (manual Refresh buttons in `CandidatesCard` and `ReleaseCard`); `workagent candidates --reset-cache` clears both `issue_cache` and `pr_candidates_cache`; expanded CDC SSE triggers (`pr_candidates_cache`, `issue_cache`, `release_diff_cache`, `repos`, `trackers`, `pr_checks`, `pr_review_threads`).
+
+## Artifact Registry (#300)
+- CLI: `workagent artifact add|list|read|update|delete` (all `--json`; dedicated REST API, not `/api/runs`).
+- Web API: `GET/POST /api/artifacts`, `GET/PUT/DELETE /api/artifacts/{id}`, `GET /api/artifacts/{id}/content`.
+- Web UI: `Artifacts` inspector tab in `WorktreeWorkspace.tsx`, linked Artifacts drawer in `Prodtests.tsx`, shared `ArtifactList` and `ArtifactReaderDialog` (Markdown + GFM, monospace text/code, image preview, binary download, expand/restore, version switcher).

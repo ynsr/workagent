@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import {
   ArrowLeft,
   ChevronRight,
+  FileText,
   FlaskConical,
   GitBranch,
   Info,
@@ -14,6 +15,8 @@ import {
   Workflow,
 } from "@/components/ui/icon"
 import { AcpTranscript } from "@/components/AcpTranscript"
+import { ArtifactList } from "@/components/ArtifactList"
+import { ArtifactReaderDialog } from "@/components/ArtifactReaderDialog"
 import { FlowStepper } from "@/components/FlowStepper"
 import { SpawnedWorkersCard } from "@/components/SpawnedWorkersCard"
 import { WorktreeWatcherOverrides } from "@/components/WorktreeWatcherOverrides"
@@ -26,15 +29,15 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { mergeLines, useRunEvents } from "@/hooks/useRunEvents"
-import { api, prLabel, prUrl, type Run } from "@/lib/api"
+import { api, prLabel, prUrl, type Artifact, type Run } from "@/lib/api"
 import { relativeTime, shortId } from "@/lib/format"
 import { hasAcpStructuredEvents } from "@/lib/harness"
 import { annotateValidationLines, logLineClassName } from "@/lib/runs"
 import type { RunMode } from "@/lib/launchConfig"
 import { isFailingCheck, resolveFixCiPrompt } from "@/lib/fixCiPrompt"
-import { queryKeys, useFlows, useRun, useRuns, useStatusAll, useWorktreeTimeline } from "@/lib/queries"
+import { queryKeys, useArtifacts, useFlows, useRun, useRuns, useStatusAll, useWorktreeTimeline } from "@/lib/queries"
 
-type InspectorTab = "summary" | "flows" | "prodtest"
+type InspectorTab = "summary" | "flows" | "prodtest" | "artifacts"
 
 const QUICK_CHIPS = [
   { label: "Fix CI", prompt: "Inspect the failing CI checks and fix the root cause." },
@@ -64,6 +67,9 @@ export function WorktreeWorkspace() {
   const statusQ = useStatusAll()
   const runsQ = useRuns()
   const flowsQ = useFlows(refKey)
+  const artifactsQ = useArtifacts({ worktree_ref: refKey }, Boolean(refKey))
+  const artifactCount = artifactsQ.data?.artifacts.length ?? 0
+  const [activeArtifact, setActiveArtifact] = useState<Artifact | null>(null)
 
   const entry = statusQ.data?.[refKey]
   const timelineQ = useWorktreeTimeline(entry?.ci === "failure" ? refKey : undefined)
@@ -402,22 +408,25 @@ export function WorktreeWorkspace() {
         {/* Right Collapsible Tabbed Inspector Rail */}
         {inspectorOpen ? (
           <aside className="flex min-w-0 flex-col gap-3 rounded-lg border bg-card p-3" aria-label="Worktree inspector">
-            <div className="grid grid-cols-3 gap-1 rounded-md bg-muted p-1 text-xs" role="tablist">
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1 text-xs sm:grid-cols-4" role="tablist">
               {(
                 [
-                  { id: "summary", label: "Summary & Timeline", icon: Info },
-                  { id: "flows", label: "Flows & Runs", icon: Workflow },
+                  { id: "summary", label: "Summary", icon: Info },
+                  { id: "flows", label: "Flows", icon: Workflow },
                   { id: "prodtest", label: "Prodtest", icon: FlaskConical },
+                  { id: "artifacts", label: "Artifacts", icon: FileText },
                 ] as const
               ).map(({ id, label, icon: Icon }) => (
-                <button
+                <Button
                   key={id}
                   type="button"
                   role="tab"
+                  variant={inspectorTab === id ? "secondary" : "ghost"}
+                  size="sm"
                   aria-selected={inspectorTab === id}
                   onClick={() => setInspectorTab(id)}
                   className={[
-                    "inline-flex items-center justify-center gap-1 rounded px-2 py-1.5 font-medium transition-colors",
+                    "h-auto min-w-0 justify-center gap-1 px-1.5 py-1.5 text-[11px] font-medium",
                     inspectorTab === id
                       ? "bg-background text-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground",
@@ -425,7 +434,12 @@ export function WorktreeWorkspace() {
                 >
                   <Icon className="size-3.5 shrink-0" aria-hidden />
                   <span className="truncate">{label}</span>
-                </button>
+                  {id === "artifacts" && artifactCount > 0 ? (
+                    <Badge variant="secondary" className="ml-0.5 h-4 px-1 font-mono text-[10px]">
+                      {artifactCount}
+                    </Badge>
+                  ) : null}
+                </Button>
               ))}
             </div>
 
@@ -546,9 +560,20 @@ export function WorktreeWorkspace() {
                 </Link>
               </div>
             ) : null}
+
+            {inspectorTab === "artifacts" ? (
+              <div className="space-y-2 text-xs" data-testid="inspector-artifacts">
+                <ArtifactList worktreeRef={refKey} onSelect={setActiveArtifact} />
+              </div>
+            ) : null}
           </aside>
         ) : null}
       </div>
+      <ArtifactReaderDialog
+        artifact={activeArtifact}
+        open={activeArtifact !== null}
+        onOpenChange={(open) => !open && setActiveArtifact(null)}
+      />
     </div>
   )
 }
