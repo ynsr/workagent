@@ -1,6 +1,12 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { QueryClient } from "@tanstack/react-query"
-import { api, type CreateRunInput, type WorktreeEntry, type WorktreeMap } from "./api"
+import {
+  api,
+  type ArtifactFilters,
+  type CreateRunInput,
+  type WorktreeEntry,
+  type WorktreeMap,
+} from "./api"
 import { getVerbose } from "./settings"
 import { useServerEventsConnected } from "@/hooks/useServerEvents"
 
@@ -42,6 +48,9 @@ export const queryKeys = {
   release: (name: string) => ["release", name] as const,
   harnessOptions: (name: string) => ["harnesses", "options", name] as const,
   caches: ["caches"] as const,
+  artifacts: (filters?: ArtifactFilters) =>
+    ["artifacts", filters?.worktree_ref ?? "", filters?.prodtest_ref ?? "", filters?.kind ?? "", filters?.name ?? ""] as const,
+  artifactDetail: (id: string) => ["artifacts", "detail", id] as const,
 }
 
 /** Stale-while-revalidate: cached rows render instantly; a background
@@ -235,6 +244,22 @@ export function useProdtestReleaseDetail(runId: number | null) {
     queryKey: queryKeys.prodtestReleaseDetail(runId ?? 0),
     queryFn: () => api.prodtestReleaseDetail(runId ?? 0),
     enabled: runId !== null && runId > 0,
+  })
+}
+
+export function useArtifacts(filters?: ArtifactFilters, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.artifacts(filters),
+    queryFn: () => api.artifacts(filters),
+    enabled,
+  })
+}
+
+export function useArtifactDetail(id: string | null) {
+  return useQuery({
+    queryKey: queryKeys.artifactDetail(id ?? ""),
+    queryFn: () => api.artifactDetail(id ?? ""),
+    enabled: Boolean(id),
   })
 }
 

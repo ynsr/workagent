@@ -158,11 +158,22 @@ def prodtest_plan(
                     "issue_ref": issue_url or issue_number or "",
                     "pr_url": mr_url or ""}
     eprint(f"worktree: {work_dir}  branch: {branch}")
-    _run_harness(harness_name, prompt, work_dir, repo or work_dir,
-                 no_tty, launch, result, json_output,
-                 run_key=(link_key or None), session_file=session_file,
-                 terminal=terminal, env_file=env_file,
-                 acp=acp, run_mode=run_mode, model=model, effort=effort)
+    import os as _os
+    _prev_pt_env = _os.environ.get("WORKAGENT_PRODTEST_REF")
+    if store_key:
+        _os.environ["WORKAGENT_PRODTEST_REF"] = str(store_key)
+    try:
+        _run_harness(harness_name, prompt, work_dir, repo or work_dir,
+                     no_tty, launch, result, json_output,
+                     run_key=(link_key or None), session_file=session_file,
+                     terminal=terminal, env_file=env_file,
+                     acp=acp, run_mode=run_mode, model=model, effort=effort)
+    finally:
+        if store_key:
+            if _prev_pt_env is None:
+                _os.environ.pop("WORKAGENT_PRODTEST_REF", None)
+            else:
+                _os.environ["WORKAGENT_PRODTEST_REF"] = _prev_pt_env
     if is_exec_mode(launch, acp, run_mode) and not no_tty and not terminal:
         eprint(f"warning: plan file updated but NOT persisted ({plan_file}): "
                "commit/push/DB upsert only run with --no-tty. "

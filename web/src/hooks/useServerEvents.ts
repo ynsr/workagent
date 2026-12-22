@@ -96,6 +96,7 @@ export function useServerEvents(): void {
         void qc.invalidateQueries({ queryKey: ["release"] })
         void qc.invalidateQueries({ queryKey: ["harnesses", "options"] })
         void qc.invalidateQueries({ queryKey: queryKeys.caches })
+        void qc.invalidateQueries({ queryKey: ["artifacts"] })
       }
     }
 
@@ -180,6 +181,9 @@ export function useServerEvents(): void {
           break
         case "messages":
           scheduleInvalidate(["messages"])
+          break
+        case "artifacts":
+          scheduleInvalidate(["artifacts"])
           break
         case "prodtest_items":
           scheduleInvalidate(queryKeys.prodtests)

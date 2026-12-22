@@ -1000,6 +1000,29 @@ export const api = {
     request<CacheActionResponse>(`/api/caches/${encodeURIComponent(name)}/clear`, {
       method: "POST",
     }),
+
+  /** GET /api/artifacts — list persistent versioned artifacts. */
+  artifacts: (filters?: ArtifactFilters) =>
+    request<{ artifacts: Artifact[] }>(
+      `/api/artifacts${qs({
+        worktree_ref: filters?.worktree_ref || undefined,
+        prodtest_ref: filters?.prodtest_ref || undefined,
+        kind: filters?.kind || undefined,
+        name: filters?.name || undefined,
+      })}`,
+    ),
+
+  /** GET /api/artifacts/{id} — artifact summary + version history. */
+  artifactDetail: (id: string) =>
+    request<{ artifact: Artifact; versions: ArtifactVersion[] }>(
+      `/api/artifacts/${encodeURIComponent(id)}`,
+    ),
+
+  /** DELETE /api/artifacts/{id} — delete artifact and all snapshot versions. */
+  deleteArtifact: (id: string) =>
+    request<{ deleted: string }>(`/api/artifacts/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
 }
 
 export type CacheStatus = "fresh" | "stale" | "refreshing" | "error" | "empty"
@@ -1081,3 +1104,57 @@ export interface CreateScheduleInput {
 }
 
 export type UpdateScheduleInput = Partial<CreateScheduleInput>
+
+export type ArtifactKind = "spec" | "plan" | "prodtest" | "doc" | "other"
+
+export interface Artifact {
+  id: string
+  filename: string
+  worktree_ref: string
+  prodtest_ref: string
+  kind: ArtifactKind
+  mime_type: string
+  size_bytes: number
+  current_version: number
+  sha256: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ArtifactVersion {
+  artifact_id: string
+  version: number
+  filename: string
+  mime_type: string
+  size_bytes: number
+  sha256: string
+  rel_path: string
+  note: string
+  created_at: string
+}
+
+export interface ArtifactFilters {
+  worktree_ref?: string
+  prodtest_ref?: string
+  kind?: string
+  name?: string
+}
+
+export function artifactContentUrl(
+  id: string,
+  opts?: { version?: number; download?: boolean },
+): string {
+  const params = new URLSearchParams()
+  if (opts?.version !== undefined) params.set("version", String(opts.version))
+  if (opts?.download) params.set("download", "1")
+  const suffix = params.toString() ? `?${params.toString()}` : ""
+  return `/api/artifacts/${encodeURIComponent(id)}/content${suffix}`
+}
+
+export async function fetchArtifactText(id: string, version?: number): Promise<string> {
+  const res = await fetch(artifactContentUrl(id, { version }))
+  if (!res.ok) {
+    throw new Error(`Failed to load artifact content (${res.status})`)
+  }
+  return res.text()
+}

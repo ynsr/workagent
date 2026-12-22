@@ -100,9 +100,13 @@ describe("WorktreeWorkspace", () => {
     expect(await screen.findByText("Done implementing.")).toBeTruthy()
     expect(screen.getByTestId("inspector-summary")).toBeTruthy()
 
-    // Switch inspector tab to Flows & Runs
-    fireEvent.click(screen.getByRole("tab", { name: /Flows & Runs/i }))
+    // Switch inspector tab to Flows
+    fireEvent.click(screen.getByRole("tab", { name: /Flows/i }))
     expect(screen.getByTestId("inspector-flows")).toBeTruthy()
+
+    // Switch inspector tab to Artifacts
+    fireEvent.click(screen.getByRole("tab", { name: /Artifacts/i }))
+    expect(screen.getByTestId("inspector-artifacts")).toBeTruthy()
 
     // Use quick action chip and submit follow-up
     fireEvent.click(screen.getByRole("button", { name: "Run tests" }))

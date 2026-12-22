@@ -1330,3 +1330,31 @@ def list_worktree_events(worktree_ref: str, *, limit: int = 100) -> list[dict]:
     from . import store_timeline as _tl
     return _tl.list_worktree_events(db, worktree_ref, limit=limit)
 
+
+# ── Artifact registry re-exports ─────────────────────────────────────────────
+from .store_artifacts import (  # noqa: E402,F401
+    MAX_ARTIFACT_BYTES,
+    VALID_KINDS,
+    ArtifactAmbiguousError,
+    ArtifactError,
+    ArtifactNotFoundError,
+    ArtifactTooLargeError,
+    ArtifactValidationError,
+    add_artifact,
+    artifacts_root,
+    delete_artifact,
+    detect_mime_type,
+    detect_worktree_ref,
+    generate_artifact_id,
+    get_artifact,
+    is_artifact_id,
+    list_artifact_versions,
+    list_artifacts,
+    normalize_kind,
+    read_artifact_content,
+    resolve_artifact,
+    update_artifact,
+    validate_filename,
+    validate_mime_type,
+)
+

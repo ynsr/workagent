@@ -368,6 +368,15 @@ Recent release-scoped prodtest runs (`prodtest_release_runs` rows), newest first
 
 ### `GET /api/prodtest-releases/{run_id}` → `{...row, overall_report_md}`
 One release-scoped prodtest run with redacted `overall-report.md` content in `overall_report_md` (empty string when missing); `404` when unknown. `release fix-default REPO [--action rebase|ci|both] [--run-mode preview|headless|terminal] [--harness NAME] [--extra-prompt] [--dry-run] [--json] [--yes]`: rebase default onto release (remote rebase, harness fallback rewriting origin/default with force-push) and/or fix failing CI via the harness (checks both the default and the release branch pipelines; `release_ci`/`release_ci_url` carry the release-branch result); no-op (exit 0) when `behind` = 0 and neither branch CI is failing. The ReleaseCard shows a "Fix default" (when `behind > 0`) or "Fix CI" (when `behind === 0`) button per releasable repo row when `behind > 0 || default_ci === "failure" || release_ci === "failure" || ci === "failure"`; its dialog (action segmented Both/Rebase/CI, defaulting to `ci` when `behind === 0` else `both`, run-mode control, `<HarnessPicker>`, extra-prompt input, force-push warning for rebase/both) runs `createRun({command: "release", args: ["fix-default", repo, "--action", a, "--run-mode", m, ...extra]})` (`release` also accepts `--harness <name>`).
+
+## Artifact Registry (`/api/artifacts*`, issue #300)
+Persistent, versioned file-backed artifacts (10 MiB per snapshot, survive worktree cleanup & prodtest deletion; CDC table `artifacts` pushes SSE events).
+- `GET /api/artifacts?worktree_ref=&prodtest_ref=&kind=&name=` → `200 {"artifacts": [ArtifactSummary, ...]}`
+- `POST /api/artifacts` (JSON `{filename, content|content_base64, kind?, worktree_ref?, prodtest_ref?, mime_type?, note?}`, requiring **exactly one** of `content` or `content_base64`, strict `validate=True` base64) → `201 {"artifact": ArtifactSummary}` (`400` validation/bad base64, `413` >10 MiB)
+- `GET /api/artifacts/{art_id}` → `200 {"artifact": ArtifactSummary, "versions": [ArtifactVersion, ...]}` (`400`/`404`)
+- `GET /api/artifacts/{art_id}/content?version=&download=` → `200` raw bytes with `Content-Type`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, RFC 6266/5987 `Content-Disposition` (forced `attachment` for `download=1`, `text/html`, `application/xhtml+xml`, and non-previewable binary types); `?version=` non-int/`< 1` → `400`, missing → `404`
+- `PUT /api/artifacts/{art_id}` (JSON `{content|content_base64, filename?, kind?, worktree_ref?, prodtest_ref?, mime_type?, note?}`) → `200 {"artifact": ArtifactSummary, "version": ArtifactVersion}`
+- `DELETE /api/artifacts/{art_id}` → `200 {"deleted": art_id}` (`404` if missing)
 - `start REF [--register-only]` creates/registers the worktree and checks preconditions without launching an AI harness (used by Launch/New Task `Register` tab and Candidate Issues/PR/MR `Register` buttons).
 ## Runs (mutating CLI commands as child processes)
 ### `POST /api/runs` → 202

@@ -599,6 +599,16 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
         if _parent_rid:
             os.environ["WORKAGENT_PARENT_RUN_ID"] = _parent_rid
             _set_parent_env = True
+    _prev_wt_env = os.environ.get("WORKAGENT_WORKTREE_REF")
+    _set_wt_env = False
+    _wt_ref = (
+        str(wt_ref or "").strip()
+        or str(result.get("worktree_ref") or "").strip()
+        or (store.detect_worktree_ref(worktree) if worktree else "")
+    )
+    if _wt_ref:
+        os.environ["WORKAGENT_WORKTREE_REF"] = _wt_ref
+        _set_wt_env = True
     started_mono = time.monotonic()
     try:
         extra = _sflag(session_path or "") or None
@@ -853,6 +863,11 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                 os.environ.pop("WORKAGENT_PARENT_RUN_ID", None)
             else:
                 os.environ["WORKAGENT_PARENT_RUN_ID"] = _prev_parent_env
+        if _set_wt_env:
+            if _prev_wt_env is None:
+                os.environ.pop("WORKAGENT_WORKTREE_REF", None)
+            else:
+                os.environ["WORKAGENT_WORKTREE_REF"] = _prev_wt_env
         if stop_watch is not None:
             stop_watch.set()
         if run_key:
