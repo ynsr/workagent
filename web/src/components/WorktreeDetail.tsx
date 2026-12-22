@@ -53,6 +53,7 @@ export function WorktreeDetail({
   onOpenRun,
   onOpenFlows,
   onAdhoc,
+  onCleanup,
   rowActions,
   networkExposed = false,
 }: {
@@ -67,6 +68,8 @@ export function WorktreeDetail({
   onOpenFlows?: (key: string) => void
   /** Navigate to Launch adhoc tab prefilled with this worktree. */
   onAdhoc?: (key: string) => void
+  /** Open the Cleanup confirmation dialog for this worktree. */
+  onCleanup?: (key: string) => void
   /** Row actions rendered as the dialog "Actions" row (Sync/Review/Fix/…); omitted in edit mode. */
   rowActions?: React.ReactNode
   networkExposed?: boolean
@@ -294,7 +297,11 @@ export function WorktreeDetail({
         {worktreeKey ? (
           <div className="mt-4 space-y-3">
             <WorktreeWatcherOverrides worktreeKey={worktreeKey} />
-            <WorktreeFeedbackTimeline worktreeKey={worktreeKey} entry={entry} />
+            <WorktreeFeedbackTimeline
+              worktreeKey={worktreeKey}
+              entry={entry}
+              onCleanup={onCleanup ? () => onCleanup(worktreeKey) : undefined}
+            />
           </div>
         ) : null}
         </>

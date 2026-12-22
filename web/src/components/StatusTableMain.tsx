@@ -573,6 +573,7 @@ export function StatusTable({
                                 onOpenRun={actions.onOpenRun}
                                 onOpenFlows={actions.onOpenFlows}
                                 onAdhoc={actions.onAdhoc}
+                                onCleanup={actions.onCleanup}
                                 rowActions={
                                   <RowActions
                                     worktreeKey={key}
@@ -716,6 +717,7 @@ export function StatusTable({
                           onOpenRun={actions.onOpenRun}
                           onOpenFlows={actions.onOpenFlows}
                           onAdhoc={actions.onAdhoc}
+                          onCleanup={actions.onCleanup}
                           rowActions={
                             <RowActions
                               worktreeKey={key}

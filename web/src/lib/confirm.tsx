@@ -142,6 +142,7 @@ function ConfirmDialog({
   onClose: (ok: boolean) => void
 }) {
   const [dontAsk, setDontAsk] = useState(false)
+  const actionRef = useRef<HTMLButtonElement>(null)
   const ref = pending?.ref
   const detail = useQuery({
     queryKey: ["status-detail", ref ?? null],
@@ -173,7 +174,15 @@ function ConfirmDialog({
 
   return (
     <AlertDialog open onOpenChange={handleOpenChange}>
-      <AlertDialogContent className="max-w-2xl">
+      <AlertDialogContent
+        className="max-w-2xl"
+        onOpenAutoFocus={(event) => {
+          if (!pending.destructive) {
+            event.preventDefault()
+            actionRef.current?.focus()
+          }
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle className="flex items-center gap-2">
             {pending.destructive ? (
@@ -212,7 +221,7 @@ function ConfirmDialog({
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            autoFocus
+            ref={actionRef}
             onClick={handleConfirm}
             className={
               pending.destructive

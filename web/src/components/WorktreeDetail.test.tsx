@@ -156,4 +156,38 @@ describe("WorktreeDetail title", () => {
     renderDetail()
     expect(screen.getAllByText("feat/test").length).toBeGreaterThanOrEqual(2)
   })
+
+  it("forwards onCleanup to WorktreeFeedbackTimeline for merged PRs", async () => {
+    const onCleanup = vi.fn()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <WorktreeDetail
+            entry={{
+              ...ENTRY,
+              pr_detail: {
+                number: 42,
+                state: "merged",
+                title: "Merged PR",
+                author: "alice",
+                url: "https://example.com/pr/42",
+                tool: "gh",
+              },
+            }}
+            worktreeKey="jira:IPG-1"
+            mode="view"
+            onSave={vi.fn()}
+            onClose={vi.fn()}
+            onCleanup={onCleanup}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+
+    await user.click(screen.getByRole("button", { name: /^Cleanup$/i }))
+    expect(onCleanup).toHaveBeenCalledTimes(1)
+    expect(onCleanup).toHaveBeenCalledWith("jira:IPG-1")
+  })
 })
