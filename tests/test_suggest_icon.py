@@ -1,4 +1,4 @@
-"""Issues #62/#84: AI-suggested Lucide icon — parse/validate, icon column, migration, CLI guard, full-list prompt + used-icons avoidance."""
+"""Issues #62/#84/#308: AI-suggested MynaUI registry icon — parse/validate, icon column, migration, CLI guard, registry prompt + used-icons avoidance."""
 
 import pytest
 

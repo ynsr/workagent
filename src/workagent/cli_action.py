@@ -107,7 +107,7 @@ def _resolve_mode(action: dict, launch: bool, terminal: bool,
 def action_add(
     name: str = typer.Option(..., "--name", help="Display name."),
     label: Optional[str] = typer.Option(None, "--label", help="Unique key (default: normalized name)."),
-    icon: Optional[str] = typer.Option(None, "--icon", help="Lucide icon name (default: Zap)."),
+    icon: Optional[str] = typer.Option(None, "--icon", help="MynaUI registry icon name (default: Zap)."),
     prompt: Optional[str] = typer.Option(None, "--prompt", help="Agent prompt."),
     pre_execution: Optional[str] = typer.Option(None, "--pre-execution", help="Pre-harness shell script (cwd: worktree)."),
     post_execution: Optional[str] = typer.Option(None, "--post-execution", help="Post-harness shell script (cwd: worktree)."),
@@ -180,7 +180,7 @@ def action_show(
 def action_update(
     label: str = typer.Argument(..., help="Action label."),
     name: Optional[str] = typer.Option(None, "--name", help="New display name."),
-    icon: Optional[str] = typer.Option(None, "--icon", help="New Lucide icon name."),
+    icon: Optional[str] = typer.Option(None, "--icon", help="New MynaUI registry icon name."),
     prompt: Optional[str] = typer.Option(None, "--prompt", help="New agent prompt."),
     pre_execution: Optional[str] = typer.Option(None, "--pre-execution", help="New pre-harness shell script."),
     post_execution: Optional[str] = typer.Option(None, "--post-execution", help="New post-harness shell script."),

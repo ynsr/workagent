@@ -373,18 +373,18 @@ describe("FlowWizard Save as ActionDialog (issue #308)", () => {
 
       const nameInput = screen.getByLabelText("Template name")
       const labelInput = screen.getByLabelText("Template label")
-      expect(nameInput.value).toBe("ship (copy)")
-      expect(labelInput.value).toBe("ship_copy")
+      expect(nameInput).toHaveValue("ship (copy)")
+      expect(labelInput).toHaveValue("ship_copy")
 
       // Editing name auto-syncs label until label is edited manually
       await user.clear(nameInput)
       await user.type(nameInput, "Fast Ship")
-      expect(labelInput.value).toBe("fast_ship")
+      expect(labelInput).toHaveValue("fast_ship")
 
       await user.clear(labelInput)
       await user.type(labelInput, "custom_label")
       await user.type(nameInput, " V2")
-      expect(labelInput.value).toBe("custom_label")
+      expect(labelInput).toHaveValue("custom_label")
 
       await user.click(screen.getByRole("button", { name: "Save template" }))
       await waitFor(() => {

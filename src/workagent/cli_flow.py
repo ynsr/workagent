@@ -41,7 +41,7 @@ flow_app.add_typer(template_app, name="template")
 def template_add(
     name: str = typer.Option(..., "--name", help="Display name."),
     label: Optional[str] = typer.Option(None, "--label", help="Unique key (default: normalized name)."),
-    icon: Optional[str] = typer.Option(None, "--icon", help="Lucide icon name (default: Zap)."),
+    icon: Optional[str] = typer.Option(None, "--icon", help="MynaUI registry icon name (default: Zap)."),
     steps: Optional[str] = typer.Option(None, "--steps", help='JSON list of step dicts, e.g. \'[{"kind": "start"}, {"kind": "cleanup"}]\'.'),
     pre_execution: Optional[str] = typer.Option(None, "--pre-execution", help="Pre-flow shell script (cwd: worktree)."),
     post_execution: Optional[str] = typer.Option(None, "--post-execution", help="Post-flow shell script (cwd: worktree)."),
@@ -118,7 +118,7 @@ def template_show(
 def template_update(
     label: str = typer.Argument(..., help="Template label."),
     name: Optional[str] = typer.Option(None, "--name", help="New display name."),
-    icon: Optional[str] = typer.Option(None, "--icon", help="New Lucide icon name."),
+    icon: Optional[str] = typer.Option(None, "--icon", help="New MynaUI registry icon name."),
     steps: Optional[str] = typer.Option(None, "--steps", help="New JSON step list."),
     pre_execution: Optional[str] = typer.Option(None, "--pre-execution", help="New pre-flow shell script."),
     post_execution: Optional[str] = typer.Option(None, "--post-execution", help="New post-flow shell script."),

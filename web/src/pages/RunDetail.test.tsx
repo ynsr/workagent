@@ -392,6 +392,35 @@ describe("RunDetail duration copy and live elapsed timer (issue #308)", () => {
     expect(screen.getAllByText(/1m 15s/)).toHaveLength(1)
   })
 
+  it("recognizes whitespace-formatted ACP turn_end without duplicating duration", () => {
+    mockRunData.current = {
+      id: "db-308-acp-ws",
+      command: "start",
+      args: ["308"],
+      state: "running",
+      exit_code: null,
+      truncated: false,
+      created: 1_760_000_000,
+      finished: 1_760_000_075,
+      duration_ms: 75_000,
+      target: "start:308",
+      session_file: "",
+      transcript_ready: false,
+      session_type: "start",
+      worktree: "/tmp/wt",
+      last_seq: 2,
+      lines: [
+        { seq: 1, text: 'ACP:{"t": "message", "text": "done"}' },
+        { seq: 2, text: 'ACP:{"t": "turn_end"}' },
+      ],
+    }
+    renderRunDetail("db-308-acp-ws")
+
+    const summaryHeader = screen.getByTestId("turn-summary-header")
+    expect(summaryHeader).toHaveTextContent("Ran for 1m 15s")
+    expect(screen.getAllByText(/1m 15s/)).toHaveLength(1)
+  })
+
   it("renders Ran for duration in subtitle for completed non-ACP runs", () => {
     mockRunData.current = {
       id: "db-308-plain",

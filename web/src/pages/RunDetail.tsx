@@ -32,7 +32,7 @@ import {
   type RunDetail as RunDetailData,
   type RunLine,
 } from "@/lib/api"
-import { formatTurnDuration, hasAcpStructuredEvents } from "@/lib/harness"
+import { formatTurnDuration, parseAcpBlocks } from "@/lib/harness"
 import { useConfirm } from "@/lib/confirm"
 import { queryKeys, useCancelRun, useCreateRun, useRun } from "@/lib/queries"
 import {
@@ -161,7 +161,9 @@ export function RunDetail() {
     () => mergeLines(sse.lines, runQ.data?.lines),
     [sse.lines, runQ.data?.lines],
   )
-  const hasAcp = useMemo(() => hasAcpStructuredEvents(lines), [lines])
+  const acpBlocks = useMemo(() => parseAcpBlocks(lines), [lines])
+  const hasAcp = useMemo(() => acpBlocks.some((b) => b.kind !== "raw"), [acpBlocks])
+  const hasTurnEnd = useMemo(() => acpBlocks.some((b) => b.kind === "turn_end"), [acpBlocks])
   const [viewMode, setViewMode] = useState<"structured" | "raw">("structured")
   const [finishedAt, setFinishedAt] = useState<number | null>(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
@@ -308,7 +310,6 @@ export function RunDetail() {
   const kindLabel = runKind(run.command, run.args, run.session_type)
   const durationLabel = formatDurationMs(run.duration_ms)
   const resolvedFinished = run.finished ?? finishedAt
-  const hasTurnEnd = lines.some((l) => l.text.includes('"t":"turn_end"'))
   const acpShowsDuration =
     hasAcp &&
     viewMode === "structured" &&
