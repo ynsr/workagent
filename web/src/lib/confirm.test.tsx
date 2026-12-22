@@ -76,6 +76,11 @@ describe("ConfirmDialog focus behavior", () => {
     await user.click(screen.getByRole("button", { name: "Open" }))
 
     const confirmBtn = await screen.findByRole("button", { name: "Confirm" })
+    const cancelBtnInitial = screen.getByRole("button", { name: "Cancel" })
+    await waitFor(() => {
+      expect(confirmBtn).toHaveFocus()
+    })
+    expect(cancelBtnInitial).not.toHaveFocus()
     await user.click(confirmBtn)
     await waitFor(() => {
       expect(result).toBe(true)
