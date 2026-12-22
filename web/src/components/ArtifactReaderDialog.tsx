@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { toast } from "sonner"
@@ -78,6 +78,16 @@ export function ArtifactReaderDialog({
   const [loadingContent, setLoadingContent] = useState(false)
   const [contentError, setContentError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+    }
+  }, [])
 
   const detailQ = useArtifactDetail(open && artifact ? artifact.id : null)
   const activeArtifact = detailQ.data?.artifact ?? artifact
@@ -134,7 +144,13 @@ export function ArtifactReaderDialog({
       await navigator.clipboard.writeText(textContent)
       setCopied(true)
       toast.success("Copied artifact content")
-      setTimeout(() => setCopied(false), 1500)
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null
+        setCopied(false)
+      }, 1500)
     } catch {
       toast.error("Failed to copy to clipboard")
     }

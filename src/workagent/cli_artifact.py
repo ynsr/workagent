@@ -38,7 +38,7 @@ app.add_typer(artifact_app, name="artifact")
 
 
 def _resolve_worktree_ref(explicit: Optional[str]) -> str:
-    if explicit is not None and explicit.strip():
+    if explicit is not None:
         return explicit.strip()
     env_ref = (os.environ.get("WORKAGENT_WORKTREE_REF") or "").strip()
     if env_ref:
@@ -47,7 +47,7 @@ def _resolve_worktree_ref(explicit: Optional[str]) -> str:
 
 
 def _resolve_prodtest_ref(explicit: Optional[str]) -> str:
-    if explicit is not None and explicit.strip():
+    if explicit is not None:
         return explicit.strip()
     return (os.environ.get("WORKAGENT_PRODTEST_REF") or "").strip()
 
@@ -233,12 +233,12 @@ def artifact_update(
     json_output: bool = typer.Option(False, "--json", help="Emit JSON on stdout."),
 ) -> None:
     """Append a new snapshot version to an existing artifact."""
-    data, resolved_name = _read_input_bytes(file, name, require_name_for_stdin=False)
+    data, _resolved_name = _read_input_bytes(file, name, require_name_for_stdin=False)
     try:
         art, ver = store.update_artifact(
             art_id,
             data,
-            filename=resolved_name if name is not None else None,
+            filename=name.strip() if name is not None else None,
             kind=kind,
             worktree_ref=worktree,
             prodtest_ref=prodtest,

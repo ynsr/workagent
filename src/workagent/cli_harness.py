@@ -602,7 +602,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
     _prev_wt_env = os.environ.get("WORKAGENT_WORKTREE_REF")
     _set_wt_env = False
     _wt_ref = (
-        str(run_key or "").strip()
+        str(wt_ref or "").strip()
         or str(result.get("worktree_ref") or "").strip()
         or (store.detect_worktree_ref(worktree) if worktree else "")
     )

@@ -117,6 +117,15 @@ def _map_artifact_error(exc: Exception) -> ApiError:
     raise exc
 
 
+def _optional_str(body: dict[str, Any], key: str) -> str | None:
+    if key not in body or body[key] is None:
+        return None
+    val = body[key]
+    if not isinstance(val, str):
+        raise ApiError("bad_arg", f"'{key}' must be a string", 400)
+    return val
+
+
 async def _parse_json_dict(request: Request) -> dict[str, Any]:
     try:
         body = await request.json()
@@ -155,18 +164,20 @@ def register_artifacts_routes(app: FastAPI) -> None:
         if not isinstance(filename, str):
             raise ApiError("bad_arg", "'filename' is required", 400)
         data = _decode_content_payload(body)
-        raw_mime = body.get("mime_type")
-        if raw_mime is not None and not isinstance(raw_mime, str):
-            raise ApiError("bad_arg", "'mime_type' must be a string", 400)
+        raw_mime = _optional_str(body, "mime_type")
+        kind = _optional_str(body, "kind")
+        worktree_ref = _optional_str(body, "worktree_ref") or ""
+        prodtest_ref = _optional_str(body, "prodtest_ref") or ""
+        note = _optional_str(body, "note") or ""
         try:
             art = store.add_artifact(
                 filename,
                 data,
-                kind=body.get("kind") if isinstance(body.get("kind"), str) else None,
-                worktree_ref=str(body.get("worktree_ref") or ""),
-                prodtest_ref=str(body.get("prodtest_ref") or ""),
+                kind=kind,
+                worktree_ref=worktree_ref,
+                prodtest_ref=prodtest_ref,
                 mime_type=raw_mime,
-                note=str(body.get("note") or ""),
+                note=note,
             )
         except (ArtifactTooLargeError, ArtifactValidationError, ArtifactNotFoundError) as exc:
             raise _map_artifact_error(exc) from exc
@@ -221,19 +232,24 @@ def register_artifacts_routes(app: FastAPI) -> None:
             raise ApiError("bad_arg", f"invalid artifact id: {art_id!r}", 400)
         body = await _parse_json_dict(request)
         data = _decode_content_payload(body)
-        raw_mime = body.get("mime_type")
-        if raw_mime is not None and not isinstance(raw_mime, str):
-            raise ApiError("bad_arg", "'mime_type' must be a string", 400)
+        raw_mime = _optional_str(body, "mime_type")
+        filename = _optional_str(body, "filename")
+        kind = _optional_str(body, "kind")
+        if kind is not None and not kind.strip():
+            raise ApiError("bad_arg", "'kind' must not be empty", 400)
+        worktree_ref = _optional_str(body, "worktree_ref")
+        prodtest_ref = _optional_str(body, "prodtest_ref")
+        note = _optional_str(body, "note") or ""
         try:
             art, ver = store.update_artifact(
                 art_id,
                 data,
-                filename=body.get("filename") if isinstance(body.get("filename"), str) else None,
-                kind=body.get("kind") if isinstance(body.get("kind"), str) else None,
-                worktree_ref=str(body["worktree_ref"]) if "worktree_ref" in body and body["worktree_ref"] is not None else None,
-                prodtest_ref=str(body["prodtest_ref"]) if "prodtest_ref" in body and body["prodtest_ref"] is not None else None,
+                filename=filename,
+                kind=kind,
+                worktree_ref=worktree_ref,
+                prodtest_ref=prodtest_ref,
                 mime_type=raw_mime,
-                note=str(body.get("note") or ""),
+                note=note,
             )
         except (ArtifactTooLargeError, ArtifactValidationError, ArtifactNotFoundError) as exc:
             raise _map_artifact_error(exc) from exc

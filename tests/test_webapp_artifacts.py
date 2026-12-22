@@ -154,3 +154,38 @@ def test_mime_override_validation(client):
     )
     assert res.status_code == 400
     assert res.json()["error"]["code"] == "bad_arg"
+
+
+def test_metadata_type_validation_and_put_empty_kind(client):
+    # POST rejects non-string metadata fields
+    for field, bad_val in (
+        ("kind", 123),
+        ("worktree_ref", ["wt"]),
+        ("prodtest_ref", {"a": 1}),
+        ("note", 42),
+    ):
+        res = client.post(
+            "/api/artifacts",
+            json={"filename": "notes.txt", "content": "hi", field: bad_val},
+        )
+        assert res.status_code == 400, (field, res.text)
+        assert res.json()["error"]["code"] == "bad_arg"
+
+    created = client.post(
+        "/api/artifacts",
+        json={"filename": "spec.md", "content": "# v1\n", "kind": "spec"},
+    )
+    assert created.status_code == 201
+    art_id = created.json()["artifact"]["id"]
+
+    # PUT rejects non-string filename/kind/worktree_ref and empty kind
+    for payload in (
+        {"content": "# v2\n", "filename": 123},
+        {"content": "# v2\n", "kind": 123},
+        {"content": "# v2\n", "worktree_ref": 999},
+        {"content": "# v2\n", "kind": ""},
+        {"content": "# v2\n", "kind": "   "},
+    ):
+        res = client.put(f"/api/artifacts/{art_id}", json=payload)
+        assert res.status_code == 400, (payload, res.text)
+        assert res.json()["error"]["code"] == "bad_arg"

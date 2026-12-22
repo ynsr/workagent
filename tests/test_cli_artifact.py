@@ -177,3 +177,97 @@ def test_artifact_survives_worktree_hard_delete(tmp_path):
     res = runner.invoke(cli.app, ["artifact", "read", art["id"]])
     assert res.exit_code == 0
     assert res.stdout == "# Survives teardown\n"
+
+
+def test_artifact_empty_flags_override_autodetect_and_update_empty_name_fails(tmp_path, monkeypatch):
+    db = sq.db_path()
+    sq.init_db(db)
+    wt = tmp_path / "wt" / "feat"
+    wt.mkdir(parents=True)
+    with sq.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO worktrees (ref_key, path, branch, added_at, deleted_at) "
+            "VALUES (?, ?, ?, '2026-01-01T00:00:00Z', '')",
+            ("wt:cwd", str(wt), "feat/x"),
+        )
+    monkeypatch.chdir(wt)
+    monkeypatch.setenv("WORKAGENT_WORKTREE_REF", "wt:env")
+    monkeypatch.setenv("WORKAGENT_PRODTEST_REF", "jira:IPG-99")
+
+    res = runner.invoke(
+        cli.app,
+        [
+            "artifact",
+            "add",
+            "-",
+            "--name",
+            "global.md",
+            "--worktree",
+            "",
+            "--prodtest",
+            "",
+            "--json",
+        ],
+        input="# global\n",
+    )
+    assert res.exit_code == 0, res.output
+    art = json.loads(res.stdout)["artifact"]
+    assert art["worktree_ref"] == ""
+    assert art["prodtest_ref"] == ""
+    assert art["kind"] == "doc"
+
+    v2 = tmp_path / "v2.md"
+    v2.write_text("# v2\n", encoding="utf-8")
+    res_bad = runner.invoke(
+        cli.app,
+        ["artifact", "update", art["id"], str(v2), "--name", ""],
+    )
+    assert res_bad.exit_code == 2
+
+
+def test_run_harness_does_not_leak_non_worktree_run_key(tmp_path, monkeypatch):
+    import os
+    from workagent import backend, cli_harness, cli_validate
+
+    seen: dict[str, str | None] = {}
+
+    class _FakeHarness:
+        watches_headless = False
+        supports_acp = True
+
+        def session_file_flag(self, path, metadata=None):
+            return []
+
+        def command_argv(self, prompt, workdir, extra_args=None, **kwargs):
+            return ["echo", "ok"]
+
+        def launch_acp(self, prompt, workdir, **kwargs):
+            seen["WORKAGENT_WORKTREE_REF"] = os.environ.get("WORKAGENT_WORKTREE_REF")
+            return 0
+
+        def extract_last_assistant_text(self, path, max_chars=None):
+            return "JOB_DONE"
+
+    def _fake_validate(*, run_once, prompt, **kwargs):
+        res = run_once(prompt)
+        return {"verdict": "JOB_DONE", "attempts": 1, "runs": [{"output": res["transcript"]}]}
+
+    monkeypatch.setattr(backend, "get_harness", lambda name: _FakeHarness())
+    monkeypatch.setattr(cli_validate, "validate_headless", _fake_validate)
+    monkeypatch.delenv("WORKAGENT_WORKTREE_REF", raising=False)
+    wt = tmp_path / "unlinked"
+    wt.mkdir()
+    cli_harness._run_harness(
+        "fake",
+        "hello",
+        str(wt),
+        str(wt),
+        no_tty=True,
+        launch=False,
+        result={"command": "orchestrate"},
+        json_output=False,
+        run_key="orchestrate",
+        acp=True,
+    )
+    assert seen["WORKAGENT_WORKTREE_REF"] is None
+    assert "WORKAGENT_WORKTREE_REF" not in os.environ
