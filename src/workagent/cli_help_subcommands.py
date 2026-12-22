@@ -89,7 +89,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         examples=("workagent action update fix-lint --prompt 'Run ruff and pytest'",),
     ),
     "action suggest-icon": HelpMeta(
-        summary="Ask the AI harness for one Lucide icon name.",
+        summary="Ask the AI harness for one MynaUI registry icon name.",
         panel="Automation & Flows",
         safety=("invokes-harness",),
         key_flags="--name, --label, --prompt, --used-icons, --harness, --yes, --json",
@@ -293,7 +293,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         examples=("workagent flow template compose full-ship --from dev-loop --from release-loop --yes --json",),
     ),
     "flow template suggest-icon": HelpMeta(
-        summary="Ask the AI harness for one Lucide icon name.",
+        summary="Ask the AI harness for one MynaUI registry icon name.",
         panel="Automation & Flows",
         safety=("invokes-harness",),
         key_flags="--name, --label, --steps, --used-icons, --harness, --yes, --json",

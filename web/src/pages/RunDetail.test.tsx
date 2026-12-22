@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ConfirmProvider } from "@/lib/confirm"
@@ -354,5 +354,105 @@ describe("RunDetail redesigned header, breadcrumbs, and details (issue #314)", (
     fireEvent.click(screen.getByRole("button", { name: /Command & details/i }))
     expect(screen.getByText(/workagent review jira:IPG-9/)).toBeInTheDocument()
     expect(screen.getByText("/tmp/transcript.jsonl")).toBeInTheDocument()
+  })
+})
+
+describe("RunDetail duration copy and live elapsed timer (issue #308)", () => {
+  afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+  })
+
+  it("does not duplicate duration in subtitle when structured AcpTranscript shows Ran for", () => {
+    mockRunData.current = {
+      id: "db-308-acp",
+      command: "start",
+      args: ["308"],
+      state: "succeeded",
+      exit_code: 0,
+      truncated: false,
+      created: 1_760_000_000,
+      finished: 1_760_000_075,
+      duration_ms: 75_000,
+      target: "start:308",
+      session_file: "",
+      transcript_ready: false,
+      session_type: "start",
+      worktree: "/tmp/wt",
+      last_seq: 2,
+      lines: [
+        { seq: 1, text: 'ACP:{"t":"message","text":"done"}' },
+        { seq: 2, text: 'ACP:{"t":"turn_end"}' },
+      ],
+    }
+    renderRunDetail("db-308-acp")
+
+    const summaryHeader = screen.getByTestId("turn-summary-header")
+    expect(summaryHeader).toHaveTextContent("Ran for 1m 15s")
+    expect(screen.getAllByText(/1m 15s/)).toHaveLength(1)
+  })
+
+  it("renders Ran for duration in subtitle for completed non-ACP runs", () => {
+    mockRunData.current = {
+      id: "db-308-plain",
+      command: "review",
+      args: ["308"],
+      state: "succeeded",
+      exit_code: 0,
+      truncated: false,
+      created: 1_760_000_000,
+      finished: 1_760_000_042,
+      duration_ms: 42_000,
+      target: "review:308",
+      session_file: "",
+      transcript_ready: false,
+      session_type: "review",
+      worktree: "/tmp/wt",
+      last_seq: 1,
+      lines: [{ seq: 1, text: "done" }],
+    }
+    renderRunDetail("db-308-plain")
+
+    expect(screen.getByText(/Ran for 42s/)).toBeInTheDocument()
+    expect(screen.queryByTestId("turn-summary-header")).not.toBeInTheDocument()
+  })
+
+  it("hides live elapsed timer under 10s and ticks live past 10s for active runs", () => {
+    vi.useFakeTimers()
+    const baseMs = 1_760_000_000_000
+    vi.setSystemTime(baseMs)
+
+    mockRunData.current = {
+      id: "db-308-short",
+      command: "start",
+      args: ["308"],
+      state: "running",
+      exit_code: null,
+      truncated: false,
+      created: Math.floor(baseMs / 1000) - 5,
+      target: "308",
+      session_file: "",
+      transcript_ready: false,
+      session_type: "start",
+      worktree: "/tmp/wt",
+      last_seq: 0,
+      lines: [],
+    }
+    const { unmount } = renderRunDetail("db-308-short")
+    expect(screen.queryByTestId("live-elapsed-timer")).not.toBeInTheDocument()
+    unmount()
+
+    mockRunData.current = {
+      ...mockRunData.current,
+      id: "db-308-long",
+      created: Math.floor(baseMs / 1000) - 15,
+    }
+    renderRunDetail("db-308-long")
+    expect(screen.getByTestId("live-elapsed-timer")).toHaveTextContent("Elapsed 15s")
+
+    act(() => {
+      vi.advanceTimersByTime(2000)
+    })
+    expect(screen.getByTestId("live-elapsed-timer")).toHaveTextContent("Elapsed 17s")
   })
 })

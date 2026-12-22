@@ -56,7 +56,7 @@ export function Login() {
       if (err instanceof ApiError) {
         setError(err.message)
       } else {
-        setError("Sign in failed. Please try again.")
+        setError("Sign in failed. Try again.")
       }
     } finally {
       setSubmitting(false)

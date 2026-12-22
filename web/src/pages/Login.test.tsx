@@ -73,4 +73,18 @@ describe("Login page", () => {
     renderLogin({ enabled: false, authenticated: true, username: null, expires_at: null })
     expect(await screen.findByText("Dashboard Home")).toBeInTheDocument()
   })
+
+  it("shows concise generic error copy without 'Please' on unexpected failure", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "login").mockRejectedValue(new Error("network error"))
+    renderLogin({ enabled: true, authenticated: false, username: null, expires_at: null })
+
+    await user.type(screen.getByLabelText("Username"), "test-user")
+    await user.type(screen.getByLabelText("Password"), "test-password-placeholder")
+    await user.click(screen.getByRole("button", { name: "Sign in" }))
+
+    const alert = await screen.findByRole("alert")
+    expect(alert).toHaveTextContent("Sign in failed. Try again.")
+    expect(alert.textContent).not.toMatch(/please/i)
+  })
 })

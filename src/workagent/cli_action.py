@@ -241,13 +241,13 @@ def action_suggest_icon(
     yes: bool = typer.Option(False, "--yes", help="Accepted for API/frontend parity; suggest prompts nothing so this is a no-op."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
 ) -> None:
-    """Ask the AI harness for one Lucide icon name (issues #62, #84).
+    """Ask the AI harness for one MynaUI registry icon name (issues #62, #84, #308).
 
     Runs ONE bare judge-style session (cheap model, no tools/skills/context)
     in a temp dir — nothing is mutated. Prints {"icon": ...} on stdout.
-    The prompt lists every Lucide icon plus the icons already used by other
-    actions/templates (explicit --used-icons unioned with the
-    store-collected fallback) so the model avoids duplicates.
+    The prompt lists every supported MynaUI registry icon plus the icons
+    already used by other actions/templates (explicit --used-icons unioned
+    with the store-collected fallback) so the model avoids duplicates.
     """
     from . import suggest_icon as _si
     explicit = [t.strip() for t in (used_icons or "").split(",") if t.strip()]

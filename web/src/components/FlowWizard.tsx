@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type FormEvent } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
@@ -10,6 +10,8 @@ import { chainRunsParallel, runChainOnWorktrees, summarizeExecution } from "@/li
 import { ActionDialog } from "@/components/LinkDialogs"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { QuietReveal } from "@/components/ui/motion"
 import { errorText } from "@/components/StatusFeedback"
 import { queryKeys, useActions, useConfig, useCreateRun, useRepos } from "@/lib/queries"
@@ -18,6 +20,17 @@ import { copyToClipboard, shellJoin } from "@/lib/format"
 import { parseFlowRunArgs, parseWorkagentCommand } from "@/lib/runs"
 import { api, type FlowStep, type FlowTemplateRow } from "@/lib/api"
 
+
+function slugifyTemplateLabel(name: string, fallback: string): string {
+  return (
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .replace(/_{2,}/g, "_") || fallback
+  )
+}
 
 /** Launch wizard modal: read-only chain + per-step override editors, confirm
  * fans out one `flow run` per ref (worktree key or issue ref). Shared by the
@@ -53,6 +66,10 @@ export function FlowWizard({
   const [model, setModel] = useState(() => initialModel ?? template.default_model ?? "")
   const [effort, setEffort] = useState(() => initialEffort ?? template.default_effort ?? "")
   const [saving, setSaving] = useState(false)
+  const [saveAsOpen, setSaveAsOpen] = useState(false)
+  const [saveAsName, setSaveAsName] = useState("")
+  const [saveAsLabel, setSaveAsLabel] = useState("")
+  const [saveAsLabelTouched, setSaveAsLabelTouched] = useState(false)
   const [importing, setImporting] = useState(false)
   const [repoTouched, setRepoTouched] = useState(() => Boolean(initialSteps))
   const [detectedRawRepo, setDetectedRawRepo] = useState<string | null>(null)
@@ -252,24 +269,29 @@ export function FlowWizard({
       setSaving(false)
     }
   }
-  async function handleSaveAs() {
-    const name = window.prompt("New template name:", `${activeTemplate.name} (copy)`)
-    if (!name?.trim()) return
-    const suggested =
-      name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/_{2,}/g, "_") ||
-      `${activeTemplate.label}_copy`
-    const label = window.prompt("New template label (a-z, 0-9, _):", suggested)
-    if (!label?.trim()) return
+  function openSaveAs() {
+    const defaultName = `${activeTemplate.name} (copy)`
+    setSaveAsName(defaultName)
+    setSaveAsLabel(slugifyTemplateLabel(defaultName, `${activeTemplate.label}_copy`))
+    setSaveAsLabelTouched(false)
+    setSaveAsOpen(true)
+  }
+  async function handleSaveAsSubmit(e: FormEvent) {
+    e.preventDefault()
+    const trimmedName = saveAsName.trim()
+    const trimmedLabel = saveAsLabel.trim()
+    if (!trimmedName || !trimmedLabel) return
     setSaving(true)
     try {
       await createRun.mutateAsync({
         command: "flow",
-        args: ["template", "add", "--name", name.trim(), "--label", label.trim(),
+        args: ["template", "add", "--name", trimmedName, "--label", trimmedLabel,
                "--steps", JSON.stringify(working), ...harnessArgs, "--yes"],
         confirm: false,
       })
       if (queryKeys.flowTemplates) void qc.invalidateQueries({ queryKey: queryKeys.flowTemplates })
-      toast.success(`Template ${label.trim()} created`)
+      toast.success(`Template ${trimmedLabel} created`)
+      setSaveAsOpen(false)
     } catch (err) {
       toast.error(errorText(err))
     } finally {
@@ -311,6 +333,7 @@ export function FlowWizard({
   }
 
   return (
+    <>
     <ActionDialog
       title={`Run flow ${activeTemplate.name}`}
       onClose={onClose}
@@ -330,7 +353,7 @@ export function FlowWizard({
             <Button
               size="sm"
               variant="outline"
-              onClick={() => void handleSaveAs()}
+              onClick={openSaveAs}
               disabled={saveDisabled}
               title="Save the working chain as a new template"
             >
@@ -430,5 +453,56 @@ export function FlowWizard({
         />
       </QuietReveal>
     </ActionDialog>
+    {saveAsOpen ? (
+      <ActionDialog
+        title="Save as template"
+        description="Create a new flow template from this chain."
+        busy={saving}
+        onClose={() => setSaveAsOpen(false)}
+        footer={
+          <Button
+            type="submit"
+            form="flow-save-as-form"
+            size="sm"
+            disabled={saving || !saveAsName.trim() || !saveAsLabel.trim()}
+          >
+            {saving ? "Saving…" : "Save template"}
+          </Button>
+        }
+      >
+        <form id="flow-save-as-form" onSubmit={(e) => void handleSaveAsSubmit(e)} className="grid gap-3">
+          <div className="grid gap-1.5">
+            <Label htmlFor="save-as-name">Template name</Label>
+            <Input
+              id="save-as-name"
+              autoFocus
+              value={saveAsName}
+              onChange={(e) => {
+                const next = e.target.value
+                setSaveAsName(next)
+                if (!saveAsLabelTouched) {
+                  setSaveAsLabel(slugifyTemplateLabel(next, `${activeTemplate.label}_copy`))
+                }
+              }}
+              disabled={saving}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="save-as-label">Template label</Label>
+            <Input
+              id="save-as-label"
+              className="font-mono"
+              value={saveAsLabel}
+              onChange={(e) => {
+                setSaveAsLabelTouched(true)
+                setSaveAsLabel(e.target.value)
+              }}
+              disabled={saving}
+            />
+          </div>
+        </form>
+      </ActionDialog>
+    ) : null}
+    </>
   )
 }

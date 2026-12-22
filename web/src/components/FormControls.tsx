@@ -136,7 +136,7 @@ export function SuggestIconButton({ command, args, onSuggest, disabled }: {
       size="sm"
       onClick={() => void handleClick()}
       disabled={busy || disabled}
-      title="Ask the AI harness for a Lucide icon name (one cheap judge-style session)"
+      title="Ask the AI harness for a MynaUI registry icon name (one cheap judge-style session)"
       className={cn(busy && "opacity-70")}
     >
       <Sparkles aria-hidden className={cn("size-4", busy && "animate-pulse")} />

@@ -356,3 +356,78 @@ describe("FlowWizard start step constraints", () => {
     }
   })
 })
+
+describe("FlowWizard Save as ActionDialog (issue #308)", () => {
+  it("opens Save as template dialog without calling window.prompt and submits template add", async () => {
+    mutateAsync.mockClear()
+    cleanup()
+    const promptSpy = vi.spyOn(window, "prompt").mockImplementation(() => {
+      throw new Error("window.prompt must not be called")
+    })
+    const user = userEvent.setup()
+    try {
+      const { unmount } = renderWizard()
+      await user.click(screen.getByRole("button", { name: "Save as" }))
+      expect(await screen.findByRole("heading", { name: "Save as template" })).toBeInTheDocument()
+      expect(promptSpy).not.toHaveBeenCalled()
+
+      const nameInput = screen.getByLabelText("Template name")
+      const labelInput = screen.getByLabelText("Template label")
+      expect(nameInput.value).toBe("ship (copy)")
+      expect(labelInput.value).toBe("ship_copy")
+
+      // Editing name auto-syncs label until label is edited manually
+      await user.clear(nameInput)
+      await user.type(nameInput, "Fast Ship")
+      expect(labelInput.value).toBe("fast_ship")
+
+      await user.clear(labelInput)
+      await user.type(labelInput, "custom_label")
+      await user.type(nameInput, " V2")
+      expect(labelInput.value).toBe("custom_label")
+
+      await user.click(screen.getByRole("button", { name: "Save template" }))
+      await waitFor(() => {
+        expect(mutateAsync).toHaveBeenCalledWith({
+          command: "flow",
+          args: [
+            "template",
+            "add",
+            "--name",
+            "Fast Ship V2",
+            "--label",
+            "custom_label",
+            "--steps",
+            JSON.stringify(TEMPLATE.steps),
+            "--yes",
+          ],
+          confirm: false,
+        })
+      })
+      await waitFor(() => {
+        expect(screen.queryByRole("heading", { name: "Save as template" })).not.toBeInTheDocument()
+      })
+      unmount()
+    } finally {
+      promptSpy.mockRestore()
+    }
+  })
+
+  it("closes only the Save as dialog on Cancel without submitting", async () => {
+    mutateAsync.mockClear()
+    cleanup()
+    const user = userEvent.setup()
+    const { unmount } = renderWizard()
+    await user.click(screen.getByRole("button", { name: "Save as" }))
+    expect(await screen.findByRole("heading", { name: "Save as template" })).toBeInTheDocument()
+
+    const cancelButtons = screen.getAllByRole("button", { name: "Cancel" })
+    await user.click(cancelButtons[cancelButtons.length - 1]!)
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Save as template" })).not.toBeInTheDocument()
+    })
+    expect(screen.getByRole("heading", { name: "Run flow ship" })).toBeInTheDocument()
+    expect(mutateAsync).not.toHaveBeenCalled()
+    unmount()
+  })
+})

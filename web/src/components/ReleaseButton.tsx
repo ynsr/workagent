@@ -1,6 +1,9 @@
-import { useState } from "react"
+import { useId, useState } from "react"
 import { ChevronDown, Rocket } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Pressable } from "@/components/ui/pressable"
 import { RefreshOverlay } from "@/components/StatusFeedback"
 import { useConfirmedRun } from "@/components/RunActions"
 import { useReleaseStatus } from "@/lib/queries"
@@ -20,6 +23,8 @@ export function ReleaseButton({ repo, compact }: { repo: string; compact?: boole
   const [menuOpen, setMenuOpen] = useState(false)
   const [prefs, setPrefs] = useState(loadPrefs)
   const [noStatus, setNoStatus] = useState(false)
+  const prodtestId = useId()
+  const noStatusId = useId()
   function pick(checks: Checks, diff: DiffMode, runProdtest = prefs.runProdtest) {
     setPrefs({ checks, diff, runProdtest })
     savePrefs(checks, diff, runProdtest)
@@ -83,65 +88,71 @@ export function ReleaseButton({ repo, compact }: { repo: string; compact?: boole
         <Rocket aria-hidden />
         {compact ? null : "Release"}
       </Button>
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label={`Release options for ${repo}`}
-        title={releasing ? reason : `Checks: ${prefs.checks}, diff: ${prefs.diff}${prefs.runProdtest ? ", prodtest: on" : ""}`}
-        disabled={!releasable || releasing}
-        onClick={() => setMenuOpen((v) => !v)}
-        className="rounded-l-none border-l border-border/50 px-1 text-muted-foreground hover:bg-primary/10 hover:text-primary disabled:opacity-40"
-      >
-        <ChevronDown aria-hidden />
-      </Button>
-      {menuOpen && releasable ? (
-        <span
+      <Popover open={menuOpen && releasable} onOpenChange={setMenuOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Release options for ${repo}`}
+            title={releasing ? reason : `Checks: ${prefs.checks}, diff: ${prefs.diff}${prefs.runProdtest ? ", prodtest: on" : ""}`}
+            disabled={!releasable || releasing}
+            className="rounded-l-none border-l border-border/50 px-1 text-muted-foreground hover:bg-primary/10 hover:text-primary disabled:opacity-40"
+          >
+            <ChevronDown aria-hidden />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="end"
           role="menu"
           aria-label="Release options"
-          className="absolute right-0 top-full z-50 mt-1 w-56 rounded-md border border-border bg-popover p-1 shadow-md"
-          onKeyDown={(e) => { if (e.key === "Escape") setMenuOpen(false) }}
+          className="w-56 p-1"
         >
           <span className="block px-2 py-1 text-xs font-medium text-muted-foreground">Checks</span>
           {CHECK_OPTIONS.map((c) => (
-            <button
+            <Pressable
               key={c}
-              type="button"
               role="menuitemradio"
               aria-checked={prefs.checks === c}
+              data-active={prefs.checks === c ? "true" : undefined}
               onClick={() => pick(c, prefs.diff)}
-              className={`block w-full rounded-sm px-2 py-1 text-left text-sm hover:bg-accent ${prefs.checks === c ? "font-semibold" : ""}`}
+              className={`rounded-sm px-2 py-1 ${prefs.checks === c ? "font-semibold" : ""}`}
             >
               {c}
-            </button>
+            </Pressable>
           ))}
           <span className="block px-2 py-1 text-xs font-medium text-muted-foreground">Diff</span>
           {DIFF_OPTIONS.map((d) => (
-            <button
+            <Pressable
               key={d}
-              type="button"
               role="menuitemradio"
               aria-checked={prefs.diff === d}
+              data-active={prefs.diff === d ? "true" : undefined}
               onClick={() => pick(prefs.checks, d)}
-              className={`block w-full rounded-sm px-2 py-1 text-left text-sm hover:bg-accent ${prefs.diff === d ? "font-semibold" : ""}`}
+              className={`rounded-sm px-2 py-1 ${prefs.diff === d ? "font-semibold" : ""}`}
             >
               {d}
-            </button>
+            </Pressable>
           ))}
-          <label className="mt-1 flex items-center gap-2 border-t border-border px-2 pt-2 text-sm">
-            <input
-              type="checkbox"
-              checked={prefs.runProdtest}
-              onChange={(e) => toggleRunProdtest(e.target.checked)}
-              className="size-4 accent-current"
-            />
-            Run prodtests after release
-          </label>
-          <label className="mt-1 flex items-center gap-2 px-2 pb-1 text-sm">
-            <input type="checkbox" checked={noStatus} onChange={(e) => setNoStatus(e.target.checked)} className="size-4 accent-current" />
-            Skip status updates
-          </label>
-        </span>
-      ) : null}
+          <div className="mt-1 flex flex-col gap-1 border-t border-border px-2 pb-1 pt-2">
+            <label htmlFor={prodtestId} className="flex cursor-pointer items-center gap-2 text-sm">
+              <Checkbox
+                id={prodtestId}
+                checked={prefs.runProdtest}
+                onCheckedChange={(v) => toggleRunProdtest(v === true)}
+              />
+              Run prodtests after release
+            </label>
+            <label htmlFor={noStatusId} className="flex cursor-pointer items-center gap-2 text-sm">
+              <Checkbox
+                id={noStatusId}
+                checked={noStatus}
+                onCheckedChange={(v) => setNoStatus(v === true)}
+              />
+              Skip status updates
+            </label>
+          </div>
+        </PopoverContent>
+      </Popover>
     </span>
   )
 }

@@ -199,7 +199,7 @@ function buildTurnSummary(blocks: AcpBlock[], runMeta?: AcpRunMeta): string | nu
     runMeta.finished >= runMeta.created
   ) {
     const dur = formatTurnDuration(runMeta.finished - runMeta.created)
-    if (dur) parts.push(`Worked for ${dur}`)
+    if (dur) parts.push(`Ran for ${dur}`)
   }
 
   const fromArgs = extractModelEffort(runMeta?.args)

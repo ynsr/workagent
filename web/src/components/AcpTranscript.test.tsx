@@ -174,7 +174,7 @@ describe("AcpTranscript settled turn summary header (T05.3)", () => {
       />,
     )
     const header = screen.getByTestId("turn-summary-header")
-    expect(header.textContent).toBe("Worked for 1m 15s · claude-sonnet-4 (high)")
+    expect(header.textContent).toBe("Ran for 1m 15s · claude-sonnet-4 (high)")
   })
 })
 
