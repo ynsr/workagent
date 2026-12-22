@@ -1,4 +1,4 @@
-"""Issues #62/#84: AI-suggested Lucide icon — parse/validate, icon column, migration, CLI guard, full-list prompt + used-icons avoidance."""
+"""Issues #62/#84/#308: AI-suggested MynaUI registry icon — parse/validate, icon column, migration, CLI guard, registry prompt + used-icons avoidance."""
 
 import pytest
 
@@ -99,13 +99,33 @@ def test_parse_suggested_icon_legacy_alias():
     assert si.parse_suggested_icon("wand2") == "WandSparkles"
 
 
-def test_suggest_prompt_lists_full_lucide_set():
+def test_suggest_prompt_lists_mynaui_registry_set():
+    import re
+    from pathlib import Path
     from workagent import suggest_icon as si
-    assert len(si.SUGGEST_ICON_CHOICES) > 1000
+
+    action_icons_ts = (
+        Path(__file__).resolve().parent.parent
+        / "web"
+        / "src"
+        / "components"
+        / "ui"
+        / "action-icons.ts"
+    ).read_text(encoding="utf-8")
+    block = action_icons_ts.split("export const ACTION_ICON_REGISTRY", 1)[1].split("}", 1)[0]
+    frontend_keys = re.findall(r"^\s+([A-Za-z0-9_]+),\s*$", block, flags=re.MULTILINE)
+    assert len(frontend_keys) == 83
+    assert set(si.SUGGEST_ICON_CHOICES) == set(frontend_keys)
+    assert len(si.SUGGEST_ICON_CHOICES) == 83
+    assert "AlarmClock" not in si.SUGGEST_ICON_CHOICES
+    assert si.parse_suggested_icon("AlarmClock") is None
+
     prompt = si.suggest_prompt(kind="custom action", name="N", label="l",
                                prompt="p", steps="", pre="", post="")
-    for name in ("Rocket", "AlarmClock", "Zap"):
+    for name in ("Rocket", "Zap", "WandSparkles"):
         assert name in prompt
+    assert "Lucide" not in prompt
+    assert "MynaUI" in prompt
     assert "do NOT suggest" not in prompt
 
 

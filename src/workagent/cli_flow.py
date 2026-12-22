@@ -41,7 +41,7 @@ flow_app.add_typer(template_app, name="template")
 def template_add(
     name: str = typer.Option(..., "--name", help="Display name."),
     label: Optional[str] = typer.Option(None, "--label", help="Unique key (default: normalized name)."),
-    icon: Optional[str] = typer.Option(None, "--icon", help="Lucide icon name (default: Zap)."),
+    icon: Optional[str] = typer.Option(None, "--icon", help="MynaUI registry icon name (default: Zap)."),
     steps: Optional[str] = typer.Option(None, "--steps", help='JSON list of step dicts, e.g. \'[{"kind": "start"}, {"kind": "cleanup"}]\'.'),
     pre_execution: Optional[str] = typer.Option(None, "--pre-execution", help="Pre-flow shell script (cwd: worktree)."),
     post_execution: Optional[str] = typer.Option(None, "--post-execution", help="Post-flow shell script (cwd: worktree)."),
@@ -118,7 +118,7 @@ def template_show(
 def template_update(
     label: str = typer.Argument(..., help="Template label."),
     name: Optional[str] = typer.Option(None, "--name", help="New display name."),
-    icon: Optional[str] = typer.Option(None, "--icon", help="New Lucide icon name."),
+    icon: Optional[str] = typer.Option(None, "--icon", help="New MynaUI registry icon name."),
     steps: Optional[str] = typer.Option(None, "--steps", help="New JSON step list."),
     pre_execution: Optional[str] = typer.Option(None, "--pre-execution", help="New pre-flow shell script."),
     post_execution: Optional[str] = typer.Option(None, "--post-execution", help="New post-flow shell script."),
@@ -234,13 +234,13 @@ def template_suggest_icon(
     yes: bool = typer.Option(False, "--yes", help="Accepted for API/frontend parity; suggest prompts nothing so this is a no-op."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
 ) -> None:
-    """Ask the AI harness for one Lucide icon name (issues #62, #84).
+    """Ask the AI harness for one MynaUI registry icon name (issues #62, #84, #308).
 
     Runs ONE bare judge-style session (cheap model, no tools/skills/context)
     in a temp dir — nothing is mutated. Prints {"icon": ...} on stdout.
-    The prompt lists every Lucide icon plus the icons already used by other
-    actions/templates (explicit --used-icons unioned with the
-    store-collected fallback) so the model avoids duplicates.
+    The prompt lists every supported MynaUI registry icon plus the icons
+    already used by other actions/templates (explicit --used-icons unioned
+    with the store-collected fallback) so the model avoids duplicates.
     """
     from . import suggest_icon as _si
     explicit = [t.strip() for t in (used_icons or "").split(",") if t.strip()]

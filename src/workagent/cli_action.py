@@ -107,7 +107,7 @@ def _resolve_mode(action: dict, launch: bool, terminal: bool,
 def action_add(
     name: str = typer.Option(..., "--name", help="Display name."),
     label: Optional[str] = typer.Option(None, "--label", help="Unique key (default: normalized name)."),
-    icon: Optional[str] = typer.Option(None, "--icon", help="Lucide icon name (default: Zap)."),
+    icon: Optional[str] = typer.Option(None, "--icon", help="MynaUI registry icon name (default: Zap)."),
     prompt: Optional[str] = typer.Option(None, "--prompt", help="Agent prompt."),
     pre_execution: Optional[str] = typer.Option(None, "--pre-execution", help="Pre-harness shell script (cwd: worktree)."),
     post_execution: Optional[str] = typer.Option(None, "--post-execution", help="Post-harness shell script (cwd: worktree)."),
@@ -180,7 +180,7 @@ def action_show(
 def action_update(
     label: str = typer.Argument(..., help="Action label."),
     name: Optional[str] = typer.Option(None, "--name", help="New display name."),
-    icon: Optional[str] = typer.Option(None, "--icon", help="New Lucide icon name."),
+    icon: Optional[str] = typer.Option(None, "--icon", help="New MynaUI registry icon name."),
     prompt: Optional[str] = typer.Option(None, "--prompt", help="New agent prompt."),
     pre_execution: Optional[str] = typer.Option(None, "--pre-execution", help="New pre-harness shell script."),
     post_execution: Optional[str] = typer.Option(None, "--post-execution", help="New post-harness shell script."),
@@ -241,13 +241,13 @@ def action_suggest_icon(
     yes: bool = typer.Option(False, "--yes", help="Accepted for API/frontend parity; suggest prompts nothing so this is a no-op."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
 ) -> None:
-    """Ask the AI harness for one Lucide icon name (issues #62, #84).
+    """Ask the AI harness for one MynaUI registry icon name (issues #62, #84, #308).
 
     Runs ONE bare judge-style session (cheap model, no tools/skills/context)
     in a temp dir — nothing is mutated. Prints {"icon": ...} on stdout.
-    The prompt lists every Lucide icon plus the icons already used by other
-    actions/templates (explicit --used-icons unioned with the
-    store-collected fallback) so the model avoids duplicates.
+    The prompt lists every supported MynaUI registry icon plus the icons
+    already used by other actions/templates (explicit --used-icons unioned
+    with the store-collected fallback) so the model avoids duplicates.
     """
     from . import suggest_icon as _si
     explicit = [t.strip() for t in (used_icons or "").split(",") if t.strip()]

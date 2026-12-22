@@ -32,7 +32,7 @@ import {
   type RunDetail as RunDetailData,
   type RunLine,
 } from "@/lib/api"
-import { hasAcpStructuredEvents } from "@/lib/harness"
+import { formatTurnDuration, parseAcpBlocks } from "@/lib/harness"
 import { useConfirm } from "@/lib/confirm"
 import { queryKeys, useCancelRun, useCreateRun, useRun } from "@/lib/queries"
 import {
@@ -161,9 +161,12 @@ export function RunDetail() {
     () => mergeLines(sse.lines, runQ.data?.lines),
     [sse.lines, runQ.data?.lines],
   )
-  const hasAcp = useMemo(() => hasAcpStructuredEvents(lines), [lines])
+  const acpBlocks = useMemo(() => parseAcpBlocks(lines), [lines])
+  const hasAcp = useMemo(() => acpBlocks.some((b) => b.kind !== "raw"), [acpBlocks])
+  const hasTurnEnd = useMemo(() => acpBlocks.some((b) => b.kind === "turn_end"), [acpBlocks])
   const [viewMode, setViewMode] = useState<"structured" | "raw">("structured")
   const [finishedAt, setFinishedAt] = useState<number | null>(null)
+  const [nowMs, setNowMs] = useState(() => Date.now())
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [wizardSeed, setWizardSeed] = useState<{
     template: FlowTemplateRow
@@ -173,6 +176,14 @@ export function RunDetail() {
     model?: string
     effort?: string
   } | null>(null)
+  const isRunningForTimer = state === "running"
+  useEffect(() => {
+    if (!isRunningForTimer) return
+    setNowMs(Date.now())
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000)
+    const stop = () => window.clearInterval(id)
+    return stop
+  }, [isRunningForTimer])
   const wasRunningRef = useRef(false)
   useEffect(() => {
     setFinishedAt(null)
@@ -298,10 +309,28 @@ export function RunDetail() {
     run.chat_url && /^https?:\/\//i.test(run.chat_url) ? run.chat_url : null
   const kindLabel = runKind(run.command, run.args, run.session_type)
   const durationLabel = formatDurationMs(run.duration_ms)
+  const resolvedFinished = run.finished ?? finishedAt
+  const acpShowsDuration =
+    hasAcp &&
+    viewMode === "structured" &&
+    (terminal || hasTurnEnd) &&
+    typeof run.created === "number" &&
+    typeof resolvedFinished === "number" &&
+    resolvedFinished >= run.created
+  const elapsedSeconds =
+    isRunning && typeof run.created === "number"
+      ? Math.max(0, Math.floor((nowMs - run.created * 1000) / 1000))
+      : 0
+  const liveElapsedLabel =
+    isRunning && elapsedSeconds >= 10
+      ? `Elapsed ${formatTurnDuration(elapsedSeconds)}`
+      : null
+  const headerDurationLabel =
+    !isRunning && !acpShowsDuration && durationLabel ? `Ran for ${durationLabel}` : null
   const subtitleParts = [
     run.target || null,
     `started ${relativeTime(run.created)}`,
-    durationLabel || null,
+    headerDurationLabel,
   ].filter(Boolean)
   const fullCommand = `workagent ${shellJoin([run.command, ...run.args])}`
   const hasTokensOrCost =
@@ -368,8 +397,19 @@ export function RunDetail() {
               {kindLabel} · <span className="font-mono font-medium">{shortId(runId)}</span>
             </h1>
           </div>
-          <p className="mt-1 truncate text-sm text-muted-foreground" title={subtitleParts.join(" · ")}>
+          <p
+            className="mt-1 truncate text-sm text-muted-foreground"
+            title={[...subtitleParts, liveElapsedLabel].filter(Boolean).join(" · ")}
+          >
             {subtitleParts.join(" · ")}
+            {liveElapsedLabel ? (
+              <>
+                {" · "}
+                <span data-testid="live-elapsed-timer" className="tabular-nums">
+                  {liveElapsedLabel}
+                </span>
+              </>
+            ) : null}
           </p>
         </div>
 
@@ -564,7 +604,7 @@ export function RunDetail() {
           spawnedRuns={run.spawned_runs}
           runMeta={{
             created: run.created,
-            finished: run.finished ?? finishedAt,
+            finished: resolvedFinished,
             state,
             args: run.args,
           }}
