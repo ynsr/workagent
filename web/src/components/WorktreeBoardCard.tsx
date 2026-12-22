@@ -103,7 +103,7 @@ export function WorktreeBoardCard({
     entry.prodtest === "failed"
       ? "border-destructive/40 bg-destructive/10 text-destructive font-medium"
       : entry.prodtest === "blocked"
-        ? "border-[#f06445]/40 bg-[#f06445]/10 text-[#f06445] font-medium"
+        ? "border-status-needs-you/40 bg-status-needs-you/10 text-status-needs-you font-medium"
         : entry.prodtest === "passed"
           ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium"
           : "border-border bg-muted/40 text-muted-foreground"
@@ -394,7 +394,7 @@ export function WorktreeBoardCard({
                     : "text-muted-foreground",
             ].join(" ")}
           >
-            {isNeedsYou ? (
+            {isNeedsYou || statusTone === "unknown" ? (
               <StatusGlyph tone={statusTone} className="size-3.5 shrink-0" />
             ) : isWorking ? (
               <Loader2 className="size-3 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden />

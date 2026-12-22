@@ -2197,7 +2197,7 @@ def _is_live_web_run_dir(run_key: str) -> bool:
         d = _rs.runs_root() / run_key
         if not d.is_dir():
             return False
-        if _rs.read_exit(d) is not None:
+        if _rs.is_closed(d):
             return False
         pid, ticks = _rs.read_pid(d)
         if pid is None or not _store._pid_alive(pid):

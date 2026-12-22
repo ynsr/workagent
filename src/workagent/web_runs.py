@@ -658,7 +658,62 @@ def _persisted_lines(row: dict) -> list[dict]:
 
 
 
-def _persisted_summary(row: dict, *, max_event_ids: dict[int, int] | None = None) -> dict:
+def _is_persisted_row_live(
+    row: dict,
+    live_running_db_ids: set[int] | None = None,
+) -> bool:
+    """True when a persisted DB row with state='running' and exit_code=None is confirmed live.
+
+    A row is live when its ``metadata.pid`` refers to a live process (matching
+    ``pid_ticks`` when recorded), or — when no PID is recorded — when its
+    ``parent_run_id`` belongs to a running web run in the registry. Unconfirmed
+    rows fall back to ``unknown``.
+    """
+    if str(row.get("state") or "") != "running" or row.get("exit_code") is not None:
+        return False
+    import json
+    meta = row.get("metadata")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except Exception:
+            meta = None
+    if isinstance(meta, dict):
+        raw_pid = meta.get("pid")
+        if raw_pid is not None:
+            try:
+                pid = int(raw_pid)
+            except (TypeError, ValueError):
+                pid = 0
+            if pid <= 0:
+                return False
+            from . import store as _store
+            if not _store._pid_alive(pid):
+                return False
+            ticks = meta.get("pid_ticks")
+            if ticks is None:
+                return True
+            try:
+                expected_ticks = int(ticks)
+            except (TypeError, ValueError):
+                return True
+            return _store._proc_start_ticks(pid) in (None, expected_ticks)
+    parent_id = row.get("parent_run_id")
+    if parent_id is not None and live_running_db_ids:
+        try:
+            if int(parent_id) in live_running_db_ids:
+                return True
+        except (TypeError, ValueError):
+            pass
+    return False
+
+
+def _persisted_summary(
+    row: dict,
+    *,
+    max_event_ids: dict[int, int] | None = None,
+    live_running_db_ids: set[int] | None = None,
+) -> dict:
     """Map a runs-table row to the live Run summary shape (log included)."""
     import json
     from datetime import datetime
@@ -682,8 +737,10 @@ def _persisted_summary(row: dict, *, max_event_ids: dict[int, int] | None = None
             state = "failed"
         elif stored in ("finished", "preview"):
             state = "succeeded"
+        elif _is_persisted_row_live(row, live_running_db_ids):
+            state = "running"
         else:
-            # Stale DB row with no live registry entry and no exit code:
+            # Stale DB row with no live registry entry, live parent, or live PID:
             # report uncertainty rather than falsely showing "running".
             state = "unknown"
     created = 0.0
@@ -914,8 +971,11 @@ def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[di
 
     by_db_id: dict[int, dict] = {}
     live_list: list[dict] = []
+    live_running_db_ids: set[int] = set()
     if registry is not None:
         for r in list(registry.runs.values()):
+            if r.db_run_id and r.state == "running":
+                live_running_db_ids.add(int(r.db_run_id))
             if r.parent_run_id == parent_db_id:
                 item = _enrich(_summary(r))
                 if r.db_run_id:
@@ -938,7 +998,11 @@ def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[di
                 raw_step = row.get("step_index")
                 step_idx = int(raw_step) if raw_step is not None else None
                 by_db_id[rid] = _enrich(
-                    _persisted_summary(row, max_event_ids=max_event_ids),
+                    _persisted_summary(
+                        row,
+                        max_event_ids=max_event_ids,
+                        live_running_db_ids=live_running_db_ids,
+                    ),
                     wt_ref=wt_ref,
                     step_index=step_idx,
                 )

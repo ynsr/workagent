@@ -375,15 +375,23 @@ def create_app(static_dir: Path, host: str, port: int,
         try:
             from datetime import datetime
             from . import store_sqlite as _sq
-            from .web_runs import _finish_state, _pending_question_from_texts, _refresh_live_worktree_ref
+            from .web_runs import (
+                _finish_state,
+                _is_persisted_row_live,
+                _pending_question_from_texts,
+                _refresh_live_worktree_ref,
+            )
 
             with registry.lock:
                 live_runs = list(registry.runs.values())
             items: list[dict] = []
             seen_db_ids: set[int] = set()
+            live_running_db_ids: set[int] = set()
             for r in live_runs:
                 if r.db_run_id:
                     seen_db_ids.add(r.db_run_id)
+                    if r.state == "running":
+                        live_running_db_ids.add(int(r.db_run_id))
                 wref = _refresh_live_worktree_ref(r)
                 if not wref:
                     continue
@@ -411,9 +419,14 @@ def create_app(static_dir: Path, host: str, port: int,
                     exit_code = row.get("exit_code")
                     stored = str(row.get("state") or "")
                     if exit_code is None:
-                        state = "failed" if stored == "failed" else (
-                            "succeeded" if stored in ("finished", "preview") else "unknown"
-                        )
+                        if stored == "failed":
+                            state = "failed"
+                        elif stored in ("finished", "preview"):
+                            state = "succeeded"
+                        elif _is_persisted_row_live(row, live_running_db_ids):
+                            state = "running"
+                        else:
+                            state = "unknown"
                     else:
                         state = _finish_state(exit_code)
                     try:

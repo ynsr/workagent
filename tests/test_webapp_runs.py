@@ -1414,6 +1414,59 @@ def test_persisted_summary_maps_stale_running_row_to_unknown():
     assert out["state"] == "unknown"
 
 
+def test_persisted_summary_keeps_live_parent_and_live_pid_running(monkeypatch):
+    """PR #356 review: active flow-step child or live-PID CLI row stays 'running'."""
+    import os
+    from workagent import web_runs
+
+    child_row = {
+        "id": 43,
+        "command": "review",
+        "args": ["IPG-1"],
+        "state": "running",
+        "exit_code": None,
+        "parent_run_id": 10,
+        "created_at": "",
+        "file_path": "",
+        "worktree_ref": "",
+        "validation": {},
+        "truncated": False,
+    }
+    assert web_runs._persisted_summary(child_row, live_running_db_ids={10})["state"] == "running"
+    assert web_runs._persisted_summary(child_row, live_running_db_ids={99})["state"] == "unknown"
+
+    pid_row = {
+        "id": 44,
+        "command": "start",
+        "args": ["IPG-2"],
+        "state": "running",
+        "exit_code": None,
+        "metadata": {"pid": os.getpid()},
+        "created_at": "",
+        "file_path": "",
+        "worktree_ref": "",
+        "validation": {},
+        "truncated": False,
+    }
+    assert web_runs._persisted_summary(pid_row)["state"] == "running"
+
+    dead_pid_row = {**pid_row, "metadata": {"pid": 99999999}}
+    monkeypatch.setattr("workagent.store._pid_alive", lambda _pid: False)
+    assert web_runs._persisted_summary(dead_pid_row)["state"] == "unknown"
+
+    # A recorded dead child PID must stay 'unknown' even if its parent is live.
+    dead_child_row = {**child_row, "metadata": {"pid": 99999999}}
+    assert web_runs._persisted_summary(dead_child_row, live_running_db_ids={10})["state"] == "unknown"
+
+    # PID reuse detected via pid_ticks mismatch must report 'unknown'.
+    monkeypatch.setattr("workagent.store._pid_alive", lambda _pid: True)
+    monkeypatch.setattr("workagent.store._proc_start_ticks", lambda _pid: 222)
+    reused_pid_row = {**pid_row, "metadata": {"pid": os.getpid(), "pid_ticks": 111}}
+    assert web_runs._persisted_summary(reused_pid_row)["state"] == "unknown"
+    matching_pid_row = {**pid_row, "metadata": {"pid": os.getpid(), "pid_ticks": 222}}
+    assert web_runs._persisted_summary(matching_pid_row)["state"] == "running"
+
+
 def test_persisted_summary_maps_step_rows_to_real_command():
     """Step rows render a runnable argv; legacy [ref] never reads a kind."""
     from workagent import web_runs

@@ -219,6 +219,17 @@ def test_rehydrate_finalizes_dead_run_db_row(isolated_config):
     assert row["exit_code"] is None
 
 
+def test_is_live_web_run_dir_false_for_unknown_marker(isolated_config):
+    """PR #356 review: run dir marked unknown is treated as closed, not live."""
+    import os
+    from workagent import run_store, store_sqlite as _sq
+
+    d = run_store.new_run_dir("unknownmark1")
+    run_store.write_pid(d, os.getpid(), None)
+    run_store.write_unknown(d)
+    assert _sq._is_live_web_run_dir("unknownmark1") is False
+
+
 def test_rehydrate_reconciles_orphaned_web_run_rows(isolated_config):
     """Orphaned web-run rows whose run_dir was already pruned are reconciled from child runs."""
     from workagent import store_sqlite as _sq, web_runs

@@ -728,6 +728,9 @@ def register_runs_routes(app, registry) -> None:
             live = [r for r in live if r.get("worktree_ref") == wt_filter]
         live_ids = {str(r["id"]) for r in live}
         live_db_ids = {r.db_run_id for r in runs if r.db_run_id}
+        live_running_db_ids = {
+            int(r.db_run_id) for r in runs if r.db_run_id and r.state == "running"
+        }
         live_by_db_id = {f"db-{r.db_run_id}": r.id for r in runs if r.db_run_id}
         persisted: list[dict] = []
         try:
@@ -740,7 +743,7 @@ def register_runs_routes(app, registry) -> None:
             ):
                 if int(row["id"]) in live_db_ids or f"db-{row['id']}" in live_ids:
                     continue
-                summary = _persisted_summary(row)
+                summary = _persisted_summary(row, live_running_db_ids=live_running_db_ids)
                 pid = summary.get("parent_run_id")
                 if pid and pid in live_by_db_id:
                     summary["parent_run_id"] = live_by_db_id[pid]
@@ -769,7 +772,13 @@ def register_runs_routes(app, registry) -> None:
             row = _persisted_row(run_id)
             if row is None:
                 raise
-            out = _persisted_summary(row)
+            with registry.lock:
+                live_running_db_ids = {
+                    int(r.db_run_id)
+                    for r in registry.runs.values()
+                    if r.db_run_id and r.state == "running"
+                }
+            out = _persisted_summary(row, live_running_db_ids=live_running_db_ids)
             out["lines"] = _persisted_lines(row)
             if out["state"] == "running":
                 out["pending_question"] = _pending_question_from_texts(

@@ -269,4 +269,38 @@ describe("WorktreeBoard", () => {
     const pt = within(card).getByText("PT: failed")
     expect(pt.className).toContain("text-destructive")
   })
+
+  it("uses semantic needs-you token for PT: blocked and renders CircleHelp for unknown run state (PR #356)", () => {
+    render(
+      <WorktreeBoard
+        worktrees={{
+          "jira:IPG-10": {
+            issue: "IPG-10",
+            branch: "feat/IPG-10",
+            pr_detail: { number: 100, state: "merged", title: "Blocked PR", author: "alice", url: "https://x/100", tool: "gh" },
+            prodtest: "blocked",
+            kanban_column: "needs_you",
+            display_status: "Prodtest blocked",
+            attention_reason: "prodtest_blocked",
+          },
+          "jira:IPG-11": {
+            issue: "IPG-11",
+            branch: "feat/IPG-11",
+            kanban_column: "in_review",
+            display_status: "Run state unknown",
+          },
+        }}
+        actions={noopActions}
+      />,
+    )
+
+    const blockedCard = screen.getByTestId("board-card-jira:IPG-10")
+    const pt = within(blockedCard).getByText("PT: blocked")
+    expect(pt.className).toContain("text-status-needs-you")
+    expect(pt.className).not.toContain("#f06445")
+
+    const unknownCard = screen.getByTestId("board-card-jira:IPG-11")
+    expect(within(unknownCard).getByText("Run state unknown")).toBeInTheDocument()
+    expect(unknownCard.querySelector('svg[data-icon="CircleHelp"]')).not.toBeNull()
+  })
 })
