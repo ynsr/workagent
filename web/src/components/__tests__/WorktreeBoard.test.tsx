@@ -188,4 +188,119 @@ describe("WorktreeBoard", () => {
     expect(within(card).getByText("Review")).toBeInTheDocument()
     expect(within(card).queryByText("Working · agy")).toBeNull()
   })
+
+  it("always shows display_status for needs_you cards even when a flow exists (#307)", () => {
+    const flows: FlowRow[] = [
+      {
+        id: 20,
+        template_label: "ship",
+        worktree_ref: "jira:IPG-3",
+        repo_snapshot: {},
+        status: "running",
+        current_step: 0,
+        step_results: [],
+        effective_steps: [{ kind: "start" }, { kind: "review" }],
+        created_at: "2026-01-01T00:00:00Z",
+        modified_at: "2026-01-01T00:01:00Z",
+      },
+    ]
+    render(
+      <WorktreeBoard
+        worktrees={{ "jira:IPG-3": sampleWorktrees["jira:IPG-3"]! }}
+        actions={noopActions}
+        flows={flows}
+      />,
+    )
+
+    const card = screen.getByTestId("board-card-jira:IPG-3")
+    expect(within(card).getByText("Waiting for your answer")).toBeInTheDocument()
+    expect(within(card).queryByLabelText("Flow ship progress")).toBeNull()
+  })
+
+  it("does not let a historical completed flow hide display_status (#307)", () => {
+    const flows: FlowRow[] = [
+      {
+        id: 21,
+        template_label: "ship",
+        worktree_ref: "jira:IPG-4",
+        repo_snapshot: {},
+        status: "done",
+        current_step: 1,
+        step_results: [{ kind: "start", status: "ok", run_id: "r1" }],
+        effective_steps: [{ kind: "start" }, { kind: "review" }],
+        created_at: "2026-01-01T00:00:00Z",
+        modified_at: "2026-01-01T00:01:00Z",
+      },
+    ]
+    render(
+      <WorktreeBoard
+        worktrees={{ "jira:IPG-4": sampleWorktrees["jira:IPG-4"]! }}
+        actions={noopActions}
+        flows={flows}
+      />,
+    )
+
+    const card = screen.getByTestId("board-card-jira:IPG-4")
+    expect(within(card).getByText("CI running")).toBeInTheDocument()
+    expect(within(card).queryByLabelText("Flow ship progress")).toBeNull()
+  })
+
+  it("styles PT: failed destructively and places post-release prodtest failure in Needs you (#307)", () => {
+    render(
+      <WorktreeBoard
+        worktrees={{
+          "jira:IPG-9": {
+            issue: "IPG-9",
+            branch: "feat/IPG-9",
+            pr_detail: { number: 99, state: "merged", title: "Released PR", author: "alice", url: "https://x/99", tool: "gh" },
+            prodtest: "failed",
+            kanban_column: "needs_you",
+            display_status: "Prodtest failed",
+            attention_reason: "prodtest_failed",
+          },
+        }}
+        actions={noopActions}
+      />,
+    )
+
+    const needsLane = screen.getByTestId("board-lane-needs_you")
+    const card = within(needsLane).getByTestId("board-card-jira:IPG-9")
+    expect(within(card).getByText("Prodtest failed")).toBeInTheDocument()
+    const pt = within(card).getByText("PT: failed")
+    expect(pt.className).toContain("text-destructive")
+  })
+
+  it("uses semantic needs-you token for PT: blocked and renders CircleHelp for unknown run state (PR #356)", () => {
+    render(
+      <WorktreeBoard
+        worktrees={{
+          "jira:IPG-10": {
+            issue: "IPG-10",
+            branch: "feat/IPG-10",
+            pr_detail: { number: 100, state: "merged", title: "Blocked PR", author: "alice", url: "https://x/100", tool: "gh" },
+            prodtest: "blocked",
+            kanban_column: "needs_you",
+            display_status: "Prodtest blocked",
+            attention_reason: "prodtest_blocked",
+          },
+          "jira:IPG-11": {
+            issue: "IPG-11",
+            branch: "feat/IPG-11",
+            kanban_column: "in_review",
+            display_status: "Run state unknown",
+          },
+        }}
+        actions={noopActions}
+      />,
+    )
+
+    const blockedCard = screen.getByTestId("board-card-jira:IPG-10")
+    const pt = within(blockedCard).getByText("PT: blocked")
+    expect(pt.className).toContain("text-status-needs-you")
+    expect(pt.className).not.toContain("#f06445")
+
+    const unknownCard = screen.getByTestId("board-card-jira:IPG-11")
+    expect(within(unknownCard).getByText("Run state unknown")).toBeInTheDocument()
+    expect(unknownCard.querySelector('svg[data-icon="CircleHelp"]')).not.toBeNull()
+  })
 })

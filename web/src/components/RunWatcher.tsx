@@ -18,6 +18,8 @@ function stateToast(
       return { message: `${label} — needs input`, kind: "warning" }
     case "cancelled":
       return { message: `${label} — cancelled`, kind: "info" }
+    case "unknown":
+      return { message: `${label} — state unknown`, kind: "warning" }
     case "running":
       return { message: `${label} — running`, kind: "info" }
   }

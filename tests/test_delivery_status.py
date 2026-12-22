@@ -287,3 +287,70 @@ def test_ci_cancelled_is_not_a_failure():
         }
     )
     assert behind["display_status"] == "Behind base by 3 commits"
+
+
+def test_prodtest_failed_and_blocked_after_release_need_you():
+    """Issue #307 (F-03): failed/blocked prod-test after merge must route to needs_you."""
+    failed = derive_delivery_status(
+        {"pr_detail": {"state": "merged"}, "prodtest": "failed"}
+    )
+    assert failed == {
+        "kanban_column": "needs_you",
+        "display_status": "Prodtest failed",
+        "attention_reason": "prodtest_failed",
+    }
+
+    blocked = derive_delivery_status(
+        {"pr_detail": {"state": "merged"}, "prodtest": "blocked"}
+    )
+    assert blocked == {
+        "kanban_column": "needs_you",
+        "display_status": "Prodtest blocked",
+        "attention_reason": "prodtest_blocked",
+    }
+
+
+def test_failed_run_with_open_mr_needs_you():
+    """Issue #307: failed run outranks open/green MR."""
+    entry = {
+        "pr_detail": {"state": "open", "number": 99},
+        "ci": "success",
+        "reviews_detail": {"reviews": 1, "unresolved": 0, "resolved": 1},
+        "commits_detail": {"behind": 0, "ahead": 2},
+    }
+    res = derive_delivery_status(entry, [{"state": "failed", "command": "review"}], [])
+    assert res == {
+        "kanban_column": "needs_you",
+        "display_status": "Run failed · Review",
+        "attention_reason": "run_failed",
+    }
+
+
+def test_pending_question_with_active_run_needs_you():
+    """Issue #307: pending Ask-tool question on an active run outranks working."""
+    entry = {"harness": "agy 999", "pr_detail": {"state": "open", "number": 12}}
+    runs = [{"state": "running", "command": "start", "pending_question": {"qid": "q1", "text": "Proceed?"}}]
+    res = derive_delivery_status(entry, runs, [])
+    assert res == {
+        "kanban_column": "needs_you",
+        "display_status": "Waiting for your answer",
+        "attention_reason": "pending_question",
+    }
+
+
+def test_unknown_run_state_surfaces_honestly():
+    """Issue #307 (F-06): unknown run never pretends to be working or failed."""
+    no_pr = derive_delivery_status({}, [{"state": "unknown", "command": "sync"}], [])
+    assert no_pr == {
+        "kanban_column": "in_review",
+        "display_status": "Run state unknown",
+        "attention_reason": None,
+    }
+
+    open_pr = derive_delivery_status(
+        {"pr_detail": {"state": "open"}, "ci": "running"},
+        [{"state": "unknown", "command": "sync"}],
+        [],
+    )
+    assert open_pr["kanban_column"] == "in_review"
+    assert open_pr["attention_reason"] is None

@@ -195,7 +195,7 @@ def test_rehydrate_finalizes_run_finished_during_downtime(isolated_config):
 
 
 def test_rehydrate_finalizes_dead_run_db_row(isolated_config):
-    """If a detached run's process died while serve was down, rehydrate marks its DB row failed."""
+    """If a detached run's process died while serve was down, rehydrate marks its DB row unknown (#307)."""
     from workagent import run_store, store_sqlite as _sq, web_runs
     from workagent.webapp import Registry
 
@@ -215,8 +215,19 @@ def test_rehydrate_finalizes_dead_run_db_row(isolated_config):
     assert "downdead1" in out["closed"]
     row = _sq.get_run(db, rid, include_deleted_worktrees=True)
     assert row is not None
-    assert row["state"] == "failed"
-    assert row["exit_code"] == -1
+    assert row["state"] == "unknown"
+    assert row["exit_code"] is None
+
+
+def test_is_live_web_run_dir_false_for_unknown_marker(isolated_config):
+    """PR #356 review: run dir marked unknown is treated as closed, not live."""
+    import os
+    from workagent import run_store, store_sqlite as _sq
+
+    d = run_store.new_run_dir("unknownmark1")
+    run_store.write_pid(d, os.getpid(), None)
+    run_store.write_unknown(d)
+    assert _sq._is_live_web_run_dir("unknownmark1") is False
 
 
 def test_rehydrate_reconciles_orphaned_web_run_rows(isolated_config):

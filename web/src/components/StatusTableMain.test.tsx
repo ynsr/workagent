@@ -175,3 +175,79 @@ describe("StatusTable standalone repos prop", () => {
     expect(screen.queryByRole("button", { name: /^review$/i })).toBeNull()
   })
 })
+
+describe("StatusTable fixed StatusGlyph column (#307)", () => {
+  it("renders truthful status tones and updates expanded-row colSpan to 11", () => {
+    const { container } = renderTable({
+      "jira:IPG-1": {
+        worktree: "/tmp/wt1",
+        branch: "b1",
+        pr_detail: { number: 1, state: "open", url: "https://x/1" },
+        kanban_column: "needs_you",
+        display_status: "Run failed · Review",
+        attention_reason: "run_failed",
+        wt_valid: true,
+      },
+      "jira:IPG-2": {
+        worktree: "/tmp/wt2",
+        branch: "b2",
+        pr_detail: { number: 2, state: "merged", url: "https://x/2" },
+        prodtest: "failed",
+        kanban_column: "needs_you",
+        display_status: "Prodtest failed",
+        attention_reason: "prodtest_failed",
+        wt_valid: true,
+      },
+      "jira:IPG-3": {
+        worktree: "/tmp/wt3",
+        branch: "b3",
+        kanban_column: "needs_you",
+        display_status: "Waiting for your answer",
+        attention_reason: "pending_question",
+        wt_valid: true,
+      },
+      "jira:IPG-4": {
+        worktree: "/tmp/wt4",
+        branch: "b4",
+        kanban_column: "working",
+        display_status: "Working · agy",
+        wt_valid: true,
+      },
+      "jira:IPG-5": {
+        worktree: "/tmp/wt5",
+        branch: "b5",
+        pr_detail: { number: 5, state: "open", url: "https://x/5" },
+        kanban_column: "ready_to_merge",
+        display_status: "Ready to merge",
+        wt_valid: true,
+      },
+      "jira:IPG-6": {
+        worktree: "/tmp/wt6",
+        branch: "b6",
+        kanban_column: "in_review",
+        display_status: "Run state unknown",
+        wt_valid: true,
+      },
+    })
+
+    const headerCells = container.querySelectorAll("thead th")
+    expect(headerCells).toHaveLength(11)
+
+    const expandedCells = container.querySelectorAll("tbody td[colspan]")
+    expect(expandedCells.length).toBeGreaterThanOrEqual(1)
+    for (const cell of expandedCells) {
+      expect(cell.getAttribute("colspan")).toBe("11")
+    }
+
+    const tones = Array.from(container.querySelectorAll("[data-status-tone]")).map((el) => ({
+      tone: el.getAttribute("data-status-tone"),
+      title: el.getAttribute("title"),
+    }))
+    expect(tones).toContainEqual({ tone: "failed", title: "Run failed · Review" })
+    expect(tones).toContainEqual({ tone: "failed", title: "Prodtest failed" })
+    expect(tones).toContainEqual({ tone: "needs-you", title: "Waiting for your answer" })
+    expect(tones).toContainEqual({ tone: "working", title: "Working · agy" })
+    expect(tones).toContainEqual({ tone: "ready", title: "Ready to merge" })
+    expect(tones).toContainEqual({ tone: "unknown", title: "Run state unknown" })
+  })
+})

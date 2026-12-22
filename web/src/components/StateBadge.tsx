@@ -6,7 +6,8 @@ const RUN_STATES: Record<RunState, { label: string; tone: StatusTone }> = {
   succeeded: { label: "Succeeded", tone: "done" },
   failed: { label: "Failed", tone: "failed" },
   needs_input: { label: "Needs input", tone: "needs-you" },
-  cancelled: { label: "Cancelled", tone: "idle" },
+  cancelled: { label: "Cancelled", tone: "cancelled" },
+  unknown: { label: "Unknown", tone: "unknown" },
 }
 
 export function RunStateBadge({ state, className }: { state: RunState; className?: string }) {

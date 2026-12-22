@@ -41,8 +41,10 @@ const ATTENTION_PRIORITY: Record<string, number> = {
   needs_input: 1,
   flow_paused: 2,
   run_failed: 3,
-  ci_failed: 4,
-  unresolved_comments: 5,
+  prodtest_failed: 4,
+  prodtest_blocked: 5,
+  ci_failed: 6,
+  unresolved_comments: 7,
 }
 
 function attentionRank(entry: WorktreeEntry): number {

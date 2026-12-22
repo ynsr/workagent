@@ -1367,7 +1367,7 @@ SESSION_TYPES = ("start", "review", "sync", "fix_comments", "custom_action",
                  "cleanup", "release")
 
 #: Allowed values for runs.state — the lifecycle of one execution row.
-RUN_STATES = ("running", "finished", "failed", "preview")
+RUN_STATES = ("running", "finished", "failed", "preview", "unknown")
 
 #: Fix-comments prompt header — the only surviving discriminator for history
 #: rows (initiator_command carries the harness name, never the subcommand).
@@ -1660,8 +1660,8 @@ def finish_run(path: Path, run_id: int, state: str, *,
                output_tokens: int | None = None,
                cached_tokens: int | None = None,
                cost_usd: float | None = None) -> None:
-    """Set a run's terminal state (finished/failed/preview) and optional telemetry."""
-    if state not in ("finished", "failed", "preview"):
+    """Set a run's terminal state (finished/failed/preview/unknown) and optional telemetry."""
+    if state not in ("finished", "failed", "preview", "unknown"):
         raise ValueError(f"unknown run state: {state!r}")
     now = datetime.now(timezone.utc)
     finished_iso = now.isoformat()
@@ -2197,7 +2197,7 @@ def _is_live_web_run_dir(run_key: str) -> bool:
         d = _rs.runs_root() / run_key
         if not d.is_dir():
             return False
-        if _rs.read_exit(d) is not None:
+        if _rs.is_closed(d):
             return False
         pid, ticks = _rs.read_pid(d)
         if pid is None or not _store._pid_alive(pid):

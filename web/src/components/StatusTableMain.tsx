@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { WorktreeDetail } from "@/components/WorktreeDetail"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { CiBadge, IssueStatusBadge, PrBadge } from "@/components/StateBadge"
+import { StatusGlyph, StatusLabel, deliveryStatusTone } from "@/components/StatusGlyph"
 import { EmptyState } from "@/components/StatusFeedback"
 import { cn } from "@/lib/utils"
 import type { StatusTableActions, StatusTableEmbed, StatusTableSelection } from "@/components/StatusTable"
@@ -413,6 +414,9 @@ export function StatusTable({
                       aria-label="Select all visible worktrees"
                     />
                   </TableHead>
+                  <TableHead className="w-9 text-center">
+                    <span className="sr-only">Status</span>
+                  </TableHead>
                   <TableHead>Worktree</TableHead>
                   <TableHead className="w-28 text-center">Issue</TableHead>
                   <TableHead>{showWorktree ? "Path" : "Branch"}</TableHead>
@@ -430,6 +434,10 @@ export function StatusTable({
                   if (!entry) return null
                   const detailOpen = expanded === key
                   const invalid = entry.wt_valid === false
+                  const statusTone = deliveryStatusTone(entry)
+                  const statusLabel =
+                    entry.display_status ||
+                    (entry.kanban_column ? entry.kanban_column.replace(/_/g, " ") : "Unknown status")
                   return (
                     <Fragment key={key}>
                       <TableRow tabIndex={0} aria-selected={sel.has(key)} data-state={sel.has(key) ? "selected" : undefined} data-focused={focusedKey === key ? "true" : undefined} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); navigate(`/worktrees/${encodeURIComponent(key)}`) } }} onClick={(e) => { const t = e.target as HTMLElement; if (t.closest("a,button,[role=checkbox],input")) return; setExpanded((cur) => (cur === key ? null : key)) }} className={cn("group relative cursor-pointer", sel.has(key) ? "data-[state=selected]:bg-muted/50" : undefined, invalid ? "bg-destructive/5" : undefined, focusedKey === key ? "bg-accent/50 ring-1 ring-inset ring-primary/40" : undefined)}>
@@ -444,6 +452,16 @@ export function StatusTable({
                             }}
                             aria-label={`Select ${key}`}
                           />
+                        </TableCell>
+                        <TableCell className="w-9 text-center">
+                          <span
+                            className="inline-flex items-center justify-center"
+                            title={statusLabel}
+                            data-status-tone={statusTone}
+                          >
+                            <span className="sr-only">{statusLabel}</span>
+                            <StatusGlyph tone={statusTone} />
+                          </span>
                         </TableCell>
                         <TableCell className="max-w-48 font-medium">
                           <span className="flex min-w-0 items-center gap-1.5">
@@ -550,7 +568,7 @@ export function StatusTable({
                       </TableRow>
                       <TableRow className="hover:bg-transparent">
                         <TableCell
-                          colSpan={9}
+                          colSpan={11}
                           className={detailOpen ? "py-1" : "border-0 !p-0"}
                         >
                           <DetailReveal open={detailOpen}>
@@ -635,6 +653,14 @@ export function StatusTable({
                         {showWorktree ? shortWorktreePath(entry.worktree) || "—" : entry.branch ?? "—"}
                       </dd>
                     </div>
+                    {entry.display_status ? (
+                      <div className="flex items-baseline gap-2">
+                        <dt className="w-16 shrink-0 text-xs text-muted-foreground">Status</dt>
+                        <dd>
+                          <StatusLabel tone={deliveryStatusTone(entry)}>{entry.display_status}</StatusLabel>
+                        </dd>
+                      </div>
+                    ) : null}
                     {entry.issue_status ? (
                       <div className="flex items-baseline gap-2">
                         <dt className="w-16 shrink-0 text-xs text-muted-foreground">Issue</dt>

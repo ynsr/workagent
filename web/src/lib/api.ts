@@ -485,6 +485,7 @@ export type RunState =
   | "failed"
   | "needs_input"
   | "cancelled"
+  | "unknown"
 
 export interface Run {
   id: string

@@ -89,7 +89,7 @@ Jira rows are keyed `jira:KEY@repo` (e.g. `jira:IPG-932@projectx`); bare
     "unresolved_threads": 0
 }
 ```
-`failing_checks` lists names of currently failing normalized PR checks (`pr_checks`); `unresolved_threads` is the count of unresolved review threads.
+`failing_checks` lists names of currently failing normalized PR checks (`pr_checks`); `unresolved_threads` is the count of unresolved review threads. `attention_reason` (when `kanban_column == "needs_you"`) is one of `pending_question` | `needs_input` | `flow_paused` | `run_failed` | `prodtest_failed` | `prodtest_blocked` | `ci_failed` | `unresolved_comments`.
 
 ### `GET /api/worktrees/{ref}/timeline?limit=100&fetch_logs=false` → normalized PR checks, review threads & feedback timeline
 Returns `404` when `ref` does not match any linked worktree. When `fetch_logs=true`, refreshes missing CI checks and populates `log_tail` (last 50 lines of terminal output, ANSI-stripped) on failing GitHub/GitLab CI checks before returning.
@@ -656,9 +656,10 @@ SIGTERM→SIGKILL the terminal-origin agent behind a worktree ref (the `--termin
 
 ## Run states
 `running` → `succeeded` (exit 0) | `failed` (exit 1 or other non-zero)
-| `needs_input` (exit 2) | `cancelled`. A `needs_input` run shows its
-captured stderr and offers **Re-run** (same command/args, `confirm`
-preset as before).
+| `needs_input` (exit 2) | `cancelled` | `unknown` (stale or unconfirmed run
+whose exit code was not recorded, e.g. dead PID after restart). A `needs_input`
+run shows its captured stderr and offers **Re-run** (same command/args,
+`confirm` preset as before).
 
 ## Client conventions
 - TanStack Query for reads; poll `GET /api/status` every 15 s while the
