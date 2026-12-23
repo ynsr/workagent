@@ -23,7 +23,7 @@ Work on `{{ISSUE_REF}}` inside `{{WORKTREE}}` (and any `{{RELATED_WORKTREES}}` w
 - Otherwise:
   - If any spec/plan files exist in the worktree or repo, read and use them before implementing.
 - At the end of the session:
-  - If there are production-affecting code changes (prod source, docs, or config), commit, push to `origin/{{BRANCH}}`, and open a PR/MR to the default branch.
+  - If there are production-affecting code changes (prod source, docs, or config), commit, push to `origin/{{BRANCH}}`, and open a PR/MR to the default branch. Opening PR/MR to the default branch IS MANDATORY and is a **MUST HAVE** for prod-affecting changes.
   - If there are no code changes, do not commit — report that.
   - For non-prod work (testing released features/bugs, reports, analysis, ops tasks), do not push or open a PR/MR.
 - Branch contract: commit in `{{WORKTREE}}` and push only to `origin/{{BRANCH}}`. Never create or push a different branch.
