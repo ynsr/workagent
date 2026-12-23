@@ -9,6 +9,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
+import { Pressable } from "@/components/ui/pressable"
 
 /** Curated icon list for the picker (all verified in ACTION_ICON_REGISTRY). */
 export const ACTION_ICONS = [
@@ -89,20 +90,20 @@ export function IconPicker({ value, onChange, id }: {
         />
         <div className="max-h-56 overflow-auto py-1">
           {query && !known ? (
-            <button
+            <Pressable
               type="button"
               onClick={commitCustom}
               className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground"
             >
               <ActionIcon name={query} className="size-4 shrink-0" />
               <span className="truncate">Use &ldquo;{query}&rdquo;</span>
-            </button>
+            </Pressable>
           ) : null}
           {filtered.length === 0 ? (
             <p className="px-2 py-1.5 text-sm text-muted-foreground">No matches.</p>
           ) : null}
           {filtered.map((n) => (
-            <button
+            <Button variant="ghost"
               key={n}
               type="button"
               role="option"
@@ -115,7 +116,7 @@ export function IconPicker({ value, onChange, id }: {
             >
               <ActionIcon name={n} className="size-4 shrink-0" />
               <span className="truncate">{n}</span>
-            </button>
+            </Button>
           ))}
         </div>
       </PopoverContent>

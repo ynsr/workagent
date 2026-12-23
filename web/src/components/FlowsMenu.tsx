@@ -129,7 +129,7 @@ export function FlowsMenu({ selected }: { selected: Set<string> }) {
             </p>
           ) : (
             listed.map((t) => (
-              <button
+              <Button variant="ghost"
                 key={t.label}
                 type="button"
                 onClick={() => handlePick(t)}
@@ -145,7 +145,7 @@ export function FlowsMenu({ selected }: { selected: Set<string> }) {
                 <span className="shrink-0 font-mono text-xs text-muted-foreground">
                   {t.steps?.length ?? 0}
                 </span>
-              </button>
+              </Button>
             ))
           )}
         </PopoverContent>

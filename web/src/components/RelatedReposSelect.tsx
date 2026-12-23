@@ -73,7 +73,7 @@ export function RelatedReposSelect({
         {options.map((name) => {
           const checked = value.includes(name)
           return (
-            <button
+            <Button variant="ghost"
               key={name}
               type="button"
               role="checkbox"
@@ -85,7 +85,7 @@ export function RelatedReposSelect({
                 : "rounded-md border px-2.5 py-1 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"}
             >
               {checked ? `✓ ${name}` : name}
-            </button>
+            </Button>
           )
         })}
       </div>
@@ -126,7 +126,7 @@ function RelatedReposDropdown({
         {options.map((name) => {
           const checked = value.includes(name)
           return (
-            <button
+            <Button variant="ghost"
               key={name}
               type="button"
               role="option"
@@ -136,7 +136,7 @@ function RelatedReposDropdown({
             >
               <Check aria-hidden className={cn("size-4 shrink-0", checked ? "opacity-100" : "opacity-0")} />
               <span className="truncate">{name}</span>
-            </button>
+            </Button>
           )
         })}
       </PopoverContent>

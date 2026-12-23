@@ -264,9 +264,9 @@ export function Trackers() {
                 {isError ? (
                   <p role="alert" className="mb-3 text-sm text-destructive">
                     {errorText(error)}{" "}
-                    <button type="button" onClick={() => void refetch()} className="underline underline-offset-2">
+                    <Button variant="ghost" type="button" onClick={() => void refetch()} className="underline underline-offset-2">
                       Retry
-                    </button>
+                    </Button>
                   </p>
                 ) : null}
                 {/* Table ≥sm */}

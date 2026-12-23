@@ -20,6 +20,7 @@ import type { StatusTableActions } from "@/components/StatusTable"
 import { FlowStepper } from "@/components/FlowStepper"
 import { StatusGlyph, deliveryStatusTone } from "@/components/StatusGlyph"
 import { Button } from "@/components/ui/button"
+import { Tooltip } from "@/components/ui/tooltip"
 import { Checkbox } from "@/components/ui/checkbox"
 
 export interface WorktreeBoardCardProps {
@@ -197,72 +198,73 @@ export function WorktreeBoardCard({
 
         <div className="flex shrink-0 items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
           {actions.onRefresh ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              title="Refresh status"
-              aria-label={`Refresh ${worktreeKey}`}
-              disabled={isRefreshing}
-              onClick={(e) => {
-                e.stopPropagation()
-                actions.onRefresh?.(worktreeKey)
-              }}
-            >
-              <Repeat
-                className={`size-3.5 ${isRefreshing ? "animate-spin motion-reduce:animate-none" : ""}`}
-                aria-hidden
-              />
-            </Button>
+            <Tooltip label="Refresh status">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Refresh ${worktreeKey}`}
+                aria-disabled={isRefreshing ? true : undefined}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (isRefreshing) return
+                  actions.onRefresh?.(worktreeKey)
+                }}
+              >
+                <Repeat
+                  className={`size-3.5 ${isRefreshing ? "animate-spin motion-reduce:animate-none" : ""}`}
+                  aria-hidden
+                />
+              </Button>
+            </Tooltip>
           ) : null}
           {actions.onSync ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              title="Sync"
-              aria-label={`Sync ${worktreeKey}`}
-              onClick={(e) => {
-                e.stopPropagation()
-                actions.onSync?.(worktreeKey)
-              }}
-            >
-              <RefreshCw className="size-3.5" aria-hidden />
-            </Button>
+            <Tooltip label="Sync">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Sync ${worktreeKey}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  actions.onSync?.(worktreeKey)
+                }}
+              >
+                <RefreshCw className="size-3.5" aria-hidden />
+              </Button>
+            </Tooltip>
           ) : null}
           {actions.onReview ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              title="Review"
-              aria-label={`Review ${worktreeKey}`}
-              onClick={(e) => {
-                e.stopPropagation()
-                actions.onReview?.(worktreeKey)
-              }}
-            >
-              <GitPullRequest className="size-3.5" aria-hidden />
-            </Button>
+            <Tooltip label="Review">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Review ${worktreeKey}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  actions.onReview?.(worktreeKey)
+                }}
+              >
+                <GitPullRequest className="size-3.5" aria-hidden />
+              </Button>
+            </Tooltip>
           ) : null}
           {unresolved > 0 && actions.onFixComments ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-7"
-              title="Fix comments"
-              aria-label={`Fix comments ${worktreeKey}`}
-              onClick={(e) => {
-                e.stopPropagation()
-                actions.onFixComments?.(worktreeKey)
-              }}
-            >
-              <Wrench className="size-3.5" aria-hidden />
-            </Button>
+            <Tooltip label="Fix comments">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Fix comments ${worktreeKey}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  actions.onFixComments?.(worktreeKey)
+                }}
+              >
+                <Wrench className="size-3.5" aria-hidden />
+              </Button>
+            </Tooltip>
           ) : null}
           <Button
             type="button"

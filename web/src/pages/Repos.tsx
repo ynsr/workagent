@@ -379,9 +379,9 @@ export function Repos() {
                 {isError ? (
                   <p role="alert" className="mb-3 text-sm text-destructive">
                     {errorText(error)}{" "}
-                    <button type="button" onClick={() => void refetch()} className="underline underline-offset-2">
+                    <Button variant="ghost" type="button" onClick={() => void refetch()} className="underline underline-offset-2">
                       Retry
-                    </button>
+                    </Button>
                   </p>
                 ) : null}
                 {/* Table ≥sm */}
@@ -423,7 +423,7 @@ export function Repos() {
                             )}
                           </TableCell>
                           <TableCell className="font-mono text-[13px]">
-                            <button
+                            <Button variant="ghost"
                               type="button"
                               onClick={() => void handleEditBranches(r)}
                               title={`Edit branches for ${r.name}`}
@@ -434,10 +434,10 @@ export function Repos() {
                               ) : (
                                 <span className="text-muted-foreground">set branches</span>
                               )}
-                            </button>
+                            </Button>
                           </TableCell>
                           <TableCell className="max-w-48 font-mono text-[13px]">
-                            <button
+                            <Button variant="ghost"
                               type="button"
                               onClick={() => void handleEditPreRelease(r)}
                               title={`Edit pre-release gate for ${r.name}`}
@@ -448,20 +448,20 @@ export function Repos() {
                               ) : (
                                 <span className="text-muted-foreground">set gate</span>
                               )}
-                            </button>
+                            </Button>
                           </TableCell>
                           <TableCell className="max-w-48 font-mono text-[13px]">
-                            <button
+                            <Button variant="ghost"
                               type="button"
                               onClick={() => setOverlayRepo(r)}
                               title={`Edit overlay buttons for ${r.name}`}
                               className="rounded underline decoration-dotted underline-offset-4 hover:text-foreground"
                             >
                               {overlaySummary(r)}
-                            </button>
+                            </Button>
                           </TableCell>
                           <TableCell className="max-w-48 font-mono text-[13px]">
-                            <button
+                            <Button variant="ghost"
                               type="button"
                               onClick={() => void handleEditCiIgnore(r)}
                               title={`Edit CI ignore patterns for ${r.name}`}
@@ -472,7 +472,7 @@ export function Repos() {
                               ) : (
                                 <span className="text-muted-foreground">set ignore</span>
                               )}
-                            </button>
+                            </Button>
                           </TableCell>
                           <TableCell>
                             <div className="flex flex-col gap-1 text-xs">
@@ -536,20 +536,20 @@ export function Repos() {
                       <p className="mt-1 break-all font-mono text-[13px] text-muted-foreground">
                         {r.path}
                       </p>
-                      <button
+                      <Button variant="ghost"
                         type="button"
                         onClick={() => void handleEditPreRelease(r)}
                         className="mt-1 block max-w-full truncate text-left font-mono text-[13px] text-muted-foreground underline decoration-dotted underline-offset-4"
                       >
                         {r.commands?.["pre-release"] ? `gate: ${r.commands["pre-release"]}` : "set gate"}
-                      </button>
-                      <button
+                      </Button>
+                      <Button variant="ghost"
                         type="button"
                         onClick={() => void handleEditCiIgnore(r)}
                         className="mt-1 block max-w-full truncate text-left font-mono text-[13px] text-muted-foreground underline decoration-dotted underline-offset-4"
                       >
                         {(r.ci_ignore ?? []).length ? `ci ignore: ${(r.ci_ignore ?? []).join(", ")}` : "set ci ignore"}
-                      </button>
+                      </Button>
                       <div className="mt-3 flex items-center justify-between gap-2 border-t pt-1">
                         <span className="font-mono text-xs text-muted-foreground">
                           {r.default_branch || r.release_branch

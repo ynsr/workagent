@@ -8,6 +8,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
+import { Pressable } from "@/components/ui/pressable"
 
 export interface SelectOptionItem {
   value: string
@@ -185,13 +186,13 @@ export function SearchableSelect({ value, options, onChange, placeholder, allowC
         {error ? (
           <p className="flex items-center gap-2 px-2 py-2 text-sm text-destructive" role="alert">
             <span>{error}</span>
-            <button
+            <Button variant="ghost"
               type="button"
               onClick={retry}
               className="inline-flex items-center gap-1 underline underline-offset-2"
             >
               <RefreshCw aria-hidden className="size-3.5" /> Retry
-            </button>
+            </Button>
           </p>
         ) : null}
         {warning ? (
@@ -202,19 +203,19 @@ export function SearchableSelect({ value, options, onChange, placeholder, allowC
         ) : null}
         <div className="max-h-60 overflow-auto py-1">
           {allowCustom && query && !known ? (
-            <button
+            <Pressable
               type="button"
               onClick={commitCustom}
               className="block w-full rounded-sm px-2 py-1.5 text-left text-sm hover:bg-accent hover:text-accent-foreground"
             >
               Use &ldquo;{query}&rdquo;
-            </button>
+            </Pressable>
           ) : null}
           {filtered.length === 0 && !(allowCustom && query && !known) ? (
             <p className="px-2 py-1.5 text-sm text-muted-foreground">No matches.</p>
           ) : null}
           {filtered.map((o) => (
-            <button
+            <Button variant="ghost"
               key={o.value}
               type="button"
               role="option"
@@ -232,7 +233,7 @@ export function SearchableSelect({ value, options, onChange, placeholder, allowC
                   <span className="block truncate text-xs font-normal text-muted-foreground">{o.description}</span>
                 ) : null}
               </span>
-            </button>
+            </Button>
           ))}
         </div>
       </PopoverContent>

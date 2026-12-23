@@ -730,7 +730,7 @@ function StepConfigForm({
         )
       })() : null}
       <div className="sm:col-span-2">
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={() => setAdvanced((v) => !v)}
           aria-expanded={advanced}
@@ -741,7 +741,7 @@ function StepConfigForm({
           {advancedCount > 0 ? (
             <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[11px]">{advancedCount} set</span>
           ) : null}
-        </button>
+        </Button>
         {advanced ? (
           <div className="mt-2 grid gap-2">
             <div className="grid gap-1.5">
@@ -1015,7 +1015,7 @@ export function ChainEditor({
                   const active = effectiveExecutionMode(step) === m
                   const forced = (SEQUENTIAL_ONLY_STEPS as readonly string[]).includes(step.kind)
                   return (
-                    <button
+                    <Button variant="ghost"
                       key={m}
                       type="button"
                       role="radio"
@@ -1037,7 +1037,7 @@ export function ChainEditor({
                         : "rounded-full border px-2.5 py-0.5 text-xs text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"}
                     >
                       {m === "parallel" ? "Parallel" : "Sequential"}
-                    </button>
+                    </Button>
                   )
                 })}
               </div>

@@ -100,7 +100,7 @@ export function WorktreeFilterForm({
         </Select>
       ) : null}
       {hasActive ? (
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={clear}
           aria-label={`${idPrefix}-clear-filters`}
@@ -108,7 +108,7 @@ export function WorktreeFilterForm({
         >
           Clear filters
           <XCircle aria-hidden className="size-4" />
-        </button>
+        </Button>
       ) : null}
     </div>
   )
@@ -131,13 +131,13 @@ export function WorktreeSelectionPill({
         {selected.size} selected
         {visibleKeys ? ` · ${visibleKeys.length} visible` : ""}
       </span>
-      <button
+      <Button variant="ghost"
         aria-label={`Clear selection (${selected.size} worktrees)`}
         onClick={onClear}
         className="text-muted-foreground hover:text-foreground"
       >
         <XCircle aria-hidden className="size-4" />
-      </button>
+      </Button>
       <span className="sr-only">
         <Button variant="ghost" size="sm" tabIndex={-1}>x</Button>
       </span>

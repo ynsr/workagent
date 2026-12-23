@@ -111,7 +111,7 @@ export function ActionsMenu({ selected, compact = false }: { selected: Set<strin
           </p>
         ) : (
           sorted.map((a) => (
-            <button
+            <Button variant="ghost"
               key={a.label}
               type="button"
               disabled={running !== null}
@@ -124,7 +124,7 @@ export function ActionsMenu({ selected, compact = false }: { selected: Set<strin
               {running === a.label ? (
                 <span className="text-xs text-muted-foreground">…</span>
               ) : null}
-            </button>
+            </Button>
           ))
         )}
       </PopoverContent>

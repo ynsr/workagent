@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input"
 import { Link2, Plus, Unlink, UserPlus, X } from "@/components/ui/icon"
 import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
+import { Tooltip } from "@/components/ui/tooltip"
 import {
   Card,
   CardContent,
@@ -85,9 +86,9 @@ export function TrackerMappingsCard() {
             {isError ? (
               <p role="alert" className="mb-3 text-sm text-destructive">
                 {errorText(error)}{" "}
-                <button type="button" onClick={() => void refetch()} className="underline underline-offset-2">
+                <Button variant="ghost" type="button" onClick={() => void refetch()} className="underline underline-offset-2">
                   Retry
-                </button>
+                </Button>
               </p>
             ) : null}
             <div className="space-y-4">
@@ -103,16 +104,16 @@ export function TrackerMappingsCard() {
                       <span className="min-w-0 truncate font-mono text-[13px]" title={repo}>
                         {repo}
                       </span>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Remove ${repo} from ${tracker}`}
-                        title={`Remove ${repo} from ${tracker}`}
-                        onClick={() => void handleRemoveRepo(tracker, repo)}
-                        className="size-9 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                      >
-                        <X aria-hidden />
-                      </Button>
+                      <Tooltip label={`Remove ${repo} from ${tracker}`}>
+                        <Button
+                          variant="destructive-ghost"
+                          size="icon"
+                          aria-label={`Remove ${repo} from ${tracker}`}
+                          onClick={() => void handleRemoveRepo(tracker, repo)}
+                        >
+                          <X aria-hidden />
+                        </Button>
+                      </Tooltip>
                     </li>
                   ))}
                 </ul>

@@ -319,7 +319,7 @@ export function HarnessPicker({
           {harnessOptions.map((opt) => {
             const checked = !flowDefaultActive && harness === opt.value
             const btn = (
-              <button
+              <Button variant="ghost"
                 key={opt.value}
                 type="button"
                 role="radio"
@@ -336,7 +336,7 @@ export function HarnessPicker({
               >
                 <HarnessIcon name={opt.value} />
                 <span className="truncate">{opt.label}</span>
-              </button>
+              </Button>
             )
             return !opt.available ? (
               <Tooltip key={opt.value} content={opt.hint}>

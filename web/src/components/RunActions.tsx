@@ -12,6 +12,7 @@ import type { RunCommand } from "@/lib/api"
 import type { ConfirmDetailRow } from "@/lib/confirm"
 import type { OptOutAction } from "@/lib/settings"
 import { useConfirm } from "@/lib/confirm"
+import { Pressable } from "@/components/ui/pressable"
 
 /** Copy-to-clipboard with transient "Copied" feedback (replaces the three
  * ad-hoc `copied` states in CandidatesCard/Runs). */
@@ -129,7 +130,7 @@ export function RunResumeActions({
           </Button>
         </PopoverTrigger>
         <PopoverContent align="end" className="w-56 p-1">
-          <button
+          <Pressable
             type="button"
             disabled={!canCopy}
             title={canCopy ? cmd : `No transcript on disk for ${label} yet`}
@@ -138,7 +139,7 @@ export function RunResumeActions({
           >
             <Copy className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             <span>Copy resume command</span>
-          </button>
+          </Pressable>
         </PopoverContent>
       </Popover>
     </div>

@@ -531,13 +531,13 @@ export function WorktreeWorkspace() {
                     <ul className="space-y-1.5">
                       {worktreeRuns.map((r) => (
                         <li key={r.id} className="flex items-center justify-between gap-2">
-                          <button
+                          <Button variant="ghost"
                             type="button"
                             onClick={() => setSelectedRunId(r.id)}
                             className="truncate text-left font-mono hover:underline"
                           >
                             {r.command} · {shortId(r.id)}
-                          </button>
+                          </Button>
                           <span className="shrink-0 text-muted-foreground">
                             {r.created ? relativeTime(r.created) : ""}
                           </span>

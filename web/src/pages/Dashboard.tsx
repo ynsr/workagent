@@ -1044,7 +1044,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
               aria-label="Dashboard view"
               className="inline-flex items-center rounded-md border bg-muted/40 p-0.5"
             >
-              <button
+              <Button variant="ghost"
                 type="button"
                 aria-pressed={viewMode === "board"}
                 onClick={() => setViewMode("board")}
@@ -1057,8 +1057,8 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
               >
                 <Kanban className="size-3.5" aria-hidden />
                 Board
-              </button>
-              <button
+              </Button>
+              <Button variant="ghost"
                 type="button"
                 aria-pressed={viewMode === "table"}
                 onClick={() => setViewMode("table")}
@@ -1071,7 +1071,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
               >
                 <Table2 className="size-3.5" aria-hidden />
                 Table
-              </button>
+              </Button>
             </div>
             <label className="flex min-h-9 items-center gap-2 rounded-md border px-3 text-sm">
               <Switch
@@ -1123,9 +1123,9 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
           {isError ? (
             <p role="alert" className="mb-3 text-sm text-destructive">
               {errorText(error)}{" "}
-              <button type="button" onClick={() => void refetch()} className="underline underline-offset-2">
+              <Button variant="ghost" type="button" onClick={() => void refetch()} className="underline underline-offset-2">
                 Retry
-              </button>
+              </Button>
             </p>
           ) : null}
           {invalidCount > 0 ? (

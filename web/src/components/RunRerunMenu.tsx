@@ -150,12 +150,12 @@ export function RunRerunMenu({
   const menuContent = (
     <PopoverContent align="end" className="w-60 p-1">
       {!isRunning ? (
-        <button type="button" onClick={openEditDialog} className={MENU_ITEM_CLS}>
+        <Button variant="ghost" type="button" onClick={openEditDialog} className={MENU_ITEM_CLS}>
           <Pencil className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           <span>Edit &amp; re-run…</span>
-        </button>
+        </Button>
       ) : null}
-      <button
+      <Button variant="ghost"
         type="button"
         onClick={handleCopyWorkagent}
         title={workagentCmd}
@@ -163,11 +163,11 @@ export function RunRerunMenu({
       >
         <Copy className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <span>Copy workagent command</span>
-      </button>
+      </Button>
       {hasHarnessCmd ? (
         <>
           <div className="my-1 border-t border-border/70" role="separator" />
-          <button
+          <Button variant="ghost"
             type="button"
             disabled={startTerminal.isPending}
             title={harnessCmd}
@@ -176,8 +176,8 @@ export function RunRerunMenu({
           >
             <SquareTerminal className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             <span>Start in terminal</span>
-          </button>
-          <button
+          </Button>
+          <Button variant="ghost"
             type="button"
             title={harnessCmd}
             onClick={handleCopyHarness}
@@ -185,7 +185,7 @@ export function RunRerunMenu({
           >
             <Copy className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             <span>Copy harness command</span>
-          </button>
+          </Button>
         </>
       ) : null}
     </PopoverContent>

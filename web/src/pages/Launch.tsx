@@ -53,7 +53,7 @@ function TemplatePickerDialog({
       ) : (
         <div className="grid gap-1">
           {templates.map((t) => (
-            <button
+            <Button variant="ghost"
               key={t.label}
               type="button"
               onClick={() => onPick(t)}
@@ -64,7 +64,7 @@ function TemplatePickerDialog({
               <span className="shrink-0 font-mono text-xs text-muted-foreground">
                 {t.steps?.length ?? 0} steps
               </span>
-            </button>
+            </Button>
           ))}
         </div>
       )}

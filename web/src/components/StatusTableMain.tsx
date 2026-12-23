@@ -40,25 +40,24 @@ export type { WorktreeFilterState }
 import { latestFlowForWorktree } from "@/lib/flows"
 function RepoTab({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
   return (
-    <button
+    <Button
       type="button"
+      variant={active ? "default" : "outline"}
       aria-pressed={active}
       onClick={onClick}
-      className={
-        active
-          ? "min-h-11 rounded-full bg-primary px-3.5 text-sm font-medium text-primary-foreground"
-          : "min-h-11 rounded-full border px-3.5 text-sm text-muted-foreground hover:text-foreground"
-      }
+      className={cn(
+        "rounded-full px-3.5",
+        !active && "text-muted-foreground hover:text-foreground",
+      )}
     >
       {label}
-    </button>
+    </Button>
   )
 }
 
 /**
- * Fast open/close reveal for row details (~160ms). Grid-rows animation
- * (no max-height guessing, no unmount jump); hidden stays mounted to
- * animate the close. `motion-reduce` skips animation entirely.
+ * Fast open/close reveal for row details (<=150ms, compositor-only).
+ * Animates opacity and transform only; `motion-reduce` skips animation.
  */
 function DetailReveal({
   open,
@@ -67,23 +66,12 @@ function DetailReveal({
   open: boolean
   children: React.ReactNode
 }) {
+  if (!open) return null
   return (
     <div
-      className={cn(
-        "grid transition-[grid-template-rows,opacity] duration-150 ease-out motion-reduce:transition-none",
-        open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
-      )}
+      className="animate-in fade-in-0 slide-in-from-top-1 duration-150 ease-out motion-reduce:animate-none"
     >
-      <div className="overflow-hidden">
-        <div
-          className={cn(
-            "transition-transform duration-150 ease-out motion-reduce:transition-none",
-            open ? "translate-y-0" : "-translate-y-1",
-          )}
-        >
-          {children}
-        </div>
-      </div>
+      {children}
     </div>
   )
 }
@@ -290,13 +278,13 @@ export function StatusTable({
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full border bg-muted px-3 py-1 text-sm">
             <span>{sel.size} selected</span>
-            <button
+            <Button variant="ghost"
               aria-label={`Clear selection (${sel.size} worktrees)`}
               onClick={() => writeSel(new Set())}
               className="text-muted-foreground hover:text-foreground"
             >
               <XCircle aria-hidden className="size-4" />
-            </button>
+            </Button>
           </span>
         </div>
       ) : null}
@@ -353,14 +341,14 @@ export function StatusTable({
           </SelectContent>
         </Select>
         {hasActiveFilters ? (
-          <button
+          <Button variant="ghost"
             type="button"
             onClick={clearFilters}
             className="inline-flex items-center gap-1.5 rounded-full border bg-muted px-3 py-1 text-sm text-muted-foreground hover:text-foreground"
           >
             Clear filters
             <XCircle aria-hidden className="size-4" />
-          </button>
+          </Button>
         ) : null}
       </div>
       ) : null}

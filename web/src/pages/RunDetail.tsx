@@ -490,7 +490,7 @@ export function RunDetail() {
             </>
           ) : null}
           <span aria-hidden className="text-border">·</span>
-          <button
+          <Button variant="ghost"
             type="button"
             aria-expanded={detailsOpen}
             onClick={() => setDetailsOpen((prev) => !prev)}
@@ -502,7 +502,7 @@ export function RunDetail() {
               <ChevronRight className="size-3.5" aria-hidden />
             )}
             <span>Command &amp; details</span>
-          </button>
+          </Button>
         </div>
 
         {detailsOpen ? (

@@ -72,7 +72,7 @@ export function RepoScopeBar({ scope }: { scope: DashboardRepoScope }) {
         </span>
 
         <div className="flex flex-1 flex-wrap items-center gap-1.5">
-          <button
+          <Button variant="ghost"
             type="button"
             aria-pressed={!isFiltered}
             onClick={() => setRepo("")}
@@ -80,13 +80,13 @@ export function RepoScopeBar({ scope }: { scope: DashboardRepoScope }) {
           >
             <span>All repos</span>
             <span className={countClass(!isFiltered, totalActive)}>{totalActive}</span>
-          </button>
+          </Button>
 
           {visible.map((entry: DashboardRepoEntry) => {
             const active = repoFilter === entry.name
             return (
               <Tooltip key={entry.name} label={formatRepoBreakdown(entry.breakdown)}>
-                <button
+                <Button variant="ghost"
                   type="button"
                   aria-pressed={active}
                   onClick={() => setRepo(active ? "" : entry.name)}
@@ -94,13 +94,13 @@ export function RepoScopeBar({ scope }: { scope: DashboardRepoScope }) {
                 >
                   <span className="max-w-[160px] truncate">{entry.name}</span>
                   <span className={countClass(active, entry.activeCount)}>{entry.activeCount}</span>
-                </button>
+                </Button>
               </Tooltip>
             )
           })}
 
           {otherCount > 0 ? (
-            <button
+            <Button variant="ghost"
               type="button"
               aria-pressed={repoFilter === "(other)"}
               onClick={() => setRepo(repoFilter === "(other)" ? "" : "(other)")}
@@ -108,7 +108,7 @@ export function RepoScopeBar({ scope }: { scope: DashboardRepoScope }) {
             >
               <span>(other)</span>
               <span className={countClass(repoFilter === "(other)", otherCount)}>{otherCount}</span>
-            </button>
+            </Button>
           ) : null}
 
           {overflowCount > 0 ? (

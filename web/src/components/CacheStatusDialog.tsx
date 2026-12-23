@@ -270,7 +270,7 @@ export function CacheStatusTrigger({
 
   if (compact) {
     return (
-      <button
+      <Button variant="ghost"
         type="button"
         onClick={onOpen}
         aria-label={label}
@@ -284,12 +284,12 @@ export function CacheStatusTrigger({
             className={cn("absolute top-1 right-1 size-1.5 rounded-full", dotClass)}
           />
         ) : null}
-      </button>
+      </Button>
     )
   }
 
   return (
-    <button
+    <Button variant="ghost"
       type="button"
       onClick={onOpen}
       aria-label={label}
@@ -311,6 +311,6 @@ export function CacheStatusTrigger({
           )}
         />
       ) : null}
-    </button>
+    </Button>
   )
 }

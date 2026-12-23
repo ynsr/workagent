@@ -273,13 +273,13 @@ export function FlowTemplates() {
                           <ActionIcon name={t.icon} className="size-4" />
                         </TableCell>
                         <TableCell>
-                          <button
+                          <Button variant="ghost"
                             type="button"
                             className="font-medium underline-offset-2 hover:underline"
                             onClick={() => setDetail(t)}
                           >
                             {t.name}
-                          </button>
+                          </Button>
                           {t.parent_labels?.length ? (
                             <div className="text-xs text-muted-foreground">from {t.parent_labels.join(", ")}</div>
                           ) : null}

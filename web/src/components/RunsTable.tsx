@@ -15,6 +15,7 @@ import {
 import type { RunState } from "@/lib/api"
 import { argsText, formatCostUsd, formatDurationMs, formatTokens, relativeTime } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
 
 /** One table row: live runs link to /runs/:id, persisted rows
  * (`db-<id>`) render their stored label and the transcript kind. */
@@ -190,7 +191,7 @@ export function RunsTable({
                     <TableCell className="font-mono text-[13px]">
                       <div className="flex items-center gap-1">
                         {hasChildren ? (
-                          <button
+                          <Button variant="ghost"
                             type="button"
                             aria-expanded={open}
                             aria-label={`Toggle child runs for ${row.label}`}
@@ -202,7 +203,7 @@ export function RunsTable({
                             ) : (
                               <ChevronRight aria-hidden className="size-3.5" />
                             )}
-                          </button>
+                          </Button>
                         ) : null}
                         {row.href ? (
                           <Link
@@ -350,7 +351,7 @@ export function RunsTable({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       {hasChildren ? (
-                        <button
+                        <Button variant="ghost"
                           type="button"
                           aria-expanded={open}
                           aria-label={`Toggle child runs for ${row.label}`}
@@ -362,7 +363,7 @@ export function RunsTable({
                           ) : (
                             <ChevronRight aria-hidden className="size-4" />
                           )}
-                        </button>
+                        </Button>
                       ) : null}
                       {row.href ? (
                         <Link

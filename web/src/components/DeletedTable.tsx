@@ -45,14 +45,14 @@ export function DeletedTable({
     <section className="mt-4 rounded-md border bg-muted/40">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
         {keys.length > 0 ? (
-          <button
+          <Button variant="ghost"
             type="button"
             onClick={() => setOpen((o) => !o)}
             className="flex items-center gap-2 text-left text-sm font-medium"
           >
             <Trash2 aria-hidden className="size-3.5 text-muted-foreground" />
             {open ? "Hide" : "Show"} deleted worktrees ({keys.length})
-          </button>
+          </Button>
         ) : (
           <span className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
             <Trash2 aria-hidden className="size-3.5" />

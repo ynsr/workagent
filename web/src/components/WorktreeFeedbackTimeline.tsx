@@ -306,7 +306,7 @@ export function WorktreeFeedbackTimeline({
                       </a>
                     ) : null}
                     {chk.log_tail ? (
-                      <button
+                      <Button variant="ghost"
                         type="button"
                         className="text-[11px] underline text-muted-foreground hover:text-foreground"
                         onClick={() =>
@@ -314,7 +314,7 @@ export function WorktreeFeedbackTimeline({
                         }
                       >
                         {expandedLogId === chk.id ? "Hide log" : "Log"}
-                      </button>
+                      </Button>
                     ) : null}
                   </div>
                 </div>

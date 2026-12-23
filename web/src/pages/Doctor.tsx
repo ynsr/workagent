@@ -24,6 +24,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useDoctor } from "@/lib/queries"
+import { Button } from "@/components/ui/button"
 
 export function Doctor() {
   const { data, isPending, isFetching, isError, error, refetch } = useDoctor()
@@ -66,9 +67,9 @@ export function Doctor() {
       {isError ? (
         <p role="alert" className="mb-3 text-sm text-destructive">
           {errorText(error)}{" "}
-          <button type="button" onClick={() => void refetch()} className="underline underline-offset-2">
+          <Button variant="ghost" type="button" onClick={() => void refetch()} className="underline underline-offset-2">
             Retry
-          </button>
+          </Button>
         </p>
       ) : null}
 
