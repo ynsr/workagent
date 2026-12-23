@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { Copy, Download, Pencil, Play, Trash2, Workflow } from "@/components/ui/icon"
+import { Copy, Download, Lock, Pencil, Play, Trash2, Workflow } from "@/components/ui/icon"
 import { ActionIcon } from "@/components/ActionIcon"
 import { PageHeader } from "@/components/PageHeader"
 import { ScriptBlock } from "@/components/ScriptBlock"
@@ -313,7 +313,10 @@ export function FlowTemplates() {
                             <Button variant="ghost" size="sm" className="size-7 px-1" title={`Move ${t.name} up`} aria-label={`Move ${t.name} up`} onClick={() => void handleMove(t, -1)}>▲</Button>
                             <Button variant="ghost" size="sm" className="size-7 px-1" title={`Move ${t.name} down`} aria-label={`Move ${t.name} down`} onClick={() => void handleMove(t, 1)}>▼</Button>
                             <Button variant="ghost" size="sm" className="size-7 px-1" title={t.protected ? `Unprotect ${t.name}` : `Protect ${t.name}`} aria-label={t.protected ? `Unprotect ${t.name}` : `Protect ${t.name}`} onClick={() => void handleToggle(t, "protected")}>
-                              {t.protected ? "🔒" : "🔓"}
+                              <Lock
+                                aria-hidden
+                                className={t.protected ? "size-3.5 text-foreground" : "size-3.5 text-muted-foreground/50"}
+                              />
                             </Button>
                             <Button variant="ghost" size="sm" className="size-7 px-1" title={t.dedicated_top_bar ? `Remove top-bar button for ${t.name}` : `Add top-bar button for ${t.name}`} aria-label={t.dedicated_top_bar ? `Remove top-bar button for ${t.name}` : `Add top-bar button for ${t.name}`} onClick={() => void handleToggle(t, "dedicated_top_bar")}>
                               {t.dedicated_top_bar ? "★" : "☆"}

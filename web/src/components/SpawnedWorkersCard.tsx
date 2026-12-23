@@ -11,7 +11,7 @@ export interface SpawnedWorkersCardProps {
 }
 
 function harnessBadgeLabel(harness?: string): string {
-  return (harness ?? "").trim().toUpperCase()
+  return (harness ?? "").trim()
 }
 
 function workerStatusGlyph(state: RunState): { char: string; cls: string; sr: string } {

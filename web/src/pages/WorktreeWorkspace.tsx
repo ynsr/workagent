@@ -387,7 +387,7 @@ export function WorktreeWorkspace() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs text-muted-foreground">
                     {activeRunId
-                      ? `Continues from run ${shortId(activeRunId)} (${runMode.toUpperCase()})`
+                      ? `Continues from run ${shortId(activeRunId)} (${runMode})`
                       : `Starts a new adhoc run on ${refKey}`}
                   </span>
                   <Button

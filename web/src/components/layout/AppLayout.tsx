@@ -237,7 +237,7 @@ function BottomNav() {
   return (
     <nav
       aria-label="Primary"
-      className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-40 border-t bg-background lg:hidden"
     >
       <div className="grid grid-cols-6 pb-[env(safe-area-inset-bottom)]">
         {BOTTOM_NAV_ITEMS.map((item) => (
@@ -269,7 +269,7 @@ function MobileHeader({
   onOpenCaches: () => void
 }) {
   return (
-    <header className="sticky top-0 z-30 flex items-center justify-between gap-2.5 border-b bg-background/95 px-4 py-3 backdrop-blur supports-[backdrop-filter]:bg-background/80 lg:hidden">
+    <header className="sticky top-0 z-30 flex items-center justify-between gap-2.5 border-b bg-background px-4 py-3 lg:hidden">
       <div className="flex items-center gap-2.5">
         <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
           <GitBranch aria-hidden className="size-4" />

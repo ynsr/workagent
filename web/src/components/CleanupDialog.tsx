@@ -232,7 +232,7 @@ export function CleanupDialog({
         <div className="space-y-3">
           {!invalid && (mode === "remove" || mode === "mergeOnly") ? (
             <section className="space-y-2 rounded-md border border-border/60 p-3">
-              <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              <div className="text-xs font-medium text-muted-foreground">
                 Checks &amp; recovery
               </div>
               <CheckRow
@@ -348,7 +348,7 @@ export function CleanupDialog({
 
           {!invalid && mode === "remove" ? (
             <section className="space-y-2 rounded-md border border-border/60 p-3">
-              <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              <div className="text-xs font-medium text-muted-foreground">
                 Teardown
               </div>
               <CheckRow

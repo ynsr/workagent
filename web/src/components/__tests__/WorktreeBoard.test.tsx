@@ -80,10 +80,10 @@ describe("WorktreeBoard", () => {
     expect(needsCards[1]).toHaveAttribute("data-testid", "board-card-jira:IPG-2")
 
     // Coral attention border on Needs you
-    expect(needsCards[0]?.className).toContain("#f06445")
+    expect(needsCards[0]?.className).toContain("status-needs-you")
 
     // Harness badge in Working
-    expect(within(workingLane).getByText("AGY")).toBeInTheDocument()
+    expect(within(workingLane).getByText("agy")).toBeInTheDocument()
     expect(within(workingLane).getByText("Working · agy")).toBeInTheDocument()
 
     // In review & Ready to merge

@@ -231,12 +231,12 @@ describe("StatusTable fixed StatusGlyph column (#307)", () => {
     })
 
     const headerCells = container.querySelectorAll("thead th")
-    expect(headerCells).toHaveLength(11)
+    expect(headerCells).toHaveLength(12)
 
     const expandedCells = container.querySelectorAll("tbody td[colspan]")
     expect(expandedCells.length).toBeGreaterThanOrEqual(1)
     for (const cell of expandedCells) {
-      expect(cell.getAttribute("colspan")).toBe("11")
+      expect(cell.getAttribute("colspan")).toBe("12")
     }
 
     const tones = Array.from(container.querySelectorAll("[data-status-tone]")).map((el) => ({

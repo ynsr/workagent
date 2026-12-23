@@ -33,7 +33,7 @@ export function CopyCell({
   const toCopy = copyText ?? text ?? ""
   const empty = toCopy.trim() === ""
   return (
-    <span className={cn("group/copy relative flex min-w-0 items-center", className)}>
+    <span className={cn("group/copy flex min-w-0 items-center gap-1", className)}>
       <span className="min-w-0 flex-1 truncate" title={title ?? (empty ? undefined : toCopy)}>
         {children ?? (empty ? "—" : value)}
       </span>
@@ -48,7 +48,7 @@ export function CopyCell({
             .then(() => toast.success("Copied to clipboard"))
             .catch((err: unknown) => toast.error(errorText(err)))
         }}
-        className="absolute left-0 hidden size-6 items-center justify-center rounded border bg-card/95 shadow-sm backdrop-blur transition group-hover/copy:flex focus-visible:flex disabled:cursor-not-allowed disabled:opacity-40 hover:bg-accent hover:text-accent-foreground active:scale-90 [@media(hover:none)]:flex"
+        className="flex size-6 shrink-0 items-center justify-center rounded border border-transparent text-muted-foreground opacity-0 transition group-hover/copy:opacity-100 focus-visible:opacity-100 disabled:cursor-not-allowed disabled:opacity-0 hover:border-border hover:bg-accent hover:text-accent-foreground [@media(hover:none)]:opacity-100"
       >
         <Copy aria-hidden className="size-3.5" />
       </button>

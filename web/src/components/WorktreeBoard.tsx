@@ -30,10 +30,10 @@ const LANES: Array<{
   label: string
   dotClass: string
 }> = [
-  { id: "needs_you", label: "Needs you", dotClass: "bg-[#f06445]" },
-  { id: "working", label: "Working", dotClass: "bg-[#60a5fa]" },
-  { id: "in_review", label: "In review", dotClass: "bg-[#f59e0b]" },
-  { id: "ready_to_merge", label: "Ready to merge", dotClass: "bg-[#4ade80]" },
+  { id: "needs_you", label: "Needs you", dotClass: "bg-status-needs-you" },
+  { id: "working", label: "Working", dotClass: "bg-status-working" },
+  { id: "in_review", label: "In review", dotClass: "bg-status-in-review" },
+  { id: "ready_to_merge", label: "Ready to merge", dotClass: "bg-status-ready" },
 ]
 
 const ATTENTION_PRIORITY: Record<string, number> = {

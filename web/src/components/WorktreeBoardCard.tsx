@@ -36,7 +36,7 @@ function harnessBadgeLabel(harness?: string): string | null {
   const raw = (harness ?? "").trim()
   if (!raw) return null
   const name = raw.split(/\s+/)[0] ?? ""
-  return name ? name.toUpperCase() : null
+  return name ? name : null
 }
 
 function ciBadge(ci?: string): { icon: typeof CheckCircle2; label: string; className: string } | null {
@@ -45,7 +45,7 @@ function ciBadge(ci?: string): { icon: typeof CheckCircle2; label: string; class
     return {
       icon: CheckCircle2,
       label: "passing",
-      className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+      className: "border-status-ready/30 bg-status-ready/10 text-status-ready",
     }
   }
   if (ci === "failure") {
@@ -59,7 +59,7 @@ function ciBadge(ci?: string): { icon: typeof CheckCircle2; label: string; class
     return {
       icon: Loader2,
       label: "running",
-      className: "border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400",
+      className: "border-status-in-review/30 bg-status-in-review/10 text-status-in-review",
     }
   }
   if (ci === "cancelled") {
@@ -105,7 +105,7 @@ export function WorktreeBoardCard({
       : entry.prodtest === "blocked"
         ? "border-status-needs-you/40 bg-status-needs-you/10 text-status-needs-you font-medium"
         : entry.prodtest === "passed"
-          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium"
+          ? "border-status-ready/30 bg-status-ready/10 text-status-ready font-medium"
           : "border-border bg-muted/40 text-muted-foreground"
   const showFlowStepper =
     !isNeedsYou &&
@@ -134,9 +134,9 @@ export function WorktreeBoardCard({
         }
       }}
       className={[
-        "group relative flex flex-col gap-2.5 rounded-lg border bg-card p-3 text-card-foreground shadow-xs transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "group relative flex flex-col gap-2.5 rounded-lg border bg-card p-3 text-card-foreground transition-colors hover:border-foreground/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         onToggleSelect ? "cursor-pointer" : "",
-        selected ? "ring-2 ring-primary/60 bg-primary/5" : isNeedsYou ? "border-[#f06445]/70 ring-1 ring-[#f06445]/25" : "border-border",
+        selected ? "ring-2 ring-primary/60 bg-primary/5" : isNeedsYou ? "border-status-needs-you/70 ring-1 ring-status-needs-you/25" : "border-border",
       ].join(" ")}
     >
       {/* Header: harness badge + key/title + quick hover actions */}
@@ -154,7 +154,7 @@ export function WorktreeBoardCard({
             ) : null}
             {harnessBadge ? (
               <span
-                className="inline-flex items-center rounded bg-blue-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-600 dark:text-blue-400"
+                className="inline-flex items-center rounded bg-status-working/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-status-working"
                 title={`Live harness: ${entry.harness}`}
               >
                 {harnessBadge}
@@ -352,7 +352,7 @@ export function WorktreeBoardCard({
             className={[
               "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium",
               unresolved > 0
-                ? "border-[#f06445]/40 bg-[#f06445]/10 text-[#f06445]"
+                ? "border-status-needs-you/40 bg-status-needs-you/10 text-status-needs-you"
                 : "border-border bg-muted/40 text-muted-foreground",
             ].join(" ")}
           >
@@ -386,11 +386,11 @@ export function WorktreeBoardCard({
             className={[
               "inline-flex min-w-0 items-center gap-1.5 font-medium",
               isNeedsYou
-                ? "text-[#f06445]"
+                ? "text-status-needs-you"
                 : isWorking
-                  ? "text-blue-600 dark:text-blue-400"
+                  ? "text-status-working"
                   : lane === "ready_to_merge"
-                    ? "text-emerald-600 dark:text-emerald-400"
+                    ? "text-status-ready"
                     : "text-muted-foreground",
             ].join(" ")}
           >
