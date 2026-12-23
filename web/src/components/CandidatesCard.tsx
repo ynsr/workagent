@@ -247,7 +247,7 @@ export function CandidatesCard({
               {prsQuery.isError ? (
                 <p role="alert" className="mb-3 text-sm text-destructive">
                   {errorText(prsQuery.error)}{" "}
-                  <Button variant="ghost" type="button" onClick={() => void prsQuery.refetch()} className="underline underline-offset-2">
+                  <Button variant="ghost" type="button" onClick={() => void prsQuery.refetch()} className="h-auto p-0 underline underline-offset-2">
                     Retry
                   </Button>
                 </p>
@@ -334,7 +334,7 @@ export function CandidatesCard({
             {worktreesQuery.isError ? (
               <p role="alert" className="mb-3 text-sm text-destructive">
                 {errorText(worktreesQuery.error)}{" "}
-                <Button variant="ghost" type="button" onClick={() => void worktreesQuery.refetch()} className="underline underline-offset-2">
+                <Button variant="ghost" type="button" onClick={() => void worktreesQuery.refetch()} className="h-auto p-0 underline underline-offset-2">
                   Retry
                 </Button>
               </p>
@@ -430,7 +430,7 @@ function IssuesTab({
       {query.isError ? (
         <p role="alert" className="mb-3 text-sm text-destructive">
           {errorText(query.error)}{" "}
-          <Button variant="ghost" type="button" onClick={() => void query.refetch()} className="underline underline-offset-2">
+          <Button variant="ghost" type="button" onClick={() => void query.refetch()} className="h-auto p-0 underline underline-offset-2">
             Retry
           </Button>
         </p>

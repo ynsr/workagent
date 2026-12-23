@@ -86,7 +86,7 @@ export function TrackerMappingsCard() {
             {isError ? (
               <p role="alert" className="mb-3 text-sm text-destructive">
                 {errorText(error)}{" "}
-                <Button variant="ghost" type="button" onClick={() => void refetch()} className="underline underline-offset-2">
+                <Button variant="ghost" type="button" onClick={() => void refetch()} className="h-auto p-0 underline underline-offset-2">
                   Retry
                 </Button>
               </p>
