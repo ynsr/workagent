@@ -254,11 +254,11 @@ def test_webapp_schedule_patch_recompute_and_invalid_cron(isolated_config, tmp_p
     r = client.post(
         "/api/schedules",
         json={
-            "name": "Morning review",
+            "name": "Morning cleanup",
             "cron_expr": "0 9 * * *",
             "timezone": "UTC",
             "target_kind": "command",
-            "target_label": "review --all",
+            "target_label": "cleanup --merged",
         },
         headers=headers,
     )

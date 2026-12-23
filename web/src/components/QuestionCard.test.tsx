@@ -63,4 +63,20 @@ describe("QuestionCard", () => {
     const input = card.getByLabelText("Answer")
     expect(input.parentElement?.className).toMatch(/focus-within:ring-\[3px\]/)
   })
+
+  it("persists typed draft in sessionStorage and clears it on submit", async () => {
+    const key = "workagent:question-draft:r1:q1"
+    window.sessionStorage.clear()
+    const { card, unmount } = renderCard()
+    fireEvent.change(card.getByLabelText("Answer"), { target: { value: "saved draft" } })
+    expect(window.sessionStorage.getItem(key)).toBe("saved draft")
+
+    unmount()
+    const remounted = renderCard()
+    expect(remounted.card.getByLabelText("Answer")).toHaveValue("saved draft")
+
+    fireEvent.click(remounted.card.getByRole("button", { name: /send/i }))
+    await waitFor(() => expect(api.submitRunInput).toHaveBeenCalledWith("r1", { text: "saved draft", qid: "q1" }))
+    await waitFor(() => expect(window.sessionStorage.getItem(key)).toBeNull())
+  })
 })

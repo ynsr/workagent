@@ -6,7 +6,7 @@ Compared `frontend/package.json` in AO (`faa1f180`, dev) with `web/package.json`
 
 **Yes, with one qualification.**
 
-- **Valid:** workagent and AO solve the same problem (supervising many parallel agent runs) for the same reader (an engineer scanning state all day). Both already share the same stack: Tailwind v4, shadcn/ui on Radix, cva, `clsx` + `tailwind-merge`, Lucide, TanStack Query, `react-markdown` + `remark-gfm`, `tw-animate-css`. AO's calm feel is mostly rules (see `04-minimalism.md`), not libraries, so adopting it is cheap and low-risk. The gap before this work was workagent's heavier look (bordered pills, 44px icons, boxed selects), not missing technology.
+- **Valid:** workagent and AO solve the same problem (supervising many parallel agent runs) for the same reader (an engineer scanning state all day). Both already share the same stack: Tailwind v4, shadcn/ui on Radix, cva, `clsx` + `tailwind-merge`, TanStack Query, `react-markdown` + `remark-gfm`, `tw-animate-css`. workagent uses `@mynaui/icons-react` (via `ui/icon.tsx`) and removed `lucide-react` in #182 PR 2. AO's calm feel is mostly rules (see `04-minimalism.md`), not libraries, so adopting it is cheap and low-risk. The gap before this work was workagent's heavier look (bordered pills, 44px icons, boxed selects), not missing technology.
 - **Qualification:** copy the *rules and tokens*, not the *identity*. AO's name, logo, mascot and brand blue are off-limits (Apache-2.0 grants no trademark rights). And do not copy AO's *desktop* mechanics (titlebar, traffic lights, native font switch, resize grips) into a web app. Minimalism also has a cost: hiding advanced fields behind progressive disclosure must not hide truthful state or destructive actions (AO's own top priority).
 - **Also note:** AO says it is mid-migration and some of its screens are "legacy debt". Only AO's approved reference surfaces are a standard.
 
@@ -35,29 +35,28 @@ These carry most of the "feel" and need no dependency: the `PILL` hover (done in
 
 ## 4. Dependencies workagent no longer needs after the design language
 
-**None are removable today.** Verified by import counts in `web/src`:
+**None are removable today.** Volatile exact importer counts were intentionally dropped (issue #311); keep package adoption status and guardrails only:
 
-| Package | Used by | Verdict |
+| Package | Role | Verdict |
 | --- | --- | --- |
-| `sonner` | 42 files via `toast` | Keep. AO also avoids heavy alert banners; toasts fit rule 12 |
-| `@radix-ui/react-checkbox` | `ui/checkbox.tsx` (4 importers) | Keep |
-| `@radix-ui/react-select` | `ui/select.tsx` (3 importers) | Keep. Most forms use native `<select>` (restyled); if the planned picker replaces them, re-check, then this may become removable |
-| `@radix-ui/react-popover` | `ui/popover.tsx` (6 importers) | Keep. The harness/model/effort picker will build on it |
+| `sonner` | Toast notifications (`toast`) | Keep. AO also avoids heavy alert banners; toasts fit rule 12 |
+| `@radix-ui/react-checkbox` | `ui/checkbox.tsx` | Keep |
+| `@radix-ui/react-select` | `ui/select.tsx` | Keep. Most forms use native `<select>` (restyled); if the picker replaces all of them, re-check |
+| `@radix-ui/react-popover` | `ui/popover.tsx` | Keep. `HarnessPicker` builds on it |
 | `@radix-ui/react-alert-dialog`, `react-dialog`, `react-label` | confirm, drawers, forms | Keep |
 | `class-variance-authority`, `clsx`, `tailwind-merge` | button, badge, `cn()` | Keep (AO uses the same trio) |
 | `tw-animate-css` | `index.css` | Keep (AO imports it too) |
 | `react-markdown`, `remark-gfm` | run transcripts, plan viewer | Keep |
-| `lucide-react` | 0 files (removed) | Removed in #182 PR 2; replaced by `@mynaui/icons-react` via `ui/icon.tsx` |
+| `lucide-react` | removed | Removed in #182 PR 2; replaced by `@mynaui/icons-react` via `ui/icon.tsx` |
 
-**Code-level, not package-level, cleanups unlocked by the redesign:** `components/ui/badge.tsx` is now unused by status display but still has 19 importers; unused `ui/alert.tsx` has been deleted and `FieldHelp`/`CheckRow` have been migrated to `Tooltip`. Follow-up work is tracked in [#181](https://github.com/ynsr/workagent/issues/181) (combined harness/model/effort picker) and [#182](https://github.com/ynsr/workagent/issues/182) (`cmdk`, `motion`, `react-accordion`, `react-tabs`, `dnd-kit`, `@mynaui/icons-react` migration).
+**Code-level, not package-level, cleanups unlocked by the redesign:** `components/ui/badge.tsx` is unused by status display; unused `ui/alert.tsx` has been deleted and `FieldHelp`/`CheckRow` have been migrated to `Tooltip`. Follow-up work is tracked in [#181](https://github.com/ynsr/workagent/issues/181) and [#182](https://github.com/ynsr/workagent/issues/182).
 
 ## 5. Version drift worth knowing (not required)
 
-AO runs React 19, Vite 8, Vitest 4, Lucide 1.x, Tailwind 4.3; workagent runs React 18, Vite 7, Vitest 3, Lucide 0.525, Tailwind 4.1. Nothing in the design rules needs the newer versions. Upgrading React for design reasons would be unjustified.
+AO runs React 19, Vite 8, Vitest 4, Tailwind 4.3; workagent runs React 18, Vite 7, Vitest 3, Tailwind 4.1 (`@mynaui/icons-react` replaces `lucide-react`). Nothing in the design rules needs the newer versions. Upgrading React for design reasons would be unjustified.
 
 ## 6. Bottom line
 
-- To reach AO's feel you need **no new libraries beyond the tooltip already added**. The rest is token, variant and copy discipline.
-- Add `@radix-ui/react-accordion` when you build progressive-disclosure sections; consider Geist only for exact parity.
-- Do not add `motion`, `zustand`, `cmdk`, `dnd-kit`, `radix-ui` monolith, or a second icon set unless intentionally scoped — note: [#182](https://github.com/ynsr/workagent/issues/182) tracks a user-requested follow-up to adopt `cmdk`, `motion`, `react-accordion`, `react-tabs`, `dnd-kit`, and `@mynaui/icons-react`.
-- No existing dependency becomes obsolete; revisit `react-select` after the picker lands.
+- Beyond the packages adopted in `#182` (`cmdk`, `motion`, `@radix-ui/react-accordion`, `@radix-ui/react-tabs`, `@dnd-kit/*`, `@mynaui/icons-react`) and `@radix-ui/react-tooltip`, reach AO's feel with token, variant, and copy discipline.
+- Do not add `zustand`, `radix-ui` monolith, or a second icon set unless intentionally scoped.
+- No existing dependency becomes obsolete; revisit `react-select` after `HarnessPicker` replaces remaining `<select>` call sites.

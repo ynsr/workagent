@@ -8,7 +8,7 @@ Everything marked **[proposal]** is a mapping from AO's rules onto workagent's c
 
 | Area | Today (`web/`) | Gap vs AO language |
 | --- | --- | --- |
-| Stack | React 18, Vite, Tailwind v4 (`@theme inline`), shadcn/ui on Radix, cva, Lucide, sonner, TanStack Query | None: same stack as AO. Tokens map 1:1 onto shadcn names |
+| Stack | React 18, Vite, Tailwind v4 (`@theme inline`), shadcn/ui on Radix, cva, `@mynaui/icons-react` (`ui/icon.tsx`), sonner, TanStack Query | None: same stack as AO. Tokens map 1:1 onto shadcn names |
 | Theme | Custom "indigo slate" OKLCH palette in `src/index.css`; light default, `.dark` class set by `lib/theme.tsx` (light/dark/system) | AO is graphite near-neutral, dark-first, `data-theme="light"`. Indigo `--primary` is a brand-like accent that AO reserves for status/focus |
 | Fonts | Inter Variable + JetBrains Mono Variable | AO: Geist / Geist Mono. Keep current fonts unless the team chooses to switch; the type scale applies either way |
 | Radius | `--radius: 0.65rem` | AO `0.625rem`; negligible |
@@ -18,7 +18,7 @@ Everything marked **[proposal]** is a mapping from AO's rules onto workagent's c
 | Ask-tool | `QuestionCard.tsx`: option buttons in `flex-wrap` pills + free text | AO: options as a shared divided list, "Type your own answer" last row |
 | Confirm | `lib/confirm.tsx`: bordered amber warning box | AO: errors/warnings close to the action, no permanent outlined boxes |
 | Chips | `rounded-full border` chips in `StatusTableMain.tsx` | AO: pills only for avatars, dots, intentional chips |
-| Casing | `uppercase` used in `CommandPalette`, `ProdtestPlanViewer`, `WorktreeFeedbackTimeline` | AO bans ALL CAPS labels |
+| Casing | `uppercase` migrated off working UI in `#309` | AO bans ALL CAPS labels |
 | Raw buttons | about 80 `<button` occurrences in `src/**/*.tsx` (includes tests and `components/ui/`) | AO: only `Button`/`Pressable` outside `ui/`; count non-test, non-`ui/` hits before enforcing a lint rule |
 | Hard-coded colors | `lib/syntaxHighlight.tsx` (violet/emerald/amber/sky/orange) | Acceptable for code highlighting; document as an exception |
 | Tooltip/Dialog | Radix Dialog/AlertDialog/Popover present; no `Tooltip`, `Pressable`, `CloseButton` | Add the missing primitives |
@@ -39,7 +39,8 @@ Everything marked **[proposal]** is a mapping from AO's rules onto workagent's c
 | Board with lanes (Working / Needs you / In review / Ready to merge) | **Optional** | A *group-by* view over the same data; don't replace StatusTable |
 | Brand blue `#338ad3`, logo, mascot, app icon | **Skip** | Trademark/branding; pick workagent's own accent if wanted |
 | macOS titlebar/traffic lights, window chrome, native fonts switch | **Skip** | Desktop-only; web keeps its current fonts (Inter, JetBrains Mono) or Geist |
-| Resize grips, glass overlay, Cmd+K | **Skip for now** | Add Cmd+K later; it's the cheapest high-value import |
+| Cmd+K (`cmdk`) | **Adopted (#182 PR 1)** | Behind `ui/command.tsx` with `.surface-glass` and sentence-case groups |
+| Resize grips, glass overlay | **Skip for now** | Not needed for the web app shell |
 | Update row, quota UI, terminal ANSI palette | **Skip** | Unless you embed live logs; then copy the ANSI palette separately |
 
 ## 2. State → visual mapping  [proposal]
@@ -50,11 +51,11 @@ One fixed status slot per worktree/issue row. Precedence (first match wins), fol
 | --- | --- | --- | --- | --- |
 | 1 | Agent **Ask-tool question pending** | Red alert icon | `--color-status-needs-you` | "Needs your answer" |
 | 2 | A run is active (Start, Review, Fix comments, Generate/Run prod plan) | Spinner | `--color-status-working` | "Working" + action name |
-| 3 | Review/CI/check pass in progress on the MR/PR | PR glyph | `--color-status-validating` | "Validating" |
-| 4 | MR/PR open, awaiting human review or changes requested | PR glyph (orange alert if a person is next) | `--color-status-in-review` | "In review" / "Changes requested" |
-| 5 | MR/PR approved and mergeable | PR glyph | `--color-status-ready` | "Ready to merge" |
-| 6 | Merged / released | Merge glyph, dimmed | `--color-status-merged` | "Merged" / "Released" |
-| 7 | Run failed, CI failing, prod-test failure | Red alert icon | `--color-status-exited` | Reason in tooltip |
+| 3 | Run failed, CI failing, prod-test failure | Red alert icon | `--color-status-exited` | Reason in tooltip |
+| 4 | Review/CI/check pass in progress on the MR/PR | PR glyph | `--color-status-validating` | "Validating" |
+| 5 | MR/PR open, awaiting human review or changes requested | PR glyph (orange alert if a person is next) | `--color-status-in-review` | "In review" / "Changes requested" |
+| 6 | MR/PR approved and mergeable | PR glyph | `--color-status-ready` | "Ready to merge" |
+| 7 | Merged / released | Merge glyph, dimmed | `--color-status-merged` | "Merged" / "Released" |
 | 8 | Nothing happening | Hollow ring (seen) / filled dot (changed since last viewed) | muted | — |
 
 Rules carried over from AO:
@@ -96,7 +97,7 @@ The "Needs you" state is AO's most important signal, and the Ask-tool is its dir
 - The row shows the red alert glyph; the detail shows the question in the main surface, not in a toast.
 - **Options are a shared list**, one elevated surface, consistent row height, dividers between rows, a clear selected/focus state, with *"Type your own answer"* as the last row expanding to an input. Never a stack of bordered option cards.
 - Primary action: **Send answer** (`primary`), disabled with a reason until an option/text exists.
-- **Preserve user work on interruption.** A typed draft survives navigation, refresh and a dropped connection.
+- **Preserve user work on interruption.** `QuestionCard` persists typed drafts in `sessionStorage` keyed by `workagent:question-draft:${runId}:${question.qid}` and clears them on submit.
 - **Truthful state:** if the underlying run can't actually receive an inline answer (e.g. print-mode `omp -p` cannot pause for it, or the run has ended), say so in words and show what *will* happen (e.g. "Answering resumes the session"). Don't render an interactive control that can't deliver. This depends on the open print-mode vs ACP decision.
 - After answering: the row returns to Working; the answered question collapses into the run's fold.
 
@@ -126,4 +127,4 @@ AO's visual rules don't apply to text, but the *voice* does: sentence case; stat
 - Dark-first (AO) versus the current light default with `system` option.
 - Font: keep Inter/JetBrains Mono or move to Geist.
 - Whether the Kanban-style grouped view is wanted (`WorktreeBoard.tsx` exists already; compare it with the AO lane rules before extending).
-- Whether Ask-tool answers can be delivered inline for every run type (ACP runs: yes, via `QuestionCard`; print-mode runs: no).
+- Additional active surfaces not yet individually audited here: `pages/WorktreeWorkspace.tsx` (split workspace) and `components/ScriptBlock.tsx` (script output display).

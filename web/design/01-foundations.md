@@ -14,7 +14,7 @@ These are conventions AO **inherits from the wider ecosystem** rather than inven
 | Color space | **OKLCH** with `color-mix(in oklch, …)` | Perceptually even lightness; hover/active states are *computed* from the foreground, not hand-picked. |
 | Theming | `data-theme="light"` on `:root`; dark is the default (AO also aliases `:root.dark`/`.dark`) | Theme switch is one attribute; named palettes layer on top. workagent uses the shadcn `.dark` class instead. |
 
-workagent already uses this stack (React 18, Tailwind v4, shadcn/ui, Radix, cva, Lucide, OKLCH); its fonts differ (Inter + JetBrains Mono). If a consumer is not React/Tailwind, the portable parts are: CSS variables (`design/tokens.css`), Radix-style behavior contracts (focus, ARIA, keyboard), and `cva`-style "variant = meaning".
+workagent already uses this stack (React 18, Tailwind v4, shadcn/ui, Radix, cva, `@mynaui/icons-react` via `ui/icon.tsx`, OKLCH); its fonts differ (Inter + JetBrains Mono). If a consumer is not React/Tailwind, the portable parts are: CSS variables (`design/tokens.css`), Radix-style behavior contracts (focus, ARIA, keyboard), and `cva`-style "variant = meaning".
 
 ## 2. The shadcn token vocabulary
 
@@ -31,7 +31,7 @@ AO then adds a **semantic layer** (`--color-bg-primary`, `--color-text-muted`, `
 - **Radius scale derived from one variable** (`--radius` × 0.4/0.6/0.8/1/1.4) so nested corners stay coherent.
 - **Nested-radius rule.** Inner radius = outer radius − inset (AO: window 18px − 6px inset = 12px panel).
 - **Elevation only for transient layers** (menus, popovers, dialogs, tooltips). Permanent content gets no shadow.
-- **Focus is visible.** `:focus-visible` ring (2px, offset 2px), never removed for aesthetics. Use `:focus-visible`, not `:focus-within`, so mouse clicks don't leave sticky highlights.
+- **Focus is visible.** `:focus-visible` ring (`3px`, matching `tokens.css` / shadcn v4), never removed for aesthetics. Use `:focus-visible`, not `:focus-within`, so mouse clicks don't leave sticky highlights.
 - **Color is never the only signal.** Pair with shape, icon, label or position (WCAG 1.4.1).
 - **Contrast.** Test real token pairs in both themes (WCAG AA 4.5:1 for small text). AO adds a *separate lighter accent shade for small text* because its button fill is too dark for it. The same trick applies to any brand color.
 - **Reduced motion.** `prefers-reduced-motion` removes nonessential transforms and makes transitions immediate.
