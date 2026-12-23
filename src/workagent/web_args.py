@@ -64,8 +64,8 @@ def _orchestrate_key(args: list[str]) -> str:
     return f"orchestrate:{scope}:{digest}"
 
 SPECS: dict[str, dict[str, Any]] = {
-    "start": {"confirm": True, "force": False, "key": "start"},
-    "review": {"confirm": True, "force": False,
+    "start": {"confirm": False, "force": False, "key": "start"},
+    "review": {"confirm": False, "force": False,
                "key": lambda args: f"review:{_first_positional(args, VAL_FLAGS['review'])}"},
     "cleanup": {"confirm": True, "force": True,
                 "key": lambda args: "cleanup:all" if "--merged" in args
@@ -94,8 +94,8 @@ SPECS: dict[str, dict[str, Any]] = {
                 "key": _message_key},
     "backup": {"confirm": False, "force": False, "confirm_subs": ("import",),
                "key": "config"},
-    "prodtest": {"confirm": True, "force": False,
-                 "confirm_subs": ("plan", "run", "delete", "cleanup"),
+    "prodtest": {"confirm": False, "force": False,
+                 "confirm_subs": ("delete", "cleanup"),
                  "key": lambda args: "prodtest:cleanup" if args[:1] == ["cleanup"]
                  else ("prodtest:sync" if args[:1] == ["sync"]
                  else (f"prodtest:{_first_positional(args[1:], VAL_FLAGS['prodtest plan'])}" if args[:1] == ["plan"]

@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { Check, Send } from "@/components/ui/icon"
@@ -13,17 +13,49 @@ import { errorText } from "@/components/StatusFeedback"
 import { api, type PendingQuestion } from "@/lib/api"
 import { queryKeys } from "@/lib/queries"
 
+function draftKey(runId: string, qid: string) {
+  return `workagent:question-draft:${runId}:${qid}`
+}
+
+function readDraft(key: string): string {
+  try {
+    return window.sessionStorage.getItem(key) ?? ""
+  } catch {
+    return ""
+  }
+}
+
+function writeDraft(key: string, value: string): void {
+  try {
+    if (value) window.sessionStorage.setItem(key, value)
+    else window.sessionStorage.removeItem(key)
+  } catch {
+    // ignore storage quota / privacy mode errors
+  }
+}
+
 /** Pinned ACP question card (issue #112): options + free text → POST input. */
 export function QuestionCard({ runId, question }: { runId: string; question: PendingQuestion }) {
   const qc = useQueryClient()
-  const [text, setText] = useState("")
+  const storageKey = draftKey(runId, question.qid)
+  const [text, setText] = useState(() => readDraft(storageKey))
   const [choice, setChoice] = useState<string>("")
   const [picked, setPicked] = useState<string[]>([])
+
+  useEffect(() => {
+    setText(readDraft(storageKey))
+  }, [storageKey])
+
+  const updateText = (value: string) => {
+    setText(value)
+    writeDraft(storageKey, value)
+  }
+
   const answer = text.trim() || (question.multi ? picked.join(", ") : choice)
   const submit = useMutation({
     mutationFn: () => api.submitRunInput(runId, { text: answer, qid: question.qid }),
     onSuccess: () => {
-      setText("")
+      updateText("")
       setChoice("")
       setPicked([])
       toast.success("Answer sent")
@@ -81,7 +113,7 @@ export function QuestionCard({ runId, question }: { runId: string; question: Pen
               className="h-7 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
               placeholder="Type your own answer"
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => updateText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && canSend && !submit.isPending) submit.mutate()
               }}

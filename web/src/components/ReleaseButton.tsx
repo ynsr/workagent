@@ -50,7 +50,7 @@ export function ReleaseButton({ repo, compact }: { repo: string; compact?: boole
     if (!data || !releasable) return
     const { checks, diff, runProdtest } = prefs
     await runConfirmed({
-      action: "release",
+      action: null,
       title: `Release ${data.default_branch} → ${data.release_branch}`,
       description: `Merge the pinned default-branch SHA via MR (checks=${checks}, diff=${diff}${runProdtest ? ", then run prodtests" : ""}; strategy chosen at run time).`,
       confirmLabel: "Release",
