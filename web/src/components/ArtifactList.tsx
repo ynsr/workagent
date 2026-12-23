@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Tooltip } from "@/components/ui/tooltip"
 import { Download, Eye, FileText, Trash2 } from "@/components/ui/icon"
 import { Skeleton } from "@/components/ui/skeleton"
 import { api, artifactContentUrl, type Artifact } from "@/lib/api"
@@ -132,35 +133,37 @@ export function ArtifactList({ worktreeRef, prodtestRef, onSelect }: ArtifactLis
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="size-7"
-                title="Preview artifact"
-                aria-label={`Preview ${art.filename}`}
-                onClick={() => onSelect(art)}
-              >
-                <Eye className="size-3.5" />
-              </Button>
-              <Button variant="ghost" size="icon" className="size-7" asChild title="Download artifact">
-                <a
-                  href={artifactContentUrl(art.id, { download: true })}
-                  download={art.filename}
-                  aria-label={`Download ${art.filename}`}
+              <Tooltip label="Preview artifact">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Preview ${art.filename}`}
+                  onClick={() => onSelect(art)}
                 >
-                  <Download className="size-3.5" />
-                </a>
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="text-muted-foreground hover:text-destructive size-7"
-                title="Delete artifact"
-                aria-label={`Delete ${art.filename}`}
-                onClick={() => setConfirmDelete(art)}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
+                  <Eye className="size-3.5" />
+                </Button>
+              </Tooltip>
+              <Tooltip label="Download artifact">
+                <Button variant="ghost" size="icon-sm" asChild>
+                  <a
+                    href={artifactContentUrl(art.id, { download: true })}
+                    download={art.filename}
+                    aria-label={`Download ${art.filename}`}
+                  >
+                    <Download className="size-3.5" />
+                  </a>
+                </Button>
+              </Tooltip>
+              <Tooltip label="Delete artifact">
+                <Button
+                  variant="destructive-ghost"
+                  size="icon-sm"
+                  aria-label={`Delete ${art.filename}`}
+                  onClick={() => setConfirmDelete(art)}
+                >
+                  <Trash2 className="size-3.5" />
+                </Button>
+              </Tooltip>
             </div>
           </div>
         ))}

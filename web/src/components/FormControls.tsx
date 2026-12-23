@@ -44,7 +44,7 @@ export function SegmentedControl<T extends string>({ idPrefix, label, hint, opti
         className="flex w-fit gap-0.5 rounded-md bg-secondary p-0.5 text-[13px]"
       >
         {options.map((opt) => (
-          <button
+          <Button variant="ghost"
             key={opt.value}
             type="button"
             id={`${idPrefix}-${opt.value}`}
@@ -61,7 +61,7 @@ export function SegmentedControl<T extends string>({ idPrefix, label, hint, opti
             )}
           >
             {opt.label}
-          </button>
+          </Button>
         ))}
       </div>
     </div>

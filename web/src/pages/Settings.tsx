@@ -154,7 +154,7 @@ export function Settings() {
             className="inline-flex h-8 items-center gap-0.5 rounded-md border border-border/70 bg-muted/40 p-0.5"
           >
             {THEME_OPTIONS.map(({ value, label, icon: Icon }) => (
-              <button
+              <Button variant="ghost"
                 key={value}
                 type="button"
                 role="radio"
@@ -169,7 +169,7 @@ export function Settings() {
               >
                 <Icon aria-hidden className="size-3.5" />
                 {label}
-              </button>
+              </Button>
             ))}
           </div>
         </div>

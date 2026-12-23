@@ -213,7 +213,7 @@ export function CandidatesCard({
         </div>
         <div role="tablist" aria-label="Candidates" className="flex gap-1.5 pt-1">
           {TABS.map((t) => (
-            <button
+            <Button variant="ghost"
               key={t.value}
               role="tab"
               aria-selected={tab === t.value}
@@ -226,7 +226,7 @@ export function CandidatesCard({
               )}
             >
               {t.label(counts[t.value])}
-            </button>
+            </Button>
           ))}
         </div>
       </CardHeader>
@@ -247,9 +247,9 @@ export function CandidatesCard({
               {prsQuery.isError ? (
                 <p role="alert" className="mb-3 text-sm text-destructive">
                   {errorText(prsQuery.error)}{" "}
-                  <button type="button" onClick={() => void prsQuery.refetch()} className="underline underline-offset-2">
+                  <Button variant="ghost" type="button" onClick={() => void prsQuery.refetch()} className="h-auto p-0 underline underline-offset-2">
                     Retry
-                  </button>
+                  </Button>
                 </p>
               ) : null}
               {prs.length === 0 ? (
@@ -334,9 +334,9 @@ export function CandidatesCard({
             {worktreesQuery.isError ? (
               <p role="alert" className="mb-3 text-sm text-destructive">
                 {errorText(worktreesQuery.error)}{" "}
-                <button type="button" onClick={() => void worktreesQuery.refetch()} className="underline underline-offset-2">
+                <Button variant="ghost" type="button" onClick={() => void worktreesQuery.refetch()} className="h-auto p-0 underline underline-offset-2">
                   Retry
-                </button>
+                </Button>
               </p>
             ) : null}
             {scanned.length === 0 ? (
@@ -430,9 +430,9 @@ function IssuesTab({
       {query.isError ? (
         <p role="alert" className="mb-3 text-sm text-destructive">
           {errorText(query.error)}{" "}
-          <button type="button" onClick={() => void query.refetch()} className="underline underline-offset-2">
+          <Button variant="ghost" type="button" onClick={() => void query.refetch()} className="h-auto p-0 underline underline-offset-2">
             Retry
-          </button>
+          </Button>
         </p>
       ) : null}
       <IssuesFilterForm

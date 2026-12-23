@@ -22,6 +22,7 @@ import { useServerEvents } from "@/hooks/useServerEvents"
 import { api } from "@/lib/api"
 import { queryKeys, useAuthStatus, useInfo } from "@/lib/queries"
 import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
 
 const NAV_TOP_GROUPS = [
   [
@@ -123,7 +124,7 @@ function Sidebar({
         )}
       </div>
       <div className={cn("space-y-1.5 px-3 pb-2", collapsed && "flex flex-col items-center")}>
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={onOpenPalette}
           aria-label="Search (⌘K)"
@@ -142,7 +143,7 @@ function Sidebar({
               </kbd>
             </>
           )}
-        </button>
+        </Button>
         <CacheStatusTrigger collapsed={collapsed} onOpen={onOpenCaches} />
       </div>
       <nav className="flex-1 space-y-3 overflow-y-auto px-3 py-2" aria-label="Primary">
@@ -157,7 +158,7 @@ function Sidebar({
       </nav>
       {collapsed ? null : <SidebarMeta />}
       <div className={cn("border-t p-3", collapsed && "flex justify-center")}>
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={onToggle}
           aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -165,7 +166,7 @@ function Sidebar({
           className="flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground"
         >
           {collapsed ? <ChevronsRight aria-hidden className="size-4" /> : <ChevronsLeft aria-hidden className="size-4" />}
-        </button>
+        </Button>
       </div>
     </aside>
   )
@@ -209,13 +210,13 @@ function SidebarMeta() {
           <span className="truncate text-xs text-muted-foreground" title={auth.username ?? undefined}>
             {auth.username}
           </span>
-          <button
+          <Button variant="ghost"
             type="button"
             onClick={handleLogout}
             className="shrink-0 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
             Sign out
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>
@@ -277,7 +278,7 @@ function MobileHeader({
         <span className="text-sm font-semibold">workagent serve</span>
       </div>
       <div className="flex items-center gap-1.5">
-        <button
+        <Button variant="ghost"
           type="button"
           onClick={onOpenPalette}
           aria-label="Search (⌘K)"
@@ -285,7 +286,7 @@ function MobileHeader({
         >
           <Search aria-hidden className="size-3.5" />
           <span>Search</span>
-        </button>
+        </Button>
         <CacheStatusTrigger compact onOpen={onOpenCaches} />
         <NavLink
           to="/settings"

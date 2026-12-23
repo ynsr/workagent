@@ -4,6 +4,8 @@ import { Copy } from "@/components/ui/icon"
 import { copyToClipboard } from "@/lib/format"
 import { errorText } from "@/components/StatusFeedback"
 import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
+import { Tooltip } from "@/components/ui/tooltip"
 
 /**
  * Hover-overlay copy button for truncated text cells (issue #34).
@@ -37,21 +39,25 @@ export function CopyCell({
       <span className="min-w-0 flex-1 truncate" title={title ?? (empty ? undefined : toCopy)}>
         {children ?? (empty ? "—" : value)}
       </span>
-      <button
-        type="button"
-        aria-label={empty ? "Nothing to copy" : `Copy ${toCopy}`}
-        title={empty ? "Nothing to copy" : `Copy ${toCopy}`}
-        disabled={empty}
-        onClick={(e) => {
-          e.stopPropagation()
-          void copyToClipboard(toCopy)
-            .then(() => toast.success("Copied to clipboard"))
-            .catch((err: unknown) => toast.error(errorText(err)))
-        }}
-        className="flex size-6 shrink-0 items-center justify-center rounded border border-transparent text-muted-foreground opacity-0 transition group-hover/copy:opacity-100 focus-visible:opacity-100 disabled:cursor-not-allowed disabled:opacity-0 hover:border-border hover:bg-accent hover:text-accent-foreground [@media(hover:none)]:opacity-100"
-      >
-        <Copy aria-hidden className="size-3.5" />
-      </button>
+      <Tooltip label={empty ? "Nothing to copy" : `Copy ${toCopy}`}>
+        <Button
+          variant="ghost"
+          type="button"
+          size="icon-xs"
+          aria-label={empty ? "Nothing to copy" : `Copy ${toCopy}`}
+          aria-disabled={empty ? true : undefined}
+          onClick={(e) => {
+            e.stopPropagation()
+            if (empty) return
+            void copyToClipboard(toCopy)
+              .then(() => toast.success("Copied to clipboard"))
+              .catch((err: unknown) => toast.error(errorText(err)))
+          }}
+          className="shrink-0 rounded border border-transparent text-muted-foreground opacity-0 transition-[opacity] duration-150 ease-out group-hover/copy:opacity-100 focus-visible:opacity-100 aria-[disabled=true]:opacity-0 hover:border-border hover:bg-accent hover:text-accent-foreground [@media(hover:none)]:opacity-100"
+        >
+          <Copy aria-hidden className="size-3.5" />
+        </Button>
+      </Tooltip>
     </span>
   )
 }

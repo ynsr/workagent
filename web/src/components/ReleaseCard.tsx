@@ -404,7 +404,7 @@ export function FixDefaultDialog({ status, onClose }: { status: ReleaseStatus; o
           className="flex w-fit divide-x overflow-hidden rounded-md border text-sm"
         >
           {FIX_ACTION_OPTIONS.map((opt) => (
-            <button
+            <Button variant="ghost"
               key={opt.value}
               type="button"
               id={`fix-default-action-${opt.value}`}
@@ -417,7 +417,7 @@ export function FixDefaultDialog({ status, onClose }: { status: ReleaseStatus; o
                 : "bg-transparent px-3 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"}
             >
               {opt.label}
-            </button>
+            </Button>
           ))}
         </div>
       </div>

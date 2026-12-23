@@ -209,13 +209,13 @@ export function Actions() {
                           <ActionIcon name={a.icon} className="size-4" />
                         </TableCell>
                         <TableCell>
-                          <button
+                          <Button variant="ghost"
                             type="button"
                             className="font-medium underline-offset-2 hover:underline"
                             onClick={() => setDetail(a)}
                           >
                             {a.name}
-                          </button>
+                          </Button>
                         </TableCell>
                         <TableCell className="max-w-[140px] truncate font-mono text-xs" title={a.label}>{a.label}</TableCell>
                         <TableCell>

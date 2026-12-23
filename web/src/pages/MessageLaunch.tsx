@@ -216,7 +216,7 @@ export function MessageLaunch({ embedded = false }: { embedded?: boolean } = {})
             className="mt-3 inline-flex max-w-full flex-wrap rounded-lg border p-1"
           >
             {MESSAGE_LAUNCH_MODES.map((m) => (
-              <button
+              <Button variant="ghost"
                 key={m}
                 role="tab"
                 aria-selected={tab === m}
@@ -229,7 +229,7 @@ export function MessageLaunch({ embedded = false }: { embedded?: boolean } = {})
                 )}
               >
                 {MESSAGE_LAUNCH_LABELS[m]}
-              </button>
+              </Button>
             ))}
           </div>
         </CardHeader>

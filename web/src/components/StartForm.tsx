@@ -14,6 +14,7 @@ import { RelatedReposSelect } from "@/components/RelatedReposSelect"
 import { HarnessPicker } from "@/components/HarnessPicker"
 import { loadLaunchPrefs, lookupStartPrefsByRepo, saveStartPrefsForRepo } from "@/lib/launchPrefs"
 import { FieldHelp } from "@/components/FieldHelp"
+import { Button } from "@/components/ui/button"
 export interface StartFormValue extends LaunchForm {}
 
 /** Four-option segmented run-mode control: Preview prints the command,
@@ -55,7 +56,7 @@ export function RunModeSelect({ idPrefix, value, onChange, hidePreview = false, 
         {(hidePreview ? RUN_MODE_OPTIONS.filter((o) => o.value !== "preview") : RUN_MODE_OPTIONS).map((opt) => {
           const disabled = opt.value === "acp" && !acpSupported
           return (
-            <button
+            <Button variant="ghost"
               key={opt.value}
               type="button"
               id={`${idPrefix}-runmode-${opt.value}`}
@@ -73,7 +74,7 @@ export function RunModeSelect({ idPrefix, value, onChange, hidePreview = false, 
               }
             >
               {opt.label}
-            </button>
+            </Button>
           )
         })}
       </div>
@@ -106,7 +107,7 @@ export function ReviewActionSelect({ idPrefix, value, onChange }: {
         className="flex w-fit divide-x overflow-hidden rounded-md border text-sm"
       >
         {REVIEW_ACTION_OPTIONS.map((opt) => (
-          <button
+          <Button variant="ghost"
             key={opt.value}
             type="button"
             id={`${idPrefix}-action-${opt.value}`}
@@ -119,7 +120,7 @@ export function ReviewActionSelect({ idPrefix, value, onChange }: {
               : "bg-transparent px-3 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"}
           >
             {opt.label}
-          </button>
+          </Button>
         ))}
       </div>
     </div>
@@ -145,7 +146,7 @@ export function StartActionSelect({ idPrefix, value, onChange }: {
         className="flex w-fit divide-x overflow-hidden rounded-md border text-sm"
       >
         {START_ACTION_OPTIONS.map((opt) => (
-          <button
+          <Button variant="ghost"
             key={opt.value}
             type="button"
             id={`${idPrefix}-start-${opt.value}`}
@@ -158,7 +159,7 @@ export function StartActionSelect({ idPrefix, value, onChange }: {
               : "bg-transparent px-3 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"}
           >
             {opt.label}
-          </button>
+          </Button>
         ))}
       </div>
     </div>
@@ -183,7 +184,7 @@ export function SyncActionSelect({ idPrefix, value, onChange }: {
         className="flex w-fit divide-x overflow-hidden rounded-md border text-sm"
       >
         {SYNC_ACTION_OPTIONS.map((opt) => (
-          <button
+          <Button variant="ghost"
             key={opt.value}
             type="button"
             id={`${idPrefix}-sync-${opt.value}`}
@@ -196,7 +197,7 @@ export function SyncActionSelect({ idPrefix, value, onChange }: {
               : "bg-transparent px-3 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"}
           >
             {opt.label}
-          </button>
+          </Button>
         ))}
       </div>
     </div>
@@ -223,7 +224,7 @@ export function ProdtestActionSelect({ idPrefix, value, onChange }: {
         className="flex w-fit divide-x overflow-hidden rounded-md border text-sm"
       >
         {PRODTEST_ACTION_OPTIONS.map((opt) => (
-          <button
+          <Button variant="ghost"
             key={opt.value}
             type="button"
             id={`${idPrefix}-prodtest-${opt.value}`}
@@ -236,7 +237,7 @@ export function ProdtestActionSelect({ idPrefix, value, onChange }: {
               : "bg-transparent px-3 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"}
           >
             {opt.label}
-          </button>
+          </Button>
         ))}
       </div>
     </div>

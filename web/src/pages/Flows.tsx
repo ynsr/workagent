@@ -166,9 +166,9 @@ export function Flows() {
           {isError ? (
             <p role="alert" className="mb-3 text-sm text-destructive">
               {errorText(error)}{" "}
-              <button type="button" onClick={() => void refetch()} className="underline underline-offset-2">
+              <Button variant="ghost" type="button" onClick={() => void refetch()} className="h-auto p-0 underline underline-offset-2">
                 Retry
-              </button>
+              </Button>
             </p>
           ) : null}
           {allRows.length === 0 ? (
@@ -205,13 +205,13 @@ export function Flows() {
                     {allRows.map((f) => (
                       <TableRow key={f.id}>
                         <TableCell className="font-mono text-[13px]">
-                          <button
+                          <Button variant="ghost"
                             type="button"
                             className="underline decoration-dotted underline-offset-2"
                             onClick={() => setDetail(f)}
                           >
                             #{f.id}
-                          </button>
+                          </Button>
                         </TableCell>
                         <TableCell className="font-mono text-[13px]">{f.template_label}</TableCell>
                         <TableCell className="max-w-48 truncate font-mono text-[13px]" title={f.worktree_ref}>

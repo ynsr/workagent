@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { ChevronDown, Copy, Download } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
+import { Pressable } from "@/components/ui/pressable"
 import {
   Popover,
   PopoverContent,
@@ -86,7 +87,7 @@ export function DashboardBulkMenu(props: DashboardBulkMenuProps) {
       </PopoverTrigger>
       <PopoverContent className="w-56 p-1" align="end">
         {items.map((item) => (
-          <button
+          <Pressable
             key={item.key}
             type="button"
             disabled={item.disabled}
@@ -96,7 +97,7 @@ export function DashboardBulkMenu(props: DashboardBulkMenuProps) {
           >
             {item.icon}
             <span className="min-w-0 flex-1 truncate">{item.label}</span>
-          </button>
+          </Pressable>
         ))}
       </PopoverContent>
     </Popover>

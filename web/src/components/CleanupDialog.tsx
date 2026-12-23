@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { CheckRow } from "@/components/FieldHelp"
 import { HarnessPicker } from "@/components/HarnessPicker"
+import { Button } from "@/components/ui/button"
 
 const LONG_LIVED_SOURCES = ["dev", "develop", "main", "master"] as const
 
@@ -275,20 +276,20 @@ export function CleanupDialog({
                       compact
                     />
                     <div className="flex items-center gap-1 rounded-md border border-border/60 p-0.5 text-xs">
-                      <button
+                      <Button variant="ghost"
                         type="button"
                         onClick={() => setRunMode("headless")}
                         className={`rounded px-2 py-1 ${runMode === "headless" ? "bg-muted font-medium text-foreground" : "text-muted-foreground"}`}
                       >
                         Headless
-                      </button>
-                      <button
+                      </Button>
+                      <Button variant="ghost"
                         type="button"
                         onClick={() => setRunMode("acp")}
                         className={`rounded px-2 py-1 ${runMode === "acp" ? "bg-muted font-medium text-foreground" : "text-muted-foreground"}`}
                       >
                         ACP
-                      </button>
+                      </Button>
                     </div>
                   </div>
 

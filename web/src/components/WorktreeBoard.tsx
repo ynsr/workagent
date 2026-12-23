@@ -11,6 +11,7 @@ import { RepoTabsRow } from "@/components/RepoTabs"
 import { WorktreeBoardCard } from "@/components/WorktreeBoardCard"
 import { filterWorktreeKeys, type WorktreeFilterState } from "@/lib/worktreeFilter"
 import type { useRepoTabs } from "@/lib/useRepoTabs"
+import { Button } from "@/components/ui/button"
 
 type RepoTabs = ReturnType<typeof useRepoTabs>
 
@@ -137,14 +138,14 @@ export function WorktreeBoard({
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full border bg-muted px-3 py-1 text-sm">
             <span>{sel.size} selected</span>
-            <button
+            <Button variant="ghost"
               type="button"
               aria-label={`Clear selection (${sel.size} worktrees)`}
               onClick={() => selection.onSelectionChange?.(new Set())}
               className="text-muted-foreground hover:text-foreground"
             >
               <XCircle aria-hidden className="size-4" />
-            </button>
+            </Button>
           </span>
         </div>
       ) : null}

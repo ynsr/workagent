@@ -342,7 +342,7 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
                     <TableCell className="font-mono text-[13px]">
                       {r.plan_path ? (
                         <div className="inline-flex max-w-full items-center gap-1">
-                          <button
+                          <Button variant="ghost"
                             type="button"
                             onClick={() => setPreviewIssue(r.issue_key)}
                             className="max-w-[240px] cursor-pointer text-left"
@@ -359,7 +359,7 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
                               {r.plan_risk ? ` · ${r.plan_risk}` : ""}
                               {planSourceLabel(r) ? ` · ${planSourceLabel(r)}` : ""}
                             </Badge>
-                          </button>
+                          </Button>
                           <Button
                             variant="ghost"
                             size="sm"

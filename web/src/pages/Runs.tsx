@@ -312,7 +312,7 @@ export function Runs() {
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div role="tablist" aria-label="Filter by state" className="flex flex-wrap gap-1.5">
           {FILTERS.map((f) => (
-            <button
+            <Button variant="ghost"
               key={f.value}
               role="tab"
               aria-selected={filter === f.value}
@@ -324,7 +324,7 @@ export function Runs() {
               }
             >
               {f.label}
-            </button>
+            </Button>
           ))}
         </div>
         <div className="min-w-52 flex-1 sm:max-w-xs">
@@ -343,25 +343,25 @@ export function Runs() {
         {flowParam ? (
           <span className="inline-flex items-center gap-1.5 rounded-full border bg-muted px-3 text-sm">
             <span className="font-mono text-[13px]">flow #{flowParam}</span>
-            <button
+            <Button variant="ghost"
               aria-label={`Clear flow filter ${flowParam}`}
               onClick={clearFlow}
               className="text-muted-foreground hover:text-foreground"
             >
               <XCircle aria-hidden className="size-4" />
-            </button>
+            </Button>
           </span>
         ) : null}
         {!flowParam && target ? (
           <span className="inline-flex items-center gap-1.5 rounded-full border bg-muted px-3 text-sm">
             <span className="font-mono text-[13px]">{target}</span>
-            <button
+            <Button variant="ghost"
               aria-label={`Clear target filter ${target}`}
               onClick={clearTarget}
               className="text-muted-foreground hover:text-foreground"
             >
               <XCircle aria-hidden className="size-4" />
-            </button>
+            </Button>
           </span>
         ) : null}
       </div>
@@ -379,9 +379,9 @@ export function Runs() {
           {isError ? (
             <p role="alert" className="mb-3 text-sm text-destructive">
               {errorText(error)}{" "}
-              <button type="button" onClick={() => void refetch()} className="underline underline-offset-2">
+              <Button variant="ghost" type="button" onClick={() => void refetch()} className="h-auto p-0 underline underline-offset-2">
                 Retry
-              </button>
+              </Button>
             </p>
           ) : null}
           {filtered.length === 0 ? (
