@@ -741,3 +741,14 @@ Soft reset: marks the cache soft-stale in memory (keeping existing DB rows intac
 
 ### `POST /api/caches/{name}/clear` → `202 Accepted`
 Hard reset: deletes all rows from the cache table and immediately enqueues a single-flight background refresh. Returns `{"name": "<name>", "action": "clear", "deleted": <int>, "accepted": true}` (`404` for unknown cache name).
+
+## Rollback Endpoints (#362)
+
+### `GET /api/repos/{name}/rollback/refs?kind=tags|commits&limit=20`
+Read-only wrapper over `gitsmith rollback refs --json`. Defaults `kind` to the repo's stored `rollback_ref_kind` (`tags`). Returns `200 {"repo": "<name>", "kind": "tags|commits", "refs": [...]}` (`404` unknown repo, `400` invalid `kind` or `limit` outside `1..100`).
+
+### `GET /api/repos/{name}/rollback/status?limit=5`
+Read-only wrapper over `gitsmith rollback status --json` using the repo's `release_branch` and optional `rollback_var`. Returns `200 {"repo": "<name>", "release_branch": "<branch>", "statuses": [...]}` (`404` unknown repo, `400` missing `release_branch` or `limit` outside `1..50`).
+
+### Mutations (`POST /api/runs`)
+- `command: "rollback"`, `args: ["apply", "<repo>", "<ref>", ...]`, `confirm: true` (spawns `workagent rollback apply ... --yes`; target key `rollback:<repo>`). Pass `"--dry-run"` to preview payload/actions without acquiring `.release.lock` or writing a `runs` row.

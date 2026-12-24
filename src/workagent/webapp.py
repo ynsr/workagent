@@ -749,6 +749,39 @@ def create_app(static_dir: Path, host: str, port: int,
             cmd = None
         return {"pre-release": cmd}
 
+    @app.get("/api/repos/{name}/rollback/refs")
+    def repo_rollback_refs(name: str, kind: str = "", limit: int = 20) -> dict:
+        """List candidate rollback tags/commits for a registered repo."""
+        from . import gitsmith as _gitsmith
+        entry = store.load_repos().get(name)
+        if entry is None:
+            raise HTTPException(404, f"unknown repo: {name}")
+        eff_kind = kind or str(entry.get("rollback_ref_kind") or "tags")
+        if eff_kind not in ("tags", "commits"):
+            raise HTTPException(400, f"invalid kind {eff_kind!r}: use tags or commits")
+        if limit < 1 or limit > 100:
+            raise HTTPException(400, "limit must be between 1 and 100")
+        repo_path = Path(str(entry.get("path") or ""))
+        rows = _gitsmith.rollback_refs(repo_path, kind=eff_kind, limit=limit)
+        return {"repo": name, "kind": eff_kind, "refs": rows}
+
+    @app.get("/api/repos/{name}/rollback/status")
+    def repo_rollback_status(name: str, limit: int = 5) -> dict:
+        """Inspect recent rollback pipelines on a registered repo's release branch."""
+        from . import gitsmith as _gitsmith
+        entry = store.load_repos().get(name)
+        if entry is None:
+            raise HTTPException(404, f"unknown repo: {name}")
+        release_branch = str(entry.get("release_branch") or "")
+        if not release_branch:
+            raise HTTPException(400, f"repo {name!r} has no release_branch configured")
+        if limit < 1 or limit > 50:
+            raise HTTPException(400, "limit must be between 1 and 50")
+        repo_path = Path(str(entry.get("path") or ""))
+        var = str(entry.get("rollback_var") or "") or None
+        rows = _gitsmith.rollback_status(repo_path, branch=release_branch, var=var, limit=limit)
+        return {"repo": name, "release_branch": release_branch, "statuses": rows}
+
 
     @app.get("/api/trackers")
     def trackers_list() -> dict:

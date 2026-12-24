@@ -205,3 +205,9 @@ API passes `--yes` only when the request carries `confirm: true`
 - CLI: `workagent artifact add|list|read|update|delete` (all `--json`; dedicated REST API, not `/api/runs`).
 - Web API: `GET/POST /api/artifacts`, `GET/PUT/DELETE /api/artifacts/{id}`, `GET /api/artifacts/{id}/content`.
 - Web UI: `Artifacts` inspector tab in `WorktreeWorkspace.tsx`, linked Artifacts drawer in `Prodtests.tsx`, shared `ArtifactList` and `ArtifactReaderDialog` (Markdown + GFM, monospace text/code, image preview, binary download, expand/restore, version switcher).
+
+## Rollback Action & Flow Step (#362)
+- CLI: `workagent rollback apply|refs|status` (shares `.release.lock` with `release`; per-repo defaults via `repo update --rollback-var|--rollback-workflow|--rollback-ref-kind`).
+- Flow step: `rollback` (sequential-only, non-harness; `trigger: "on_failure"` immediately after `release`/`prodtest_run` or standalone `"always"`).
+- Web API: `GET /api/repos/{name}/rollback/refs`, `GET /api/repos/{name}/rollback/status`, mutations via `POST /api/runs` (`command: "rollback"`, `args: ["apply", ...]`, `confirm: true`).
+- Web UI: `RollbackDialog.tsx` opened from `ReleaseCard.tsx` (shown for all release-branched repos even when `diff_count === 0`) and `Repos.tsx` (plus edit-modal fields for rollback defaults); `ChainEditor.tsx`, `FlowStepper.tsx`, `FlowTemplateForm.tsx`, and `FlowWizard.tsx` support `rollback` steps.
