@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Add rollback action and flow step for release-able repos via gitsmith [362]
 - Add persistent versioned artifact registry (CLI, REST API, Worktree/Prodtests Markdown viewer UI, and using-workagent skill) [300]
 - Align AI icon suggestions with the MynaUI registry, replace custom release menu and browser prompts, and fix run timing display [308]
 - Surface prod-test failures, StatusTable status glyphs, board needs-you status, unknown run states, and distinct status icons [307]

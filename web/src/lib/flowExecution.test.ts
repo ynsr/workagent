@@ -189,4 +189,13 @@ describe("summarizeExecution", () => {
     ]
     expect(summarizeExecution(steps).runsParallel).toBe(true)
   })
+
+  it("treats rollback as forced-sequential", () => {
+    const steps: FlowStep[] = [
+      { kind: "cleanup", config: {} },
+      { kind: "release", config: {} },
+      { kind: "rollback", config: { trigger: "on_failure" } },
+    ]
+    expect(summarizeExecution(steps)).toEqual({ parallel: 0, sequential: 0, forced: 3, runsParallel: false })
+  })
 })

@@ -581,3 +581,39 @@ describe("ChainEditor fix_ci and cleanup run_tests", () => {
     u3()
   })
 })
+
+describe("validateChain rollback rules", () => {
+  it("allows release->rollback, release->prodtest_run->rollback, and standalone always rollback", () => {
+    expect(validateChain([
+      { kind: "cleanup", config: {} },
+      { kind: "release", config: {} },
+      { kind: "rollback", config: { trigger: "on_failure" } },
+    ])).toEqual([])
+    expect(validateChain([
+      { kind: "cleanup", config: {} },
+      { kind: "release", config: {} },
+      { kind: "prodtest_run", config: {} },
+      { kind: "rollback", config: { trigger: "on_failure" } },
+    ])).toEqual([])
+    expect(validateChain([
+      { kind: "rollback", config: { trigger: "always", ref: "v1.0.0" } },
+    ])).toEqual([])
+  })
+
+  it("rejects duplicate, non-trailing, or misplaced on_failure rollback steps", () => {
+    expect(validateChain([
+      { kind: "rollback", config: { trigger: "always" } },
+      { kind: "rollback", config: { trigger: "always" } },
+    ]).some((e) => e.includes("At most one 'rollback'"))).toBe(true)
+    expect(validateChain([
+      { kind: "sync", config: {} },
+      { kind: "rollback", config: { trigger: "on_failure" } },
+    ]).some((e) => e.includes("immediately follow"))).toBe(true)
+    expect(validateChain([
+      { kind: "cleanup", config: {} },
+      { kind: "release", config: {} },
+      { kind: "rollback", config: { trigger: "on_failure" } },
+      { kind: "sync", config: {} },
+    ]).some((e) => e.includes("last step"))).toBe(true)
+  })
+})

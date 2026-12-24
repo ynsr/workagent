@@ -36,7 +36,7 @@ export function RollbackDialog({ repo, onClose }: RollbackDialogProps) {
   const statusQuery = useRollbackStatus(repo.name, true)
 
   const refs = refsQuery.data?.refs ?? []
-  const targetRef = raw ? rawRef.trim() : (selectedRef || refs[0]?.ref || "")
+  const targetRef = raw ? rawRef.trim() : (selectedRef || (refs[0]?.ref ?? ""))
 
   function buildArgs(dryRun: boolean): string[] {
     const args = ["apply", repo.name, targetRef]
@@ -73,7 +73,7 @@ export function RollbackDialog({ repo, onClose }: RollbackDialogProps) {
       if (run.state === "succeeded") {
         setPreviewLines(lines.length > 0 ? lines : ["Dry-run preview succeeded."])
       } else {
-        setPreviewError(lines.at(-1) || `Preview ended with status: ${run.state}`)
+        setPreviewError(lines.at(-1) ?? `Preview ended with status: ${run.state}`)
       }
     } catch (err) {
       setPreviewError(errorText(err))
@@ -105,7 +105,7 @@ export function RollbackDialog({ repo, onClose }: RollbackDialogProps) {
   return (
     <ActionDialog
       title={`Rollback ${repo.name}`}
-      description={`Trigger a branchless rollback on ${repo.release_branch || "release branch"} via gitsmith.`}
+      description={`Trigger a branchless rollback on ${repo.release_branch ?? "release branch"} via gitsmith.`}
       onClose={onClose}
       footer={
         <div className="flex w-full items-center justify-between gap-2">
@@ -213,15 +213,16 @@ export function RollbackDialog({ repo, onClose }: RollbackDialogProps) {
         )}
 
         <div className="rounded-md border">
-          <button
+          <Button
             type="button"
-            className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+            variant="ghost"
+            className="flex h-auto w-full items-center justify-between px-3 py-2 text-xs font-medium text-muted-foreground hover:text-foreground"
             onClick={() => setShowAdvanced((v) => !v)}
             aria-expanded={showAdvanced}
           >
             <span>Advanced overrides (--var, --workflow, --wait)</span>
             <ChevronDown className={showAdvanced ? "size-4 rotate-180 transition-transform" : "size-4 transition-transform"} aria-hidden />
-          </button>
+          </Button>
           {showAdvanced ? (
             <div className="grid gap-3 border-t p-3">
               <div className="grid gap-1">
