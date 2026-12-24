@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, Download, RefreshCw, Rocket, Wrench } from "@/components/ui/icon"
+import { AlertCircle, Download, RefreshCw, Rocket, RotateCcw, Wrench } from "@/components/ui/icon"
 import { toast } from "sonner"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -16,8 +16,9 @@ import { RunModeSelect } from "@/components/StartForm"
 import type { RunMode } from "@/lib/launchConfig"
 import { extraPromptArgs } from "@/lib/launchConfig"
 import { modelEffortArgs } from "@/lib/harness"
-import { api, type ReleaseStatus } from "@/lib/api"
+import { api, type ReleaseStatus, type Repo } from "@/lib/api"
 import { ReleaseButton } from "@/components/ReleaseButton"
+import { RollbackDialog } from "@/components/RollbackDialog"
 import { FieldHelp } from "@/components/FieldHelp"
 
 /** Blinking green dot while a release holds the repo's lock. */
@@ -157,7 +158,7 @@ export function ReleaseCard({ repoFilter = "" }: { repoFilter?: string } = {}) {
       </CardHeader>
       <CardContent className="space-y-3">
         {branched.map((r) => (
-          <ReleaseRow key={r.name} name={r.name} />
+          <ReleaseRow key={r.name} repo={r} />
         ))}
       </CardContent>
       {anyFetching ? <RefreshOverlay label="Checking repos…" /> : null}
@@ -171,11 +172,13 @@ function ReleaseReadyCount({ names }: { names: string[] }) {
   return n ? <span>({n})</span> : null
 }
 
-function ReleaseRow({ name }: { name: string }) {
+function ReleaseRow({ repo }: { repo: Repo }) {
+  const name = repo.name
   const { data, isPending, isError } = useReleaseStatus(name)
   const createRun = useCreateRun()
   const qc = useQueryClient()
   const [fixOpen, setFixOpen] = useState(false)
+  const [rollbackOpen, setRollbackOpen] = useState(false)
   const [pulling, setPulling] = useState(false)
   if (isPending && !data) {
     return (
@@ -194,7 +197,28 @@ function ReleaseRow({ name }: { name: string }) {
     )
   }
   if (!data?.releasable) {
-    return null
+    return (
+      <div className="relative flex items-center justify-between gap-3 rounded-lg border p-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="font-medium">{name}</span>
+            <ReleasingDot repo={name} />
+          </div>
+          <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+            {data?.release_branch || repo.release_branch || "release"} · up to date
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={`Rollback ${name}`}
+          onClick={() => setRollbackOpen(true)}
+        >
+          <RotateCcw aria-hidden /> Rollback
+        </Button>
+        {rollbackOpen ? <RollbackDialog repo={repo} onClose={() => setRollbackOpen(false)} /> : null}
+      </div>
+    )
   }
   const dirtyFiles = data.dirty_files ?? []
   const isDirty = Boolean(data.dirty || dirtyFiles.length > 0)
@@ -309,9 +333,18 @@ function ReleaseRow({ name }: { name: string }) {
             <Wrench aria-hidden /> {fixLabel}
           </Button>
         ) : null}
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label={`Rollback ${data.repo}`}
+          onClick={() => setRollbackOpen(true)}
+        >
+          <RotateCcw aria-hidden /> Rollback
+        </Button>
         <ReleaseButton repo={data.repo} />
       </span>
       {fixOpen ? <FixDefaultDialog status={data} onClose={() => setFixOpen(false)} /> : null}
+      {rollbackOpen ? <RollbackDialog repo={repo} onClose={() => setRollbackOpen(false)} /> : null}
     </div>
   )
 }

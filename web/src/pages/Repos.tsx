@@ -1,11 +1,12 @@
 import { useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { Copy, Download, FolderGit2, Plus, Settings2, Trash2 } from "@/components/ui/icon"
+import { Copy, Download, FolderGit2, Plus, RotateCcw, Settings2, Trash2 } from "@/components/ui/icon"
 import { CopyCell } from "@/components/CopyCell"
 import { OverlayButtonsDialog } from "@/components/OverlayButtonsDialog"
 import { PageHeader } from "@/components/PageHeader"
 import { ReleaseButton } from "@/components/ReleaseButton"
+import { RollbackDialog } from "@/components/RollbackDialog"
 import { ReleasingDot } from "@/components/ReleaseCard"
 import {
   EmptyState,
@@ -58,6 +59,7 @@ export function Repos() {
   const [adding, setAdding] = useState(false)
   const [trackerError, setTrackerError] = useState("")
   const [overlayRepo, setOverlayRepo] = useState<Repo | null>(null)
+  const [rollbackRepo, setRollbackRepo] = useState<Repo | null>(null)
   const [togglingWatcher, setTogglingWatcher] = useState<string | null>(null)
   const { data: flowData } = useFlowTemplates()
   const { data: actionData } = useActions()
@@ -65,6 +67,9 @@ export function Repos() {
   const editReleaseRef = useRef("")
   const editPreReleaseRef = useRef("")
   const editCiIgnoreRef = useRef("")
+  const editRollbackVarRef = useRef("")
+  const editRollbackWorkflowRef = useRef("")
+  const editRollbackKindRef = useRef("tags")
 
   async function handlePathBlur() {
     if (!path.trim() || preReleaseTouched || preRelease) return
@@ -244,6 +249,53 @@ export function Repos() {
         confirm: true,
       })
       toast.success("Repo CI ignore update started", {
+        action: { label: "View run", onClick: () => navigate(`/runs/${run_id}`) },
+      })
+    } catch (err) {
+      toast.error(errorText(err))
+    }
+  }
+
+  async function handleEditRollbackDefaults(repo: Repo) {
+    editRollbackVarRef.current = repo.rollback_var || ""
+    editRollbackWorkflowRef.current = repo.rollback_workflow || ""
+    editRollbackKindRef.current = repo.rollback_ref_kind === "commits" ? "commits" : "tags"
+    const ok = await confirm({
+      title: `Edit rollback defaults for ${repo.name}`,
+      description: "Sets default CI variable, workflow (GitHub), and ref kind used by rollback.",
+      confirmLabel: "Save defaults",
+      details: [
+        { label: "Var", value: repo.rollback_var || "—", mono: true },
+        { label: "Workflow", value: repo.rollback_workflow || "—", mono: true },
+        { label: "Ref kind", value: repo.rollback_ref_kind || "tags", mono: true },
+      ],
+      extras: (
+        <RollbackDefaultFields
+          initialVar={editRollbackVarRef.current}
+          initialWorkflow={editRollbackWorkflowRef.current}
+          initialKind={editRollbackKindRef.current}
+          onChange={(v, w, k) => {
+            editRollbackVarRef.current = v
+            editRollbackWorkflowRef.current = w
+            editRollbackKindRef.current = k
+          }}
+        />
+      ),
+    })
+    if (!ok) return
+    try {
+      const { run_id } = await createRun.mutateAsync({
+        command: "repo",
+        args: [
+          "update",
+          repo.name,
+          "--rollback-var", editRollbackVarRef.current,
+          "--rollback-workflow", editRollbackWorkflowRef.current,
+          "--rollback-ref-kind", editRollbackKindRef.current,
+        ],
+        confirm: true,
+      })
+      toast.success("Repo rollback defaults update started", {
         action: { label: "View run", onClick: () => navigate(`/runs/${run_id}`) },
       })
     } catch (err) {
@@ -499,7 +551,33 @@ export function Repos() {
                             </div>
                           </TableCell>
                           <TableCell>
-                            <ReleaseButton repo={r.name} compact />
+                            <span className="flex items-center gap-1">
+                              <ReleaseButton repo={r.name} compact />
+                              {r.release_branch ? (
+                                <>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label={`Rollback ${r.name}`}
+                                    title={`Rollback ${r.name}`}
+                                    onClick={() => setRollbackRepo(r)}
+                                    className="size-9 text-muted-foreground hover:bg-primary/10 hover:text-primary"
+                                  >
+                                    <RotateCcw aria-hidden />
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label={`Rollback defaults for ${r.name}`}
+                                    title={`Edit rollback defaults for ${r.name}`}
+                                    onClick={() => void handleEditRollbackDefaults(r)}
+                                    className="size-9 text-muted-foreground hover:bg-primary/10 hover:text-primary"
+                                  >
+                                    <Settings2 aria-hidden />
+                                  </Button>
+                                </>
+                              ) : null}
+                            </span>
                           </TableCell>
                           <TableCell>
                             <Button
@@ -567,6 +645,17 @@ export function Repos() {
                             <Settings2 aria-hidden /> {overlaySummary(r)}
                           </Button>
                           <ReleaseButton repo={r.name} compact />
+                          {r.release_branch ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Rollback ${r.name}`}
+                              onClick={() => setRollbackRepo(r)}
+                              className="min-h-11"
+                            >
+                              <RotateCcw aria-hidden /> Rollback
+                            </Button>
+                          ) : null}
                           <Button
                             variant="ghost"
                             size="sm"
@@ -677,6 +766,59 @@ export function Repos() {
           onSubmit={(arg) => void handleOverlaySubmit(arg)}
         />
       ) : null}
+      {rollbackRepo ? (
+        <RollbackDialog
+          repo={rollbackRepo}
+          onClose={() => setRollbackRepo(null)}
+        />
+      ) : null}
+    </div>
+  )
+}
+function RollbackDefaultFields({
+  initialVar,
+  initialWorkflow,
+  initialKind,
+  onChange,
+}: {
+  initialVar: string
+  initialWorkflow: string
+  initialKind: string
+  onChange: (v: string, w: string, k: string) => void
+}) {
+  const [v, setV] = useState(initialVar)
+  const [w, setW] = useState(initialWorkflow)
+  const [k, setK] = useState(initialKind)
+  return (
+    <div className="grid gap-2">
+      <Label htmlFor="repo-edit-rb-var">Rollback CI var (empty clears)</Label>
+      <Input
+        id="repo-edit-rb-var"
+        value={v}
+        onChange={(e) => { setV(e.target.value); onChange(e.target.value, w, k) }}
+        placeholder="ROLLBACK_VERSION"
+        autoComplete="off"
+        spellCheck={false}
+      />
+      <Label htmlFor="repo-edit-rb-wf">Rollback workflow (GitHub, empty clears)</Label>
+      <Input
+        id="repo-edit-rb-wf"
+        value={w}
+        onChange={(e) => { setW(e.target.value); onChange(v, e.target.value, k) }}
+        placeholder="rollback.yml"
+        autoComplete="off"
+        spellCheck={false}
+      />
+      <Label htmlFor="repo-edit-rb-kind">Default ref kind</Label>
+      <select
+        id="repo-edit-rb-kind"
+        value={k}
+        onChange={(e) => { setK(e.target.value); onChange(v, w, e.target.value) }}
+        className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <option value="tags">tags</option>
+        <option value="commits">commits</option>
+      </select>
     </div>
   )
 }

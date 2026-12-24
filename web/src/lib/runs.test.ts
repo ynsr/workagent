@@ -38,6 +38,13 @@ describe("needsConfirm (backend _needs_confirm mirror)", () => {
     expect(needsConfirm("link", ["prune-worktrees", "--dry-run"])).toBe(false)
     expect(commandAction("link", ["prune-worktrees"])).toBe("link destroy")
   })
+
+  it("gates rollback apply unless --dry-run", () => {
+    expect(needsConfirm("rollback", ["apply", "svc", "v1.0.0"])).toBe(true)
+    expect(needsConfirm("rollback", ["apply", "svc", "v1.0.0", "--dry-run"])).toBe(false)
+    expect(needsConfirm("rollback", ["refs", "svc"])).toBe(false)
+    expect(needsConfirm("rollback", ["status", "svc"])).toBe(false)
+  })
 })
 
 describe("runKind (runs own transcripts)", () => {
@@ -49,6 +56,8 @@ describe("runKind (runs own transcripts)", () => {
     expect(runKind("flow", ["run", "ship", "jira:X"], "flow")).toBe("Flow")
     expect(runKind("cleanup", ["jira:X"], "cleanup")).toBe("Cleanup")
     expect(runKind("release", ["jira:X"], "release")).toBe("Release")
+    expect(runKind("rollback", ["apply", "svc", "v1.0.0"], "rollback")).toBe("Rollback")
+    expect(runKind("rollback", ["apply", "svc", "v1.0.0"], null)).toBe("Rollback")
   })
 
   it("falls back to the command for pre-migration rows (null session_type)", () => {
@@ -81,9 +90,10 @@ describe("runKind (runs own transcripts)", () => {
 })
 
 describe("commandLabel", () => {
-  it("capitalizes cleanup and release", () => {
+  it("capitalizes cleanup, release, and rollback", () => {
     expect(commandLabel("cleanup")).toBe("Cleanup")
     expect(commandLabel("release")).toBe("Release")
+    expect(commandLabel("rollback")).toBe("Rollback")
   })
 })
 

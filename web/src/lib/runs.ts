@@ -17,6 +17,8 @@ export function needsConfirm(command: string, args: readonly string[]): boolean 
     case "cleanup":
     case "adhoc":
       return true
+    case "rollback":
+      return rest[0] === "apply"
     case "prodtest":
       return rest[0] === "plan" || rest[0] === "run"
     case "action":
@@ -75,6 +77,8 @@ export function commandLabel(command: string): string {
       return "Cleanup"
     case "release":
       return "Release"
+    case "rollback":
+      return "Rollback"
     case "sync":
       return "Sync"
     case "prodtest":
@@ -107,6 +111,7 @@ const SESSION_TYPE_LABELS: Record<string, string> = {
   fix_ci: "Fix CI",
   cleanup: "Cleanup",
   release: "Release",
+  rollback: "Rollback",
 }
 
 /** Kind label for a run's transcript. The stored `session_type` wins: a
@@ -141,6 +146,8 @@ export function runKind(
       return "Sync"
     case "flow":
       return "Flow"
+    case "rollback":
+      return "Rollback"
     case "action":
     case "adhoc":
       return "Custom action"
@@ -280,6 +287,7 @@ const ALLOWED_RUN_COMMANDS: ReadonlySet<RunCommand> = new Set<RunCommand>([
   "review",
   "cleanup",
   "release",
+  "rollback",
   "sync",
   "open",
   "register",

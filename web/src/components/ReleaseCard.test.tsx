@@ -47,6 +47,8 @@ vi.mock("@/lib/queries", () => ({
   useRepos: () => ({ data: mockRepos.value, isPending: false, isError: false, isFetching: false }),
   useReleaseStatus: (name: string) => ({ data: mockStatuses.value[name], isPending: false, isError: false, isFetching: false }),
   useReleaseStatuses: (names: string[]) => names.map((n) => ({ data: mockStatuses.value[n] })),
+  useRollbackRefs: () => ({ data: { repo: "proj", kind: "tags", refs: [] }, isPending: false, isError: false, error: null }),
+  useRollbackStatus: () => ({ data: { repo: "proj", entries: [] }, isPending: false, isError: false, error: null }),
 }))
 
 const STATUS: ReleaseStatus = {
@@ -371,5 +373,24 @@ describe("ReleaseRow Fix CI button", () => {
       </MemoryRouter>,
     )
     expect(screen.queryByRole("button", { name: /Fix (CI|default)/ })).toBeNull()
+  })
+
+  it("renders non-releasable release-branched repos with Rollback button while counting only releasable", async () => {
+    const user = userEvent.setup()
+    mockRepos.value = [
+      { name: "alpha", path: "/repos/alpha", release_branch: "release" },
+      { name: "beta", path: "/repos/beta", release_branch: "main" },
+    ]
+    mockStatuses.value = {
+      alpha: { ...STATUS, repo: "alpha", releasable: true },
+      beta: { ...STATUS, repo: "beta", releasable: false, release_branch: "main", diff_count: 0 },
+    }
+    renderCard()
+
+    expect(screen.getByText("(1)")).toBeInTheDocument()
+    const rbBtn = screen.getByRole("button", { name: "Rollback beta" })
+    expect(rbBtn).toBeInTheDocument()
+    await user.click(rbBtn)
+    expect(screen.getByText("Rollback beta")).toBeInTheDocument()
   })
 })

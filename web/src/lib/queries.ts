@@ -46,6 +46,8 @@ export const queryKeys = {
     ["candidates", "issues", force ? "force" : "cached", days ?? 90, mine ?? true] as const,
   candidatesWorktrees: ["candidates", "worktrees"] as const,
   release: (name: string) => ["release", name] as const,
+  rollbackRefs: (repo: string, kind: string) => ["rollback", "refs", repo, kind] as const,
+  rollbackStatus: (repo: string) => ["rollback", "status", repo] as const,
   harnessOptions: (name: string) => ["harnesses", "options", name] as const,
   caches: ["caches"] as const,
   artifacts: (filters?: ArtifactFilters) =>
@@ -368,6 +370,26 @@ export function useReleaseStatuses(names: string[]) {
       refetchIntervalInBackground: false,
       refetchOnWindowFocus: false,
     })),
+  })
+}
+
+export function useRollbackRefs(repo: string, kind: "tags" | "commits", enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.rollbackRefs(repo, kind),
+    queryFn: () => api.rollbackRefs(repo, kind),
+    enabled: enabled && Boolean(repo),
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  })
+}
+
+export function useRollbackStatus(repo: string, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.rollbackStatus(repo),
+    queryFn: () => api.rollbackStatus(repo),
+    enabled: enabled && Boolean(repo),
+    staleTime: 15_000,
+    refetchOnWindowFocus: false,
   })
 }
 

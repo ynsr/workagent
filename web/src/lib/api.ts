@@ -280,6 +280,27 @@ export interface Repo {
   auto_fix_reviews?: boolean
   /** Glob patterns for side-CI pipelines/jobs/checks excluded from CI status. */
   ci_ignore?: string[]
+  /** Per-repo rollback defaults. */
+  rollback_var?: string
+  rollback_workflow?: string
+  rollback_ref_kind?: string
+}
+
+export interface RollbackRef {
+  kind: string
+  ref: string
+  sha: string
+  date: string
+  subject: string
+}
+
+export interface RollbackStatusEntry {
+  pipeline_id: number | string
+  status: string
+  branch: string
+  rollback_version: string
+  web_url: string
+  created_at?: string
 }
 
 /** GET/POST /api/worktrees/{ref}/watcher response payload. */
@@ -586,6 +607,7 @@ export type RunCommand =
   | "review"
   | "cleanup"
   | "release"
+  | "rollback"
   | "sync"
   | "open"
   | "register"
@@ -852,6 +874,16 @@ export const api = {
   releaseStatus: (name: string, opts?: { force?: boolean }) =>
     request<ReleaseStatus>(
       `/api/release/status${qs({ name, force: opts?.force ? "true" : undefined })}`,
+    ),
+  /** GET /api/repos/{repo}/rollback/refs — available rollback target tags or commits. */
+  rollbackRefs: (repo: string, kind: "tags" | "commits" = "tags") =>
+    request<{ repo: string; kind: string; refs: RollbackRef[] }>(
+      `/api/repos/${encodeURIComponent(repo)}/rollback/refs${qs({ kind })}`,
+    ),
+  /** GET /api/repos/{repo}/rollback/status — recent rollback pipeline history. */
+  rollbackStatus: (repo: string, limit = 10) =>
+    request<{ repo: string; entries: RollbackStatusEntry[] }>(
+      `/api/repos/${encodeURIComponent(repo)}/rollback/status${qs({ limit: String(limit) })}`,
     ),
   /** GET /api/candidates/issues — issues only (`force` bypasses the variant cache). */
   candidatesIssues: (opts?: { force?: boolean; days?: number; mine?: boolean }) =>
