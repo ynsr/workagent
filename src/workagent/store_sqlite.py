@@ -32,7 +32,10 @@ CREATE TABLE IF NOT EXISTS repos (
   overlay_buttons TEXT NOT NULL DEFAULT '{}',
   auto_fix_ci INTEGER NOT NULL DEFAULT 0,
   auto_fix_reviews INTEGER NOT NULL DEFAULT 0,
-  ci_ignore TEXT NOT NULL DEFAULT '[]');
+  ci_ignore TEXT NOT NULL DEFAULT '[]',
+  rollback_var TEXT NOT NULL DEFAULT '',
+  rollback_workflow TEXT NOT NULL DEFAULT '',
+  rollback_ref_kind TEXT NOT NULL DEFAULT 'tags');
 CREATE TABLE IF NOT EXISTS tracker_repos (
   tracker_key TEXT NOT NULL REFERENCES trackers(key_ref) ON DELETE CASCADE,
   repo_key TEXT NOT NULL REFERENCES repos(key_ref) ON DELETE CASCADE,
@@ -1112,6 +1115,22 @@ def _migrate_repos_ci_ignore(conn) -> None:
         return
     if "ci_ignore" not in cols:
         conn.execute("ALTER TABLE repos ADD COLUMN ci_ignore TEXT NOT NULL DEFAULT '[]'")
+
+
+def _migrate_repos_rollback_defaults(conn) -> None:
+    """Add optional per-repo rollback defaults to repos (issue #362).
+
+    Idempotent: skipped when each column is already present.
+    """
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(repos)")}
+    if not cols:
+        return
+    if "rollback_var" not in cols:
+        conn.execute("ALTER TABLE repos ADD COLUMN rollback_var TEXT NOT NULL DEFAULT ''")
+    if "rollback_workflow" not in cols:
+        conn.execute("ALTER TABLE repos ADD COLUMN rollback_workflow TEXT NOT NULL DEFAULT ''")
+    if "rollback_ref_kind" not in cols:
+        conn.execute("ALTER TABLE repos ADD COLUMN rollback_ref_kind TEXT NOT NULL DEFAULT 'tags'")
 
 
 def _migrate_repos_auto_fix(conn) -> None:
@@ -3051,6 +3070,7 @@ def init_db(path: Path, defer_backfill: bool = False) -> Path:
                 _migrate_repos_overlay_buttons(conn)
                 _migrate_repos_auto_fix(conn)
                 _migrate_repos_ci_ignore(conn)
+                _migrate_repos_rollback_defaults(conn)
                 _migrate_repos_unique_name(conn)
                 _migrate_worktrees_deleted_at(conn)
                 _migrate_worktrees_related(conn)

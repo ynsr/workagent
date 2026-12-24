@@ -213,7 +213,7 @@ def load_repos(path: Path) -> dict:
     with connect(path) as conn:
         conn.row_factory = sqlite3.Row
         out: dict = {}
-        for r in conn.execute("SELECT key_ref, name, path, remote, tool, fetch_enabled, default_branch, release_branch, commands, overlay_buttons, auto_fix_ci, auto_fix_reviews, ci_ignore FROM repos ORDER BY name"):
+        for r in conn.execute("SELECT key_ref, name, path, remote, tool, fetch_enabled, default_branch, release_branch, commands, overlay_buttons, auto_fix_ci, auto_fix_reviews, ci_ignore, rollback_var, rollback_workflow, rollback_ref_kind FROM repos ORDER BY name"):
             d = dict(r)
             tids = [x["tracker_key"] for x in conn.execute(
                 "SELECT tracker_key FROM tracker_repos WHERE repo_key = ? ORDER BY tracker_key",
@@ -228,7 +228,10 @@ def load_repos(path: Path) -> dict:
                 "overlay_buttons": _parse_overlay_buttons(d.get("overlay_buttons")),
                 "auto_fix_ci": bool(d.get("auto_fix_ci", 0)),
                 "auto_fix_reviews": bool(d.get("auto_fix_reviews", 0)),
-                "ci_ignore": _parse_ci_ignore(d.get("ci_ignore"))}
+                "ci_ignore": _parse_ci_ignore(d.get("ci_ignore")),
+                "rollback_var": d.get("rollback_var") or "",
+                "rollback_workflow": d.get("rollback_workflow") or "",
+                "rollback_ref_kind": d.get("rollback_ref_kind") or "tags"}
         return out
 
 

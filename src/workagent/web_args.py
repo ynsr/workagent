@@ -229,7 +229,7 @@ VAL_FLAGS: dict[str, tuple[str, ...]] = {
     "release": ("--checks", "--diff", "--pre-release-timeout", "--ci-timeout", "--env-file", "--action", "--run-mode", "--extra-prompt", "--harness", "--model", "--effort", "--prodtest-fix-mode", "--deploy-timeout"),
     "repo add": ("--name", "--path", "--tracker", "--release-branch", "--pre-release"),
     "repo pull": (),
-    "repo update": ("--default-branch", "--release-branch", "--pre-release", "--overlay-buttons", "--ci-ignore"),
+    "repo update": ("--default-branch", "--release-branch", "--pre-release", "--overlay-buttons", "--ci-ignore", "--rollback-var", "--rollback-workflow", "--rollback-ref-kind"),
     "link remove": ("--repo",),
     "link prune-worktrees": ("--repo", "--min-age-days"),
     "tracker add": ("--vendor", "--remote-url"),

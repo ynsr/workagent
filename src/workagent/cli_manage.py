@@ -118,6 +118,9 @@ def repo_update(
     auto_fix_ci: Optional[bool] = typer.Option(None, "--auto-fix-ci/--no-auto-fix-ci", help="Opt-in background watcher to auto-fix failing PR CI checks."),
     auto_fix_reviews: Optional[bool] = typer.Option(None, "--auto-fix-reviews/--no-auto-fix-reviews", help="Opt-in background watcher to auto-fix unresolved PR review comments."),
     ci_ignore: Optional[str] = typer.Option(None, "--ci-ignore", help="Comma-separated glob patterns for side-CI pipelines/jobs/checks to ignore (empty string clears)."),
+    rollback_var: Optional[str] = typer.Option(None, "--rollback-var", help="Default CI variable name for rollback (empty string clears to gitsmith default)."),
+    rollback_workflow: Optional[str] = typer.Option(None, "--rollback-workflow", help="Default GitHub workflow file/id for rollback (empty string clears)."),
+    rollback_ref_kind: Optional[str] = typer.Option(None, "--rollback-ref-kind", help="Default rollback ref picker kind: tags or commits."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
 ) -> None:
     """Update a registered repo's default/release branches.
@@ -128,8 +131,12 @@ def repo_update(
     if name not in registry:
         _fail(f"unknown repo: {name}", EXIT_USAGE)
     if (default_branch is None and release_branch is None and pre_release is None
-            and overlay_buttons is None and auto_fix_ci is None and auto_fix_reviews is None and ci_ignore is None):
-        _fail("nothing to update: pass --default-branch, --release-branch, --pre-release, --overlay-buttons, --auto-fix-ci/--no-auto-fix-ci, --auto-fix-reviews/--no-auto-fix-reviews, or --ci-ignore.", EXIT_USAGE)
+            and overlay_buttons is None and auto_fix_ci is None and auto_fix_reviews is None
+            and ci_ignore is None and rollback_var is None and rollback_workflow is None
+            and rollback_ref_kind is None):
+        _fail("nothing to update: pass --default-branch, --release-branch, --pre-release, --overlay-buttons, --auto-fix-ci/--no-auto-fix-ci, --auto-fix-reviews/--no-auto-fix-reviews, --ci-ignore, --rollback-var, --rollback-workflow, or --rollback-ref-kind.", EXIT_USAGE)
+    if rollback_ref_kind is not None and rollback_ref_kind not in ("tags", "commits"):
+        _fail(f"invalid --rollback-ref-kind {rollback_ref_kind!r}: use tags or commits.", EXIT_USAGE)
     overlay_reset = overlay_buttons is not None and overlay_buttons.strip() == ""
     overlay_map = repos.parse_overlay_buttons(overlay_buttons) if overlay_buttons and overlay_buttons.strip() else ({} if overlay_reset else None)
     ci_ignore_list = [t.strip() for t in ci_ignore.split(",") if t.strip()] if ci_ignore is not None else None
@@ -162,6 +169,12 @@ def repo_update(
             entry["auto_fix_reviews"] = bool(auto_fix_reviews)
         if ci_ignore_list is not None:
             entry["ci_ignore"] = ci_ignore_list
+        if rollback_var is not None:
+            entry["rollback_var"] = rollback_var
+        if rollback_workflow is not None:
+            entry["rollback_workflow"] = rollback_workflow
+        if rollback_ref_kind is not None:
+            entry["rollback_ref_kind"] = rollback_ref_kind
         store.save_config(cfg)
         _print_result({"updated": name, "default_branch": entry.get("default_branch", ""),
                        "release_branch": entry.get("release_branch", ""),
@@ -169,7 +182,10 @@ def repo_update(
                        "overlay_buttons": entry.get("overlay_buttons", {}),
                        "auto_fix_ci": bool(entry.get("auto_fix_ci", False)),
                        "auto_fix_reviews": bool(entry.get("auto_fix_reviews", False)),
-                       "ci_ignore": list(entry.get("ci_ignore") or [])}, json_output)
+                       "ci_ignore": list(entry.get("ci_ignore") or []),
+                       "rollback_var": entry.get("rollback_var", ""),
+                       "rollback_workflow": entry.get("rollback_workflow", ""),
+                       "rollback_ref_kind": entry.get("rollback_ref_kind", "tags")}, json_output)
         return
     from . import store_sqlite as _sq
     db = _sq.db_path()
@@ -214,7 +230,16 @@ def repo_update(
             import json as _json3
             conn.execute("UPDATE repos SET ci_ignore = ? WHERE key_ref = ?",
                          (_json3.dumps(ci_ignore_list), name))
-        row = conn.execute("SELECT default_branch, release_branch, commands, overlay_buttons, auto_fix_ci, auto_fix_reviews, ci_ignore FROM repos WHERE key_ref = ?",
+        if rollback_var is not None:
+            conn.execute("UPDATE repos SET rollback_var = ? WHERE key_ref = ?",
+                         (rollback_var, name))
+        if rollback_workflow is not None:
+            conn.execute("UPDATE repos SET rollback_workflow = ? WHERE key_ref = ?",
+                         (rollback_workflow, name))
+        if rollback_ref_kind is not None:
+            conn.execute("UPDATE repos SET rollback_ref_kind = ? WHERE key_ref = ?",
+                         (rollback_ref_kind, name))
+        row = conn.execute("SELECT default_branch, release_branch, commands, overlay_buttons, auto_fix_ci, auto_fix_reviews, ci_ignore, rollback_var, rollback_workflow, rollback_ref_kind FROM repos WHERE key_ref = ?",
                            (name,)).fetchone()
     if ci_ignore_list is not None:
         try:
@@ -238,7 +263,10 @@ def repo_update(
               "overlay_buttons": _po2(row[3] if row else None),
               "auto_fix_ci": bool(row[4]) if row and row[4] is not None else False,
               "auto_fix_reviews": bool(row[5]) if row and row[5] is not None else False,
-              "ci_ignore": _pci(row[6] if row else None)}
+              "ci_ignore": _pci(row[6] if row else None),
+              "rollback_var": (row[7] if row and len(row) > 7 else "") or "",
+              "rollback_workflow": (row[8] if row and len(row) > 8 else "") or "",
+              "rollback_ref_kind": (row[9] if row and len(row) > 9 else "") or "tags"}
     _print_result(stored, json_output)
 
 
