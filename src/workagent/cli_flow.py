@@ -396,6 +396,12 @@ def _run_prodtest_run_step(repo_snapshot: dict, config: dict, json_output: bool)
                                         _spawn_terminal_step, _manual_step)
 
 
+def _run_rollback_step(repo_snapshot: dict, config: dict, json_output: bool) -> dict:
+    """Rollback step (delegates to cli_flow_steps; keeps this file small)."""
+    return _steps.run_rollback_step(repo_snapshot, config, json_output,
+                                    _spawn_terminal_step, _manual_step)
+
+
 def _run_repo_command(repo_name: str, phase: str, command: str, cwd: str) -> None:
     _steps.run_repo_command(repo_name, phase, command, cwd)
 
@@ -430,6 +436,11 @@ def flow_schema(
                     "test_timeout": "str (default 10m)"},
         "release": _flags_map(_futil.RELEASE_FLAGS),
         "prodtest_run": _flags_map(_futil.PRODTEST_RUN_FLAGS, harness_extra),
+        "rollback": {
+            "trigger": "enum(on_failure|always) [default on_failure]",
+            "ref": "str [optional; falls back to last_release.old_tip]",
+            **_flags_map(_futil.ROLLBACK_FLAGS),
+        },
     }
     payload = {
         "step_object": {
