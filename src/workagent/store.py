@@ -475,7 +475,10 @@ def load_repos() -> dict:
                      "auto_fix_reviews": bool((v or {}).get("auto_fix_reviews", False)),
                      "overlay_buttons": dict(ov) if isinstance(ov, dict) else {},
                      "ci_ignore": [str(x).strip() for x in ci_ignore
-                                   if str(x).strip()] if isinstance(ci_ignore, list) else []}
+                                   if str(x).strip()] if isinstance(ci_ignore, list) else [],
+                     "rollback_var": str((v or {}).get("rollback_var", "") or ""),
+                     "rollback_workflow": str((v or {}).get("rollback_workflow", "") or ""),
+                     "rollback_ref_kind": str((v or {}).get("rollback_ref_kind", "") or "tags")}
     return out
 
 

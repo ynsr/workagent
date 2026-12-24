@@ -568,6 +568,49 @@ def run_prodtest_run_step(repo_snapshot: dict, config: dict, json_output: bool,
     return {"repo": repo, "status": status or "passed", **(out or {})}
 
 
+def run_rollback_step(repo_snapshot: dict, config: dict, json_output: bool,
+                      spawn, manual) -> dict:
+    """Repo-scoped rollback step (standalone or post-release/prodtest on_failure)."""
+    from . import release_lock as _lock
+    from . import release_util as _util
+    from .errors import HarnessError as _HE
+    repo = str((repo_snapshot or {}).get("repo", "") or "")
+    if not repo:
+        raise _HE("flow has no repo snapshot — cannot rollback", exit_code=2)
+    last_rel = (repo_snapshot or {}).get("last_release") or {}
+    if not isinstance(last_rel, dict):
+        last_rel = {}
+    target = str((config or {}).get("ref") or "").strip() or str(last_rel.get("old_tip") or "").strip()
+    if not target:
+        raise _HE(
+            "rollback step has no target ref and no last_release.old_tip",
+            exit_code=2,
+        )
+    lock = _lock.lock_path(str(_util.worktree_base()), repo)
+    if _lock.locked(lock):
+        return {"skipped": "release-locked", "repo": repo}
+    from . import cli_rollback as _rb
+    out = _rb.run_rollback_apply(
+        repo,
+        target,
+        var=(str(config.get("var")).strip() if config.get("var") else None),
+        workflow=(str(config.get("workflow")).strip() if config.get("workflow") else None),
+        raw=bool(config.get("raw", False)),
+        wait=bool(config.get("wait", True)),
+        timeout=str(config.get("timeout") or "15m"),
+        yes=True,
+        dry_run=False,
+        json_output=json_output,
+        allow_prompt=False,
+        skip_run_insert=True,
+    )
+    return {
+        **(out or {}),
+        "repo": repo,
+        "status": str((out or {}).get("pipeline_status") or (out or {}).get("status") or "rolled_back"),
+    }
+
+
 def run_repo_command(repo_name: str, phase: str, command: str, cwd: str) -> None:
     """Pre/post-execution repo command (600s cap; shared with cli_flow)."""
     from . import release_gates as _gates

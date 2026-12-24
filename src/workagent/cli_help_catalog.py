@@ -66,6 +66,7 @@ GROUP_META: dict[str, GroupMeta] = {
     "service": GroupMeta("Run the web UI as a user systemd service.", "service install -> service status -> service logs"),
     "action": GroupMeta("Manage and run custom actions.", "action list -> action run <label> <ref>"),
     "prodtest": GroupMeta("Generate and run post-release production test plans.", "prodtest plan <ref> -> release <repo> -> prodtest run <ref>"),
+    "rollback": GroupMeta("Trigger and inspect branchless release rollbacks via gitsmith.", "rollback refs <repo> -> rollback apply <repo> <ref> --dry-run -> rollback status <repo>"),
     "flow": GroupMeta("Chain actions Start -> ... -> Cleanup -> Release.", "flow template list -> flow run <template> <ref> -> flow show <id>"),
     "flow template": GroupMeta("Manage flow templates.", "flow template list -> flow template add / clone / compose"),
     "backup": GroupMeta("Backup and restore actions + flow templates.", "backup export -> backup import --yes"),

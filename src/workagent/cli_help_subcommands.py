@@ -421,6 +421,39 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         constraints="Permanent deletion; non-TTY requires --yes.",
         examples=("workagent artifact delete art_a1b2c3d4 --yes --json",),
     ),
+    # ── rollback ──────────────────────────────────────────────────────
+    "rollback apply": HelpMeta(
+        summary="Trigger a branchless rollback pipeline on the repo's release branch.",
+        panel="Core Lifecycle",
+        safety=("mutates-remote",),
+        required="<repo> [ref]",
+        key_flags="--var, --workflow, --raw, --remote, --provider, --kind, --wait, --timeout, --dry-run, --yes, --json",
+        constraints="Requires repo release_branch; shares .release.lock with release; non-TTY requires --yes or --dry-run.",
+        examples=(
+            "workagent rollback apply my-service v1.4.0 --dry-run --json",
+            "workagent rollback apply my-service v1.4.0 --yes --wait --json",
+        ),
+    ),
+    "rollback refs": HelpMeta(
+        summary="List tags or commits available as rollback targets.",
+        panel="Core Lifecycle",
+        safety=("read-only",),
+        required="<repo>",
+        key_flags="--kind, --limit, --provider, --json",
+        constraints="Defaults --kind to repo's rollback_ref_kind (tags).",
+        examples=("workagent rollback refs my-service --kind tags --limit 10 --json",),
+        output_shape="json=[{kind,ref,sha,date,subject}]",
+    ),
+    "rollback status": HelpMeta(
+        summary="Inspect recent rollback pipelines on the repo's release branch.",
+        panel="Core Lifecycle",
+        safety=("read-only",),
+        required="<repo>",
+        key_flags="--var, --limit, --remote, --provider, --json",
+        constraints="Requires repo release_branch; defaults --var to repo's rollback_var.",
+        examples=("workagent rollback status my-service --limit 5 --json",),
+        output_shape="json=[{pipeline_id,status,source,branch,rollback_version,created_at,web_url}]",
+    ),
 }
 
 SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {

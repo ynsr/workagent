@@ -145,4 +145,35 @@ describe("FlowStepper", () => {
     expect(screen.getByText("(pending)")).toBeTruthy()
     expect(screen.queryByText("(failed)")).toBeNull()
   })
+
+  it("aligns trailing on_failure rollback even when an earlier step was retried", () => {
+    const flow = makeFlow({
+      status: "failed",
+      current_step: 3,
+      effective_steps: [
+        { kind: "start" },
+        { kind: "cleanup" },
+        { kind: "release" },
+        { kind: "rollback" },
+      ],
+      step_results: [
+        { kind: "start", status: "failed", detail: "flake", run_id: "db-1" },
+        { kind: "start", status: "ok", detail: "", run_id: "db-2" },
+        { kind: "cleanup", status: "ok", detail: "", run_id: "db-3" },
+        { kind: "release", status: "failed", detail: "ci red", run_id: "db-4" },
+        { kind: "rollback", status: "ok", detail: "https://ex/rb", run_id: "db-5" },
+      ],
+    })
+    render(
+      <MemoryRouter>
+        <FlowStepper flow={flow} compact />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole("link", { name: /Start/ })).toHaveAttribute("href", "/runs/db-2")
+    expect(screen.getByRole("link", { name: /Cleanup/ })).toHaveAttribute("href", "/runs/db-3")
+    expect(screen.getByRole("link", { name: /Release/ })).toHaveAttribute("href", "/runs/db-4")
+    expect(screen.getByRole("link", { name: /Rollback/ })).toHaveAttribute("href", "/runs/db-5")
+    expect(screen.getAllByText("(completed)").length).toBe(3)
+    expect(screen.getAllByText("(failed)").length).toBe(1)
+  })
 })

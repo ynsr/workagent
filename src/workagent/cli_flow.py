@@ -396,6 +396,12 @@ def _run_prodtest_run_step(repo_snapshot: dict, config: dict, json_output: bool)
                                         _spawn_terminal_step, _manual_step)
 
 
+def _run_rollback_step(repo_snapshot: dict, config: dict, json_output: bool) -> dict:
+    """Rollback step (delegates to cli_flow_steps; keeps this file small)."""
+    return _steps.run_rollback_step(repo_snapshot, config, json_output,
+                                    _spawn_terminal_step, _manual_step)
+
+
 def _run_repo_command(repo_name: str, phase: str, command: str, cwd: str) -> None:
     _steps.run_repo_command(repo_name, phase, command, cwd)
 
@@ -430,6 +436,11 @@ def flow_schema(
                     "test_timeout": "str (default 10m)"},
         "release": _flags_map(_futil.RELEASE_FLAGS),
         "prodtest_run": _flags_map(_futil.PRODTEST_RUN_FLAGS, harness_extra),
+        "rollback": {
+            "trigger": "enum(on_failure|always) [default on_failure]",
+            "ref": "str [optional; falls back to last_release.old_tip]",
+            **_flags_map(_futil.ROLLBACK_FLAGS),
+        },
     }
     payload = {
         "step_object": {
@@ -444,7 +455,7 @@ def flow_schema(
         "harness_kinds": list(sf.HARNESS_STEP_KINDS),
         "ordering_rules": [
             "at least 1 step object",
-            "'release' requires a prior 'cleanup' step and may only be followed by at most one 'prodtest_run' step",
+            "'release' requires a prior 'cleanup' step and may only be followed by at most one 'prodtest_run' and/or trailing on_failure 'rollback' step",
             "'review' followed later by 'cleanup' requires 'fix_comments' between them (or 'then_fix_comments' enabled on the review step)",
             "'start', 'action', 'prodtest_plan', and 'fix_ci' must come before 'cleanup'",
         ],

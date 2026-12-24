@@ -136,6 +136,13 @@ RELEASE_FLAGS = (("checks", "--checks", "str"),
                  ("effort", "--effort", "str"),
                  ("no_status", "--no-status", "bool"))
 
+#: rollback-step config keys for the terminal/manual handoff.
+ROLLBACK_FLAGS = (("var", "--var", "str"),
+                  ("workflow", "--workflow", "str"),
+                  ("raw", "--raw", "bool"),
+                  ("wait", "--wait", "bool"),
+                  ("timeout", "--timeout", "str"))
+
 
 def flag_argv(config: dict, *specs: tuple[str, str, str]) -> list[str]:
     """Render config keys as CLI argv fragments for terminal/manual steps.

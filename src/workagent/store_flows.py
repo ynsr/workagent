@@ -12,7 +12,7 @@ EXECUTION_MODES = ("sequential", "parallel")
 
 #: Steps whose side effects cannot be parallelized across worktrees
 #: (teardown/creation ordering, branch races). Forced to sequential.
-SEQUENTIAL_ONLY_STEPS = ("cleanup", "release", "prodtest_run")
+SEQUENTIAL_ONLY_STEPS = ("cleanup", "release", "prodtest_run", "rollback")
 
 
 def default_execution_mode(kind: str) -> str:
@@ -20,7 +20,7 @@ def default_execution_mode(kind: str) -> str:
     return "parallel" if kind == "start" else "sequential"
 
 STEP_KINDS = ("start", "review", "fix_comments", "sync", "action",
-              "prodtest_plan", "fix_ci", "cleanup", "release", "prodtest_run")
+              "prodtest_plan", "fix_ci", "cleanup", "release", "prodtest_run", "rollback")
 #: Step kinds that support harness/model/effort configuration.
 HARNESS_STEP_KINDS = ("start", "review", "fix_comments", "sync", "action",
                       "prodtest_plan", "fix_ci", "prodtest_run")
@@ -112,22 +112,48 @@ def validate_template(steps: list[dict] | str,
                 f"{', '.join(STEP_KINDS)})", exit_code=2)
     releases = [i for i, k in enumerate(kinds) if k == "release"]
     prodtest_runs = [i for i, k in enumerate(kinds) if k == "prodtest_run"]
+    rollbacks = [i for i, k in enumerate(kinds) if k == "rollback"]
     if len(releases) > 1:
         raise HarnessError("flow template must have at most one "
                            "'release' step", exit_code=2)
     if len(prodtest_runs) > 1:
         raise HarnessError("flow template must have at most one "
                            "'prodtest_run' step", exit_code=2)
+    if len(rollbacks) > 1:
+        raise HarnessError("flow template must have at most one "
+                           "'rollback' step", exit_code=2)
+    rb_trigger = ""
+    if rollbacks:
+        rb_idx = rollbacks[0]
+        rb_cfg = steps[rb_idx].get("config") or {}
+        rb_trigger = str(rb_cfg.get("trigger") or "on_failure")
+        if rb_trigger not in ("on_failure", "always"):
+            raise HarnessError(
+                f"invalid 'rollback' trigger {rb_trigger!r} (expected 'on_failure' or 'always')",
+                exit_code=2)
+        if rb_trigger == "on_failure":
+            if rb_idx != len(kinds) - 1:
+                raise HarnessError(
+                    "'rollback' with trigger 'on_failure' must be the last step",
+                    exit_code=2)
+            if rb_idx == 0 or kinds[rb_idx - 1] not in ("release", "prodtest_run"):
+                raise HarnessError(
+                    "'rollback' with trigger 'on_failure' must immediately follow 'release' or 'prodtest_run'",
+                    exit_code=2)
+    trailing_on_fail_rb = bool(rollbacks and rb_trigger == "on_failure")
     if prodtest_runs:
         if not releases or prodtest_runs[0] != releases[0] + 1:
             raise HarnessError("'prodtest_run' must immediately follow 'release'",
                                exit_code=2)
-        if prodtest_runs[0] != len(kinds) - 1:
-            raise HarnessError("'prodtest_run' must be the last step",
+        allowed_pt_idx = len(kinds) - 2 if trailing_on_fail_rb else len(kinds) - 1
+        if prodtest_runs[0] != allowed_pt_idx:
+            raise HarnessError("'prodtest_run' must be the last step (or followed only by 'rollback')",
                                exit_code=2)
-    elif releases and releases[0] != len(kinds) - 1:
-        raise HarnessError("'release' must be the last step (or followed only by 'prodtest_run')",
-                           exit_code=2)
+    elif releases:
+        allowed_rel_idx = len(kinds) - 2 if trailing_on_fail_rb else len(kinds) - 1
+        if releases[0] != allowed_rel_idx:
+            raise HarnessError("'release' must be the last step (or followed only by 'prodtest_run'/'rollback')",
+                               exit_code=2)
     cleanups = [i for i, k in enumerate(kinds) if k == "cleanup"]
     if releases and not cleanups:
         raise HarnessError("'release' requires a prior 'cleanup' step",

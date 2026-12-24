@@ -31,6 +31,7 @@ export const STEP_KINDS = [
   "cleanup",
   "release",
   "prodtest_run",
+  "rollback",
 ] as const
 
 export const STEP_ORDER = [
@@ -121,12 +122,34 @@ export function validateChain(
   }
   const releases = kinds.map((k, i) => (k === "release" ? i : -1)).filter((i) => i >= 0)
   const prodtestRuns = kinds.map((k, i) => (k === "prodtest_run" ? i : -1)).filter((i) => i >= 0)
+  const rollbacks = kinds.map((k, i) => (k === "rollback" ? i : -1)).filter((i) => i >= 0)
   if (releases.length > 1) errors.push("At most one 'release' step is allowed.")
   if (prodtestRuns.length > 1) errors.push("At most one 'prodtest_run' step is allowed.")
+  if (rollbacks.length > 1) errors.push("At most one 'rollback' step is allowed.")
+  let trailingOnFailRb = false
+  if (rollbacks.length === 1) {
+    const rbIdx = rollbacks[0] ?? -1
+    const rbCfg = steps[rbIdx]?.config ?? {}
+    const trigger = typeof rbCfg.trigger === "string" && rbCfg.trigger ? rbCfg.trigger : "on_failure"
+    if (trigger !== "on_failure" && trigger !== "always") {
+      errors.push(`'rollback' trigger must be 'on_failure' or 'always' (got ${JSON.stringify(trigger)}).`)
+    }
+    if (trigger === "on_failure") {
+      trailingOnFailRb = true
+      if (rbIdx !== kinds.length - 1) {
+        errors.push("'rollback' with trigger 'on_failure' must be the last step.")
+      }
+      const prev = rbIdx > 0 ? kinds[rbIdx - 1] : undefined
+      if (prev !== "release" && prev !== "prodtest_run") {
+        errors.push("'rollback' with trigger='on_failure' must immediately follow 'release' or 'prodtest_run'.")
+      }
+    }
+  }
   if (prodtestRuns.length === 1) {
     const pIdx = prodtestRuns[0] ?? -1
-    if (pIdx !== kinds.length - 1) {
-      errors.push("'prodtest_run' must be the last step.")
+    const allowedLast = trailingOnFailRb ? kinds.length - 2 : kinds.length - 1
+    if (pIdx !== allowedLast) {
+      errors.push("'prodtest_run' must be the last step (or followed only by 'rollback').")
     }
     if (releases.length !== 1 || pIdx !== (releases[0] ?? -1) + 1) {
       errors.push("'prodtest_run' must immediately follow a 'release' step.")
@@ -134,9 +157,10 @@ export function validateChain(
   }
   if (releases.length === 1) {
     const rIdx = releases[0] ?? -1
-    const allowedLast = prodtestRuns.length === 1 ? kinds.length - 2 : kinds.length - 1
+    const trailing = (prodtestRuns.length === 1 ? 1 : 0) + (trailingOnFailRb ? 1 : 0)
+    const allowedLast = kinds.length - 1 - trailing
     if (rIdx !== allowedLast) {
-      errors.push("'release' must be the last step (or followed only by 'prodtest_run').")
+      errors.push("'release' must be the last step (or followed only by 'prodtest_run' / 'rollback').")
     }
   }
   const cleanups = kinds.map((k, i) => (k === "cleanup" ? i : -1)).filter((i) => i >= 0)
@@ -309,6 +333,7 @@ function StepConfigForm({
   const showMergeOnly = kind === "cleanup"
   const showUpdate = kind === "prodtest_plan"
   const showProdtestRun = kind === "prodtest_run"
+  const showRollback = kind === "rollback"
   const showRelease = kind === "release"
   const showSyncStrategy = kind === "sync"
   const showHarness =
@@ -562,6 +587,78 @@ function StepConfigForm({
           />
           Update existing plan (regenerate)
         </label>
+      ) : null}
+      {showRollback ? (
+        <>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${idPrefix}-rb-trigger`}>Trigger</Label>
+            <select
+              id={`${idPrefix}-rb-trigger`}
+              value={typeof config.trigger === "string" && config.trigger ? config.trigger : "on_failure"}
+              onChange={(e) => patch("trigger", e.target.value)}
+              className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring"
+            >
+              <option value="on_failure">on_failure</option>
+              <option value="always">always</option>
+            </select>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${idPrefix}-rb-ref`}>Target ref (optional)</Label>
+            <Input
+              id={`${idPrefix}-rb-ref`}
+              value={typeof config.ref === "string" ? config.ref : ""}
+              placeholder="Defaults to last_release.old_tip"
+              onChange={(e) => patch("ref", e.target.value.trim())}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${idPrefix}-rb-var`}>CI variable (--var)</Label>
+            <Input
+              id={`${idPrefix}-rb-var`}
+              value={typeof config.var === "string" ? config.var : ""}
+              placeholder="Repo default / ROLLBACK_VERSION"
+              onChange={(e) => patch("var", e.target.value.trim())}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${idPrefix}-rb-workflow`}>Workflow (--workflow)</Label>
+            <Input
+              id={`${idPrefix}-rb-workflow`}
+              value={typeof config.workflow === "string" ? config.workflow : ""}
+              placeholder="GitHub workflow file/id"
+              onChange={(e) => patch("workflow", e.target.value.trim())}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${idPrefix}-rb-timeout`}>Timeout</Label>
+            <Input
+              id={`${idPrefix}-rb-timeout`}
+              value={typeof config.timeout === "string" ? config.timeout : ""}
+              placeholder="15m"
+              onChange={(e) => patch("timeout", e.target.value.trim())}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-4 sm:col-span-2">
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                id={`${idPrefix}-rb-raw`}
+                type="checkbox"
+                checked={Boolean(config.raw)}
+                onChange={(e) => patch("raw", e.target.checked || undefined)}
+              />
+              <span>Raw (--raw)</span>
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                id={`${idPrefix}-rb-wait`}
+                type="checkbox"
+                checked={config.wait !== false}
+                onChange={(e) => patch("wait", e.target.checked)}
+              />
+              <span>Wait for pipeline (--wait)</span>
+            </label>
+          </div>
+        </>
       ) : null}
       {showProdtestRun ? (
         <>

@@ -659,12 +659,15 @@ def register_runs_routes(app, registry) -> None:
         # sync spells --yes also as -y/--force (same Typer flag), so any
         # of the three suppresses the append.
         _sync_yes = {"--yes", "-y", "--force"}
-        _has_yes = ("--yes" in body.args or (body.command == "sync"
-                                             and not _sync_yes.isdisjoint(body.args)))
+        _has_yes = ("--yes" in body.args
+                    or (body.command == "sync" and not _sync_yes.isdisjoint(body.args))
+                    or (body.command == "rollback" and "-y" in body.args))
         if body.confirm and "--dry-run" not in body.args and not _has_yes \
                 and (body.command in ("start", "review", "cleanup", "sync",
-                                      "release", "orchestrate") or (body.command == "message"
-                                                                    and _message_needs_yes(body.args))):
+                                      "release", "orchestrate")
+                     or (body.command == "rollback" and body.args[:1] == ["apply"])
+                     or (body.command == "message"
+                         and _message_needs_yes(body.args))):
             tail.append("--yes")
         if body.force and spec["force"]:
             tail.append("--force")

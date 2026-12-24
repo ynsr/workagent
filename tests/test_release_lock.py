@@ -26,7 +26,7 @@ def test_lock_rejects_second_holder(tmp_path):
     p = lock_path(str(tmp_path), "proj")
     with held_lock(p):
         from workagent.errors import HarnessError
-        with pytest.raises(HarnessError, match="release already running"):
+        with pytest.raises(HarnessError, match="release/rollback already running"):
             with held_lock(p):
                 pass
 

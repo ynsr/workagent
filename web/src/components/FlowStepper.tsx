@@ -27,6 +27,7 @@ const KIND_LABELS: Record<string, string> = {
   sync: "Sync",
   cleanup: "Cleanup",
   release: "Release",
+  rollback: "Rollback",
   prodtest_plan: "Prodtest",
   prodtest_run: "Prodtest run",
   fix_ci: "Fix CI",
@@ -77,6 +78,42 @@ function deriveSteps(flow: FlowRow): StepItem[] {
   // current_step and derive current_step from flow.status so retried steps
   // with stale failed/paused entries never shift or duplicate steps (#328).
   const stepResults = rawResults.filter((r) => !HOOK_KINDS.has(r.kind))
+  const hasTrailingRollbackAfterFail =
+    flow.status === "failed"
+    && stepResults.length >= 2
+    && stepResults[stepResults.length - 1]?.kind === "rollback"
+    && stepResults[stepResults.length - 2]?.status === "failed"
+  if (hasTrailingRollbackAfterFail) {
+    const lastRes = stepResults[stepResults.length - 1]
+    const priorResults = stepResults.slice(0, -1)
+    const priorCompleted = priorResults.filter((r) => COMPLETED_STATUSES.has(r.status))
+    const lastFailed = [...priorResults].reverse().find((r) => r.status === "failed")
+    const rbIdx = effective.length - 1
+    const failedIdx = Math.max(0, Math.min(flow.current_step - 1, rbIdx - 1))
+    return effective.map((eff, i) => {
+      const kind = eff?.kind ?? `step-${i}`
+      const label = stepLabel(kind, eff?.action_label)
+      let status: StepStatus = "pending"
+      let fallbackRunId: string | undefined
+      if (i === rbIdx) {
+        if (lastRes?.status === "ok" || lastRes?.status === "done") status = "ok"
+        else if (lastRes?.status === "failed") status = "failed"
+        else if (lastRes?.status === "skipped") status = "skipped"
+        else if (lastRes?.status === "paused") status = "paused"
+        else if (lastRes?.status === "running") status = "running"
+        fallbackRunId = lastRes?.run_id ?? undefined
+      } else if (i === failedIdx) {
+        status = "failed"
+        fallbackRunId = lastFailed?.run_id ?? undefined
+      } else if (i < failedIdx) {
+        const res = priorCompleted[i]
+        status = res?.status === "skipped" ? "skipped" : "ok"
+        fallbackRunId = res?.run_id ?? undefined
+      }
+      const runId = flow.step_run_ids?.[String(i)] ?? fallbackRunId
+      return { label, status, runId }
+    })
+  }
   const completedResults = stepResults.filter((r) => COMPLETED_STATUSES.has(r.status))
   const curStep = Math.max(0, flow.current_step)
 

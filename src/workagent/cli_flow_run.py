@@ -81,6 +81,10 @@ def _run_prodtest_run_step(*a, **k):
     return _seam("_run_prodtest_run_step")(*a, **k)
 
 
+def _run_rollback_step(*a, **k):
+    return _seam("_run_rollback_step")(*a, **k)
+
+
 def _run_repo_command(*a, **k):
     return _seam("_run_repo_command")(*a, **k)
 
@@ -173,13 +177,16 @@ def _step_command_info(kind: str, flow_key: str,
         return "release", ([flow_key] if flow_key else []), "release"
     if kind == "prodtest_run":
         return "prodtest", (["run", "--repo", flow_key] if flow_key else ["run"]), "prodtest_run"
+    if kind == "rollback":
+        return "rollback", (["apply", flow_key] if flow_key else ["apply"]), "rollback"
     return f"flow step {kind}", [kind, flow_key or ""], "flow"
 
 
 def _begin_step_run(fid: int, flow_key: str, kind: str, banner: str, *,
                     parent_run_id: int | None = None,
                     step_index: int | None = None,
-                    action_label: str = "") -> int:
+                    action_label: str = "",
+                    cmd_target: str | None = None) -> int:
     """Create the step's run row at step start (0 = not begun).
 
     Best effort: returns 0 when no DB exists or the insert fails.
@@ -189,7 +196,9 @@ def _begin_step_run(fid: int, flow_key: str, kind: str, banner: str, *,
         db = _sq.db_path()
         if not db.exists():
             return 0
-        cmd, args, stype = _step_command_info(kind, flow_key, action_label)
+        cmd, args, stype = _step_command_info(
+            kind, cmd_target if cmd_target is not None else flow_key, action_label,
+        )
         return _sq.insert_run(db, cmd, args,
                               None, state="running",
                               worktree_ref=flow_key or None,
@@ -211,6 +220,24 @@ def _step_result(kind: str, status: str, detail: str, child_rid: int | None) -> 
     if child_rid:
         sr["run_id"] = f"db-{child_rid}"
     return sr
+
+
+def _record_rollback_meta(rid: int, out: dict) -> None:
+    """Persist rollback audit metadata onto a flow step's child run row."""
+    if not rid or not isinstance(out, dict):
+        return
+    try:
+        from . import store_sqlite as _sq
+        db = _sq.db_path()
+        if not db.exists():
+            return
+        keys = ("repo", "release_branch", "target_ref", "target_sha",
+                "var_name", "raw", "pipeline_id", "pipeline_status", "web_url")
+        patch = {k: out[k] for k in keys if k in out}
+        if patch:
+            _sq.set_run_metadata(db, rid, patch)
+    except Exception:
+        pass
 
 
 def _finish_step_run(rid: int, exit_code: int, tail: list[str] | None = None,
@@ -397,6 +424,11 @@ def flow_run(
                               if start_repo_raw else _resolve_ref(ref))
     except TypeError:
         key, entry, parsed = _resolve_ref(ref)
+    except (typer.Exit, SystemExit):
+        if merged_steps and merged_steps[0].get("kind") == "rollback":
+            key, entry, parsed = "", {}, None
+        else:
+            raise
     if key and start_repo_raw and not (parsed and parsed.get("repo")):
         if not _futil.entry_matches_repo(entry or {}, start_repo_raw):
             # ref matched an existing worktree in a different repo (e.g.
@@ -409,7 +441,11 @@ def flow_run(
             _fail(f"no linked state for {ref}", EXIT_USAGE)
         from . import cli_review as _cr
         key, entry = _cr.auto_register_pr_worktree(ref, parsed, yes=True)
-    if not key and not any(s["kind"] == "start" for s in merged_steps):
+    if (
+        not key
+        and not any(s["kind"] == "start" for s in merged_steps)
+        and not (merged_steps and merged_steps[0].get("kind") == "rollback")
+    ):
         _fail(f"no linked worktree for {ref}", EXIT_USAGE)
     if flow is None:
         snap: dict = {"launch_ref": ref}
@@ -419,6 +455,20 @@ def flow_run(
         # resume after cleanup soft-delete still needs the repo name).
         link = entry or store.load_links(include_deleted=True).get(key, {})
         repo = str((link or {}).get("repo", "") or "")
+        if not repo and merged_steps and merged_steps[0].get("kind") == "rollback":
+            registry = store.load_repos()
+            if ref in registry:
+                repo = ref
+            else:
+                for rname, rinfo in registry.items():
+                    try:
+                        if Path(str(rinfo.get("path") or "")).resolve() == Path(ref).resolve():
+                            repo = rname
+                            break
+                    except OSError:
+                        continue
+            if not repo:
+                _fail(f"rollback flow target {ref!r} is not a registered repo or linked worktree", EXIT_USAGE)
         if repo:
             info = store.load_repos().get(repo, {})
             snap = {"repo": repo, "launch_ref": ref, "default_branch": str(
@@ -592,10 +642,16 @@ def flow_run(
                 label = str(step.get("action_label") or "")
                 child_key = _flow_child_key(key, ref, entry)
                 banner = _step_title(idx, kind, label)
-                child_rid = _begin_step_run(fid, child_key, kind, banner,
-                                            parent_run_id=_flow_parent_rid,
-                                            step_index=idx,
-                                            action_label=label)
+                child_rid = _begin_step_run(
+                    fid, child_key, kind, banner,
+                    parent_run_id=_flow_parent_rid,
+                    step_index=idx,
+                    action_label=label,
+                    cmd_target=(
+                        str((flow.get("repo_snapshot") or {}).get("repo") or "")
+                        if kind == "rollback" else None
+                    ),
+                )
                 if child_rid:
                     print(f"{_STEP_MARKER}{child_rid}", file=_sys.stderr, flush=True)
                 eprint(banner)
@@ -677,6 +733,15 @@ def flow_run(
                     elif kind == "prodtest_run":
                         snap = (store.get_flow(fid, include_deleted_worktrees=True) or {}).get("repo_snapshot") or {}
                         outcome = _run_prodtest_run_step(snap, config, json_output)
+                    elif kind == "rollback":
+                        rb_trigger = str((config or {}).get("trigger") or "on_failure")
+                        if rb_trigger == "on_failure":
+                            outcome = {"status": "skipped", "detail": "preceding step succeeded"}
+                        else:
+                            snap = (store.get_flow(fid, include_deleted_worktrees=True) or {}).get("repo_snapshot") or {}
+                            outcome = _run_rollback_step(snap, config, json_output)
+                            if not outcome.get("skipped"):
+                                _record_rollback_meta(child_rid, outcome)
                     else:  # pragma: no cover — validate_template guards kinds
                         raise HarnessError(f"unknown step kind {kind!r}",
                                            exit_code=2)
@@ -688,6 +753,60 @@ def flow_run(
                     results.append(_step_result(kind, "failed", str(e), child_rid))
                     store.update_flow(fid, status="failed", current_step=idx,
                                       step_results=results)
+                    if (
+                        kind in ("release", "prodtest_run")
+                        and idx + 1 < len(merged_steps)
+                        and str(merged_steps[idx + 1].get("kind") or "") == "rollback"
+                        and str((merged_steps[idx + 1].get("config") or {}).get("trigger") or "on_failure") == "on_failure"
+                    ):
+                        rb_idx = idx + 1
+                        rb_cfg = dict(merged_steps[rb_idx].get("config") or {})
+                        snap = (store.get_flow(fid, include_deleted_worktrees=True) or {}).get("repo_snapshot") or {}
+                        rb_repo = str(snap.get("repo") or "")
+                        rb_rid = _begin_step_run(
+                            fid, "", "rollback", _step_title(rb_idx, "rollback"),
+                            parent_run_id=_flow_parent_rid, step_index=rb_idx,
+                            cmd_target=rb_repo,
+                        )
+                        if rb_rid:
+                            print(f"{_STEP_MARKER}{rb_rid}", file=_sys.stderr, flush=True)
+                        _prev_rb_step_rid = _os.environ.get("WORKAGENT_STEP_RUN_ID")
+                        if rb_rid:
+                            _os.environ["WORKAGENT_STEP_RUN_ID"] = str(rb_rid)
+                        rb_finished = False
+                        try:
+                            rb_out = _run_rollback_step(snap, rb_cfg, json_output)
+                            if rb_out.get("skipped"):
+                                _finish_step_run(rb_rid, 0, [f"rollback step skipped: {rb_out['skipped']}"])
+                                results.append(_step_result("rollback", "skipped", str(rb_out["skipped"]), rb_rid))
+                            else:
+                                _record_rollback_meta(rb_rid, rb_out)
+                                detail = str(rb_out.get("web_url") or rb_out.get("pipeline_id") or rb_out.get("status") or "ok")
+                                _finish_step_run(rb_rid, 0, [f"rollback step ok: {detail}"])
+                                results.append(_step_result("rollback", "ok", detail, rb_rid))
+                            rb_finished = True
+                        except HarnessError as rb_err:
+                            rb_finished = True
+                            rb_msg = f"rollback step failed: {rb_err}"
+                            eprint(rb_msg)
+                            _finish_step_run(rb_rid, rb_err.exit_code, [rb_msg])
+                            results.append(_step_result("rollback", "failed", str(rb_err), rb_rid))
+                        except BaseException as rb_exc:
+                            if not rb_finished:
+                                rb_finished = True
+                                rb_msg = f"rollback step aborted: {type(rb_exc).__name__}: {rb_exc}"
+                                _finish_step_run(rb_rid, 1, [rb_msg])
+                                results.append(_step_result("rollback", "failed", rb_msg, rb_rid))
+                            raise
+                        finally:
+                            if _prev_rb_step_rid is None:
+                                _os.environ.pop("WORKAGENT_STEP_RUN_ID", None)
+                            else:
+                                _os.environ["WORKAGENT_STEP_RUN_ID"] = _prev_rb_step_rid
+                            if rb_rid:
+                                print(_STEP_MARKER, file=_sys.stderr, flush=True)
+                        store.update_flow(fid, status="failed", current_step=rb_idx,
+                                          step_results=results)
                     _flow_terminal = True
                     raise typer.Exit(e.exit_code)
                 except BaseException as exc:

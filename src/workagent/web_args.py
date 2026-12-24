@@ -72,6 +72,15 @@ SPECS: dict[str, dict[str, Any]] = {
                 else f"cleanup:{_first_positional(args)}"},
     "release": {"confirm": True, "force": True,
                 "key": lambda args: f"release:{_first_positional(args, VAL_FLAGS['release'])}"},
+    "rollback": {
+        "confirm": False,
+        "force": False,
+        "confirm_subs": ("apply",),
+        "key": lambda args: (
+            f"rollback:{_first_positional(args[1:], VAL_FLAGS['rollback apply'])}"
+            if args[:1] == ["apply"] else "rollback:read"
+        ),
+    },
     "sync": {"confirm": True, "force": False,
              "key": lambda args: f"sync:{_first_positional(args, VAL_FLAGS['sync'])}"},
     "open": {"confirm": False, "force": False,
@@ -119,6 +128,10 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
                "--yes", "--json", "--fix-comments", "--then-fix-comments", "--use-review-session", "--no-status"),
     "cleanup": ("--force", "--yes", "--dry-run", "--json", "--merged", "--released", "--no-squash", "--hard-delete", "--merge-only", "--create-prodtest", "--run-tests", "--auto-sync", "--auto-fix-tests", "--acp"),
     "release": ("--yes", "--dry-run", "--json", "--no-status", "--acp", "--run-prodtest", "--no-run-prodtest", "--skip-version-gate"),
+    "rollback": (),
+    "rollback apply": ("--raw", "--wait", "--no-wait", "--dry-run", "--yes", "-y", "--json"),
+    "rollback refs": ("--json",),
+    "rollback status": ("--json",),
     "open": (),
     "sync": ("-m", "--merge", "--rebase", "--yes", "--force",
              "-y", "--dry-run", "--json", "--acp", "--no-auto-register"),
@@ -227,9 +240,13 @@ VAL_FLAGS: dict[str, tuple[str, ...]] = {
     "sync": ("--session-file", "--env-file", "--extra-prompt", "--harness", "--run-mode", "--model", "--effort"),
     "register": ("--key", "--issue", "--repo"),
     "release": ("--checks", "--diff", "--pre-release-timeout", "--ci-timeout", "--env-file", "--action", "--run-mode", "--extra-prompt", "--harness", "--model", "--effort", "--prodtest-fix-mode", "--deploy-timeout"),
+    "rollback": (),
+    "rollback apply": ("--var", "--workflow", "--remote", "--provider", "--kind", "--timeout"),
+    "rollback refs": ("--kind", "--limit", "--provider"),
+    "rollback status": ("--var", "--limit", "--remote", "--provider"),
     "repo add": ("--name", "--path", "--tracker", "--release-branch", "--pre-release"),
     "repo pull": (),
-    "repo update": ("--default-branch", "--release-branch", "--pre-release", "--overlay-buttons", "--ci-ignore"),
+    "repo update": ("--default-branch", "--release-branch", "--pre-release", "--overlay-buttons", "--ci-ignore", "--rollback-var", "--rollback-workflow", "--rollback-ref-kind"),
     "link remove": ("--repo",),
     "link prune-worktrees": ("--repo", "--min-age-days"),
     "tracker add": ("--vendor", "--remote-url"),
@@ -277,7 +294,8 @@ SUBCOMMANDS: dict[str, set[str]] = {"repo": {"add", "list", "pull", "remove", "u
                                     "message": {"add", "list", "show", "update", "remove", "custom-prompt", "verify-jira", "draft-reply", "action", "flow"},
                                     "prodtest": {"plan", "run", "list", "status", "delete", "cleanup"},
                                     "config": {"show", "set"},
-                                    "schedule": {"add", "list", "update", "remove", "run-due"}}
+                                    "schedule": {"add", "list", "update", "remove", "run-due"},
+                                    "rollback": {"apply", "refs", "status"}}
 TEMPLATE_SUBCOMMANDS: set[str] = {"add", "list", "show", "update", "clone", "compose", "delete", "suggest-icon"}
 def _needs_confirm(command: str, args: list[str]) -> bool:
     """True when the (sub)command needs confirm:true (destructive only).
