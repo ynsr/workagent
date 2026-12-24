@@ -39,6 +39,7 @@ vi.mock("@/lib/queries", () => ({
   queryKeys: {
     harnessOptions: (name: string) => ["harnesses", "options", name],
     release: (name: string) => ["release", name],
+    rollbackStatus: (repo: string) => ["rollback", "status", repo],
     repos: ["repos"],
     caches: ["caches"],
   },

@@ -267,3 +267,69 @@ def test_run_rollback_step_preserves_repo_name_and_computed_status(monkeypatch):
     assert out["repo"] == "svc"
     assert out["status"] == "triggered"
 
+
+def test_flow_run_on_failure_failed_rollback_retains_audit_metadata_and_repo_args(isolated_config, tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from workagent import cli, cli_flow, cli_rollback, gitsmith, release_lock, store, store_sqlite
+
+    store_sqlite.init_db(store_sqlite.db_path())
+    repo_dir = tmp_path / "svc"
+    repo_dir.mkdir()
+    r_add = CliRunner().invoke(
+        cli.app,
+        ["repo", "add", "--name", "svc", "--path", str(repo_dir),
+         "--tracker", "github:acme/svc", "--no-fetch", "--release-branch", "master"],
+    )
+    assert r_add.exit_code == 0, r_add.output
+
+    fid = _seed_flow(
+        isolated_config,
+        [
+            {"kind": "cleanup", "config": {}},
+            {"kind": "release", "config": {}},
+            {"kind": "prodtest_run", "config": {}},
+            {"kind": "rollback", "config": {"trigger": "on_failure"}},
+        ],
+        repo_snapshot={"repo": "svc", "release_branch": "master"},
+    )
+    monkeypatch.setattr(cli_flow, "_resolve_ref", lambda *a, **kw: ("wt-1", {"repo": "svc"}, None))
+    monkeypatch.setattr(cli_flow, "_run_cleanup_step", lambda *a, **kw: {"status": "done"})
+    monkeypatch.setattr(
+        cli_flow, "_run_release_step",
+        lambda *a, **kw: {"status": "done", "pinned_sha": "def5678", "old_tip": "abc1234", "mr_url": "https://ex/mr/1", "released_issues": []},
+    )
+    monkeypatch.setattr(
+        cli_flow, "_run_prodtest_run_step",
+        lambda *a, **kw: (_ for _ in ()).throw(HarnessError("smoke test failed", exit_code=1)),
+    )
+    monkeypatch.setattr(release_lock, "locked", lambda path: False)
+    monkeypatch.setattr(
+        gitsmith, "rollback_apply",
+        lambda repo, ref, **kw: {
+            "status": "triggered", "dry_run": False, "pipeline_id": 707,
+            "pipeline_status": "running", "target_ref": ref, "target_sha": "abc1234",
+            "release_branch": kw["branch"], "var_name": "ROLLBACK_VERSION", "raw": False,
+            "web_url": "https://ex/rb/707",
+        },
+    )
+    monkeypatch.setattr(
+        gitsmith, "rollback_status",
+        lambda *a, **kw: [{"pipeline_id": 707, "status": "failed", "web_url": "https://ex/rb/707"}],
+    )
+    monkeypatch.setattr(cli_rollback, "_sleep", lambda s: None)
+
+    r = CliRunner().invoke(cli.app, ["flow", "run", "--resume", str(fid)])
+    assert r.exit_code == 1
+    flow = store.get_flow(fid, include_deleted_worktrees=True)
+    rb_res = flow["step_results"][-1]
+    assert rb_res["kind"] == "rollback"
+    assert rb_res["status"] == "failed"
+    rb_id = int(str(rb_res["run_id"]).removeprefix("db-"))
+    rb_run = store_sqlite.get_run(store_sqlite.db_path(), rb_id, include_deleted_worktrees=True)
+    assert rb_run["args"] == ["apply", "svc"]
+    assert rb_run["state"] == "failed"
+    assert rb_run["metadata"]["pipeline_id"] == 707
+    assert rb_run["metadata"]["pipeline_status"] == "failed"
+    assert rb_run["metadata"]["web_url"] == "https://ex/rb/707"
+    assert rb_run["metadata"]["target_ref"] == "abc1234"
+

@@ -646,15 +646,26 @@ export function Repos() {
                           </Button>
                           <ReleaseButton repo={r.name} compact />
                           {r.release_branch ? (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-label={`Rollback ${r.name}`}
-                              onClick={() => setRollbackRepo(r)}
-                              className="min-h-11"
-                            >
-                              <RotateCcw aria-hidden /> Rollback
-                            </Button>
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-label={`Rollback ${r.name}`}
+                                onClick={() => setRollbackRepo(r)}
+                                className="min-h-11"
+                              >
+                                <RotateCcw aria-hidden /> Rollback
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-label={`Rollback defaults for ${r.name}`}
+                                onClick={() => void handleEditRollbackDefaults(r)}
+                                className="min-h-11"
+                              >
+                                <Settings2 aria-hidden /> Rollback defaults
+                              </Button>
+                            </>
                           ) : null}
                           <Button
                             variant="ghost"

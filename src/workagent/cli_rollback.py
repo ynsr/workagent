@@ -1,6 +1,7 @@
 """`rollback` command group: branchless release rollback via `gitsmith rollback`."""
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -84,9 +85,11 @@ def _poll_rollback_pipeline(
     remote: str | None,
     provider: str | None,
     timeout_s: float,
+    baseline_ids: set[str] | None = None,
 ) -> dict:
     deadline = _now() + max(timeout_s, 0.0)
     want_id = str(pipeline_id) if pipeline_id not in (None, "") else ""
+    seen = baseline_ids or set()
     while True:
         statuses = gitsmith.rollback_status(
             repo_path, branch=release_branch, var=var,
@@ -96,7 +99,13 @@ def _poll_rollback_pipeline(
         if want_id:
             matched = next((s for s in statuses if str(s.get("pipeline_id", "")) == want_id), None)
         elif statuses:
-            matched = statuses[0]
+            if seen:
+                matched = next(
+                    (s for s in statuses if str(s.get("pipeline_id", "")) not in seen),
+                    None,
+                )
+            else:
+                matched = statuses[0]
         if matched is not None:
             st = str(matched.get("status") or "").lower()
             if st in _TERMINAL_OK or st in _TERMINAL_FAIL:
@@ -104,6 +113,15 @@ def _poll_rollback_pipeline(
         if _now() >= deadline:
             return {"status": "timeout", "pipeline_id": pipeline_id or ""}
         _sleep(_POLL_INTERVAL_S)
+
+
+def _env_run_id(env_name: str) -> int:
+    raw = os.environ.get(env_name, "").strip()
+    try:
+        val = int(raw)
+        return val if val > 0 else 0
+    except ValueError:
+        return 0
 
 
 def run_rollback_apply(
@@ -183,21 +201,54 @@ def run_rollback_apply(
     with release_lock.held_lock(lock_p):
         from . import store_sqlite as _sq
         rid = 0
+        owns_run = False
         db = _sq.db_path()
-        if not skip_run_insert:
-            _sq.init_db(db)
-            rid = _sq.insert_run(
-                db, "rollback", ["apply", name, target], None,
-                state="running", worktree_ref=None,
-                initiator_command="rollback", session_type="rollback",
-                metadata={
-                    "repo": name, "release_branch": release_branch,
-                    "target_ref": target, "var_name": eff_var or "ROLLBACK_VERSION",
-                    "raw": raw,
-                },
-                flow_id=flow_id, parent_run_id=parent_run_id, step_index=step_index,
-            )
+        initial_meta = {
+            "repo": name, "release_branch": release_branch,
+            "target_ref": target, "var_name": eff_var or "ROLLBACK_VERSION",
+            "raw": raw,
+        }
+        if skip_run_insert:
+            step_rid = _env_run_id("WORKAGENT_STEP_RUN_ID")
+            if step_rid and db.exists():
+                rid = step_rid
+                try:
+                    _sq.set_run_metadata(db, rid, initial_meta)
+                except Exception:
+                    rid = 0
+        else:
+            web_rid = _env_run_id("WORKAGENT_RUN_ID")
+            if web_rid and db.exists():
+                rid = web_rid
+                try:
+                    _sq.set_run_metadata(db, rid, initial_meta)
+                except Exception:
+                    rid = 0
+            if not rid:
+                _sq.init_db(db)
+                rid = _sq.insert_run(
+                    db, "rollback", ["apply", name, target], None,
+                    state="running", worktree_ref=None,
+                    initiator_command="rollback", session_type="rollback",
+                    metadata=initial_meta,
+                    flow_id=flow_id, parent_run_id=parent_run_id, step_index=step_index,
+                )
+                owns_run = True
         try:
+            baseline_ids: set[str] = set()
+            if wait:
+                try:
+                    prior = gitsmith.rollback_status(
+                        repo_path, branch=release_branch, var=eff_var,
+                        limit=10, remote=remote, provider=provider,
+                    )
+                    baseline_ids = {
+                        str(s.get("pipeline_id", ""))
+                        for s in prior
+                        if s.get("pipeline_id") not in (None, "")
+                    }
+                except HarnessError:
+                    baseline_ids = set()
             result = gitsmith.rollback_apply(
                 repo_path, target, branch=release_branch,
                 var=eff_var, remote=remote, provider=provider,
@@ -208,6 +259,7 @@ def run_rollback_apply(
                 final = _poll_rollback_pipeline(
                     repo_path, release_branch, result.get("pipeline_id"),
                     var=eff_var, remote=remote, provider=provider, timeout_s=timeout_s,
+                    baseline_ids=baseline_ids,
                 )
                 final_st = str(final.get("status") or "").lower()
                 result["pipeline_status"] = final_st
@@ -219,7 +271,7 @@ def run_rollback_apply(
                 if rid:
                     _sq.set_run_metadata(db, rid, meta)
                 if final_st not in _TERMINAL_OK:
-                    if rid:
+                    if rid and owns_run:
                         _sq.finish_run(db, rid, "failed", exit_code=EXIT_GENERAL)
                     raise HarnessError(
                         f"rollback pipeline for {name} ended with status {final_st!r}",
@@ -227,10 +279,11 @@ def run_rollback_apply(
                     )
             if rid:
                 _sq.set_run_metadata(db, rid, meta)
-                _sq.finish_run(db, rid, "finished", exit_code=0)
+                if owns_run:
+                    _sq.finish_run(db, rid, "finished", exit_code=0)
             return result
         except BaseException:
-            if rid:
+            if rid and owns_run:
                 row = _sq.get_run(db, rid, include_deleted_worktrees=True)
                 if row and row.get("state") == "running":
                     _sq.finish_run(db, rid, "failed", exit_code=EXIT_GENERAL)

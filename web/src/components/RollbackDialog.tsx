@@ -1,4 +1,6 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
 import { AlertCircle, ChevronDown, ExternalLink, RotateCcw } from "@/components/ui/icon"
 import { ActionDialog } from "@/components/LinkDialogs"
@@ -8,7 +10,7 @@ import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { errorText } from "@/components/StatusFeedback"
 import { api, type Repo } from "@/lib/api"
-import { useCreateRun, useRollbackRefs, useRollbackStatus } from "@/lib/queries"
+import { queryKeys, useCreateRun, useRollbackRefs, useRollbackStatus } from "@/lib/queries"
 
 export interface RollbackDialogProps {
   repo: Repo
@@ -16,7 +18,16 @@ export interface RollbackDialogProps {
 }
 
 export function RollbackDialog({ repo, onClose }: RollbackDialogProps) {
+  const qc = useQueryClient()
+  const navigate = useNavigate()
   const createRun = useCreateRun()
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const defaultKind: "tags" | "commits" =
     repo.rollback_ref_kind === "commits" ? "commits" : "tags"
   const [kind, setKind] = useState<"tags" | "commits">(defaultKind)
@@ -65,10 +76,12 @@ export function RollbackDialog({ repo, onClose }: RollbackDialogProps) {
       })
       const deadline = Date.now() + 30_000
       let run = await api.run(run_id)
-      while (run.state === "running" && Date.now() < deadline) {
+      while (mountedRef.current && run.state === "running" && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 300))
+        if (!mountedRef.current) return
         run = await api.run(run_id)
       }
+      if (!mountedRef.current) return
       const lines = (run.lines ?? []).map((l) => l.text).filter(Boolean)
       if (run.state === "succeeded") {
         setPreviewLines(lines.length > 0 ? lines : ["Dry-run preview succeeded."])
@@ -76,9 +89,9 @@ export function RollbackDialog({ repo, onClose }: RollbackDialogProps) {
         setPreviewError(lines.at(-1) ?? `Preview ended with status: ${run.state}`)
       }
     } catch (err) {
-      setPreviewError(errorText(err))
+      if (mountedRef.current) setPreviewError(errorText(err))
     } finally {
-      setPreviewing(false)
+      if (mountedRef.current) setPreviewing(false)
     }
   }
 
@@ -86,17 +99,20 @@ export function RollbackDialog({ repo, onClose }: RollbackDialogProps) {
     if (!targetRef || submitting) return
     setSubmitting(true)
     try {
-      await createRun.mutateAsync({
+      const { run_id } = await createRun.mutateAsync({
         command: "rollback",
         args: buildArgs(false),
         confirm: true,
       })
-      toast.success(`Rollback started for ${repo.name} → ${targetRef}`)
+      void qc.invalidateQueries({ queryKey: queryKeys.rollbackStatus(repo.name) })
+      toast.success(`Rollback started for ${repo.name} → ${targetRef}`, {
+        action: { label: "View run", onClick: () => navigate(`/runs/${run_id}`) },
+      })
       onClose()
     } catch (err) {
       toast.error(errorText(err))
     } finally {
-      setSubmitting(false)
+      if (mountedRef.current) setSubmitting(false)
     }
   }
 

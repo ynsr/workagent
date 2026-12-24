@@ -82,19 +82,35 @@ function deriveSteps(flow: FlowRow): StepItem[] {
     flow.status === "failed"
     && stepResults.length >= 2
     && stepResults[stepResults.length - 1]?.kind === "rollback"
-    && stepResults.slice(0, -1).some((r) => r.status === "failed")
+    && stepResults[stepResults.length - 2]?.status === "failed"
   if (hasTrailingRollbackAfterFail) {
+    const lastRes = stepResults[stepResults.length - 1]
+    const priorResults = stepResults.slice(0, -1)
+    const priorCompleted = priorResults.filter((r) => COMPLETED_STATUSES.has(r.status))
+    const lastFailed = [...priorResults].reverse().find((r) => r.status === "failed")
+    const rbIdx = effective.length - 1
+    const failedIdx = Math.max(0, Math.min(flow.current_step - 1, rbIdx - 1))
     return effective.map((eff, i) => {
       const kind = eff?.kind ?? `step-${i}`
       const label = stepLabel(kind, eff?.action_label)
-      const res = stepResults[i]
       let status: StepStatus = "pending"
-      if (res?.status === "ok" || res?.status === "done") status = "ok"
-      else if (res?.status === "failed") status = "failed"
-      else if (res?.status === "skipped") status = "skipped"
-      else if (res?.status === "paused") status = "paused"
-      else if (res?.status === "running") status = "running"
-      const runId = flow.step_run_ids?.[String(i)] ?? res?.run_id ?? undefined
+      let fallbackRunId: string | undefined
+      if (i === rbIdx) {
+        if (lastRes?.status === "ok" || lastRes?.status === "done") status = "ok"
+        else if (lastRes?.status === "failed") status = "failed"
+        else if (lastRes?.status === "skipped") status = "skipped"
+        else if (lastRes?.status === "paused") status = "paused"
+        else if (lastRes?.status === "running") status = "running"
+        fallbackRunId = lastRes?.run_id ?? undefined
+      } else if (i === failedIdx) {
+        status = "failed"
+        fallbackRunId = lastFailed?.run_id ?? undefined
+      } else if (i < failedIdx) {
+        const res = priorCompleted[i]
+        status = res?.status === "skipped" ? "skipped" : "ok"
+        fallbackRunId = res?.run_id ?? undefined
+      }
+      const runId = flow.step_run_ids?.[String(i)] ?? fallbackRunId
       return { label, status, runId }
     })
   }

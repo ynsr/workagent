@@ -104,3 +104,11 @@ def test_post_runs_rollback_apply_confirm_appends_yes(isolated_config, tmp_path,
     )
     assert resp.status_code in (200, 201, 202), resp.text
     assert "--yes" in seen["argv"]
+
+    seen.clear()
+    resp2 = client.post(
+        "/api/runs",
+        json={"command": "rollback", "args": ["apply", "other-svc", "v1.0.0", "-y"], "confirm": True},
+    )
+    assert resp2.status_code in (200, 201, 202), resp2.text
+    assert "--yes" not in seen["argv"]

@@ -185,7 +185,8 @@ def _step_command_info(kind: str, flow_key: str,
 def _begin_step_run(fid: int, flow_key: str, kind: str, banner: str, *,
                     parent_run_id: int | None = None,
                     step_index: int | None = None,
-                    action_label: str = "") -> int:
+                    action_label: str = "",
+                    cmd_target: str | None = None) -> int:
     """Create the step's run row at step start (0 = not begun).
 
     Best effort: returns 0 when no DB exists or the insert fails.
@@ -195,7 +196,9 @@ def _begin_step_run(fid: int, flow_key: str, kind: str, banner: str, *,
         db = _sq.db_path()
         if not db.exists():
             return 0
-        cmd, args, stype = _step_command_info(kind, flow_key, action_label)
+        cmd, args, stype = _step_command_info(
+            kind, cmd_target if cmd_target is not None else flow_key, action_label,
+        )
         return _sq.insert_run(db, cmd, args,
                               None, state="running",
                               worktree_ref=flow_key or None,
@@ -639,10 +642,16 @@ def flow_run(
                 label = str(step.get("action_label") or "")
                 child_key = _flow_child_key(key, ref, entry)
                 banner = _step_title(idx, kind, label)
-                child_rid = _begin_step_run(fid, child_key, kind, banner,
-                                            parent_run_id=_flow_parent_rid,
-                                            step_index=idx,
-                                            action_label=label)
+                child_rid = _begin_step_run(
+                    fid, child_key, kind, banner,
+                    parent_run_id=_flow_parent_rid,
+                    step_index=idx,
+                    action_label=label,
+                    cmd_target=(
+                        str((flow.get("repo_snapshot") or {}).get("repo") or "")
+                        if kind == "rollback" else None
+                    ),
+                )
                 if child_rid:
                     print(f"{_STEP_MARKER}{child_rid}", file=_sys.stderr, flush=True)
                 eprint(banner)
@@ -753,10 +762,17 @@ def flow_run(
                         rb_idx = idx + 1
                         rb_cfg = dict(merged_steps[rb_idx].get("config") or {})
                         snap = (store.get_flow(fid, include_deleted_worktrees=True) or {}).get("repo_snapshot") or {}
+                        rb_repo = str(snap.get("repo") or "")
                         rb_rid = _begin_step_run(
                             fid, "", "rollback", _step_title(rb_idx, "rollback"),
                             parent_run_id=_flow_parent_rid, step_index=rb_idx,
+                            cmd_target=rb_repo,
                         )
+                        if rb_rid:
+                            print(f"{_STEP_MARKER}{rb_rid}", file=_sys.stderr, flush=True)
+                        _prev_rb_step_rid = _os.environ.get("WORKAGENT_STEP_RUN_ID")
+                        if rb_rid:
+                            _os.environ["WORKAGENT_STEP_RUN_ID"] = str(rb_rid)
                         rb_finished = False
                         try:
                             rb_out = _run_rollback_step(snap, rb_cfg, json_output)
@@ -783,6 +799,10 @@ def flow_run(
                                 results.append(_step_result("rollback", "failed", rb_msg, rb_rid))
                             raise
                         finally:
+                            if _prev_rb_step_rid is None:
+                                _os.environ.pop("WORKAGENT_STEP_RUN_ID", None)
+                            else:
+                                _os.environ["WORKAGENT_STEP_RUN_ID"] = _prev_rb_step_rid
                             if rb_rid:
                                 print(_STEP_MARKER, file=_sys.stderr, flush=True)
                         store.update_flow(fid, status="failed", current_step=rb_idx,

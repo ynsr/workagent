@@ -117,9 +117,12 @@ def test_rollback_apply_wait_handles_transient_empty_status_then_success(isolate
         },
     )
     seq = iter([
-        [],
-        [{"pipeline_id": 77, "status": "running", "web_url": "https://ex/77"}],
-        [{"pipeline_id": 77, "status": "passed", "web_url": "https://ex/77"}],
+        [{"pipeline_id": 50, "status": "success", "web_url": "https://ex/50"}],
+        [{"pipeline_id": 50, "status": "success", "web_url": "https://ex/50"}],
+        [{"pipeline_id": 77, "status": "running", "web_url": "https://ex/77"},
+         {"pipeline_id": 50, "status": "success", "web_url": "https://ex/50"}],
+        [{"pipeline_id": 77, "status": "passed", "web_url": "https://ex/77"},
+         {"pipeline_id": 50, "status": "success", "web_url": "https://ex/50"}],
     ])
     monkeypatch.setattr(gitsmith, "rollback_status", lambda *a, **kw: next(seq))
     clock = {"t": 0.0}
@@ -211,3 +214,35 @@ def test_rollback_apply_wait_times_out_and_marks_run_failed(isolated_config, tmp
     rows = [row for row in store_sqlite.list_runs(store_sqlite.db_path()) if row.get("session_type") == "rollback"]
     assert len(rows) == 1
     assert rows[0]["state"] == "failed"
+
+
+def test_rollback_apply_adopts_workagent_run_id_without_duplicating_row(isolated_config, tmp_path, monkeypatch):
+    db = store_sqlite.db_path()
+    store_sqlite.init_db(db)
+    _seed_repo(tmp_path)
+    parent_rid = store_sqlite.insert_run(
+        db, "rollback", ["apply", "svc", "v1.4.0", "--yes"], None,
+        state="running", worktree_ref=None,
+        initiator_command="rollback", session_type="rollback",
+        metadata={"origin": "web"},
+    )
+    monkeypatch.setenv("WORKAGENT_RUN_ID", str(parent_rid))
+    monkeypatch.setattr(
+        gitsmith, "rollback_apply",
+        lambda repo, ref, **kw: {
+            "status": "triggered", "dry_run": False, "provider": "gitlab",
+            "repo": str(repo), "release_branch": kw["branch"], "target_ref": ref,
+            "target_sha": "deadbeef", "var_name": "ROLLBACK_VERSION", "raw": False,
+            "pipeline_id": 123, "pipeline_status": "pending",
+            "web_url": "https://example.com/pipelines/123",
+        },
+    )
+    r = runner.invoke(cli.app, ["rollback", "apply", "svc", "v1.4.0", "--yes", "--json"])
+    assert r.exit_code == 0, r.output
+    rows = [row for row in store_sqlite.list_runs(db) if row.get("session_type") == "rollback"]
+    assert len(rows) == 1
+    assert rows[0]["id"] == parent_rid
+    assert rows[0]["state"] == "running"  # web_runs owns lifecycle
+    assert rows[0]["metadata"]["origin"] == "web"
+    assert rows[0]["metadata"]["pipeline_id"] == 123
+    assert rows[0]["metadata"]["web_url"] == "https://example.com/pipelines/123"

@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { MemoryRouter } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { RollbackDialog } from "@/components/RollbackDialog"
 import type { Repo, RollbackRef, RollbackStatusEntry, RunLine } from "@/lib/api"
 
-const { mutateAsync, mockRun, mockRefsState, mockStatusState } = vi.hoisted(() => ({
+const { mutateAsync, mockRun, mockRefsState, mockStatusState, mockToastSuccess } = vi.hoisted(() => ({
   mutateAsync: vi.fn(() => Promise.resolve({ run_id: "run-rb-1" })),
   mockRun: vi.fn(() =>
     Promise.resolve({
@@ -13,6 +14,7 @@ const { mutateAsync, mockRun, mockRefsState, mockStatusState } = vi.hoisted(() =
       lines: [{ seq: 0, text: '{"dry_run": true, "target_ref": "v1.2.0"}' }] as RunLine[],
     }),
   ),
+  mockToastSuccess: vi.fn(),
   mockRefsState: {
     value: {
       data: { repo: "svc", kind: "tags", refs: [] as RollbackRef[] },
@@ -37,10 +39,14 @@ vi.mock("@/lib/api", async () => {
 })
 
 vi.mock("sonner", () => ({
-  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+  toast: { success: mockToastSuccess, error: vi.fn(), info: vi.fn() },
 }))
 
 vi.mock("@/lib/queries", () => ({
+  queryKeys: {
+    rollbackRefs: (repo: string, kind: string) => ["rollback", "refs", repo, kind],
+    rollbackStatus: (repo: string) => ["rollback", "status", repo],
+  },
   useCreateRun: () => ({ mutateAsync }),
   useRollbackRefs: () => mockRefsState.value,
   useRollbackStatus: () => mockStatusState.value,
@@ -58,11 +64,14 @@ const REPO: Repo = {
 function renderDialog(onClose = vi.fn()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return {
+    client,
     onClose,
     ...render(
-      <QueryClientProvider client={client}>
-        <RollbackDialog repo={REPO} onClose={onClose} />
-      </QueryClientProvider>,
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <RollbackDialog repo={REPO} onClose={onClose} />
+        </QueryClientProvider>
+      </MemoryRouter>,
     ),
   }
 }
@@ -70,6 +79,7 @@ function renderDialog(onClose = vi.fn()) {
 beforeEach(() => {
   mutateAsync.mockClear()
   mockRun.mockClear()
+  mockToastSuccess.mockClear()
   mockRefsState.value = {
     data: {
       repo: "svc",
@@ -164,7 +174,8 @@ describe("RollbackDialog", () => {
   it("supports --raw input and triggers destructive rollback with confirm: true", async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
-    renderDialog(onClose)
+    const { client } = renderDialog(onClose)
+    const invSpy = vi.spyOn(client, "invalidateQueries")
     await user.click(screen.getByLabelText("Use raw image/version tag"))
     await user.type(screen.getByLabelText("Raw target ref"), "1.4.0-hotfix")
     await user.click(screen.getByRole("button", { name: "Rollback" }))
@@ -173,6 +184,22 @@ describe("RollbackDialog", () => {
       args: ["apply", "svc", "1.4.0-hotfix", "--raw", "--var", "APP_VER", "--workflow", "rb.yml", "--yes"],
       confirm: true,
     })
+    expect(invSpy).toHaveBeenCalledWith({ queryKey: ["rollback", "status", "svc"] })
+    expect(mockToastSuccess).toHaveBeenCalledTimes(1)
+    const [toastMsg, toastOpts] = mockToastSuccess.mock.calls[0] as [string, { action?: { label?: string } }]
+    expect(toastMsg).toBe("Rollback started for svc → 1.4.0-hotfix")
+    expect(toastOpts?.action?.label).toBe("View run")
     expect(onClose).toHaveBeenCalled()
+  })
+
+  it("stops dry-run preview polling when dialog unmounts", async () => {
+    const user = userEvent.setup()
+    mockRun.mockResolvedValue({ state: "running", lines: [] })
+    const { unmount } = renderDialog()
+    await user.click(screen.getByRole("button", { name: "Preview (dry-run)" }))
+    expect(mockRun).toHaveBeenCalledTimes(1)
+    unmount()
+    await new Promise((r) => setTimeout(r, 400))
+    expect(mockRun).toHaveBeenCalledTimes(1)
   })
 })
