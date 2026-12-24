@@ -48,7 +48,7 @@ vi.mock("@/lib/queries", () => ({
   useReleaseStatus: (name: string) => ({ data: mockStatuses.value[name], isPending: false, isError: false, isFetching: false }),
   useReleaseStatuses: (names: string[]) => names.map((n) => ({ data: mockStatuses.value[n] })),
   useRollbackRefs: () => ({ data: { repo: "proj", kind: "tags", refs: [] }, isPending: false, isError: false, error: null }),
-  useRollbackStatus: () => ({ data: { repo: "proj", entries: [] }, isPending: false, isError: false, error: null }),
+  useRollbackStatus: () => ({ data: { repo: "proj", release_branch: "release", statuses: [] }, isPending: false, isError: false, error: null }),
 }))
 
 const STATUS: ReleaseStatus = {

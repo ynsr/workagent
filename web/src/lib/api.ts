@@ -882,7 +882,7 @@ export const api = {
     ),
   /** GET /api/repos/{repo}/rollback/status — recent rollback pipeline history. */
   rollbackStatus: (repo: string, limit = 10) =>
-    request<{ repo: string; entries: RollbackStatusEntry[] }>(
+    request<{ repo: string; release_branch: string; statuses: RollbackStatusEntry[] }>(
       `/api/repos/${encodeURIComponent(repo)}/rollback/status${qs({ limit: String(limit) })}`,
     ),
   /** GET /api/candidates/issues — issues only (`force` bypasses the variant cache). */

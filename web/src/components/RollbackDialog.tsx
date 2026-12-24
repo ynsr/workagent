@@ -100,7 +100,7 @@ export function RollbackDialog({ repo, onClose }: RollbackDialogProps) {
     }
   }
 
-  const statusEntries = statusQuery.data?.entries ?? []
+  const statusEntries = statusQuery.data?.statuses ?? []
 
   return (
     <ActionDialog

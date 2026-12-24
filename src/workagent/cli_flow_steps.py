@@ -605,9 +605,9 @@ def run_rollback_step(repo_snapshot: dict, config: dict, json_output: bool,
         skip_run_insert=True,
     )
     return {
+        **(out or {}),
         "repo": repo,
         "status": str((out or {}).get("pipeline_status") or (out or {}).get("status") or "rolled_back"),
-        **(out or {}),
     }
 
 

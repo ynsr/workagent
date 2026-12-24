@@ -78,6 +78,26 @@ function deriveSteps(flow: FlowRow): StepItem[] {
   // current_step and derive current_step from flow.status so retried steps
   // with stale failed/paused entries never shift or duplicate steps (#328).
   const stepResults = rawResults.filter((r) => !HOOK_KINDS.has(r.kind))
+  const hasTrailingRollbackAfterFail =
+    flow.status === "failed"
+    && stepResults.length >= 2
+    && stepResults[stepResults.length - 1]?.kind === "rollback"
+    && stepResults.slice(0, -1).some((r) => r.status === "failed")
+  if (hasTrailingRollbackAfterFail) {
+    return effective.map((eff, i) => {
+      const kind = eff?.kind ?? `step-${i}`
+      const label = stepLabel(kind, eff?.action_label)
+      const res = stepResults[i]
+      let status: StepStatus = "pending"
+      if (res?.status === "ok" || res?.status === "done") status = "ok"
+      else if (res?.status === "failed") status = "failed"
+      else if (res?.status === "skipped") status = "skipped"
+      else if (res?.status === "paused") status = "paused"
+      else if (res?.status === "running") status = "running"
+      const runId = flow.step_run_ids?.[String(i)] ?? res?.run_id ?? undefined
+      return { label, status, runId }
+    })
+  }
   const completedResults = stepResults.filter((r) => COMPLETED_STATUSES.has(r.status))
   const curStep = Math.max(0, flow.current_step)
 

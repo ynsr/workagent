@@ -126,17 +126,19 @@ export function validateChain(
   if (releases.length > 1) errors.push("At most one 'release' step is allowed.")
   if (prodtestRuns.length > 1) errors.push("At most one 'prodtest_run' step is allowed.")
   if (rollbacks.length > 1) errors.push("At most one 'rollback' step is allowed.")
+  let trailingOnFailRb = false
   if (rollbacks.length === 1) {
     const rbIdx = rollbacks[0] ?? -1
-    if (rbIdx !== kinds.length - 1) {
-      errors.push("'rollback' must be the last step.")
-    }
     const rbCfg = steps[rbIdx]?.config ?? {}
     const trigger = typeof rbCfg.trigger === "string" && rbCfg.trigger ? rbCfg.trigger : "on_failure"
     if (trigger !== "on_failure" && trigger !== "always") {
       errors.push(`'rollback' trigger must be 'on_failure' or 'always' (got ${JSON.stringify(trigger)}).`)
     }
     if (trigger === "on_failure") {
+      trailingOnFailRb = true
+      if (rbIdx !== kinds.length - 1) {
+        errors.push("'rollback' with trigger 'on_failure' must be the last step.")
+      }
       const prev = rbIdx > 0 ? kinds[rbIdx - 1] : undefined
       if (prev !== "release" && prev !== "prodtest_run") {
         errors.push("'rollback' with trigger='on_failure' must immediately follow 'release' or 'prodtest_run'.")
@@ -145,7 +147,7 @@ export function validateChain(
   }
   if (prodtestRuns.length === 1) {
     const pIdx = prodtestRuns[0] ?? -1
-    const allowedLast = rollbacks.length === 1 && pIdx === kinds.length - 2 ? kinds.length - 2 : kinds.length - 1
+    const allowedLast = trailingOnFailRb ? kinds.length - 2 : kinds.length - 1
     if (pIdx !== allowedLast) {
       errors.push("'prodtest_run' must be the last step (or followed only by 'rollback').")
     }
@@ -155,7 +157,7 @@ export function validateChain(
   }
   if (releases.length === 1) {
     const rIdx = releases[0] ?? -1
-    const trailing = (prodtestRuns.length === 1 ? 1 : 0) + (rollbacks.length === 1 ? 1 : 0)
+    const trailing = (prodtestRuns.length === 1 ? 1 : 0) + (trailingOnFailRb ? 1 : 0)
     const allowedLast = kinds.length - 1 - trailing
     if (rIdx !== allowedLast) {
       errors.push("'release' must be the last step (or followed only by 'prodtest_run' / 'rollback').")

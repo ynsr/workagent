@@ -135,6 +135,7 @@ def run_rollback_apply(
     eff_kind = kind if kind is not None else (str(entry.get("rollback_ref_kind") or "tags"))
     if eff_kind not in ("tags", "commits"):
         raise HarnessError(f"invalid --kind {eff_kind!r}: use tags or commits", exit_code=EXIT_USAGE)
+    timeout_s = _parse_timeout_s(timeout) if wait else 0.0
 
     target = (ref or "").strip()
     is_tty = allow_prompt and sys.stdin.isatty() and not json_output
@@ -204,7 +205,6 @@ def run_rollback_apply(
             )
             meta = _run_meta(name, release_branch, result, target, eff_var or "ROLLBACK_VERSION", raw)
             if wait:
-                timeout_s = _parse_timeout_s(timeout)
                 final = _poll_rollback_pipeline(
                     repo_path, release_branch, result.get("pipeline_id"),
                     var=eff_var, remote=remote, provider=provider, timeout_s=timeout_s,

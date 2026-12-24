@@ -616,4 +616,16 @@ describe("validateChain rollback rules", () => {
       { kind: "sync", config: {} },
     ]).some((e) => e.includes("last step"))).toBe(true)
   })
+
+  it("matches backend trigger: 'always' placement rules", () => {
+    expect(validateChain([
+      { kind: "rollback", config: { trigger: "always", ref: "v1.0.0" } },
+      { kind: "sync", config: {} },
+    ])).toEqual([])
+    expect(validateChain([
+      { kind: "cleanup", config: {} },
+      { kind: "release", config: {} },
+      { kind: "rollback", config: { trigger: "always" } },
+    ]).length).toBeGreaterThan(0)
+  })
 })

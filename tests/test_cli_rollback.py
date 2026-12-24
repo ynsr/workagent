@@ -175,3 +175,39 @@ def test_rollback_refs_and_status_commands(isolated_config, tmp_path, monkeypatc
     r_status = runner.invoke(cli.app, ["rollback", "status", "svc", "--json"])
     assert r_status.exit_code == 0, r_status.output
     assert json.loads(r_status.stdout)[0]["pipeline_id"] == 5
+
+
+def test_rollback_apply_invalid_timeout_fails_before_calling_gitsmith(isolated_config, tmp_path, monkeypatch):
+    _seed_repo(tmp_path)
+    called = []
+    monkeypatch.setattr(gitsmith, "rollback_apply", lambda *a, **kw: called.append(1))
+    r = runner.invoke(cli.app, ["rollback", "apply", "svc", "v1.0.0", "--yes", "--wait", "--timeout", "not-a-duration"])
+    assert r.exit_code == 2
+    assert called == []
+
+
+def test_rollback_apply_wait_times_out_and_marks_run_failed(isolated_config, tmp_path, monkeypatch):
+    from workagent import cli_rollback
+    _seed_repo(tmp_path)
+    monkeypatch.setattr(
+        gitsmith, "rollback_apply",
+        lambda repo, ref, **kw: {
+            "status": "triggered", "dry_run": False, "pipeline_id": 91,
+            "pipeline_status": "running", "target_ref": ref, "target_sha": "abc",
+            "release_branch": kw["branch"], "var_name": "ROLLBACK_VERSION", "raw": False,
+        },
+    )
+    monkeypatch.setattr(
+        gitsmith, "rollback_status",
+        lambda *a, **kw: [{"pipeline_id": 91, "status": "running", "web_url": "https://ex/91"}],
+    )
+    clock = {"t": 0.0}
+    monkeypatch.setattr(cli_rollback, "_now", lambda: clock["t"])
+    monkeypatch.setattr(cli_rollback, "_sleep", lambda s: clock.__setitem__("t", clock["t"] + s))
+
+    r = runner.invoke(cli.app, ["rollback", "apply", "svc", "v1.0.0", "--yes", "--wait", "--timeout", "5s", "--json"])
+    assert r.exit_code == 1
+    assert "timed out" in r.output.lower() or "timeout" in r.output.lower()
+    rows = [row for row in store_sqlite.list_runs(store_sqlite.db_path()) if row.get("session_type") == "rollback"]
+    assert len(rows) == 1
+    assert rows[0]["state"] == "failed"

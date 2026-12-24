@@ -23,7 +23,7 @@ const { mutateAsync, mockRun, mockRefsState, mockStatusState } = vi.hoisted(() =
   },
   mockStatusState: {
     value: {
-      data: { repo: "svc", entries: [] as RollbackStatusEntry[] },
+      data: { repo: "svc", release_branch: "master", statuses: [] as RollbackStatusEntry[] },
       isPending: false,
       isError: false,
       error: null as Error | null,
@@ -86,7 +86,8 @@ beforeEach(() => {
   mockStatusState.value = {
     data: {
       repo: "svc",
-      entries: [
+      release_branch: "master",
+      statuses: [
         {
           pipeline_id: 99,
           status: "success",
@@ -128,13 +129,24 @@ describe("RollbackDialog", () => {
 
   it("shows inline error when status fetch fails", () => {
     mockStatusState.value = {
-      data: { repo: "svc", entries: [] },
+      data: { repo: "svc", release_branch: "master", statuses: [] },
       isPending: false,
       isError: true,
       error: new Error("status endpoint 502"),
     }
     renderDialog()
     expect(screen.getByRole("alert")).toHaveTextContent("status endpoint 502")
+  })
+
+  it("shows inline error when refs fetch fails", () => {
+    mockRefsState.value = {
+      data: { repo: "svc", kind: "tags", refs: [] },
+      isPending: false,
+      isError: true,
+      error: new Error("refs endpoint 502"),
+    }
+    renderDialog()
+    expect(screen.getByRole("alert")).toHaveTextContent("refs endpoint 502")
   })
 
   it("runs dry-run preview and displays output inline", async () => {

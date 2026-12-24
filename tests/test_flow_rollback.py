@@ -204,3 +204,66 @@ def test_flow_run_standalone_always_rollback_finishes_done(isolated_config, monk
     assert rb_run["metadata"]["target_ref"] == "v1.2.3"
     assert rb_run["metadata"]["pipeline_status"] == "success"
 
+
+def test_flow_run_fresh_standalone_always_rollback_resolves_repo_and_records_meta(isolated_config, tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from workagent import cli, cli_rollback, release_lock, store, store_sqlite
+
+    store.create_template(
+        label="rb_fresh",
+        name="rb_fresh",
+        steps=[{"kind": "rollback", "config": {"trigger": "always", "ref": "v2.0.0"}}],
+    )
+    repo_dir = tmp_path / "svc"
+    repo_dir.mkdir()
+    r_add = CliRunner().invoke(
+        cli.app,
+        ["repo", "add", "--name", "svc", "--path", str(repo_dir), "--tracker", "github:acme/svc", "--no-fetch", "--release-branch", "master"],
+    )
+    assert r_add.exit_code == 0, r_add.output
+    monkeypatch.setattr(release_lock, "locked", lambda path: False)
+    seen: dict = {}
+
+    def fake_apply(repo, ref, **kw):
+        seen.update(repo=repo, ref=ref)
+        return {
+            "repo": str(repo_dir), "release_branch": "master",
+            "status": "triggered",
+            "target_ref": ref, "target_sha": "faceb00c",
+            "var_name": "ROLLBACK_VERSION", "raw": False,
+            "pipeline_id": 66, "pipeline_status": "passed",
+            "web_url": "https://ex/rb/66",
+        }
+
+    monkeypatch.setattr(cli_rollback, "run_rollback_apply", fake_apply)
+    r = CliRunner().invoke(cli.app, ["flow", "run", "rb_fresh", "svc"])
+    assert r.exit_code == 0, r.output
+    assert seen["repo"] == "svc"
+    assert seen["ref"] == "v2.0.0"
+
+    runs = [row for row in store_sqlite.list_runs(store_sqlite.db_path()) if row.get("session_type") == "rollback"]
+    assert len(runs) == 1
+    meta = runs[0]["metadata"]
+    assert meta["var_name"] == "ROLLBACK_VERSION"
+    assert meta["raw"] is False
+    assert meta["pipeline_id"] == 66
+
+
+def test_run_rollback_step_preserves_repo_name_and_computed_status(monkeypatch):
+    from workagent import cli_rollback, release_lock
+
+    monkeypatch.setattr(release_lock, "locked", lambda path: False)
+    monkeypatch.setattr(
+        cli_rollback, "run_rollback_apply",
+        lambda repo, ref, **kw: {
+            "repo": "/abs/path/to/svc",
+            "status": "triggered",
+            "pipeline_id": 12,
+            "web_url": "https://ex/12",
+        },
+    )
+    snap = {"repo": "svc", "last_release": {"old_tip": "abc1234", "pinned_sha": "def5678"}}
+    out = cli_flow_steps.run_rollback_step(snap, {"trigger": "on_failure"}, True, lambda *a, **k: {}, lambda *a, **k: {})
+    assert out["repo"] == "svc"
+    assert out["status"] == "triggered"
+

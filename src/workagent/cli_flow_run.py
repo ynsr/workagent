@@ -229,7 +229,7 @@ def _record_rollback_meta(rid: int, out: dict) -> None:
         if not db.exists():
             return
         keys = ("repo", "release_branch", "target_ref", "target_sha",
-                "pipeline_id", "pipeline_status", "web_url")
+                "var_name", "raw", "pipeline_id", "pipeline_status", "web_url")
         patch = {k: out[k] for k in keys if k in out}
         if patch:
             _sq.set_run_metadata(db, rid, patch)
@@ -421,6 +421,11 @@ def flow_run(
                               if start_repo_raw else _resolve_ref(ref))
     except TypeError:
         key, entry, parsed = _resolve_ref(ref)
+    except (typer.Exit, SystemExit):
+        if merged_steps and merged_steps[0].get("kind") == "rollback":
+            key, entry, parsed = "", {}, None
+        else:
+            raise
     if key and start_repo_raw and not (parsed and parsed.get("repo")):
         if not _futil.entry_matches_repo(entry or {}, start_repo_raw):
             # ref matched an existing worktree in a different repo (e.g.
@@ -447,6 +452,20 @@ def flow_run(
         # resume after cleanup soft-delete still needs the repo name).
         link = entry or store.load_links(include_deleted=True).get(key, {})
         repo = str((link or {}).get("repo", "") or "")
+        if not repo and merged_steps and merged_steps[0].get("kind") == "rollback":
+            registry = store.load_repos()
+            if ref in registry:
+                repo = ref
+            else:
+                for rname, rinfo in registry.items():
+                    try:
+                        if Path(str(rinfo.get("path") or "")).resolve() == Path(ref).resolve():
+                            repo = rname
+                            break
+                    except OSError:
+                        continue
+            if not repo:
+                _fail(f"rollback flow target {ref!r} is not a registered repo or linked worktree", EXIT_USAGE)
         if repo:
             info = store.load_repos().get(repo, {})
             snap = {"repo": repo, "launch_ref": ref, "default_branch": str(
@@ -738,6 +757,7 @@ def flow_run(
                             fid, "", "rollback", _step_title(rb_idx, "rollback"),
                             parent_run_id=_flow_parent_rid, step_index=rb_idx,
                         )
+                        rb_finished = False
                         try:
                             rb_out = _run_rollback_step(snap, rb_cfg, json_output)
                             if rb_out.get("skipped"):
@@ -748,11 +768,23 @@ def flow_run(
                                 detail = str(rb_out.get("web_url") or rb_out.get("pipeline_id") or rb_out.get("status") or "ok")
                                 _finish_step_run(rb_rid, 0, [f"rollback step ok: {detail}"])
                                 results.append(_step_result("rollback", "ok", detail, rb_rid))
+                            rb_finished = True
                         except HarnessError as rb_err:
+                            rb_finished = True
                             rb_msg = f"rollback step failed: {rb_err}"
                             eprint(rb_msg)
                             _finish_step_run(rb_rid, rb_err.exit_code, [rb_msg])
                             results.append(_step_result("rollback", "failed", str(rb_err), rb_rid))
+                        except BaseException as rb_exc:
+                            if not rb_finished:
+                                rb_finished = True
+                                rb_msg = f"rollback step aborted: {type(rb_exc).__name__}: {rb_exc}"
+                                _finish_step_run(rb_rid, 1, [rb_msg])
+                                results.append(_step_result("rollback", "failed", rb_msg, rb_rid))
+                            raise
+                        finally:
+                            if rb_rid:
+                                print(_STEP_MARKER, file=_sys.stderr, flush=True)
                         store.update_flow(fid, status="failed", current_step=rb_idx,
                                           step_results=results)
                     _flow_terminal = True

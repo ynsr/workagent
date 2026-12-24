@@ -455,7 +455,7 @@ def flow_schema(
         "harness_kinds": list(sf.HARNESS_STEP_KINDS),
         "ordering_rules": [
             "at least 1 step object",
-            "'release' requires a prior 'cleanup' step and may only be followed by at most one 'prodtest_run' step",
+            "'release' requires a prior 'cleanup' step and may only be followed by at most one 'prodtest_run' and/or trailing on_failure 'rollback' step",
             "'review' followed later by 'cleanup' requires 'fix_comments' between them (or 'then_fix_comments' enabled on the review step)",
             "'start', 'action', 'prodtest_plan', and 'fix_ci' must come before 'cleanup'",
         ],
