@@ -1446,7 +1446,7 @@ MAX_RUN_OUTPUT_LINES = 10000
 #: Allowed values for runs.session_type — an enum, never free text (NULL = unknown).
 SESSION_TYPES = ("start", "review", "sync", "fix_comments", "custom_action",
                  "flow", "prodtest_plan", "prodtest_run", "fix_ci",
-                 "cleanup", "release")
+                 "cleanup", "release", "rollback")
 
 #: Allowed values for runs.state — the lifecycle of one execution row.
 RUN_STATES = ("running", "finished", "failed", "preview", "unknown")
