@@ -10,15 +10,98 @@ description: Use when acting as a workagent multi-worktree orchestrator decompos
 - `GOAL` (required): High-level goal to decompose and coordinate.
 - `TARGET_REPOS` (optional): List of target repository names and paths.
 
-## Instructions
+## Role & Environment
 
-Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, decompose `{{GOAL}}` into independent tasks/issues/branches, and spawn parallel worker runs in their own worktrees.
+Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, decompose `{{GOAL}}` into independent tasks/issues/branches (grouping into parallel waves and sequential dependencies), and coordinate worker runs in their own worktrees.
 
-Available Workagent CLI tools (already on `PATH`):
-- `workagent status --json` — inspect active worktrees, branches, PRs, and CI.
-- `workagent candidates --json` — inspect unlinked PRs/MRs and recent issues.
+- `WORKAGENT_PARENT_RUN_ID` is set in the environment so every worker run spawned via `workagent` is automatically linked back to this orchestrator run.
+- Always pass `--json` when parsing CLI output (stdout = JSON/data only; logs and errors go to stderr) and `--yes` / `--no-tty` for non-interactive execution.
+- Preview destructive operations (`cleanup`, `release`, `rollback apply`) with `--dry-run --json` before executing, and never run `release` unless explicitly authorized.
+
+## 1. Discovery & Inspection Commands
+
+- `workagent status [<ref>] [--refresh-pr] --json` — inspect active worktrees, branches, PRs/MRs, CI, and display status.
+- `workagent candidates [--repo <repo>] [--issues-days 30] --json` — inspect unlinked open PRs/MRs and recent issues.
+- `workagent repo list --json` / `workagent repo pull <repo>` — list registered repos or fast-forward local default branches.
+- `workagent config show --json` — inspect configured default harness, model, effort, and flow defaults.
+- `workagent flow template list --json` / `workagent flow template show <name> --json` — inspect available flow templates.
+- `workagent flow schema --json` — inspect valid step `kinds`, `harness_kinds`, `config_by_kind`, and `ordering_rules`.
+- `workagent flow list --json` / `workagent flow show <flow_id> --json` — monitor running, failed, or completed flows.
+- `workagent action list --json` — list registered custom actions (for `action run` or `kind: "action"` flow steps).
+- `workagent artifact list [--worktree <ref>] [--prodtest <ref>] --json` / `workagent artifact read <id_or_name>` — inspect persistent specs, plans, and prodtest artifacts.
 - `workagent message show <ref> --json` — inspect a registered Mattermost message/thread.
-- `workagent start <ref> --repo <repo> --acp --yes` — spawn a worker in its own worktree.
-- `workagent flow run <template> <ref> --acp --yes` — run a flow template on a worktree.
+- `workagent watch --once --json` — check active worktrees for failing CI or unresolved PR review comments (always pass `--once` so it exits).
+- `workagent doctor --json` — verify install sync and external tool availability.
 
-`WORKAGENT_PARENT_RUN_ID` is set in the environment so every worker run spawned via `workagent` is automatically linked back to this orchestrator run.
+## 2. Core Single-Step & Lifecycle Commands
+
+- `workagent start <ref> --repo <repo> [--base <branch>] [--plan] [--extra-prompt "..."] [--acp | --launch --no-tty] --yes` — create/reuse a worktree from an issue and start implementation (or `--plan` for spec/plan only).
+- `workagent review <pr-url-or-ref> [--acp | --launch --no-tty] --yes` — review an open PR/MR in its worktree.
+- `workagent sync <ref> (--rebase | --merge) [--harness <name>] --yes --json` — update a worktree branch against its base branch.
+- `workagent fix-ci <ref> [--ci-timeout 15m] [--acp | --launch] --yes` — wait for CI and auto-fix failures.
+- `workagent adhoc <ref> --prompt "..." [--continue-run <id>] [--acp | --launch] --yes` — run a targeted follow-up prompt on a linked worktree.
+- `workagent action run <label> <ref> --yes` — run a registered custom action.
+- `workagent prodtest plan <ref> --launch` / `workagent prodtest run <ref> --launch` — generate or execute post-release production tests.
+- `workagent cleanup <ref> [--run-tests] [--auto-fix-tests] [--auto-sync] --yes --json` — run tests, merge, close issue, and clean up worktree/branch (preview with `--dry-run --json` first).
+- `workagent release <repo> [--checks] [--diff] [--dry-run] --yes --json` — FF-only release merge (only when explicitly requested).
+- `workagent rollback refs <repo>` / `workagent rollback apply <repo> <ref> --dry-run` — inspect or trigger release rollback.
+- `workagent register <path> --issue <ref> --yes --json` — adopt an existing unregistered git worktree.
+- `workagent artifact add <file> [--kind spec|plan|prodtest|doc|other] [--worktree <ref>] [--prodtest <ref>] --json` — register persistent artifacts that survive `cleanup`.
+
+## 3. Chaining Multi-Step Flows (`workagent flow run`)
+
+Use `workagent flow run` to execute an end-to-end chain on a worktree/issue/PR:
+
+```bash
+# Dry-run a template first
+workagent flow run <template> <ref> --dry-run --json
+
+# Run a template
+workagent flow run <template> <ref> --yes --json
+
+# Resume a failed/stopped flow from a specific 0-indexed step
+workagent flow run --resume <flow_id> [--from-step <N>] [--steps '<json>'] --yes
+```
+
+**Flow ordering rules (enforced by `workagent flow schema`):**
+- Valid `kind` values: `start`, `review`, `fix_comments`, `sync`, `action`, `prodtest_plan`, `fix_ci`, `cleanup`, `release`, `prodtest_run`, `rollback`.
+- `start`, `action`, `prodtest_plan`, and `fix_ci` must come before `cleanup`.
+- `review` followed later by `cleanup` requires `fix_comments` between them (or `then_fix_comments: true` on `review`).
+- `release` requires a prior `cleanup` step and may only be followed by at most one `prodtest_run` and/or trailing on-failure `rollback`.
+- `cleanup`, `release`, `prodtest_run`, and `rollback` are `sequential`-only (`execution_mode: "sequential"` holds the per-repo `SequentialStepLock` so parallel flows never interleave merges).
+
+## 4. Choosing AI Harnesses, Models & Effort (Per Flow & Per Step)
+
+Every harness-invoking command (`start`, `review`, `sync`, `fix-ci`, `adhoc`, `orchestrate`, `flow run`) supports selecting the AI harness, run mode, model, and effort level:
+
+### A. Flow-Level or Single-Command Selection
+- `--harness <name>` — coding harness name (discover configured defaults via `workagent config show --json`; e.g. `agy`, `omp`, `claude`, `codex`, `gemini_web`).
+- `--run-mode <preview|headless|acp|terminal>` (or shorthand `--acp`, `--launch`/`-L`, `--terminal`; `--launch` and `--terminal` are mutually exclusive).
+- `--model <id>` — model ID (ACP-discovered or passed through when supported by the harness).
+- `--effort <level>` — effort level (only pass when supported by the chosen model/harness; verify with `--dry-run`).
+- Raw harness passthrough args may be appended after bare `--` (e.g. `workagent start PROJ-123 -- --model ...`).
+
+### B. Per-Step Selection Inside `workagent flow run --steps`
+All `harness_kinds` (`start`, `review`, `fix_comments`, `sync`, `action`, `prodtest_plan`, `fix_ci`, `prodtest_run`) accept per-step harness overrides inside each step's `config` object:
+- **Inherit flow-level harness/model/effort:** set `"use_flow_default": true` in `config`.
+- **Override for a specific step:** omit `use_flow_default` (or set it `false`) and specify any of `"harness"`, `"acp"`, `"model"`, `"effort"`, `"extra_prompt"`, `"plan"` (on `start`), or `"then_fix_comments"` (on `review`).
+
+Example mixing a stronger harness/model for implementation (`start`) with a different model for `review` / `fix_comments`, followed by sequential `sync` and `cleanup` (no `release`):
+
+```bash
+workagent flow run workagent_start_to_cleanup OWNER/REPO#123 \
+  --harness agy --dry-run --json \
+  --steps '[
+    {"kind":"start","execution_mode":"parallel","config":{"repo":"my-repo","harness":"omp","model":"claude-opus-4-6","effort":"high","extra_prompt":"Scope strictly to #123."}},
+    {"kind":"review","execution_mode":"parallel","config":{"harness":"agy","model":"gemini-4-neon","effort":"medium"}},
+    {"kind":"fix_comments","execution_mode":"parallel","config":{"use_flow_default":true}},
+    {"kind":"sync","execution_mode":"sequential","config":{"rebase":true,"use_flow_default":true}},
+    {"kind":"cleanup","execution_mode":"sequential","config":{"run_tests":true,"auto_fix_tests":true,"auto_sync":true}}
+  ]'
+```
+
+**Harness selection guidelines:**
+- Always verify the resolved per-step harness/model chain with `--dry-run --json` before launching.
+- Avoid passing `--effort` to models that do not support effort levels (check ACP/config capabilities first).
+- Use `plan: true` on `start` for architectural/large issues so the spec & plan PR is reviewed and merged before launching the implementation wave.
+- Group independent issues into parallel waves, and fast-forward `main` (`git pull --ff-only` / `workagent repo pull`) before launching dependent downstream waves.
