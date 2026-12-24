@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter, useLocation } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -241,8 +241,7 @@ describe("Dashboard page-wide repo filter", () => {
     { name: "gamma", path: "/repos/gamma", release_branch: "release" },
   ]
 
-  it("renders RepoScopeBar with no duplicate inner Filter by repo and filters banners + sections", async () => {
-    const user = userEvent.setup()
+  it("omits inline RepoScopeBar and duplicate inner Filter by repo, and filters banners + sections via active repo", async () => {
     mockRepos.mockReturnValue(REPOS)
     mockStatusAll.mockReturnValue({
       "a-1": { repo: "/repos/alpha", branch: "feat/a1", worktree: "/wt/a1", wt_valid: true },
@@ -254,15 +253,15 @@ describe("Dashboard page-wide repo filter", () => {
       ],
     })
 
-    renderDashboard()
-    expect(screen.getByRole("region", { name: "Repository filter" })).toBeInTheDocument()
+    const { unmount } = renderDashboard()
+    expect(screen.queryByRole("region", { name: "Repository filter" })).toBeNull()
     expect(screen.queryByRole("tablist", { name: /filter by repo/i })).toBeNull()
     expect(screen.getByText(/1 paused flow/i)).toBeInTheDocument()
     expect(screen.getByText(/1 worktree is invalid/i)).toBeInTheDocument()
+    unmount()
 
     // Filter to alpha: beta's invalid worktree and paused flow disappear
-    const repoBar = screen.getByRole("region", { name: "Repository filter" })
-    await user.click(within(repoBar).getByRole("button", { name: /alpha/i }))
+    renderDashboard("/?repo=alpha")
     expect(screen.queryByText(/paused flow/i)).toBeNull()
     expect(screen.queryByText(/worktree is invalid/i)).toBeNull()
   })

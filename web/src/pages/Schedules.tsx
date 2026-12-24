@@ -11,8 +11,11 @@ import {
   type ScheduleTargetKind,
 } from "@/lib/api"
 import { queryKeys } from "@/lib/queries"
+import { useActiveRepo } from "@/lib/activeRepo"
+import { extractScheduleRepos, filterByLibraryRepoScope } from "@/lib/libraryRepoScope"
 import { getVerbose } from "@/lib/settings"
 import { useConfirm } from "@/lib/confirm"
+import { LibraryRepoScopeBar } from "@/components/LibraryRepoScopeBar"
 import { errorText } from "@/components/StatusFeedback"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -58,6 +61,8 @@ export function Schedules() {
   const [formError, setFormError] = useState<string | null>(null)
   const [previewRuns, setPreviewRuns] = useState<string[]>([])
   const [previewError, setPreviewError] = useState<string | null>(null)
+  const { activeRepo, setActiveRepo, repos } = useActiveRepo()
+  const [includeGlobal, setIncludeGlobal] = useState(true)
 
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: queryKeys.schedules })
@@ -174,11 +179,27 @@ export function Schedules() {
     saveMut.mutate(form)
   }
 
-  const schedules = data?.schedules ?? []
+  const allSchedules = data?.schedules ?? []
+  const repoScope = filterByLibraryRepoScope(
+    allSchedules,
+    extractScheduleRepos,
+    activeRepo,
+    repos,
+    includeGlobal,
+  )
+  const schedules = repoScope.visible
   const starters = data?.starters ?? []
 
   return (
     <div className="space-y-6">
+      <LibraryRepoScopeBar
+        activeRepo={activeRepo}
+        includeGlobal={includeGlobal}
+        onIncludeGlobalChange={setIncludeGlobal}
+        hiddenGlobalCount={repoScope.hiddenGlobalCount}
+        hiddenOtherRepoCount={repoScope.hiddenOtherRepoCount}
+        onClearRepo={() => setActiveRepo("")}
+      />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-semibold tracking-tight flex items-center gap-2">

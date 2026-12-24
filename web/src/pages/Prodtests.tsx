@@ -29,7 +29,9 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { copyToClipboard, downloadText, relativeDate, toCsv } from "@/lib/format"
-import { useCreateRun, useProdtestReleaseDetail, useProdtestReleases, useProdtests } from "@/lib/queries"
+import { useActiveRepo } from "@/lib/activeRepo"
+import { repoKeyForItem } from "@/lib/useRepoTabs"
+import { useCreateRun, useProdtestReleaseDetail, useProdtestReleases, useProdtests, useRepos } from "@/lib/queries"
 import { useConfirm } from "@/lib/confirm"
 import { getVerbose } from "@/lib/settings"
 import { toast } from "sonner"
@@ -121,11 +123,25 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   const { data, isPending, isFetching, isError, error, refetch } = useProdtests()
   const { data: releaseData } = useProdtestReleases()
   const { data: releaseDetail } = useProdtestReleaseDetail(selectedReleaseId)
-  const releaseRuns: ProdtestReleaseRunRow[] = releaseData?.releases ?? []
+  const { data: repos } = useRepos()
+  const { activeRepo, setActiveRepo } = useActiveRepo()
   const confirm = useConfirm()
   const createRun = useCreateRun()
 
-  const rows: ProdtestRow[] = data?.prodtests ?? []
+  const allRows: ProdtestRow[] = data?.prodtests ?? []
+  const rows = useMemo(() => {
+    if (!activeRepo) return allRows
+    const repoList = repos ?? []
+    return allRows.filter(
+      (r) => repoKeyForItem({ repo: r.repo_key, worktree: r.worktree_ref }, repoList) === activeRepo,
+    )
+  }, [allRows, activeRepo, repos])
+  const releaseRuns: ProdtestReleaseRunRow[] = useMemo(() => {
+    const all = releaseData?.releases ?? []
+    if (!activeRepo) return all
+    const repoList = repos ?? []
+    return all.filter((rr) => repoKeyForItem({ repo: rr.repo_key }, repoList) === activeRepo)
+  }, [releaseData?.releases, activeRepo, repos])
   const filters: ProdtestFilters = { q: issueParam || q, status }
   const visible = useMemo(() => filterProdtests(rows, filters), [rows, issueParam, q, status])
   const { activeIndex } = useListHotkeys({
@@ -306,9 +322,21 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
           ) : visible.length === 0 ? (
             <EmptyState
               icon={<FlaskConical className="size-10" aria-hidden />}
-              title={rows.length === 0 ? "No prodtest items" : "No prodtests match the filters"}
+              title={
+                allRows.length === 0
+                  ? "No prodtest items"
+                  : activeRepo && rows.length === 0
+                    ? `No prodtest items in ${activeRepo}`
+                    : "No prodtests match the filters"
+              }
               description="Generate one with `workagent prodtest plan <issue>`, or enable Create Prod Test at cleanup."
-            />
+            >
+              {activeRepo && allRows.length > 0 ? (
+                <Button variant="outline" size="sm" onClick={() => setActiveRepo("")}>
+                  Show all repos
+                </Button>
+              ) : null}
+            </EmptyState>
           ) : (
             <Table>
               <TableHeader>

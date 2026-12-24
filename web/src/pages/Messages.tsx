@@ -28,6 +28,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { copyToClipboard, downloadText, relativeDate, toCsv } from "@/lib/format"
+import { useActiveRepo } from "@/lib/activeRepo"
 import { useCreateRun, useMessages, useRepos } from "@/lib/queries"
 import { useConfirm } from "@/lib/confirm"
 import { getVerbose } from "@/lib/settings"
@@ -76,10 +77,10 @@ export function Messages({ initialLaunchOpen = false }: { initialLaunchOpen?: bo
     setLaunchOpen(initialLaunchOpen)
   }, [initialLaunchOpen])
   const threadParam = params.get("thread") ?? ""
+  const { activeRepo, setActiveRepo } = useActiveRepo()
   const [q, setQ] = useState("")
   const [sender, setSender] = useState("")
   const [app, setApp] = useState("")
-  const [repo, setRepo] = useState("")
   const [grouped, setGrouped] = useState(false)
   const [expanded, setExpanded] = useState<number | null>(null)
   const [registerOpen, setRegisterOpen] = useState(false)
@@ -88,8 +89,8 @@ export function Messages({ initialLaunchOpen = false }: { initialLaunchOpen?: bo
   const createRun = useCreateRun()
 
   const rows: MessageRow[] = data?.messages ?? []
-  const filters: MessageFilters = { q, sender, app, repo, thread: threadParam }
-  const visible = useMemo(() => filterMessages(rows, filters), [rows, q, sender, app, repo, threadParam])
+  const filters: MessageFilters = { q, sender, app, repo: activeRepo, thread: threadParam }
+  const visible = useMemo(() => filterMessages(rows, filters), [rows, q, sender, app, activeRepo, threadParam])
   const { activeItem: focusedMessage } = useListHotkeys({
     items: visible,
     onOpen: (row) => setExpanded((cur) => (cur === row.id ? null : row.id)),
@@ -173,10 +174,6 @@ export function Messages({ initialLaunchOpen = false }: { initialLaunchOpen?: bo
             <Input id="msg-app" className="h-8 w-32" placeholder="any" value={app} onChange={(e) => setApp(e.target.value)} />
           </div>
           <div className="grid gap-1">
-            <Label htmlFor="msg-repo">Repo</Label>
-            <Input id="msg-repo" className="h-8 w-32" placeholder="any" value={repo} onChange={(e) => setRepo(e.target.value)} />
-          </div>
-          <div className="grid gap-1">
             <Label htmlFor="msg-thread">Thread</Label>
             <div className="flex items-center gap-1">
               <Input id="msg-thread" className="h-8 w-40" placeholder="any" value={threadParam} onChange={(e) => setThread(e.target.value)} />
@@ -206,10 +203,20 @@ export function Messages({ initialLaunchOpen = false }: { initialLaunchOpen?: bo
           ) : visible.length === 0 ? (
             <EmptyState
               icon={<MessageSquare className="size-10" aria-hidden />}
-              title={rows.length === 0 ? "No registered messages" : "No messages match the filters"}
+              title={
+                rows.length === 0
+                  ? "No registered messages"
+                  : activeRepo
+                    ? `No messages match in ${activeRepo}`
+                    : "No messages match the filters"
+              }
               description="Register one with the Register button (permalink + repo) or `message add --message-id … --repo …`."
             >
-              {rows.length === 0 ? <Button size="sm" onClick={() => setRegisterOpen(true)}><Plus aria-hidden /> Register message</Button> : null}
+              {rows.length === 0 ? (
+                <Button size="sm" onClick={() => setRegisterOpen(true)}><Plus aria-hidden /> Register message</Button>
+              ) : activeRepo ? (
+                <Button variant="outline" size="sm" onClick={() => setActiveRepo("")}>Show all repos</Button>
+              ) : null}
             </EmptyState>
           ) : grouped ? (
             <div className="space-y-4">
@@ -228,7 +235,7 @@ export function Messages({ initialLaunchOpen = false }: { initialLaunchOpen?: bo
           )}
         </CardContent>
       </Card>
-      {registerOpen ? <MessageRegisterDialog onClose={() => setRegisterOpen(false)} onDone={() => { setRegisterOpen(false); void refetch() }} /> : null}
+      {registerOpen ? <MessageRegisterDialog initialRepo={activeRepo && activeRepo !== "(other)" ? activeRepo : ""} onClose={() => setRegisterOpen(false)} onDone={() => { setRegisterOpen(false); void refetch() }} /> : null}
       <LaunchDrawer
         open={launchOpen}
         onClose={() => {
@@ -328,11 +335,11 @@ function MessageTable({ rows, expanded, setExpanded, focusedId, onDelete, onRefe
 }
 
 /** Top-bar Register: permalink + repo → `message add --fetch` (sender/content/thread via `mm`). */
-function MessageRegisterDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+function MessageRegisterDialog({ initialRepo = "", onClose, onDone }: { initialRepo?: string; onClose: () => void; onDone: () => void }) {
   const { data: reposData } = useRepos()
   const createRun = useCreateRun()
   const [ref, setRef] = useState("")
-  const [repo, setRepo] = useState("")
+  const [repo, setRepo] = useState(initialRepo)
   const [submitting, setSubmitting] = useState(false)
   const repoOptions = useMemo(() => (reposData ?? []).map((r) => r.name).sort(), [reposData])
   const trimmed = ref.trim()

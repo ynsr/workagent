@@ -4,6 +4,7 @@ import { toast } from "sonner"
 import { Copy, Download, Lock, Pencil, Play, Trash2, Zap } from "@/components/ui/icon"
 import { ActionIcon } from "@/components/ActionIcon"
 import { ActionFormCard } from "@/components/ActionForm"
+import { LibraryRepoScopeBar } from "@/components/LibraryRepoScopeBar"
 import { ImmediateRunDialog, ImmediateRunForm } from "@/components/ImmediateRunForm"
 import { PageHeader } from "@/components/PageHeader"
 import { ScriptBlock } from "@/components/ScriptBlock"
@@ -35,6 +36,8 @@ import { Badge } from "@/components/ui/badge"
 import { useConfirm } from "@/lib/confirm"
 import { getVerbose } from "@/lib/settings"
 import { copyToClipboard, downloadText, exactDateTime, relativeDate, toCsv } from "@/lib/format"
+import { useActiveRepo } from "@/lib/activeRepo"
+import { extractActionRepos, filterByLibraryRepoScope } from "@/lib/libraryRepoScope"
 import { useActions, useCreateRun, useFlowTemplates } from "@/lib/queries"
 import type { ActionRow } from "@/lib/api"
 import { actionRunModeOf, isRunImmediateAction, type RowCategory } from "@/lib/messageRunConfig"
@@ -43,11 +46,21 @@ export function Actions() {
   const confirm = useConfirm()
   const createRun = useCreateRun()
   const { data, isPending, isFetching, isError, error, refetch } = useActions()
+  const { activeRepo, setActiveRepo, repos } = useActiveRepo()
+  const [includeGlobal, setIncludeGlobal] = useState(true)
   const { data: templatesData } = useFlowTemplates()
   const actions: ActionRow[] = data?.actions ?? []
-  const sortedActions = [...actions].sort(
+  const allSortedActions = [...actions].sort(
     (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id - b.id,
   )
+  const repoScope = filterByLibraryRepoScope(
+    allSortedActions,
+    extractActionRepos,
+    activeRepo,
+    repos,
+    includeGlobal,
+  )
+  const sortedActions = repoScope.visible
 
   const [detail, setDetail] = useState<ActionRow | null>(null)
   const [editing, setEditing] = useState<ActionRow | null>(null)
@@ -169,6 +182,15 @@ export function Actions() {
         }
       />
 
+      <LibraryRepoScopeBar
+        activeRepo={activeRepo}
+        includeGlobal={includeGlobal}
+        onIncludeGlobalChange={setIncludeGlobal}
+        hiddenGlobalCount={repoScope.hiddenGlobalCount}
+        hiddenOtherRepoCount={repoScope.hiddenOtherRepoCount}
+        onClearRepo={() => setActiveRepo("")}
+      />
+
       <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
         <Card className="order-2 lg:order-1">
           <CardHeader>
@@ -186,6 +208,21 @@ export function Actions() {
                 title="No custom actions"
                 description="Add one with the form — a name plus a prompt and/or a pre-execution script."
               />
+            ) : sortedActions.length === 0 ? (
+              <EmptyState
+                icon={<Zap className="size-10" aria-hidden />}
+                title={`No custom actions match ${activeRepo}`}
+                description="Toggle Include global or switch back to All repos to see other actions."
+              >
+                {!includeGlobal ? (
+                  <Button variant="outline" size="sm" onClick={() => setIncludeGlobal(true)}>
+                    Include global
+                  </Button>
+                ) : null}
+                <Button variant="outline" size="sm" onClick={() => setActiveRepo("")}>
+                  Show all repos
+                </Button>
+              </EmptyState>
             ) : (
               <div className="relative">
                 {isFetching && !isPending ? <RefreshOverlay /> : null}

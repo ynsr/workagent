@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useConfirm } from "@/lib/confirm"
 import { errorText } from "@/components/StatusFeedback"
+import { useActiveRepo } from "@/lib/activeRepo"
 import { queryKeys, useConfig, useCreateRun, useFlowTemplates, useLinks, useRepos } from "@/lib/queries"
 import { api, type FlowTemplateRow } from "@/lib/api"
 
@@ -315,6 +316,7 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
   const { data: links } = useLinks()
   const { data: repos } = useRepos()
   const { data: cfg } = useConfig()
+  const { activeRepo } = useActiveRepo()
   const modeParam = params.get("mode")
   const refParam = params.get("ref") ?? ""
   const templateParam = params.get("template") ?? ""
@@ -334,6 +336,9 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
     // a stored "preview" from other tabs never smears into the adhoc tab.
     if (initialMode === "adhoc" && base.runMode === "preview") base.runMode = "headless"
     base.ref = modeKnown ? refParam : ""
+    if (!refParam && activeRepo && activeRepo !== "(other)") {
+      base.repo = activeRepo
+    }
     if (modeParam === "review") {
       const urlFix = params.get("fixComments") === "1"
       base.fixComments = urlFix || base.fixComments

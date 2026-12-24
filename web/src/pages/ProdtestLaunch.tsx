@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
 import { useConfirm } from "@/lib/confirm"
 import { errorText } from "@/components/StatusFeedback"
+import { useActiveRepo } from "@/lib/activeRepo"
 import { useCreateRun, useLinks, useRepos } from "@/lib/queries"
 import { api } from "@/lib/api"
 import type { LaunchForm, ProdtestAction, RunMode } from "@/lib/launchConfig"
@@ -28,6 +29,7 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
   const createRun = useCreateRun()
   const { data: links } = useLinks()
   const { data: repos } = useRepos()
+  const { activeRepo } = useActiveRepo()
   const refParam = params.get("ref") ?? ""
   const actionParam = params.get("prodtestAction")
 
@@ -35,7 +37,7 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
     const stored = loadLaunchPrefs()
     return {
       ref: refParam,
-      repo: params.get("repo") ?? "",
+      repo: params.get("repo") ?? (activeRepo && activeRepo !== "(other)" ? activeRepo : ""),
       runMode: stored.prodtest.runMode as RunMode,
       prodtestAction: (actionParam === "plan" ? "plan" : stored.prodtest.prodtestAction) as ProdtestAction,
       extraPrompt: "",
