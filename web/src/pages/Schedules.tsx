@@ -11,8 +11,11 @@ import {
   type ScheduleTargetKind,
 } from "@/lib/api"
 import { queryKeys } from "@/lib/queries"
+import { useActiveRepo } from "@/lib/activeRepo"
+import { extractScheduleRepos, filterByLibraryRepoScope } from "@/lib/libraryRepoScope"
 import { getVerbose } from "@/lib/settings"
 import { useConfirm } from "@/lib/confirm"
+import { LibraryRepoScopeBar } from "@/components/LibraryRepoScopeBar"
 import { errorText } from "@/components/StatusFeedback"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -58,6 +61,8 @@ export function Schedules() {
   const [formError, setFormError] = useState<string | null>(null)
   const [previewRuns, setPreviewRuns] = useState<string[]>([])
   const [previewError, setPreviewError] = useState<string | null>(null)
+  const { activeRepo, setActiveRepo, repos } = useActiveRepo()
+  const [includeGlobal, setIncludeGlobal] = useState(true)
 
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: queryKeys.schedules })
@@ -174,7 +179,15 @@ export function Schedules() {
     saveMut.mutate(form)
   }
 
-  const schedules = data?.schedules ?? []
+  const allSchedules = data?.schedules ?? []
+  const repoScope = filterByLibraryRepoScope(
+    allSchedules,
+    extractScheduleRepos,
+    activeRepo,
+    repos,
+    includeGlobal,
+  )
+  const schedules = repoScope.visible
   const starters = data?.starters ?? []
 
   return (
@@ -190,6 +203,15 @@ export function Schedules() {
           </p>
         </div>
       </div>
+
+      <LibraryRepoScopeBar
+        activeRepo={activeRepo}
+        includeGlobal={includeGlobal}
+        onIncludeGlobalChange={setIncludeGlobal}
+        hiddenGlobalCount={repoScope.hiddenGlobalCount}
+        hiddenOtherRepoCount={repoScope.hiddenOtherRepoCount}
+        onClearRepo={() => setActiveRepo("")}
+      />
 
       {/* Starter templates */}
       {starters.length > 0 && (
@@ -399,10 +421,27 @@ export function Schedules() {
               Failed to load schedules: {error instanceof Error ? error.message : String(error)}
             </p>
           )}
-          {!isLoading && !error && schedules.length === 0 && (
+          {!isLoading && !error && allSchedules.length === 0 && (
             <p className="text-sm text-muted-foreground">
               No schedules configured yet. Pick a starter template above or create one manually.
             </p>
+          )}
+          {!isLoading && !error && allSchedules.length > 0 && schedules.length === 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed p-4 text-sm text-muted-foreground">
+              <span>
+                No schedules match <span className="font-mono text-foreground">{activeRepo}</span>.
+              </span>
+              <div className="flex items-center gap-2">
+                {!includeGlobal ? (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setIncludeGlobal(true)}>
+                    Include global
+                  </Button>
+                ) : null}
+                <Button type="button" variant="outline" size="sm" onClick={() => setActiveRepo("")}>
+                  Show all repos
+                </Button>
+              </div>
+            </div>
           )}
           {schedules.length > 0 && (
             <Table>

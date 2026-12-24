@@ -23,7 +23,6 @@ import { CleanupDialog, type CleanupDialogResult, type CleanupRecoveryOptions } 
 import { DeactivatedTable } from "@/components/DeactivatedTable"
 import { DeletedTable } from "@/components/DeletedTable"
 import { PageHeader } from "@/components/PageHeader"
-import { RepoScopeBar } from "@/components/RepoScopeBar"
 import { StatusTable } from "@/components/StatusTable"
 import { WorktreeBoard } from "@/components/WorktreeBoard"
 import { WorktreeFilterForm } from "@/components/WorktreeFilterForm"
@@ -43,8 +42,8 @@ import { Switch } from "@/components/ui/switch"
 import { ApiError, api, type Repo, type WorktreeMap } from "@/lib/api"
 import { useConfirm } from "@/lib/confirm"
 import { copyToClipboard, downloadText, toCsv } from "@/lib/format"
-import { queryKeys, useCandidatesIssues, useCandidatesPrs, useCandidatesWorktrees, useCreateRun, useFlows, useInfo, useRepos, useStatusAll, useStatusDeleted, useStatusInactive, useStopTerminal } from "@/lib/queries"
-import { useDashboardRepoScope } from "@/lib/useDashboardRepoScope"
+import { queryKeys, useCreateRun, useFlows, useInfo, useRepos, useStatusAll, useStatusDeleted, useStatusInactive, useStopTerminal } from "@/lib/queries"
+import { useActiveRepo } from "@/lib/activeRepo"
 import { repoKeyForItem } from "@/lib/useRepoTabs"
 import {
   type DashboardView,
@@ -199,9 +198,6 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   const { data: info } = useInfo()
   const { data: repos } = useRepos()
   const { data: flowsData } = useFlows()
-  const prsQuery = useCandidatesPrs()
-  const issuesQuery = useCandidatesIssues(false, 90, true)
-  const candidateWtsQuery = useCandidatesWorktrees()
 
   const inactiveMap = useMemo<WorktreeMap>(
     () =>
@@ -220,16 +216,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     [deletedAll],
   )
 
-  const repoScope = useDashboardRepoScope({
-    repos,
-    active: worktrees,
-    deactivated: inactiveMap,
-    deleted: deletedMap,
-    candidatePrs: prsQuery.data?.prs,
-    candidateIssues: issuesQuery.data?.issues,
-    candidateWorktrees: candidateWtsQuery.data?.worktrees,
-  })
-  const repoFilter = repoScope.repoFilter
+  const { activeRepo: repoFilter, setActiveRepo: setRepo, isReady: repoScopeReady } = useActiveRepo()
 
   const scopedWorktrees = useMemo(
     () => filterWorktreesByRepo(worktrees, repoFilter, repos ?? []),
@@ -293,12 +280,12 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
   // that no longer exists, so prune both sets against the live maps. `null`
   // = data not loaded yet: never prune on a missing map.
   const activeKeys = useMemo(
-    () => (worktrees && (!repoFilter || repoScope.isReady) ? new Set(Object.keys(scopedWorktrees)) : null),
-    [worktrees, repoFilter, repoScope.isReady, scopedWorktrees],
+    () => (worktrees && (!repoFilter || repoScopeReady) ? new Set(Object.keys(scopedWorktrees)) : null),
+    [worktrees, repoFilter, repoScopeReady, scopedWorktrees],
   )
   const deletedKeys = useMemo(
-    () => (deletedAll && (!repoFilter || repoScope.isReady) ? new Set(Object.keys(scopedDeleted)) : null),
-    [deletedAll, repoFilter, repoScope.isReady, scopedDeleted],
+    () => (deletedAll && (!repoFilter || repoScopeReady) ? new Set(Object.keys(scopedDeleted)) : null),
+    [deletedAll, repoFilter, repoScopeReady, scopedDeleted],
   )
   useEffect(() => {
     if (activeKeys) setSelected((prev) => pruneSet(prev, activeKeys))
@@ -1085,8 +1072,6 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         }
       />
 
-      <RepoScopeBar scope={repoScope} />
-
       {pausedCount > 0 ? (
         <div className="mb-3">
           <Button variant="outline" size="sm" asChild title={`${pausedCount} paused flow${pausedCount === 1 ? "" : "s"} — review and resume`}>
@@ -1148,13 +1133,13 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
             worktrees={{ ...scopedWorktrees, ...scopedInactive, ...scopedDeleted }}
             idPrefix="dashboard"
           />
-          {repoFilter && repoScope.isReady && scopedActiveKeys.length === 0 ? (
+          {repoFilter && repoScopeReady && scopedActiveKeys.length === 0 ? (
             <EmptyState
               icon={<FolderGit2 className="size-10" aria-hidden />}
               title={`No active worktrees in ${repoFilter}`}
               description="Other sections below still show candidates, deactivated, deleted, and release items for this repository."
             >
-              <Button variant="outline" size="sm" onClick={() => repoScope.setRepo("")}>
+              <Button variant="outline" size="sm" onClick={() => setRepo("")}>
                 Show all repos
               </Button>
             </EmptyState>

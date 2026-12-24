@@ -1,8 +1,9 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
 import { Copy, Download, Lock, Pencil, Play, Trash2, Workflow } from "@/components/ui/icon"
 import { ActionIcon } from "@/components/ActionIcon"
+import { LibraryRepoScopeBar } from "@/components/LibraryRepoScopeBar"
 import { PageHeader } from "@/components/PageHeader"
 import { ScriptBlock } from "@/components/ScriptBlock"
 import {
@@ -40,6 +41,8 @@ import {
 import { useConfirm } from "@/lib/confirm"
 import { getVerbose } from "@/lib/settings"
 import { copyToClipboard, downloadText, exactDateTime, relativeDate, toCsv } from "@/lib/format"
+import { useActiveRepo } from "@/lib/activeRepo"
+import { extractTemplateRepos, filterByLibraryRepoScope } from "@/lib/libraryRepoScope"
 import { useActions, useCreateRun, useFlowTemplates } from "@/lib/queries"
 import type { FlowStep, FlowTemplateRow } from "@/lib/api"
 import { effectiveExecutionMode, summarizeExecution } from "@/lib/flowExecution"
@@ -49,14 +52,32 @@ export function FlowTemplates() {
   const confirm = useConfirm()
   const createRun = useCreateRun()
   const { data, isPending, isFetching, isError, error, refetch } = useFlowTemplates()
+  const { activeRepo, setActiveRepo, repos } = useActiveRepo()
+  const [includeGlobal, setIncludeGlobal] = useState(true)
   const templates: FlowTemplateRow[] = data?.templates ?? []
   const { data: actionsData } = useActions()
   const knownActions = (actionsData?.actions ?? []).map((a) => ({ label: a.label, name: a.name }))
-  const sortedTemplates = [...templates].sort(
+  const allSortedTemplates = [...templates].sort(
     (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.id - b.id,
   )
+  const repoScope = filterByLibraryRepoScope(
+    allSortedTemplates,
+    extractTemplateRepos,
+    activeRepo,
+    repos,
+    includeGlobal,
+  )
+  const sortedTemplates = repoScope.visible
+  const visibleKey = sortedTemplates.map((t) => t.label).join("\0")
   const [detail, setDetail] = useState<FlowTemplateRow | null>(null)
   const [selected, setSelected] = useState<string[]>([])
+  useEffect(() => {
+    const visible = new Set(visibleKey ? visibleKey.split("\0") : [])
+    setSelected((prev) => {
+      const next = prev.filter((label) => visible.has(label))
+      return next.length === prev.length ? prev : next
+    })
+  }, [visibleKey])
   const [runRow, setRunRow] = useState<FlowTemplateRow | null>(null)
   const [seed, setSeed] = useState<FlowTemplateFormSeed>(EMPTY_FLOW_TEMPLATE_SEED)
   const [seedKey, setSeedKey] = useState(0)
@@ -210,6 +231,15 @@ export function FlowTemplates() {
         }
       />
 
+      <LibraryRepoScopeBar
+        activeRepo={activeRepo}
+        includeGlobal={includeGlobal}
+        onIncludeGlobalChange={setIncludeGlobal}
+        hiddenGlobalCount={repoScope.hiddenGlobalCount}
+        hiddenOtherRepoCount={repoScope.hiddenOtherRepoCount}
+        onClearRepo={() => setActiveRepo("")}
+      />
+
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
         <Card className="order-2 lg:order-1">
           <CardHeader>
@@ -227,6 +257,21 @@ export function FlowTemplates() {
                 title="No flow templates"
                 description="Add one with the form — a name plus at least one step."
               />
+            ) : sortedTemplates.length === 0 ? (
+              <EmptyState
+                icon={<Workflow className="size-10" aria-hidden />}
+                title={`No flow templates match ${activeRepo}`}
+                description="Toggle Include global or switch back to All repos to see other templates."
+              >
+                {!includeGlobal ? (
+                  <Button variant="outline" size="sm" onClick={() => setIncludeGlobal(true)}>
+                    Include global
+                  </Button>
+                ) : null}
+                <Button variant="outline" size="sm" onClick={() => setActiveRepo("")}>
+                  Show all repos
+                </Button>
+              </EmptyState>
             ) : (
               <div className="relative">
                 {selected.length > 0 ? (

@@ -34,7 +34,9 @@ import {
 import type { FlowRow } from "@/lib/api"
 import { defaultExecutionMode, effectiveExecutionMode } from "@/lib/flowExecution"
 import { exactDateTime, relativeDate, copyToClipboard } from "@/lib/format"
-import { useCreateRun, useFlows, useStatusDeleted } from "@/lib/queries"
+import { useActiveRepo } from "@/lib/activeRepo"
+import { repoKeyForItem } from "@/lib/useRepoTabs"
+import { useCreateRun, useFlows, useRepos, useStatusDeleted } from "@/lib/queries"
 
 function StatusBadge({ status }: { status: string }) {
   const tone =
@@ -68,6 +70,8 @@ export function Flows() {
     { includeDeleted: Boolean(worktreeFilter) },
   )
   const { data: allWorktrees } = useStatusDeleted()
+  const { data: repos } = useRepos()
+  const { activeRepo, setActiveRepo } = useActiveRepo()
   const [detail, setDetail] = useState<FlowRow | null>(null)
   const [resuming, setResuming] = useState(false)
   const pausedCmd = (detail?.step_results ?? []).find((r) => r.status === "paused")?.detail ?? ""
@@ -105,7 +109,20 @@ export function Flows() {
     await handleResumeFor(detail, fromStep)
   }
   const allRows: FlowRow[] = useMemo(() => {
-    const rows: FlowRow[] = [...(data?.flows ?? [])]
+    const repoList = repos ?? []
+    let rows: FlowRow[] = [...(data?.flows ?? [])]
+    if (activeRepo) {
+      rows = rows.filter(
+        (f) =>
+          repoKeyForItem(
+            {
+              repo: f.repo_snapshot?.repo,
+              worktree: allWorktrees?.[f.worktree_ref]?.worktree,
+            },
+            repoList,
+          ) === activeRepo,
+      )
+    }
     const filtered = statusFilter ? rows.filter((f) => f.status === statusFilter) : rows
     filtered.sort((a, b) => {
       const ta = a.latest_run_at || a.modified_at || a.created_at || ""
@@ -114,9 +131,16 @@ export function Flows() {
       return b.id - a.id
     })
     return filtered
-  }, [data, statusFilter])
+  }, [data, statusFilter, activeRepo, repos, allWorktrees])
+  const scopedWorktrees = useMemo(() => {
+    if (!allWorktrees || !activeRepo) return allWorktrees
+    const repoList = repos ?? []
+    return Object.fromEntries(
+      Object.entries(allWorktrees).filter(([, entry]) => repoKeyForItem(entry, repoList) === activeRepo),
+    )
+  }, [allWorktrees, activeRepo, repos])
   const { worktreeOptions, selectedWorktreeLabel } = useWorktreeFilterOptions(
-    allWorktrees,
+    scopedWorktrees,
     allRows,
     worktreeFilter,
   )
@@ -174,9 +198,18 @@ export function Flows() {
           {allRows.length === 0 ? (
             <EmptyState
               icon={<Workflow className="size-10" aria-hidden />}
-              title="No flow runs yet"
+              title={
+                activeRepo && (data?.flows ?? []).length > 0
+                  ? `No flow runs in ${activeRepo}`
+                  : "No flow runs yet"
+              }
               description="Run a flow template from the Dashboard Flows dropdown or Launch — every run appears here."
             >
+              {activeRepo && (data?.flows ?? []).length > 0 ? (
+                <Button variant="outline" size="sm" onClick={() => setActiveRepo("")}>
+                  Show all repos
+                </Button>
+              ) : null}
               <Button asChild size="sm">
                 <Link to="/flow-templates">Flow templates</Link>
               </Button>

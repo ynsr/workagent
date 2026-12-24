@@ -6,7 +6,6 @@ import { Copy, SquareTerminal, XCircle } from "@/components/ui/icon"
 import { PageHeader } from "@/components/PageHeader"
 import { RunsTable, type RunsTableRow } from "@/components/RunsTable"
 import { RunResumeActions, useCopyFeedback } from "@/components/RunActions"
-import { RepoTabsRow } from "@/components/RepoTabs"
 import { SearchableSelect } from "@/components/SearchableSelect"
 import {
   EmptyState,
@@ -18,7 +17,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { type Run } from "@/lib/api"
 import { useCancelRun, useFlows, useRepos, useRuns, useStatusDeleted } from "@/lib/queries"
-import { repoKeyForPath, useRepoTabs } from "@/lib/useRepoTabs"
+import { useActiveRepo } from "@/lib/activeRepo"
+import { repoKeyForItem, repoKeyForPath } from "@/lib/useRepoTabs"
 import { formatCostUsd, formatDurationMs, formatTokens, shortId } from "@/lib/format"
 import { runKind } from "@/lib/runs"
 
@@ -233,25 +233,36 @@ export function Runs() {
   const flowRow = flowParam ? (flowsData?.flows ?? []).find((f) => String(f.id) === flowParam) : undefined
   const flowMissing = Boolean(flowParam && !flowRow)
   const filter = (params.get("state") as Filter | null) ?? "all"
-  const repoTabs = useRepoTabs((runs ?? []).map((r) => r.worktree || r.target), repos)
-  const repoOf = (r: Run) => repoKeyForPath(r.worktree || r.target, repos ?? [])
-  const filtered = useMemo(
-    () =>
-      filterRuns(
-        runs,
-        filter,
-        flowRow,
-        flowMissing,
-        worktreeFilter,
-        target,
-        repoOf,
-        repoTabs.repoFilter,
-      ),
-    [runs, filter, flowRow, flowMissing, worktreeFilter, target, repoTabs.repoFilter, repos],
-  )
+  const { activeRepo, setActiveRepo } = useActiveRepo()
+  const repoScopedRuns = useMemo(() => {
+    if (!runs || !activeRepo) return runs
+    const list = repos ?? []
+    return runs.filter((r) => repoKeyForPath(r.worktree || r.target, list) === activeRepo)
+  }, [runs, activeRepo, repos])
+  const scopedWorktrees = useMemo(() => {
+    if (!allWorktrees || !activeRepo) return allWorktrees
+    const list = repos ?? []
+    return Object.fromEntries(
+      Object.entries(allWorktrees).filter(([, entry]) => repoKeyForItem(entry, list) === activeRepo),
+    )
+  }, [allWorktrees, activeRepo, repos])
+  const filtered = useMemo(() => {
+    const list = repos ?? []
+    const repoOf = (r: Run) => repoKeyForPath(r.worktree || r.target, list)
+    return filterRuns(
+      runs,
+      filter,
+      flowRow,
+      flowMissing,
+      worktreeFilter,
+      target,
+      repoOf,
+      activeRepo,
+    )
+  }, [runs, filter, flowRow, flowMissing, worktreeFilter, target, activeRepo, repos])
   const { worktreeOptions, selectedWorktreeLabel } = useWorktreeFilterOptions(
-    allWorktrees,
-    runs,
+    scopedWorktrees,
+    repoScopedRuns,
     worktreeFilter,
   )
   const flat = filter !== "all" || Boolean(target)
@@ -365,9 +376,6 @@ export function Runs() {
           </span>
         ) : null}
       </div>
-      {repos && repoTabs.tabs.names.length > 0 ? (
-        <RepoTabsRow repoTabs={repoTabs} />
-      ) : null}
 
       {(isPending && !runs) ? (
         <TableSkeleton rows={5} />
@@ -387,13 +395,24 @@ export function Runs() {
           {filtered.length === 0 ? (
             <EmptyState
               icon={<SquareTerminal className="size-10" aria-hidden />}
-              title={runs && runs.length > 0 ? "No runs match this filter" : "No runs yet"}
+              title={
+                runs && runs.length > 0
+                  ? activeRepo
+                    ? `No runs match in ${activeRepo}`
+                    : "No runs match this filter"
+                  : "No runs yet"
+              }
               description={
                 runs && runs.length > 0
                   ? "Try another state filter or clear the target filter."
                   : "Launch a command from the Dashboard or Launch page — every run appears here with its live log."
               }
             >
+              {activeRepo && runs && runs.length > 0 ? (
+                <Button variant="outline" size="sm" onClick={() => setActiveRepo("")}>
+                  Show all repos
+                </Button>
+              ) : null}
               <Button asChild size="sm">
                 <Link to="/launch">Launch</Link>
               </Button>

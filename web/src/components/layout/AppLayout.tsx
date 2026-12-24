@@ -17,8 +17,10 @@ import {
 } from "@/components/ui/icon"
 import { CacheStatusDialog, CacheStatusTrigger } from "@/components/CacheStatusDialog"
 import { CommandPalette } from "@/components/CommandPalette"
+import { RepoScopeTrigger } from "@/components/RepoScopeTrigger"
 import { RunWatcher } from "@/components/RunWatcher"
 import { useServerEvents } from "@/hooks/useServerEvents"
+import { ActiveRepoProvider } from "@/lib/activeRepo"
 import { api } from "@/lib/api"
 import { queryKeys, useAuthStatus, useInfo } from "@/lib/queries"
 import { cn } from "@/lib/utils"
@@ -144,6 +146,7 @@ function Sidebar({
             </>
           )}
         </Button>
+        <RepoScopeTrigger collapsed={collapsed} />
         <CacheStatusTrigger collapsed={collapsed} onOpen={onOpenCaches} />
       </div>
       <nav className="flex-1 space-y-3 overflow-y-auto px-3 py-2" aria-label="Primary">
@@ -287,6 +290,7 @@ function MobileHeader({
           <Search aria-hidden className="size-3.5" />
           <span>Search</span>
         </Button>
+        <RepoScopeTrigger compact />
         <CacheStatusTrigger compact onOpen={onOpenCaches} />
         <NavLink
           to="/settings"
@@ -357,28 +361,30 @@ export function AppLayout() {
     });
   }
   return (
-    <div className="min-h-svh bg-background">
-      <RunWatcher />
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
-      <CacheStatusDialog open={cachesOpen} onOpenChange={setCachesOpen} />
-      <Sidebar
-        collapsed={collapsed}
-        onToggle={toggle}
-        onOpenPalette={() => setPaletteOpen(true)}
-        onOpenCaches={() => setCachesOpen(true)}
-      />
-      <div className={cn("flex min-h-svh flex-col", collapsed ? "lg:pl-16" : "lg:pl-64")}>
-        <MobileHeader
+    <ActiveRepoProvider>
+      <div className="min-h-svh bg-background">
+        <RunWatcher />
+        <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+        <CacheStatusDialog open={cachesOpen} onOpenChange={setCachesOpen} />
+        <Sidebar
+          collapsed={collapsed}
+          onToggle={toggle}
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenCaches={() => setCachesOpen(true)}
         />
-        <NetworkBanner />
-        <main className="w-full max-w-none flex-1 min-w-0 overflow-x-clip px-4 pt-6 pb-28 lg:px-8 lg:pb-8">
-          <Outlet />
-        </main>
-        <Footer />
+        <div className={cn("flex min-h-svh flex-col", collapsed ? "lg:pl-16" : "lg:pl-64")}>
+          <MobileHeader
+            onOpenPalette={() => setPaletteOpen(true)}
+            onOpenCaches={() => setCachesOpen(true)}
+          />
+          <NetworkBanner />
+          <main className="w-full max-w-none flex-1 min-w-0 overflow-x-clip px-4 pt-6 pb-28 lg:px-8 lg:pb-8">
+            <Outlet />
+          </main>
+          <Footer />
+        </div>
+        <BottomNav />
       </div>
-      <BottomNav />
-    </div>
+    </ActiveRepoProvider>
   )
 }

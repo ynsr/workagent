@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label"
 import { useConfirm } from "@/lib/confirm"
 import { errorText } from "@/components/StatusFeedback"
 import { relativeDate } from "@/lib/format"
+import { useActiveRepo } from "@/lib/activeRepo"
 import { useActions, useCreateRun, useFlowTemplates, useMessages, useRepos, useStatusAll } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 import {
@@ -73,12 +74,14 @@ export function MessageLaunch({ embedded = false }: { embedded?: boolean } = {})
   const { data: templatesData } = useFlowTemplates()
   const { data: reposData } = useRepos()
   const { data: statusData } = useStatusAll()
+  const { activeRepo } = useActiveRepo()
   const refParam = params.get("ref") ?? ""
 
   const [tab, setTab] = useState<MessageLaunchMode>("adhoc")
   const [form, setForm] = useState<MessageLaunchForm>(() => ({
     ...MESSAGE_LAUNCH_INITIAL,
     ref: refParam,
+    repo: activeRepo && activeRepo !== "(other)" ? activeRepo : "",
     prompt: refParam ? "" : MESSAGE_LAUNCH_INITIAL.prompt,
   }))
   const [submitting, setSubmitting] = useState(false)
