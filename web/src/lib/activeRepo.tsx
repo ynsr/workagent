@@ -46,12 +46,13 @@ export function ActiveRepoProvider({ children }: { children: ReactNode }) {
   const [params, setParams] = useSearchParams()
   const { data: reposData } = useRepos()
 
-  const urlRepo = (params.get("repo") ?? "").trim()
+  const isExcluded = isRepoScopeExcludedPath(pathname)
+  const urlRepo = isExcluded ? "" : (params.get("repo") ?? "").trim()
   const lastUrlRepoRef = useRef<string>("")
 
   const [rawRepo, setRawRepo] = useState<string>(() => urlRepo || readStoredRepo())
 
-  // When a deep link arrives with a non-empty ?repo=<val> (including on mount), adopt and persist it.
+  // When a deep link arrives with a non-empty ?repo=<val> on a scoped route, adopt and persist it.
   useEffect(() => {
     if (urlRepo === lastUrlRepoRef.current) return
     lastUrlRepoRef.current = urlRepo
@@ -83,16 +84,14 @@ export function ActiveRepoProvider({ children }: { children: ReactNode }) {
       const cleaned = next.trim()
       setRawRepo(cleaned)
       writeStoredRepo(cleaned)
-      if (params.has("repo")) {
+      if (!isExcluded && params.has("repo")) {
         const nextParams = new URLSearchParams(params)
         nextParams.delete("repo")
         setParams(nextParams, { replace: true })
       }
     },
-    [params, setParams],
+    [isExcluded, params, setParams],
   )
-
-  const isExcluded = isRepoScopeExcludedPath(pathname)
 
   const value = useMemo<ActiveRepoContextValue>(
     () => ({ activeRepo, setActiveRepo, isExcluded, isReady, repos }),
@@ -102,17 +101,13 @@ export function ActiveRepoProvider({ children }: { children: ReactNode }) {
   return <ActiveRepoContext.Provider value={value}>{children}</ActiveRepoContext.Provider>
 }
 
-/** Fallback hook used when a page is rendered in isolation without ActiveRepoProvider (e.g. unit tests). */
-function useActiveRepoFallback(): ActiveRepoContextValue {
+/* eslint-disable-next-line react-refresh/only-export-components */
+export function useActiveRepo(): ActiveRepoContextValue {
+  const ctx = useContext(ActiveRepoContext)
   const [params, setParams] = useSearchParams()
   const { data: reposData } = useRepos()
-  const isReady = reposData !== undefined
-  const repos = useMemo(() => reposData ?? [], [reposData])
-  const raw = (params.get("repo") ?? "").trim()
-  const isKnown = raw === "" || raw === "(other)" || repos.some((r) => r.name === raw)
-  const activeRepo = !isReady ? raw : isKnown ? raw : ""
-
-  const setActiveRepo = useCallback(
+  const fallbackRepos = useMemo(() => reposData ?? [], [reposData])
+  const setFallbackRepo = useCallback(
     (next: string) => {
       const cleaned = next.trim()
       const p = new URLSearchParams(params)
@@ -122,16 +117,12 @@ function useActiveRepoFallback(): ActiveRepoContextValue {
     },
     [params, setParams],
   )
-
-  return useMemo(
-    () => ({ activeRepo, setActiveRepo, isExcluded: false, isReady, repos }),
-    [activeRepo, setActiveRepo, isReady, repos],
-  )
-}
-
-/* eslint-disable-next-line react-refresh/only-export-components */
-export function useActiveRepo(): ActiveRepoContextValue {
-  const ctx = useContext(ActiveRepoContext)
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  return ctx ?? useActiveRepoFallback()
+  const fallback = useMemo<ActiveRepoContextValue>(() => {
+    const isReady = reposData !== undefined
+    const raw = (params.get("repo") ?? "").trim()
+    const isKnown = raw === "" || raw === "(other)" || fallbackRepos.some((r) => r.name === raw)
+    const activeRepo = !isReady ? raw : isKnown ? raw : ""
+    return { activeRepo, setActiveRepo: setFallbackRepo, isExcluded: false, isReady, repos: fallbackRepos }
+  }, [reposData, params, fallbackRepos, setFallbackRepo])
+  return ctx ?? fallback
 }

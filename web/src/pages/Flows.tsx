@@ -132,8 +132,15 @@ export function Flows() {
     })
     return filtered
   }, [data, statusFilter, activeRepo, repos, allWorktrees])
+  const scopedWorktrees = useMemo(() => {
+    if (!allWorktrees || !activeRepo) return allWorktrees
+    const repoList = repos ?? []
+    return Object.fromEntries(
+      Object.entries(allWorktrees).filter(([, entry]) => repoKeyForItem(entry, repoList) === activeRepo),
+    )
+  }, [allWorktrees, activeRepo, repos])
   const { worktreeOptions, selectedWorktreeLabel } = useWorktreeFilterOptions(
-    allWorktrees,
+    scopedWorktrees,
     allRows,
     worktreeFilter,
   )

@@ -192,14 +192,6 @@ export function Schedules() {
 
   return (
     <div className="space-y-6">
-      <LibraryRepoScopeBar
-        activeRepo={activeRepo}
-        includeGlobal={includeGlobal}
-        onIncludeGlobalChange={setIncludeGlobal}
-        hiddenGlobalCount={repoScope.hiddenGlobalCount}
-        hiddenOtherRepoCount={repoScope.hiddenOtherRepoCount}
-        onClearRepo={() => setActiveRepo("")}
-      />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-semibold tracking-tight flex items-center gap-2">
@@ -211,6 +203,15 @@ export function Schedules() {
           </p>
         </div>
       </div>
+
+      <LibraryRepoScopeBar
+        activeRepo={activeRepo}
+        includeGlobal={includeGlobal}
+        onIncludeGlobalChange={setIncludeGlobal}
+        hiddenGlobalCount={repoScope.hiddenGlobalCount}
+        hiddenOtherRepoCount={repoScope.hiddenOtherRepoCount}
+        onClearRepo={() => setActiveRepo("")}
+      />
 
       {/* Starter templates */}
       {starters.length > 0 && (
@@ -420,10 +421,27 @@ export function Schedules() {
               Failed to load schedules: {error instanceof Error ? error.message : String(error)}
             </p>
           )}
-          {!isLoading && !error && schedules.length === 0 && (
+          {!isLoading && !error && allSchedules.length === 0 && (
             <p className="text-sm text-muted-foreground">
               No schedules configured yet. Pick a starter template above or create one manually.
             </p>
+          )}
+          {!isLoading && !error && allSchedules.length > 0 && schedules.length === 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-dashed p-4 text-sm text-muted-foreground">
+              <span>
+                No schedules match <span className="font-mono text-foreground">{activeRepo}</span>.
+              </span>
+              <div className="flex items-center gap-2">
+                {!includeGlobal ? (
+                  <Button type="button" variant="outline" size="sm" onClick={() => setIncludeGlobal(true)}>
+                    Include global
+                  </Button>
+                ) : null}
+                <Button type="button" variant="outline" size="sm" onClick={() => setActiveRepo("")}>
+                  Show all repos
+                </Button>
+              </div>
+            </div>
           )}
           {schedules.length > 0 && (
             <Table>

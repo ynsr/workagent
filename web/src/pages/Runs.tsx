@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button"
 import { type Run } from "@/lib/api"
 import { useCancelRun, useFlows, useRepos, useRuns, useStatusDeleted } from "@/lib/queries"
 import { useActiveRepo } from "@/lib/activeRepo"
-import { repoKeyForPath } from "@/lib/useRepoTabs"
+import { repoKeyForItem, repoKeyForPath } from "@/lib/useRepoTabs"
 import { formatCostUsd, formatDurationMs, formatTokens, shortId } from "@/lib/format"
 import { runKind } from "@/lib/runs"
 
@@ -234,24 +234,35 @@ export function Runs() {
   const flowMissing = Boolean(flowParam && !flowRow)
   const filter = (params.get("state") as Filter | null) ?? "all"
   const { activeRepo, setActiveRepo } = useActiveRepo()
-  const repoOf = (r: Run) => repoKeyForPath(r.worktree || r.target, repos ?? [])
-  const filtered = useMemo(
-    () =>
-      filterRuns(
-        runs,
-        filter,
-        flowRow,
-        flowMissing,
-        worktreeFilter,
-        target,
-        repoOf,
-        activeRepo,
-      ),
-    [runs, filter, flowRow, flowMissing, worktreeFilter, target, activeRepo, repos],
-  )
+  const repoScopedRuns = useMemo(() => {
+    if (!runs || !activeRepo) return runs
+    const list = repos ?? []
+    return runs.filter((r) => repoKeyForPath(r.worktree || r.target, list) === activeRepo)
+  }, [runs, activeRepo, repos])
+  const scopedWorktrees = useMemo(() => {
+    if (!allWorktrees || !activeRepo) return allWorktrees
+    const list = repos ?? []
+    return Object.fromEntries(
+      Object.entries(allWorktrees).filter(([, entry]) => repoKeyForItem(entry, list) === activeRepo),
+    )
+  }, [allWorktrees, activeRepo, repos])
+  const filtered = useMemo(() => {
+    const list = repos ?? []
+    const repoOf = (r: Run) => repoKeyForPath(r.worktree || r.target, list)
+    return filterRuns(
+      runs,
+      filter,
+      flowRow,
+      flowMissing,
+      worktreeFilter,
+      target,
+      repoOf,
+      activeRepo,
+    )
+  }, [runs, filter, flowRow, flowMissing, worktreeFilter, target, activeRepo, repos])
   const { worktreeOptions, selectedWorktreeLabel } = useWorktreeFilterOptions(
-    allWorktrees,
-    runs,
+    scopedWorktrees,
+    repoScopedRuns,
     worktreeFilter,
   )
   const flat = filter !== "all" || Boolean(target)

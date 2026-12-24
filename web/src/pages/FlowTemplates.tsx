@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
 import { Copy, Download, Lock, Pencil, Play, Trash2, Workflow } from "@/components/ui/icon"
@@ -68,8 +68,16 @@ export function FlowTemplates() {
     includeGlobal,
   )
   const sortedTemplates = repoScope.visible
+  const visibleKey = sortedTemplates.map((t) => t.label).join("\0")
   const [detail, setDetail] = useState<FlowTemplateRow | null>(null)
   const [selected, setSelected] = useState<string[]>([])
+  useEffect(() => {
+    const visible = new Set(visibleKey ? visibleKey.split("\0") : [])
+    setSelected((prev) => {
+      const next = prev.filter((label) => visible.has(label))
+      return next.length === prev.length ? prev : next
+    })
+  }, [visibleKey])
   const [runRow, setRunRow] = useState<FlowTemplateRow | null>(null)
   const [seed, setSeed] = useState<FlowTemplateFormSeed>(EMPTY_FLOW_TEMPLATE_SEED)
   const [seedKey, setSeedKey] = useState(0)

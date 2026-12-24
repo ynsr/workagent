@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, renderHook } from "@testing-library/react"
-import { MemoryRouter, useNavigate } from "react-router-dom"
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ReactNode } from "react"
 import {
@@ -94,6 +94,26 @@ describe("ActiveRepoProvider & useActiveRepo", () => {
     expect(result.current.isReady).toBe(true)
     expect(result.current.activeRepo).toBe("")
     expect(localStorage.getItem(ACTIVE_REPO_STORAGE_KEY)).toBeNull()
+  })
+
+  it("ignores ?repo= on excluded routes and preserves their URL params when changing activeRepo", () => {
+    localStorage.setItem(ACTIVE_REPO_STORAGE_KEY, "alpha")
+    const { result } = renderHook(
+      () => ({ repo: useActiveRepo(), location: useLocation(), navigate: useNavigate() }),
+      { wrapper: makeWrapper("/repos?tab=mappings&repo=beta") },
+    )
+    expect(result.current.repo.isExcluded).toBe(true)
+    expect(result.current.repo.activeRepo).toBe("alpha")
+    expect(localStorage.getItem(ACTIVE_REPO_STORAGE_KEY)).toBe("alpha")
+
+    // Changing local ?repo= tab on excluded route does not overwrite activeRepo
+    act(() => result.current.navigate("/repos?tab=mappings&repo=beta"))
+    expect(result.current.repo.activeRepo).toBe("alpha")
+
+    // Changing global activeRepo from sidebar does not strip Links' ?repo= param
+    act(() => result.current.repo.setActiveRepo("beta"))
+    expect(result.current.repo.activeRepo).toBe("beta")
+    expect(result.current.location.search).toContain("repo=beta")
   })
 
   it("falls back to URL ?repo= when rendered without ActiveRepoProvider", () => {
