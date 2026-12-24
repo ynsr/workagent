@@ -34,7 +34,7 @@ def held_lock(path: Path):
         try:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            raise HarnessError(f"release already running for {name}", exit_code=1)
+            raise HarnessError(f"release/rollback already running for {name}", exit_code=1)
         try:
             yield path
         finally:

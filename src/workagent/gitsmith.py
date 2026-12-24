@@ -284,3 +284,76 @@ def cleanup_worktree(repo: Path, branch: str, delete_branch: bool = True,
         return json.loads(out or "{}")
     except json.JSONDecodeError:
         raise HarnessError(f"cannot parse gitsmith output: {out!r}")
+
+
+def _parse_gitsmith_json(out: str | None, expected_type: type, cmd_label: str):
+    try:
+        parsed = json.loads(out or "")
+    except json.JSONDecodeError:
+        raise HarnessError(f"cannot parse gitsmith {cmd_label} output: {out!r}")
+    if not isinstance(parsed, expected_type):
+        raise HarnessError(
+            f"unexpected gitsmith {cmd_label} output type "
+            f"(expected {expected_type.__name__}, got {type(parsed).__name__})"
+        )
+    return parsed
+
+
+def rollback_refs(repo: Path, *, kind: str = "tags", limit: int = 20,
+                  provider: str | None = None) -> list[dict]:
+    """List rollback candidate refs via `gitsmith rollback refs --json`."""
+    require_gitsmith()
+    args = ["gitsmith", "rollback", "refs", "--repo", str(repo),
+            "--kind", kind, "--limit", str(limit)]
+    if provider:
+        args += ["--provider", provider]
+    args.append("--json")
+    out = run_cmd(*args, cwd=repo)
+    return _parse_gitsmith_json(out, list, "rollback refs")
+
+
+def rollback_apply(repo: Path, ref: str, *, branch: str,
+                   var: str | None = None, remote: str | None = None,
+                   provider: str | None = None, workflow: str | None = None,
+                   raw: bool = False, dry_run: bool = False,
+                   yes: bool = False) -> dict:
+    """Trigger (or preview) a branchless rollback via `gitsmith rollback apply --json`."""
+    require_gitsmith()
+    args = ["gitsmith", "rollback", "apply", ref,
+            "--repo", str(repo), "--branch", branch]
+    if var:
+        args += ["--var", var]
+    if remote:
+        args += ["--remote", remote]
+    if provider:
+        args += ["--provider", provider]
+    if workflow:
+        args += ["--workflow", workflow]
+    if raw:
+        args.append("--raw")
+    if dry_run:
+        args.append("--dry-run")
+    if yes:
+        args.append("--yes")
+    args.append("--json")
+    out = run_cmd(*args, cwd=repo)
+    return _parse_gitsmith_json(out, dict, "rollback apply")
+
+
+def rollback_status(repo: Path, *, branch: str, var: str | None = None,
+                    limit: int = 5, remote: str | None = None,
+                    provider: str | None = None) -> list[dict]:
+    """Inspect recent rollback pipelines via `gitsmith rollback status --json`."""
+    require_gitsmith()
+    args = ["gitsmith", "rollback", "status",
+            "--repo", str(repo), "--branch", branch]
+    if var:
+        args += ["--var", var]
+    args += ["--limit", str(limit)]
+    if remote:
+        args += ["--remote", remote]
+    if provider:
+        args += ["--provider", provider]
+    args.append("--json")
+    out = run_cmd(*args, cwd=repo)
+    return _parse_gitsmith_json(out, list, "rollback status")
