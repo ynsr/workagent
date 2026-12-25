@@ -49,6 +49,7 @@ Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, deco
 
 - `workagent start <ref> --repo <repo> [--base <branch>] [--plan] [--extra-prompt "..."] [--acp | --launch --no-tty | --terminal] --yes` — create/reuse a worktree from an issue and start implementation (or `--plan` for spec/plan only).
 - `workagent review <pr-url-or-ref> [--acp | --launch --no-tty | --terminal] --yes` — review an open PR/MR in its worktree.
+- `workagent quick-review --type spec-plan --files <spec.md> <plan.md> --json` / `workagent quick-review --type task --diff HEAD~1..HEAD [--spec <plan.md>] --json` — fast, stateless, read-only single-turn review (returns `approved` | `changes_requested` JSON; add `--fail-on-changes` to exit 1 or `--dry-run` to preview). Use this for fast sanity checks before advancing when a harness lacks in-process subagents (e.g. `gmd`).
 - `workagent sync <ref> (--rebase | --merge) [--harness <name>] --yes --json` — update a worktree branch against its base branch.
 - `workagent fix-ci <ref> [--ci-timeout 15m] [--acp | --launch] --yes` — wait for CI and auto-fix failures.
 - `workagent adhoc <ref> --prompt "..." [--continue-run <id>] [--acp | --launch | --terminal] --yes` — run a targeted follow-up prompt on a linked worktree.

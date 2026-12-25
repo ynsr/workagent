@@ -149,6 +149,41 @@ def tool_bug_config() -> dict:
     return defaults
 
 
+def quick_review_config() -> dict:
+    """Return merged quick_review configuration defaults from config.json."""
+    defaults = {
+        "harness": "",
+        "model": "",
+        "effort": "",
+        "gmd_mode": "chat",
+        "timeout_s": 120,
+        "max_bytes": 100_000,
+    }
+    raw = load_config().get("quick_review")
+    if not isinstance(raw, dict):
+        return defaults
+    merged = dict(defaults)
+    for key in ("harness", "model", "effort", "gmd_mode"):
+        if raw.get(key) is not None:
+            merged[key] = str(raw[key]).strip()
+    mode = merged["gmd_mode"].lower()
+    if mode == "fast":
+        merged["gmd_mode"] = "chat"
+    elif mode:
+        merged["gmd_mode"] = mode
+    else:
+        merged["gmd_mode"] = defaults["gmd_mode"]
+    for key in ("timeout_s", "max_bytes"):
+        if raw.get(key) is not None:
+            try:
+                val = int(raw[key])
+                if val > 0:
+                    merged[key] = val
+            except (TypeError, ValueError):
+                pass
+    return merged
+
+
 HARNESS_OPTIONS_CACHE_TTL_S = 86400
 HARNESS_OPTIONS_PROBE_TIMEOUT_S = 15
 
