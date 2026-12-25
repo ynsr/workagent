@@ -484,4 +484,32 @@ describe("RunDetail duration copy and live elapsed timer (issue #308)", () => {
     })
     expect(screen.getByTestId("live-elapsed-timer")).toHaveTextContent("Elapsed 17s")
   })
+
+  it("renders retry lineage links and failure_phase badge (#364)", () => {
+    mockRunData.current = {
+      id: "db-200",
+      command: "review",
+      args: ["k1"],
+      state: "failed",
+      exit_code: 1,
+      truncated: false,
+      created: 1700000000,
+      target: "k1",
+      session_file: "",
+      transcript_ready: false,
+      session_type: "review",
+      worktree: "/tmp/wt",
+      last_seq: 0,
+      attempt_number: 2,
+      retry_of_run_id: "db-199",
+      retried_by_run_id: "db-201",
+      failure_phase: "harness",
+      lines: [],
+    }
+    renderRunDetail("db-200")
+    expect(screen.getByText(/Attempt #2/)).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "retry of db-199" })).toHaveAttribute("href", "/runs/db-199")
+    expect(screen.getByRole("link", { name: "Retried by db-201" })).toHaveAttribute("href", "/runs/db-201")
+    expect(screen.getByText("harness")).toBeInTheDocument()
+  })
 })

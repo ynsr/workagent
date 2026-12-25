@@ -176,4 +176,39 @@ describe("FlowStepper", () => {
     expect(screen.getAllByText("(completed)").length).toBe(3)
     expect(screen.getAllByText("(failed)").length).toBe(1)
   })
+
+  it("shows ×N attempt badge when step_attempts has attempt_number > 1 (#364)", () => {
+    const flow = makeFlow({
+      step_attempts: {
+        "1": [
+          {
+            run_id: "db-10",
+            state: "failed",
+            exit_code: 1,
+            attempt_number: 1,
+            retry_of_run_id: null,
+            continued_from_run_id: null,
+            failure_phase: "harness",
+            created_at: "2026-01-01T00:00:00Z",
+            finished_at: "2026-01-01T00:01:00Z",
+            resumable: true,
+          },
+          {
+            run_id: "db-11",
+            state: "finished",
+            exit_code: 0,
+            attempt_number: 2,
+            retry_of_run_id: "db-10",
+            continued_from_run_id: null,
+            failure_phase: "",
+            created_at: "2026-01-01T00:02:00Z",
+            finished_at: "2026-01-01T00:03:00Z",
+            resumable: true,
+          },
+        ],
+      },
+    })
+    render(<FlowStepper flow={flow} />)
+    expect(screen.getByText("×2")).toBeTruthy()
+  })
 })
