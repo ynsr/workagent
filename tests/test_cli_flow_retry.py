@@ -491,3 +491,45 @@ def test_flow_show_json_includes_structured_lineage(tmp_path):
     assert data["recovery"]["mode"] == "resume_session"
     assert data["step_run_ids"]["0"] == f"db-{r1}"
     assert len(data["step_attempts"]["0"]) == 1
+
+
+def test_flow_resume_from_step_links_subsequent_steps_too(monkeypatch, tmp_path):
+    from typer.testing import CliRunner
+    from workagent import cli_flow, cli as cli_mod, store, store_sqlite as sq
+
+    steps = [{"kind": "review", "config": {}}, {"kind": "sync", "config": {}}]
+    db, wt, _ = _seed_flow_env(tmp_path, steps, template_label="t_from_step_multi")
+    flow = store.create_flow(template_label="t_from_step_multi", worktree_ref="k1",
+                             repo_snapshot={"repo": "r", "launch_ref": "k1"},
+                             effective_steps=steps)
+    r0 = sq.insert_run(
+        db, "review", ["k1"], 0, state="finished", worktree_ref="k1",
+        harness_name="agy", session_type="review", flow_id=flow["id"],
+        step_index=0, attempt_number=1, failure_phase="",
+    )
+    r1 = sq.insert_run(
+        db, "sync", ["k1"], 1, state="failed", worktree_ref="k1",
+        harness_name="agy", session_type="sync", flow_id=flow["id"],
+        step_index=1, attempt_number=1, failure_phase="deterministic",
+    )
+    store.update_flow(
+        flow["id"], status="failed", current_step=1,
+        step_results=[
+            {"kind": "review", "status": "ok", "detail": "", "run_id": f"db-{r0}"},
+            {"kind": "sync", "status": "failed", "detail": "boom", "run_id": f"db-{r1}"},
+        ],
+    )
+    monkeypatch.setattr(cli_flow, "_resolve_ref", lambda ref, **k: ("k1", {"worktree": str(wt), "branch": "feat/x", "repo": "r"}, None))
+    monkeypatch.setattr(cli_flow, "_run_review_step", lambda *a, **k: {"status": "ok"})
+    monkeypatch.setattr(cli_flow, "_run_sync_step", lambda *a, **k: {"status": "ok"})
+    monkeypatch.setattr(cli_flow, "_tag_flow_run", lambda *a, **k: None)
+
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, ["flow", "run", "--resume", str(flow["id"]), "--from-step", "0", "--json"])
+    assert res.exit_code == 0, res.output
+    newest0 = sq.latest_step_run(db, flow["id"], step_index=0)
+    newest1 = sq.latest_step_run(db, flow["id"], step_index=1)
+    assert newest0["retry_of_run_id"] == r0
+    assert newest0["attempt_number"] == 2
+    assert newest1["retry_of_run_id"] == r1
+    assert newest1["attempt_number"] == 2

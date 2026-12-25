@@ -426,10 +426,19 @@ export function Flows() {
                         <Link
                           key={a.run_id}
                           to={`/runs/${encodeURIComponent(a.run_id)}`}
-                          className="rounded border px-1.5 py-0.5 font-mono text-[11px] hover:bg-muted"
-                          title={[a.state, a.failure_phase ? `phase: ${a.failure_phase}` : "", a.continued_from_run_id ? `continued from ${a.continued_from_run_id}` : ""].filter(Boolean).join(" · ")}
+                          className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px] hover:bg-muted"
+                          title={[a.state, a.failure_phase ? `phase: ${a.failure_phase}` : "", a.retry_of_run_id ? `retry of ${a.retry_of_run_id}` : "", a.continued_from_run_id ? `continued from ${a.continued_from_run_id}` : ""].filter(Boolean).join(" · ")}
                         >
-                          #{a.attempt_number} ({a.run_id})
+                          <span>#{a.attempt_number} ({a.run_id})</span>
+                          <span className="text-[10px] opacity-80">{a.state}</span>
+                          {a.failure_phase ? (
+                            <span className="rounded bg-muted px-1 text-[10px]">{a.failure_phase}</span>
+                          ) : null}
+                          {a.retry_of_run_id ? (
+                            <span className="text-[10px] opacity-80">retry of {a.retry_of_run_id}</span>
+                          ) : a.continued_from_run_id ? (
+                            <span className="text-[10px] opacity-80">cont. {a.continued_from_run_id}</span>
+                          ) : null}
                         </Link>
                       ))}
                     </div>

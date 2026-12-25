@@ -534,4 +534,4 @@ def message_flow_run(
             merged["extra_prompt"] = f"{header}\n\n{prev}".strip() if prev else header
             s["config"] = merged
     from . import cli_flow_run as _cfr
-    _cfr.flow_run(label, ref_opt, resume_id=None, from_step=None, steps_override=None, dry_run=dry_run, json_output=json_output, harness=harness, acp=acp, run_mode=run_mode, model=model, effort=effort, no_auto_register=False)
+    _cfr.flow_run(label, ref_opt, resume_id=None, from_step=None, steps_override=None, dry_run=dry_run, json_output=json_output, harness=harness, acp=acp, run_mode=run_mode, model=model, effort=effort, no_auto_register=False, prompt=None, fresh_retry=False)

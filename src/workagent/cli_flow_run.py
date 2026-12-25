@@ -270,9 +270,7 @@ def _latest_step_run_safe(fid: int, *, step_index: int | None = None,
 def _infer_failure_phase(err: HarnessError, kind: str, rid: int) -> str:
     if getattr(err, "failure_phase", ""):
         return str(err.failure_phase)
-    if kind in ("review", "fix_comments", "action", "prodtest_plan", "fix_ci"):
-        return "harness"
-    if kind in ("start", "sync", "cleanup") and rid:
+    if kind in ("review", "fix_comments", "action", "prodtest_plan", "prodtest_run", "fix_ci", "start", "sync", "cleanup") and rid:
         try:
             from . import store_sqlite as _sq
             db = _sq.db_path()
@@ -770,13 +768,14 @@ def flow_run(
                 continued_from_rid: int | None = None
                 attempt_num = 1
                 resume_session_mode = False
-                if flow_is_resumed and idx == start_idx:
+                if flow_is_resumed and idx >= start_idx:
                     prev_run = _latest_step_run_safe(fid, step_index=idx)
                     if prev_run is not None:
                         prev_phase = str(prev_run.get("failure_phase") or "")
                         prev_resumable = sf.has_resumable_session(prev_run)
                         if (
-                            from_step is None
+                            idx == start_idx
+                            and from_step is None
                             and not fresh_retry
                             and prev_resumable
                             and (

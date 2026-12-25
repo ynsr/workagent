@@ -809,6 +809,8 @@ def register_runs_routes(app, registry) -> None:
             out["spawned_runs"] = _spawned_runs_for(int(row["id"]), registry)
             _attach_gmd_details(out, row.get("metadata") if isinstance(row.get("metadata"), dict) else None)
             return out
+        with run.lock:
+            db_id = run.db_run_id
         live_retried_map: dict[int, int] = {}
         if db_id:
             try:
@@ -818,7 +820,6 @@ def register_runs_routes(app, registry) -> None:
                 live_retried_map = {}
         with run.lock:
             out = _summary(run, lines=list(run.lines), retried_by=live_retried_map)
-            db_id = run.db_run_id
         live_meta: dict | None = None
         if db_id:
             try:

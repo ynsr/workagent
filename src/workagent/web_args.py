@@ -591,7 +591,10 @@ def _build_argv(command: str, args: list[str]) -> list[str]:
         # with '-' would be read as the next flag — always use the = form.
         # Same for --overlay-buttons and --ci-ignore: hide-only values
         # (`-adhoc`) and the empty reset (`""`) must survive as one token.
-        if rest[i] in ("--extra-prompt", "--overlay-buttons", "--ci-ignore", "--prompt") and i + 1 < len(rest):
+        if i + 1 < len(rest) and (
+            rest[i] in ("--extra-prompt", "--overlay-buttons", "--ci-ignore")
+            or (rest[i] == "--prompt" and rest[i + 1].startswith("-"))
+        ):
             out.append(f"{rest[i]}={rest[i + 1]}")
             i += 2
         else:
