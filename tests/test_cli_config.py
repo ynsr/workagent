@@ -92,8 +92,9 @@ def test_config_auto_orchestrator_harness_and_env_override(isolated_config, monk
     r_bad = _invoke("config", "set", "auto-orchestrator-harness", "invalid-h")
     assert r_bad.exit_code == 2
 
-    # Clearing back to empty string disables
-    r_clear = _invoke("config", "set", "auto-orchestrator-harness", "", "--json")
-    assert r_clear.exit_code == 0
-    assert json.loads(r_clear.stdout)["auto_orchestrator_harness"] == ""
-    assert store.auto_orchestrator_harness() == ""
+    # Clearing back to empty string or disabling aliases disables
+    for alias in ("", "none", "off"):
+        r_clear = _invoke("config", "set", "auto-orchestrator-harness", alias, "--json")
+        assert r_clear.exit_code == 0
+        assert json.loads(r_clear.stdout)["auto_orchestrator_harness"] == ""
+        assert store.auto_orchestrator_harness() == ""

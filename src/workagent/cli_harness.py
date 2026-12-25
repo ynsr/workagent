@@ -698,7 +698,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                         f"- export {_marker}",
                     ]
                     if _orch_uri:
-                        _ctx_lines.append(f"- export WORKAGENT_ORCHESTRATOR_URI={_orch_uri}")
+                        _ctx_lines.append(f"- export WORKAGENT_ORCHESTRATOR_URI={shlex.quote(_orch_uri)}")
                     prompt = append_extra_prompt(prompt or "", "\n".join(_ctx_lines))
     _prev_wt_env = os.environ.get("WORKAGENT_WORKTREE_REF")
     _set_wt_env = False

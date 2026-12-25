@@ -193,7 +193,7 @@ def orchestrate(
                 from .gmd_harness import GmdHarness as _GmdH
                 if (harness_name or "").strip().lower() == _GmdH.name:
                     if not prev_chat.startswith(("http://", "https://")) and prev_path:
-                        from .gmd_harness import resolve_chat_url as _resolve_chat_url
+                        from .gmd_helpers import resolve_chat_url as _resolve_chat_url
                         prev_chat = _resolve_chat_url(prev_path, prev_meta)
                     if prev_chat.startswith(("http://", "https://")):
                         run_meta["chat_url"] = prev_chat

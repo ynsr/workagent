@@ -132,7 +132,10 @@ def test_mint_orchestrator_uri_omp_agy_gmd_and_unknown(isolated_config):
     assert agy_uri.startswith("agy://conversation/orch-pipeline-pipe_2-")
 
     def _gmd_ok(argv, **kwargs):
-        out = json.dumps({"type": "session", "chat_url": "https://gemini.google.com/app/minted42"}) + "\n"
+        out = (
+            json.dumps({"type": "start", "chat_url": "https://gemini.google.com/app/prelim1"}) + "\n"
+            + json.dumps({"type": "session", "chat_url": "https://gemini.google.com/app/minted42"}) + "\n"
+        )
         return subprocess.CompletedProcess(argv, returncode=0, stdout=out, stderr="")
 
     gmd_uri = mint_orchestrator_uri("gmd", scope="pipeline-pipe_3", runner=_gmd_ok)

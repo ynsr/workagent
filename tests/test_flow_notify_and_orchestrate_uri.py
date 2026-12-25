@@ -349,3 +349,69 @@ def test_orchestrate_continue_run_carries_chat_url_and_pipeline_reads_run_id(iso
     monkeypatch.delenv("WORKAGENT_PARENT_RUN_ID", raising=False)
     monkeypatch.setenv("WORKAGENT_RUN_ID", "456")
     assert cli_pipeline._read_parent_run_id() == 456
+
+
+def test_cli_harness_gmd_quotes_orchestrator_uri_in_prompt(isolated_config, monkeypatch, tmp_path):
+    from workagent import cli_harness as ch
+
+    chat_url = "https://gemini.google.com/app/abc?x=1&y=2"
+    session_file = tmp_path / "gmd-orch-q.jsonl"
+    session_file.write_text("", encoding="utf-8")
+    seen: dict[str, str] = {}
+    monkeypatch.setenv("WORKAGENT_RUN_ID", "99")
+
+    class FakeGmd:
+        name = "gmd"
+
+        def session_file_flag(self, path, metadata=None):
+            return []
+
+        def command_argv(self, prompt, no_tty, extra=None, model=None, effort=None):
+            return ["gmd", "ask", prompt]
+
+        def need_judgment(self):
+            return False
+
+        def extract_last_assistant_text(self, path, max_chars=None):
+            return "JOB_DONE"
+
+    def fake_launch(harness_name, prompt, *args, **kwargs):
+        seen["prompt"] = prompt
+        return 0
+
+    monkeypatch.setattr("workagent.cli_harness._rescope_session_path", lambda p, *a, **k: p)
+    monkeypatch.setattr(
+        "workagent.cli_validate.validate_headless",
+        lambda **kw: (kw["run_once"](kw["prompt"]), {"verdict": "JOB_DONE", "attempts": 1, "exit_code": 0, "output": "JOB_DONE", "runs": []})[1],
+    )
+    monkeypatch.setattr("workagent.backend.get_harness", lambda name: FakeGmd())
+    monkeypatch.setattr("workagent.backend.launch", fake_launch)
+    monkeypatch.setattr("workagent.store_sqlite.newest_transcript", lambda d: None)
+    monkeypatch.setattr("workagent.env.ensure_env_file", lambda p=None: None)
+    monkeypatch.setattr("workagent.prompts.ensure_prompt_context", lambda p, **kw: p)
+
+    result = {
+        "command": "orchestrate",
+        "propagate_parent_run_id": True,
+        "harness": "gmd",
+        "session_file": str(session_file),
+        "session_metadata": {"chat_url": chat_url},
+        "worktree": str(tmp_path),
+    }
+
+    with patch("workagent.cli_harness._print_result"):
+        ch._run_harness(
+            "gmd",
+            "Coordinate wave",
+            str(tmp_path),
+            str(tmp_path),
+            True,
+            True,
+            result,
+            True,
+            run_key="orch-gmd-quote",
+            session_file=str(session_file),
+            run_mode="headless",
+        )
+
+    assert f"export WORKAGENT_ORCHESTRATOR_URI='gmd://chat/{chat_url}'" in seen["prompt"]

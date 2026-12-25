@@ -62,6 +62,8 @@ def config_set(
         return
     if norm == "auto-orchestrator-harness":
         cleaned = value.strip().lower()
+        if cleaned in ("none", "off", "false", "0"):
+            cleaned = ""
         if cleaned:
             backend._load_harnesses()
             if cleaned not in backend.HARNESSES:

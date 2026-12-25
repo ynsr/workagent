@@ -433,7 +433,7 @@ def mint_orchestrator_uri(
             print(f"warning: failed to auto-mint {GmdHarness.name} orchestrator URI for {safe_scope}: {exc}", file=sys.stderr, flush=True)
             return ""
         stdout = str(getattr(proc, "stdout", "") or "")
-        for line in stdout.splitlines():
+        for line in reversed(stdout.splitlines()):
             s = line.strip()
             if not s:
                 continue
