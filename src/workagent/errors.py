@@ -49,19 +49,36 @@ def _jira_api_token() -> str:
     return value
 
 
+#: Closed set of failure phases recorded on runs.failure_phase (#364).
+FAILURE_PHASES: tuple[str, ...] = (
+    "",
+    "pre_execution",
+    "harness",
+    "post_execution",
+    "deterministic",
+)
+
+
 class HarnessError(Exception):
     """Fatal harness error with a process exit code."""
 
-    def __init__(self, message: str, exit_code: int = 1) -> None:
+    def __init__(self, message: str, exit_code: int = 1,
+                 failure_phase: str = "") -> None:
+        if failure_phase not in FAILURE_PHASES:
+            raise ValueError(
+                f"failure_phase must be one of {', '.join(repr(p) for p in FAILURE_PHASES)}"
+                f" (got {failure_phase!r})"
+            )
         super().__init__(message)
         self.exit_code = exit_code
+        self.failure_phase = failure_phase
 
 
 class HarnessTimeout(HarnessError):
     """Headless harness call exceeded its timeout (child already killed)."""
 
     def __init__(self, message: str) -> None:
-        super().__init__(message, exit_code=1)
+        super().__init__(message, exit_code=1, failure_phase="harness")
 
 
 def run_cmd(*args: str, cwd=None, check: bool = True, timeout: int = 60,
