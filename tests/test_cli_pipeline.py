@@ -1,0 +1,94 @@
+"""Tests for workagent pipeline CLI and template subcommands."""
+from __future__ import annotations
+
+import json
+
+from typer.testing import CliRunner
+
+from workagent import cli, pipeline_engine, store
+
+runner = CliRunner()
+
+
+def test_pipeline_validate_and_run_detach_json(monkeypatch):
+    monkeypatch.setattr(store, "load_repos", lambda: {"workagent": {"path": "/tmp/wa"}})
+    monkeypatch.setattr(pipeline_engine, "spawn_coordinator", lambda pid: 42424)
+    monkeypatch.setenv("WORKAGENT_PARENT_RUN_ID", "77")
+
+    res_val = runner.invoke(
+        cli.app,
+        [
+            "pipeline",
+            "validate",
+            "--wave",
+            "action:sync:ynsr/workagent#365",
+            "--skip-remote-check",
+            "--json",
+        ],
+    )
+    assert res_val.exit_code == 0, res_val.output
+    data = json.loads(res_val.stdout)
+    assert data["ok"] is True
+
+    res_run = runner.invoke(
+        cli.app,
+        [
+            "pipeline",
+            "run",
+            "--wave",
+            "action:sync:ynsr/workagent#365",
+            "--skip-remote-check",
+            "--detach",
+            "--json",
+        ],
+    )
+    assert res_run.exit_code == 0, res_run.output
+    out = json.loads(res_run.stdout)
+    assert out["pipeline_id"].startswith("pipe_")
+    assert out["parent_run_id"] == 77
+    assert out["coordinator_pid"] == 42424
+
+
+def test_pipeline_delete_non_terminal_and_approve_gate_wrong_state():
+    p = store.create_pipeline(
+        name="p1", spec={"name": "p1", "waves": []}, waves=[], items=[], edges=[]
+    )
+    store.update_pipeline(p["id"], status="running")
+
+    res_del = runner.invoke(cli.app, ["pipeline", "delete", p["id"], "--yes", "--json"])
+    assert res_del.exit_code == 2
+
+    res_gate = runner.invoke(cli.app, ["pipeline", "approve-gate", p["id"], "--json"])
+    assert res_gate.exit_code == 2
+
+
+def test_pipeline_retry_rejects_fresh_retry_with_prompt():
+    p = store.create_pipeline(
+        name="p2", spec={"name": "p2", "waves": []}, waves=[], items=[], edges=[]
+    )
+    store.update_pipeline(p["id"], status="failed")
+    res = runner.invoke(
+        cli.app,
+        ["pipeline", "retry", p["id"], "--fresh-retry", "--prompt", "hi", "--json"],
+    )
+    assert res.exit_code == 2
+
+
+def test_pipeline_template_cli_roundtrip(tmp_path):
+    spec_file = tmp_path / "tpl.yaml"
+    spec_file.write_text(
+        "name: release_tpl\nwaves:\n  - name: w0\n    items:\n      - id: a\n        kind: action\n        action: sync\n        ref: org/repo#1\n",
+        encoding="utf-8",
+    )
+    r1 = runner.invoke(
+        cli.app,
+        ["pipeline", "template", "add", "--name", "Release Tpl", "--file", str(spec_file), "--json"],
+    )
+    assert r1.exit_code == 0, r1.output
+    r2 = runner.invoke(cli.app, ["pipeline", "template", "list", "--json"])
+    assert r2.exit_code == 0
+    assert json.loads(r2.stdout)[0]["label"] == "release_tpl"
+    r3 = runner.invoke(
+        cli.app, ["pipeline", "template", "delete", "release_tpl", "--yes", "--json"]
+    )
+    assert r3.exit_code == 0
