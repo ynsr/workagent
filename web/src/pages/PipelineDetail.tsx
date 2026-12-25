@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { ArtifactReaderDialog } from "@/components/ArtifactReaderDialog"
+import { PipelineDagOverview } from "@/components/PipelineDagOverview"
 import { PipelineLogDrawer } from "@/components/PipelineLogDrawer"
 import { PipelineRetryDialog } from "@/components/PipelineRetryDialog"
 import { PipelineWaveAccordion } from "@/components/PipelineWaveAccordion"
@@ -20,6 +21,7 @@ import {
   CircleAlert,
   Copy,
   FileText,
+  Network,
   Pause,
   Play,
   RotateCcw,
@@ -70,6 +72,7 @@ export function PipelineDetail() {
   const [openWaves, setOpenWaves] = useState<string[]>([])
   const [initializedWavesFor, setInitializedWavesFor] = useState<string>("")
   const [highlightedItemId, setHighlightedItemId] = useState<string | null>(null)
+  const [showDag, setShowDag] = useState(false)
   const [logOpen, setLogOpen] = useState(false)
   const [summaryOpen, setSummaryOpen] = useState(false)
   const [retryTarget, setRetryTarget] = useState<{ open: boolean; itemId: string | null }>({
@@ -211,6 +214,18 @@ export function PipelineDetail() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Skip failed")
     }
+  }
+
+  const handleSelectDagItem = (item: PipelineItem) => {
+    const wk = String(item.wave_index)
+    setOpenWaves((prev) => (prev.includes(wk) ? prev : [...prev, wk]))
+    setHighlightedItemId(item.item_id)
+    setTimeout(() => {
+      document.getElementById(`pipeline-item-${item.item_id}`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      })
+    }, 50)
   }
 
   const summaryArtifact = summaryArtifactQ.data?.artifact ?? null
@@ -357,6 +372,17 @@ export function PipelineDetail() {
               </Tooltip>
             ) : null}
 
+            {pipeline.edges.length > 0 ? (
+              <Button
+                size="sm"
+                variant={showDag ? "secondary" : "quiet"}
+                onClick={() => setShowDag((v) => !v)}
+              >
+                <Network className="size-3.5" />
+                {showDag ? "Hide DAG" : "DAG overview"}
+              </Button>
+            ) : null}
+
             <Button size="sm" variant="quiet" onClick={() => setLogOpen(true)}>
               <ScrollText className="size-3.5" />
               Logs
@@ -440,6 +466,15 @@ export function PipelineDetail() {
         <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3.5 py-2 text-xs text-destructive">
           {pipeline.error}
         </div>
+      ) : null}
+
+      {showDag && pipeline.edges.length > 0 ? (
+        <PipelineDagOverview
+          waves={pipeline.waves}
+          items={pipeline.items}
+          edges={pipeline.edges}
+          onSelectItem={handleSelectDagItem}
+        />
       ) : null}
 
       <PipelineWaveAccordion
