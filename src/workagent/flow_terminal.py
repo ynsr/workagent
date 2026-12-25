@@ -152,11 +152,6 @@ def _fallback_continue_flow(
     from . import store as _store
     from . import store_sqlite as _sq
 
-    try:
-        _futil.backfill_terminal_transcripts(flow_id, key, ref)
-    except Exception:
-        pass
-
     eff_key = key
     if not eff_key and ref:
         try:
@@ -165,6 +160,11 @@ def _fallback_continue_flow(
             eff_key, _ = _futil.adopt_skipped_start_key(_cf._resolve_ref, ref, key)
         except Exception:
             eff_key = key
+
+    try:
+        _futil.backfill_terminal_transcripts(flow_id, eff_key, ref)
+    except Exception:
+        pass
 
     try:
         db = _sq.db_path()
@@ -251,20 +251,43 @@ def _run_via_tmux(
     Returns ``(exit_code, detached)``. When the OS terminal closes or the
     user detaches while the session is still alive, ``detached`` is ``True``.
     """
-    rc_file = sentinel.with_suffix(".rc")
-    try:
-        rc_file.unlink(missing_ok=True)
-    except OSError:
-        pass
-    quoted_cmd = " ".join(shlex.quote(a) for a in inner_argv)
-    inner_shell = f"{quoted_cmd}; _wa_rc=$?; printf '%s' \"$_wa_rc\" > {shlex.quote(str(rc_file))}; exit \"$_wa_rc\""
-    create = subprocess.run(
-        ["tmux", "new-session", "-d", "-s", session_name, "bash", "-lc", inner_shell],
-        env=child_env,
-        check=False,
+    rc_file = sentinel.parent / f"{session_name}.rc"
+    has_existing = (
+        subprocess.run(
+            ["tmux", "has-session", "-t", session_name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        ).returncode
+        == 0
     )
-    if create.returncode != 0:
-        return create.returncode, False
+    if not has_existing:
+        try:
+            rc_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+        export_keys = (
+            "WORKAGENT_IN_TERMINAL_WRAP",
+            "WORKAGENT_FLOW_ID",
+            "WORKAGENT_STEP_INDEX",
+            "WORKAGENT_STEP_RUN_ID",
+            "WORKAGENT_CONFIG_DIR",
+        )
+        exports = " ".join(
+            f"export {ek}={shlex.quote(child_env[ek])};"
+            for ek in export_keys
+            if ek in child_env
+        )
+        quoted_cmd = " ".join(shlex.quote(a) for a in inner_argv)
+        prefix = f"{exports} " if exports else ""
+        inner_shell = f"{prefix}{quoted_cmd}; _wa_rc=$?; printf '%s' \"$_wa_rc\" > {shlex.quote(str(rc_file))}; exit \"$_wa_rc\""
+        create = subprocess.run(
+            ["tmux", "new-session", "-d", "-s", session_name, "bash", "-lc", inner_shell],
+            env=child_env,
+            check=False,
+        )
+        if create.returncode != 0:
+            return create.returncode, False
     base_state["tmux_session"] = session_name
     write_sentinel(sentinel, base_state)
     _update_step_run_meta(run_id, {"tmux_session": session_name})

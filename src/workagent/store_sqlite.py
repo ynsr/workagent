@@ -2941,15 +2941,9 @@ def reconcile_stale_flows(
                     has_live = True
                     break
                 if rstate == "running":
-                    tw_pid = meta.get("terminal_wrapper_pid")
-                    tw_ticks = meta.get("terminal_wrapper_ticks")
-                    if isinstance(tw_pid, int) and tw_pid > 0:
-                        tw_alive = _store._pid_alive(tw_pid) and (
-                            tw_ticks is None or _store._proc_start_ticks(tw_pid) in (None, tw_ticks)
-                        )
-                        if tw_alive:
-                            has_live = True
-                            break
+                    if _meta_wrapper_alive(meta):
+                        has_live = True
+                        break
                     if active_web_ids is not None and meta.get("origin") == "web-run":
                         if _is_live_web_run_dir(f"db-{rid}") or (
                             wid and wid != f"db-{rid}" and _is_live_web_run_dir(wid)

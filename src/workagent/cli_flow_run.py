@@ -1291,10 +1291,6 @@ def flow_run(
                     )
                     term_res = _ft.wait_for_terminal_step(Path(str(outcome["sentinel_path"])))
                     if term_res.get("state") == "ok" and term_res.get("continue"):
-                        try:
-                            _futil.backfill_terminal_transcripts(fid, key, ref)
-                        except Exception:
-                            pass
                         if kind == "start":
                             _had_wt_before = bool(wt_path)
                             new_key, adopted = _futil.adopt_skipped_start_key(_resolve_ref, ref, key)
@@ -1329,6 +1325,10 @@ def flow_run(
                                 if wt:
                                     wt_path = wt
                                     _deferred_pre_wt = wt
+                        try:
+                            _futil.backfill_terminal_transcripts(fid, key, ref)
+                        except Exception:
+                            pass
                         outcome = {"status": "ok"}
                     else:
                         outcome = {

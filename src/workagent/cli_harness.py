@@ -397,6 +397,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
         if rid:
             result["run_id"] = rid
         term_cmd = full_cmd
+        inline_argv: list[str] = ["bash", "-lc", full_cmd]
         if rid:
             try:
                 before_t = _sq.newest_transcript(Path(session_dir)) if session_dir else None
@@ -410,8 +411,10 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                     "--before", str(before_t) if before_t else "",
                     "--", "bash", "-lc", full_cmd,
                 ]
+                inline_argv = watch_shim
                 term_cmd = " ".join(shlex.quote(a) for a in watch_shim)
             except Exception:
+                inline_argv = ["bash", "-lc", full_cmd]
                 term_cmd = full_cmd
         if os.environ.get("WORKAGENT_IN_TERMINAL_WRAP") == "1":
             key_t = run_key or str(result.get("key", "")) or ""
@@ -427,7 +430,6 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                               f"({blocker['harness']}, pid {blocker['pid']}) — wait for it to "
                               "finish or kill it", 1)
                     claimed_lock = True
-                inline_argv = shlex.split(term_cmd)
                 proc_res = subprocess.run(
                     inline_argv,
                     cwd=worktree or fallback_dir or None,
@@ -1294,7 +1296,9 @@ def terminal_wrap_cmd(
 ) -> None:
     """Run an interactive terminal flow step and write a completion sentinel."""
     from .flow_terminal import run_terminal_wrap as _run_wrap
-    inner = [a for a in (ctx.args or []) if a != "--"]
+    inner = list(ctx.args or [])
+    if inner and inner[0] == "--":
+        inner = inner[1:]
     raise SystemExit(
         _run_wrap(
             flow_id=flow_id,
