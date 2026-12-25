@@ -1,0 +1,222 @@
+import { useState } from "react"
+import { Link } from "react-router-dom"
+import { FlowStepper } from "@/components/FlowStepper"
+import { StatusLabel } from "@/components/StatusGlyph"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Ban,
+  ExternalLink,
+  FolderOpen,
+  RotateCcw,
+  SquareTerminal,
+} from "@/components/ui/icon"
+import { Input } from "@/components/ui/input"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Tooltip } from "@/components/ui/tooltip"
+import type { PipelineItem, PipelineStatus } from "@/lib/api"
+import { formatPipelineElapsed, pipelineStatusMeta } from "@/lib/pipelines"
+import { cn } from "@/lib/utils"
+
+const SKIPPABLE_ITEM_STATUSES = new Set(["pending", "failed", "paused"])
+const BLOCKED_RETRY_PIPELINE_STATUSES = new Set(["running", "pausing", "done", "waiting_approval"])
+const RETRYABLE_ITEM_STATUSES = new Set(["failed", "paused"])
+
+export interface PipelineItemRowProps {
+  item: PipelineItem
+  pipelineStatus: PipelineStatus
+  upstreamIds: string[]
+  onRetry: (item: PipelineItem) => void
+  onSkip: (item: PipelineItem, reason: string) => Promise<void>
+  skipping?: boolean
+  highlighted?: boolean
+  nowMs?: number
+}
+
+export function PipelineItemRow({
+  item,
+  pipelineStatus,
+  upstreamIds,
+  onRetry,
+  onSkip,
+  skipping = false,
+  highlighted = false,
+  nowMs,
+}: PipelineItemRowProps) {
+  const [skipOpen, setSkipOpen] = useState(false)
+  const [skipReason, setSkipReason] = useState("")
+
+  const meta = pipelineStatusMeta(item.status)
+  const canSkip = SKIPPABLE_ITEM_STATUSES.has(item.status)
+  const canRetry =
+    !BLOCKED_RETRY_PIPELINE_STATUSES.has(pipelineStatus) &&
+    RETRYABLE_ITEM_STATUSES.has(item.status)
+
+  const outWorktree =
+    (typeof item.outputs?.worktree_ref === "string" && item.outputs.worktree_ref) ||
+    item.flow?.worktree_ref ||
+    item.canonical_target ||
+    ""
+  const outPrUrl =
+    typeof item.outputs?.pr_url === "string" && item.outputs.pr_url.startsWith("http")
+      ? item.outputs.pr_url
+      : ""
+  const runId = item.run_id ?? item.run?.id ?? null
+  const specLabel =
+    item.kind === "flow"
+      ? String(item.spec?.template || "inline flow")
+      : String(item.spec?.action || "action")
+  const elapsed = formatPipelineElapsed(item.started_at, item.finished_at, nowMs)
+
+  const handleConfirmSkip = async () => {
+    await onSkip(item, skipReason.trim())
+    setSkipReason("")
+    setSkipOpen(false)
+  }
+
+  return (
+    <div
+      id={`pipeline-item-${item.item_id}`}
+      className={cn(
+        "space-y-2 px-3 py-2.5 text-sm transition-colors",
+        highlighted && "bg-primary/5 ring-1 ring-inset ring-primary/30",
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="w-24 shrink-0">
+            <StatusLabel tone={meta.tone}>{meta.label}</StatusLabel>
+          </div>
+          <span className="font-mono text-xs font-medium text-foreground">
+            {item.item_id}
+          </span>
+          <Badge variant="outline" className="text-[11px] font-normal">
+            {item.kind}: {specLabel}
+          </Badge>
+          <span className="truncate text-xs text-muted-foreground" title={item.ref}>
+            {item.ref}
+          </span>
+          {item.repo_key ? (
+            <Badge variant="secondary" className="text-[11px] font-normal">
+              {item.repo_key}
+            </Badge>
+          ) : null}
+          {item.attempt_number > 1 ? (
+            <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+              attempt {item.attempt_number}
+            </span>
+          ) : null}
+          {elapsed !== "—" ? (
+            <span className="text-xs tabular-nums text-muted-foreground">{elapsed}</span>
+          ) : null}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {outWorktree ? (
+            <Tooltip label="Open worktree workspace">
+              <Button asChild size="icon-sm" variant="quiet" aria-label={`Workspace for ${item.item_id}`}>
+                <Link to={`/worktrees/${encodeURIComponent(outWorktree)}`}>
+                  <FolderOpen className="size-3.5" />
+                </Link>
+              </Button>
+            </Tooltip>
+          ) : null}
+
+          {outPrUrl ? (
+            <Tooltip label="Open PR/MR">
+              <Button asChild size="icon-sm" variant="quiet" aria-label={`Open PR for ${item.item_id}`}>
+                <a href={outPrUrl} target="_blank" rel="noreferrer">
+                  <ExternalLink className="size-3.5" />
+                </a>
+              </Button>
+            </Tooltip>
+          ) : null}
+
+          {runId !== null ? (
+            <Tooltip label="Open run transcript">
+              <Button asChild size="icon-sm" variant="quiet" aria-label={`Open run for ${item.item_id}`}>
+                <Link to={`/runs/db-${runId}`}>
+                  <SquareTerminal className="size-3.5" />
+                </Link>
+              </Button>
+            </Tooltip>
+          ) : null}
+
+          {canRetry ? (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => onRetry(item)}
+            >
+              <RotateCcw className="size-3" />
+              Retry
+            </Button>
+          ) : null}
+
+          {canSkip ? (
+            <Popover open={skipOpen} onOpenChange={setSkipOpen}>
+              <PopoverTrigger asChild>
+                <Button size="xs" variant="quiet" disabled={skipping}>
+                  <Ban className="size-3" />
+                  Skip
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-72 space-y-2.5 p-3" align="end">
+                <p className="text-xs font-medium text-foreground">
+                  Skip item {item.item_id}
+                </p>
+                <Input
+                  value={skipReason}
+                  onChange={(e) => setSkipReason(e.target.value)}
+                  placeholder="Optional reason…"
+                  className="h-8 text-xs"
+                />
+                <div className="flex justify-end gap-1.5">
+                  <Button size="xs" variant="quiet" onClick={() => setSkipOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    size="xs"
+                    disabled={skipping}
+                    onClick={() => void handleConfirmSkip()}
+                  >
+                    Confirm skip
+                  </Button>
+                </div>
+              </PopoverContent>
+            </Popover>
+          ) : null}
+        </div>
+      </div>
+
+      {upstreamIds.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-1.5 pl-0 sm:pl-26">
+          {upstreamIds.map((dep) => (
+            <span
+              key={dep}
+              className="rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+            >
+              ← {dep}
+            </span>
+          ))}
+        </div>
+      ) : null}
+
+      {item.flow ? (
+        <div className="pl-0 sm:pl-26">
+          <FlowStepper flow={item.flow} compact />
+        </div>
+      ) : null}
+
+      {item.error ? (
+        <p className="pl-0 text-xs text-destructive sm:pl-26">{item.error}</p>
+      ) : null}
+
+      {item.skip_reason ? (
+        <p className="pl-0 text-xs text-muted-foreground sm:pl-26">
+          Skipped: {item.skip_reason}
+        </p>
+      ) : null}
+    </div>
+  )
+}
