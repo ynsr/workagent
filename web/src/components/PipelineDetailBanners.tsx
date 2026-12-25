@@ -1,5 +1,23 @@
 import { Link } from "react-router-dom"
-import { StatusGlyph } from "@/components/StatusGlyph"
+import { StatusGlyph, type StatusTone } from "@/components/StatusGlyph"
+
+function parentRunTone(state: string): StatusTone {
+  switch (state) {
+    case "running":
+      return "working"
+    case "failed":
+      return "failed"
+    case "needs_input":
+      return "needs-you"
+    case "cancelled":
+      return "cancelled"
+    case "succeeded":
+    case "finished":
+      return "done"
+    default:
+      return "unknown"
+  }
+}
 import { Button } from "@/components/ui/button"
 import { Check, CircleAlert, SquareTerminal } from "@/components/ui/icon"
 import type { PipelineDetail as PipelineDetailModel, PipelineWave } from "@/lib/api"
@@ -47,15 +65,7 @@ export function PipelineDetailBanners({
             <span className="text-muted-foreground">Supervising orchestrator</span>
             {pipeline.parent_run ? (
               <>
-                <StatusGlyph
-                  tone={
-                    pipeline.parent_run.state === "running"
-                      ? "working"
-                      : pipeline.parent_run.state === "failed"
-                        ? "failed"
-                        : "done"
-                  }
-                />
+                <StatusGlyph tone={parentRunTone(pipeline.parent_run.state)} />
                 <span className="font-medium text-foreground">
                   {pipeline.parent_run.command}
                 </span>

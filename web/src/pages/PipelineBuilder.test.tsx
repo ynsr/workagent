@@ -56,7 +56,7 @@ describe("PipelineBuilder page", () => {
               ],
             },
             created_at: "",
-            updated_at: "",
+            modified_at: "",
           },
         ],
       },
@@ -76,7 +76,10 @@ describe("PipelineBuilder page", () => {
         {
           wave_index: 0,
           name: "wave-0",
-          items: [{ id: "w0_i0", kind: "action", ref: "org/repo#1", canonical_target: "github:org/repo#1" }],
+          items: [
+            { item_id: "w0_i0", kind: "action", ref: "org/repo#1", canonical_target: "github:org/repo#1" },
+            { item_id: "w0_i1", kind: "action", ref: "{{items.w0_i0.pr_url}}", canonical_target: "" },
+          ],
         },
       ],
     })
@@ -90,6 +93,8 @@ describe("PipelineBuilder page", () => {
       )
       expect(screen.getByText(/Preflight preview \(1 waves\)/i)).toBeInTheDocument()
       expect(screen.getByText("worktree will be created")).toBeInTheDocument()
+      expect(screen.getByText(/w0_i0 · action · github:org\/repo#1/)).toBeInTheDocument()
+      expect(screen.getByText(/w0_i1 · action · \{\{items\.w0_i0\.pr_url\}\}/)).toBeInTheDocument()
     })
   })
 

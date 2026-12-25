@@ -25,8 +25,10 @@ export interface BuilderItem {
   action: string
   ref: string
   depends_on: string
+  depends_on_explicit?: boolean
   run_mode: string
   extra_prompt: string
+  extra_fields?: Record<string, unknown>
 }
 
 export interface BuilderWave {
@@ -37,6 +39,8 @@ export interface BuilderWave {
   approval_message: string
   pre_wave: string
   post_wave: string
+  pre_wave_raw?: unknown
+  post_wave_raw?: unknown
   items: BuilderItem[]
 }
 
@@ -227,20 +231,26 @@ export function PipelineWaveEditor({
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div className="space-y-1">
                     <Label className="text-xs">Pre-wave hook commands (one per line)</Label>
-                    <Input
+                    <textarea
+                      rows={2}
                       value={wave.pre_wave}
-                      onChange={(e) => updateWave(wIdx, { pre_wave: e.target.value })}
+                      onChange={(e) =>
+                        updateWave(wIdx, { pre_wave: e.target.value, pre_wave_raw: undefined })
+                      }
                       placeholder="Optional shell command…"
-                      className="h-8 font-mono text-xs"
+                      className="w-full rounded-md border border-input bg-transparent px-2.5 py-1.5 font-mono text-xs text-foreground shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                     />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs">Post-wave hook commands (one per line)</Label>
-                    <Input
+                    <textarea
+                      rows={2}
                       value={wave.post_wave}
-                      onChange={(e) => updateWave(wIdx, { post_wave: e.target.value })}
+                      onChange={(e) =>
+                        updateWave(wIdx, { post_wave: e.target.value, post_wave_raw: undefined })
+                      }
                       placeholder="Optional shell command…"
-                      className="h-8 font-mono text-xs"
+                      className="w-full rounded-md border border-input bg-transparent px-2.5 py-1.5 font-mono text-xs text-foreground shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
                     />
                   </div>
                 </div>
@@ -262,11 +272,16 @@ export function PipelineWaveEditor({
                         <div className="md:col-span-2">
                           <Select
                             value={item.kind}
-                            onValueChange={(v) =>
+                            onValueChange={(v) => {
+                              const nextKind = v === "flow" ? "flow" : "action"
                               updateItem(wIdx, iIdx, {
-                                kind: v === "flow" ? "flow" : "action",
+                                kind: nextKind,
+                                template:
+                                  nextKind === "flow"
+                                    ? item.template || defaultFlow
+                                    : item.template,
                               })
-                            }
+                            }}
                           >
                             <SelectTrigger className="h-8 text-xs" aria-label={`Item ${item.id} kind`}>
                               <SelectValue />
@@ -282,7 +297,7 @@ export function PipelineWaveEditor({
                           {item.kind === "flow" ? (
                             flowTemplates.length > 0 ? (
                               <Select
-                                value={item.template || flowTemplates[0]!.label}
+                                value={item.template}
                                 onValueChange={(v) => updateItem(wIdx, iIdx, { template: v })}
                               >
                                 <SelectTrigger className="h-8 text-xs" aria-label={`Item ${item.id} flow template`}>
@@ -351,7 +366,12 @@ export function PipelineWaveEditor({
                           <Input
                             aria-label={`Item ${item.id} depends on`}
                             value={item.depends_on}
-                            onChange={(e) => updateItem(wIdx, iIdx, { depends_on: e.target.value })}
+                            onChange={(e) =>
+                              updateItem(wIdx, iIdx, {
+                                depends_on: e.target.value,
+                                depends_on_explicit: undefined,
+                              })
+                            }
                             placeholder="Depends on (comma-separated item IDs)"
                             className="h-7 font-mono text-xs"
                           />

@@ -8,6 +8,17 @@ export interface BuilderState {
   waves: BuilderWave[]
 }
 
+const KNOWN_ITEM_KEYS = new Set([
+  "id",
+  "kind",
+  "template",
+  "action",
+  "ref",
+  "depends_on",
+  "run_mode",
+  "extra_prompt",
+])
+
 export function defaultBuilderState(): BuilderState {
   return {
     name: "New pipeline",
@@ -41,30 +52,53 @@ export function defaultBuilderState(): BuilderState {
   }
 }
 
+function safeNonNegInt(val: number, fallback: number): number {
+  return Number.isFinite(val) && val >= 0 ? Math.trunc(val) : fallback
+}
+
 export function builderToSpec(st: BuilderState): Record<string, unknown> {
   return {
     name: st.name.trim() || "pipeline",
     on_failure: st.on_failure || "continue-independent",
-    max_concurrency: Number(st.max_concurrency) || 4,
-    max_per_repo: Number(st.max_per_repo) || 2,
+    max_concurrency: safeNonNegInt(Number(st.max_concurrency), 4),
+    max_per_repo: safeNonNegInt(Number(st.max_per_repo), 2),
     waves: st.waves.map((w, wi) => {
       const waveObj: Record<string, unknown> = {
         name: w.name.trim() || `wave-${wi}`,
         items: w.items.map((it) => {
           const itemObj: Record<string, unknown> = {
+            ...(it.extra_fields ?? {}),
             id: it.id.trim(),
             kind: it.kind,
             ref: it.ref.trim(),
           }
-          if (it.kind === "flow") itemObj.template = it.template.trim()
-          else itemObj.action = it.action.trim()
+          if (it.kind === "flow") {
+            const tpl = it.template.trim()
+            if (tpl) {
+              itemObj.template = tpl
+            } else if (!Array.isArray(itemObj.steps) || itemObj.steps.length === 0) {
+              itemObj.template = ""
+            }
+            delete itemObj.action
+          } else {
+            itemObj.action = it.action.trim()
+            delete itemObj.template
+          }
           const deps = it.depends_on
             .split(",")
             .map((s) => s.trim())
             .filter(Boolean)
-          if (deps.length > 0) itemObj.depends_on = deps
+          if (deps.length > 0) {
+            itemObj.depends_on = deps
+          } else if (it.depends_on_explicit) {
+            itemObj.depends_on = []
+          } else {
+            delete itemObj.depends_on
+          }
           if (it.run_mode) itemObj.run_mode = it.run_mode
+          else delete itemObj.run_mode
           if (it.extra_prompt.trim()) itemObj.extra_prompt = it.extra_prompt.trim()
+          else delete itemObj.extra_prompt
           return itemObj
         }),
       }
@@ -74,16 +108,24 @@ export function builderToSpec(st: BuilderState): Record<string, unknown> {
           ? { message: w.approval_message.trim() }
           : true
       }
-      const pre = w.pre_wave
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean)
-      if (pre.length > 0) waveObj.pre_wave = pre
-      const post = w.post_wave
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean)
-      if (post.length > 0) waveObj.post_wave = post
+      if (w.pre_wave_raw !== undefined) {
+        waveObj.pre_wave = w.pre_wave_raw
+      } else {
+        const pre = w.pre_wave
+          .split("\n")
+          .map((s) => s.trim())
+          .filter(Boolean)
+        if (pre.length > 0) waveObj.pre_wave = pre
+      }
+      if (w.post_wave_raw !== undefined) {
+        waveObj.post_wave = w.post_wave_raw
+      } else {
+        const post = w.post_wave
+          .split("\n")
+          .map((s) => s.trim())
+          .filter(Boolean)
+        if (post.length > 0) waveObj.post_wave = post
+      }
       return waveObj
     }),
   }
@@ -112,6 +154,8 @@ export function specToBuilder(raw: Record<string, unknown>): BuilderState {
         .filter(Boolean)
         .join("\n")
     }
+    const hasStructuredHooks = (h: unknown): boolean =>
+      Array.isArray(h) && h.some((e) => e !== null && typeof e === "object")
     return {
       uid: `wave_${wi}_${Math.random().toString(36).slice(2, 6)}`,
       name: asStr(obj.name, `wave-${wi}`),
@@ -120,9 +164,18 @@ export function specToBuilder(raw: Record<string, unknown>): BuilderState {
       approval_message: gateMsg,
       pre_wave: hooksToStr(obj.pre_wave),
       post_wave: hooksToStr(obj.post_wave),
+      pre_wave_raw: hasStructuredHooks(obj.pre_wave) ? obj.pre_wave : undefined,
+      post_wave_raw: hasStructuredHooks(obj.post_wave) ? obj.post_wave : undefined,
       items: rawItems.map((ri, ii) => {
         const it = (ri && typeof ri === "object" ? ri : {}) as Record<string, unknown>
-        const deps = Array.isArray(it.depends_on) ? it.depends_on.map(String).join(", ") : ""
+        const hasExplicitDeps = Array.isArray(it.depends_on)
+        const deps = hasExplicitDeps ? (it.depends_on as unknown[]).map(String).join(", ") : ""
+        const extraFields: Record<string, unknown> = {}
+        for (const [k, v] of Object.entries(it)) {
+          if (!KNOWN_ITEM_KEYS.has(k)) {
+            extraFields[k] = v
+          }
+        }
         return {
           uid: `item_${wi}_${ii}_${Math.random().toString(36).slice(2, 6)}`,
           id: asStr(it.id, `w${wi}_i${ii}`),
@@ -131,8 +184,10 @@ export function specToBuilder(raw: Record<string, unknown>): BuilderState {
           action: asStr(it.action, "review"),
           ref: asStr(it.ref),
           depends_on: deps,
+          depends_on_explicit: hasExplicitDeps && (it.depends_on as unknown[]).length === 0 ? true : undefined,
           run_mode: asStr(it.run_mode),
           extra_prompt: asStr(it.extra_prompt),
+          extra_fields: Object.keys(extraFields).length > 0 ? extraFields : undefined,
         }
       }),
     }
@@ -140,8 +195,8 @@ export function specToBuilder(raw: Record<string, unknown>): BuilderState {
   return {
     name: asStr(raw.name, "Pipeline"),
     on_failure: asStr(raw.on_failure, "continue-independent"),
-    max_concurrency: Number(raw.max_concurrency ?? 4),
-    max_per_repo: Number(raw.max_per_repo ?? 2),
+    max_concurrency: safeNonNegInt(Number(raw.max_concurrency ?? 4), 4),
+    max_per_repo: safeNonNegInt(Number(raw.max_per_repo ?? 2), 2),
     waves: waves.length > 0 ? waves : defaultBuilderState().waves,
   }
 }

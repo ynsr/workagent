@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { PipelineDetail as PipelineDetailType } from "@/lib/api"
 import { PipelineDetail } from "./PipelineDetail"
 
@@ -226,6 +226,10 @@ describe("PipelineDetail page", () => {
     })
   })
 
+  afterEach(() => {
+    cleanup()
+  })
+
   it("renders wave accordion, dependency chip, orchestrator link, and summary reader", () => {
     mockUsePipeline.mockReturnValue({ isPending: false, isFetching: false, error: null, data: { pipeline: sampleDetail() } })
 
@@ -306,5 +310,34 @@ describe("PipelineDetail page", () => {
       )
       expect(mockCancelMut).toHaveBeenCalledWith("pipe_abcd")
     })
+  })
+
+  it("reflects control_state='pausing' while status is still 'running'", () => {
+    mockUsePipeline.mockReturnValue({
+      isPending: false,
+      isFetching: false,
+      error: null,
+      data: {
+        pipeline: sampleDetail({ status: "running", control_state: "pausing" }),
+      },
+    })
+
+    renderDetail()
+    expect(screen.getByRole("button", { name: /Pausing…/i })).toBeDisabled()
+    expect(screen.queryByRole("button", { name: /^Pause$/i })).not.toBeInTheDocument()
+  })
+
+  it("exposes Cancel action for waiting_approval and pending pipelines", () => {
+    mockUsePipeline.mockReturnValue({
+      isPending: false,
+      isFetching: false,
+      error: null,
+      data: {
+        pipeline: sampleDetail({ status: "waiting_approval", waiting_gate_wave: 1 }),
+      },
+    })
+
+    renderDetail()
+    expect(screen.getByRole("button", { name: /^Cancel$/i })).toBeInTheDocument()
   })
 })

@@ -85,7 +85,7 @@ export function PipelineRetryDialog({
             </Tabs>
             <p className="text-xs text-muted-foreground">
               {isFresh
-                ? "Starts a new linked attempt preserving #364 retry lineage. Steer prompt is disabled for fresh retries."
+                ? "Starts a new linked attempt while preserving retry lineage. Steer prompt is disabled for fresh retries."
                 : "Continues the existing harness session in place with an optional steering note."}
             </p>
           </div>

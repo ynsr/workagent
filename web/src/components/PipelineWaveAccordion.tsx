@@ -30,7 +30,7 @@ export interface PipelineWaveAccordionProps {
   onApproveGate: () => void
   approvingGate?: boolean
   onRetryItem: (item: PipelineItem) => void
-  onSkipItem: (item: PipelineItem, reason: string) => Promise<void>
+  onSkipItem: (item: PipelineItem, reason: string) => Promise<boolean>
   skipping?: boolean
   nowMs?: number
 }

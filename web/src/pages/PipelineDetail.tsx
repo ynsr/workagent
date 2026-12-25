@@ -80,11 +80,21 @@ export function PipelineDetail() {
   })
   const [nowMs, setNowMs] = useState(() => Date.now())
 
+  const isActive = isPipelineActive(pipeline?.status)
+
   useEffect(() => {
-    if (!pipeline || !isPipelineActive(pipeline.status)) return
+    if (!isActive) return
     const id = setInterval(() => setNowMs(Date.now()), 1000)
     return () => clearInterval(id)
-  }, [pipeline])
+  }, [isActive])
+
+  useEffect(() => {
+    setHighlightedItemId(null)
+    setShowDag(false)
+    setLogOpen(false)
+    setSummaryOpen(false)
+    setRetryTarget({ open: false, itemId: null })
+  }, [pipelineId])
 
   useEffect(() => {
     if (!pipeline || initializedWavesFor === pipeline.id) return
@@ -123,7 +133,11 @@ export function PipelineDetail() {
     )
   }
 
-  const meta = pipelineStatusMeta(pipeline.status)
+  const isPausing =
+    pipeline.status === "pausing" ||
+    (pipeline.status === "running" && pipeline.control_state === "pausing")
+  const effectiveStatus = isPausing ? "pausing" : pipeline.status
+  const meta = pipelineStatusMeta(effectiveStatus)
   const elapsed = formatPipelineElapsed(pipeline.started_at, pipeline.finished_at, nowMs)
   const waitingWaveObj =
     pipeline.waiting_gate_wave !== null
@@ -206,12 +220,14 @@ export function PipelineDetail() {
     }
   }
 
-  const handleSkipItem = async (item: PipelineItem, reason: string) => {
+  const handleSkipItem = async (item: PipelineItem, reason: string): Promise<boolean> => {
     try {
       await skipMut.mutateAsync({ id: pipeline.id, item_id: item.item_id, reason })
       toast.success(`Skipped ${item.item_id}`)
+      return true
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Skip failed")
+      return false
     }
   }
 
@@ -279,39 +295,17 @@ export function PipelineDetail() {
               </Button>
             ) : null}
 
-            {pipeline.status === "running" ? (
-              <>
-                <Button size="sm" variant="outline" disabled={pauseMut.isPending} onClick={() => void handlePause()}>
-                  <Pause className="size-3.5" />
-                  Pause
-                </Button>
-                <Button
-                  size="sm"
-                  variant="destructive-ghost"
-                  disabled={cancelMut.isPending}
-                  onClick={() => void handleCancel()}
-                >
-                  <Ban className="size-3.5" />
-                  Cancel
-                </Button>
-              </>
+            {pipeline.status === "running" && !isPausing ? (
+              <Button size="sm" variant="outline" disabled={pauseMut.isPending} onClick={() => void handlePause()}>
+                <Pause className="size-3.5" />
+                Pause
+              </Button>
             ) : null}
 
-            {pipeline.status === "pausing" ? (
-              <>
-                <Button size="sm" variant="outline" disabled>
-                  Pausing…
-                </Button>
-                <Button
-                  size="sm"
-                  variant="destructive-ghost"
-                  disabled={cancelMut.isPending}
-                  onClick={() => void handleCancel()}
-                >
-                  <Ban className="size-3.5" />
-                  Cancel
-                </Button>
-              </>
+            {isPausing ? (
+              <Button size="sm" variant="outline" disabled>
+                Pausing…
+              </Button>
             ) : null}
 
             {pipeline.status === "paused" ? (
@@ -330,16 +324,19 @@ export function PipelineDetail() {
                     Retry failed
                   </Button>
                 ) : null}
-                <Button
-                  size="sm"
-                  variant="destructive-ghost"
-                  disabled={cancelMut.isPending}
-                  onClick={() => void handleCancel()}
-                >
-                  <Ban className="size-3.5" />
-                  Cancel
-                </Button>
               </>
+            ) : null}
+
+            {!isPipelineTerminal(pipeline.status) ? (
+              <Button
+                size="sm"
+                variant="destructive-ghost"
+                disabled={cancelMut.isPending}
+                onClick={() => void handleCancel()}
+              >
+                <Ban className="size-3.5" />
+                Cancel
+              </Button>
             ) : null}
 
             {pipeline.status === "failed" ? (
@@ -429,7 +426,7 @@ export function PipelineDetail() {
         waves={pipeline.waves}
         items={pipeline.items}
         edges={pipeline.edges}
-        pipelineStatus={pipeline.status}
+        pipelineStatus={effectiveStatus}
         waitingGateWave={pipeline.waiting_gate_wave}
         openWaves={openWaves}
         onOpenWavesChange={setOpenWaves}

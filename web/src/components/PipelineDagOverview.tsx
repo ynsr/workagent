@@ -64,6 +64,23 @@ export function PipelineDagOverview({
         const src = posMap.get(edge.from)
         const dst = posMap.get(edge.to)
         if (!src || !dst) return null
+        if (src.x === dst.x) {
+          const cx = src.x + COL_W / 2
+          if (dst.y === src.y + ROW_H + ROW_GAP) {
+            return {
+              key: `${edge.from}->${edge.to}`,
+              d: `M ${cx} ${src.y + ROW_H} L ${cx} ${dst.y}`,
+            }
+          }
+          const rx = src.x + COL_W
+          const y1 = src.y + ROW_H / 2
+          const y2 = dst.y + ROW_H / 2
+          const bow = Math.min(14, PAD_X - 2)
+          return {
+            key: `${edge.from}->${edge.to}`,
+            d: `M ${rx} ${y1} C ${rx + bow} ${y1}, ${rx + bow} ${y2}, ${rx} ${y2}`,
+          }
+        }
         const x1 = src.x + COL_W
         const y1 = src.y + ROW_H / 2
         const x2 = dst.x

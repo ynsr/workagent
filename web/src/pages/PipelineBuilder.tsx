@@ -82,24 +82,44 @@ export function PipelineBuilder() {
   const [tplDesc, setTplDesc] = useState("")
 
   useEffect(() => {
-    if (tplParam && loadedSource !== `tpl:${tplParam}`) {
+    if (tplParam) {
+      const targetKey = `tpl:${tplParam}`
+      if (loadedSource === targetKey) return
       const match = (pipelineTemplatesQ.data?.templates ?? []).find(
         (t) => t.label === tplParam,
       )
       if (match) {
         setState(specToBuilder(match.spec))
-        setLoadedSource(`tpl:${tplParam}`)
+        setRawText(JSON.stringify(match.spec, null, 2))
+        setRawError(null)
+        setPreview(null)
+        setSubmitError(null)
+        setCollisionError(null)
+        setForceCollision(false)
+        setLoadedSource(targetKey)
       }
+      return
     }
-  }, [tplParam, pipelineTemplatesQ.data, loadedSource])
-
-  useEffect(() => {
-    if (fromParam && loadedSource !== `from:${fromParam}` && fromPipelineQ.data?.pipeline) {
+    if (fromParam) {
+      const targetKey = `from:${fromParam}`
+      if (loadedSource === targetKey || !fromPipelineQ.data?.pipeline) return
       const p = fromPipelineQ.data.pipeline
       setState(specToBuilder(p.spec))
-      setLoadedSource(`from:${fromParam}`)
+      setRawText(JSON.stringify(p.spec, null, 2))
+      setRawError(null)
+      setPreview(null)
+      setSubmitError(null)
+      setCollisionError(null)
+      setForceCollision(false)
+      setLoadedSource(targetKey)
     }
-  }, [fromParam, fromPipelineQ.data, loadedSource])
+  }, [tplParam, fromParam, pipelineTemplatesQ.data, fromPipelineQ.data, loadedSource])
+
+  const updateBuilderState = (updater: (prev: BuilderState) => BuilderState) => {
+    setState(updater)
+    setForceCollision(false)
+    setCollisionError(null)
+  }
 
   const handleLoadTemplate = (label: string) => {
     const match = (pipelineTemplatesQ.data?.templates ?? []).find(
@@ -111,6 +131,9 @@ export function PipelineBuilder() {
     setRawText(JSON.stringify(match.spec, null, 2))
     setRawError(null)
     setPreview(null)
+    setSubmitError(null)
+    setCollisionError(null)
+    setForceCollision(false)
     toast.success(`Loaded template ${match.name}`)
   }
 
@@ -245,7 +268,7 @@ export function PipelineBuilder() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {templates.length > 0 ? (
-              <Select onValueChange={handleLoadTemplate}>
+              <Select value="" onValueChange={handleLoadTemplate}>
                 <SelectTrigger className="h-8 w-44 text-xs" aria-label="Load from template">
                   <SelectValue placeholder="Load from template" />
                 </SelectTrigger>
@@ -273,73 +296,81 @@ export function PipelineBuilder() {
         }
       />
 
-      <div className="grid grid-cols-1 gap-3 rounded-md border border-border/70 bg-card p-3.5 sm:grid-cols-4">
-        <div className="space-y-1 sm:col-span-2">
-          <Label htmlFor="pipeline-name" className="text-xs">Pipeline name</Label>
-          <Input
-            id="pipeline-name"
-            value={state.name}
-            onChange={(e) => setState((s) => ({ ...s, name: e.target.value }))}
-            className="h-8 text-sm"
-          />
-        </div>
-        <div className="space-y-1">
-          <Label className="text-xs">Failure policy</Label>
-          <Select
-            value={state.on_failure}
-            onValueChange={(v) => setState((s) => ({ ...s, on_failure: v }))}
-          >
-            <SelectTrigger className="h-8 text-xs">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="continue-independent">Continue independent</SelectItem>
-              <SelectItem value="fail-fast">Fail fast</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          <div className="space-y-1">
-            <Label htmlFor="pipeline-mc" className="text-xs">Concurrency</Label>
-            <Input
-              id="pipeline-mc"
-              type="number"
-              min={1}
-              value={state.max_concurrency}
-              onChange={(e) =>
-                setState((s) => ({ ...s, max_concurrency: Number(e.target.value) || 1 }))
-              }
-              className="h-8 text-xs tabular-nums"
-            />
-          </div>
-          <div className="space-y-1">
-            <Label htmlFor="pipeline-mpr" className="text-xs">Per repo</Label>
-            <Input
-              id="pipeline-mpr"
-              type="number"
-              min={1}
-              value={state.max_per_repo}
-              onChange={(e) =>
-                setState((s) => ({ ...s, max_per_repo: Number(e.target.value) || 1 }))
-              }
-              className="h-8 text-xs tabular-nums"
-            />
-          </div>
-        </div>
-      </div>
-
       <Tabs value={activeTab} onValueChange={(v) => void handleTabChange(v)}>
         <TabsList variant="segmented">
           <TabsTrigger value="visual">Visual Builder</TabsTrigger>
           <TabsTrigger value="raw">JSON / YAML</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="visual" className="mt-3">
+        <TabsContent value="visual" className="mt-3 space-y-4">
+          <div className="grid grid-cols-1 gap-3 rounded-md border border-border/70 bg-card p-3.5 sm:grid-cols-4">
+            <div className="space-y-1 sm:col-span-2">
+              <Label htmlFor="pipeline-name" className="text-xs">Pipeline name</Label>
+              <Input
+                id="pipeline-name"
+                value={state.name}
+                onChange={(e) => updateBuilderState((s) => ({ ...s, name: e.target.value }))}
+                className="h-8 text-sm"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Failure policy</Label>
+              <Select
+                value={state.on_failure}
+                onValueChange={(v) => updateBuilderState((s) => ({ ...s, on_failure: v }))}
+              >
+                <SelectTrigger className="h-8 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="continue-independent">Continue independent</SelectItem>
+                  <SelectItem value="fail-fast">Fail fast</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="pipeline-mc" className="text-xs">Concurrency</Label>
+                <Input
+                  id="pipeline-mc"
+                  type="number"
+                  min={0}
+                  value={state.max_concurrency}
+                  onChange={(e) => {
+                    const n = Number(e.target.value)
+                    updateBuilderState((s) => ({
+                      ...s,
+                      max_concurrency: Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0,
+                    }))
+                  }}
+                  className="h-8 text-xs tabular-nums"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="pipeline-mpr" className="text-xs">Per repo</Label>
+                <Input
+                  id="pipeline-mpr"
+                  type="number"
+                  min={0}
+                  value={state.max_per_repo}
+                  onChange={(e) => {
+                    const n = Number(e.target.value)
+                    updateBuilderState((s) => ({
+                      ...s,
+                      max_per_repo: Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0,
+                    }))
+                  }}
+                  className="h-8 text-xs tabular-nums"
+                />
+              </div>
+            </div>
+          </div>
+
           <PipelineWaveEditor
             waves={state.waves}
             flowTemplates={flowTemplatesQ.data?.templates ?? []}
             customActions={actionsQ.data?.actions ?? []}
-            onChange={(waves) => setState((s) => ({ ...s, waves }))}
+            onChange={(waves) => updateBuilderState((s) => ({ ...s, waves }))}
           />
         </TabsContent>
 
@@ -347,7 +378,11 @@ export function PipelineBuilder() {
           <textarea
             aria-label="Pipeline JSON or YAML spec"
             value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
+            onChange={(e) => {
+              setRawText(e.target.value)
+              setForceCollision(false)
+              setCollisionError(null)
+            }}
             rows={16}
             className="w-full rounded-md border border-input bg-card p-3 font-mono text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
           />
@@ -381,13 +416,19 @@ export function PipelineBuilder() {
         </div>
       ) : null}
 
-      {collisionError ? (
+      {collisionError || forceCollision ? (
         <div role="alert" className="space-y-2 rounded-md border border-status-needs-you/50 bg-status-needs-you/5 px-3.5 py-2.5 text-xs">
           <div className="flex items-start gap-2 text-foreground">
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-status-needs-you" />
             <div>
-              <p className="font-medium">Active target collision detected</p>
-              <p className="mt-0.5 text-muted-foreground">{collisionError}</p>
+              <p className="font-medium">
+                {collisionError
+                  ? "Active target collision detected"
+                  : "Collision override armed"}
+              </p>
+              {collisionError ? (
+                <p className="mt-0.5 text-muted-foreground">{collisionError}</p>
+              ) : null}
             </div>
           </div>
           <label className="inline-flex items-center gap-2 text-foreground">
@@ -459,6 +500,11 @@ export function PipelineBuilder() {
                 className="h-8 text-xs"
               />
             </div>
+            {rawError ? (
+              <p role="alert" className="text-xs text-destructive">
+                {rawError}
+              </p>
+            ) : null}
           </div>
           <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
             <Button variant="quiet" onClick={() => setSaveOpen(false)}>

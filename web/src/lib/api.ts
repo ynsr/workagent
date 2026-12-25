@@ -1501,7 +1501,7 @@ export interface PipelineTemplate {
   description: string
   spec: Record<string, unknown>
   created_at: string
-  updated_at: string
+  modified_at: string
 }
 
 export interface PipelineFilters {
@@ -1513,15 +1513,15 @@ export interface PipelineFilters {
 export interface PipelinePreflightWave {
   wave_index: number
   name: string
-  items: Array<{
-    id: string
+  items: {
+    item_id: string
     kind: string
     ref: string
     canonical_target?: string
     repo_key?: string
     template?: string
     action?: string
-  }>
+  }[]
 }
 
 export interface PipelinePreflightResult {

@@ -107,13 +107,13 @@ export function Pipelines() {
     let active = 0
     let waiting = 0
     let failed = 0
-    for (const p of allRows) {
+    for (const p of filtered) {
       if (p.status === "waiting_approval") waiting += 1
       if (isPipelineActive(p.status)) active += 1
       if (p.status === "failed") failed += 1
     }
-    return { active, waiting, failed, total: allRows.length }
-  }, [allRows])
+    return { active, waiting, failed, total: filtered.length }
+  }, [filtered])
 
   const handleTabChange = (next: string) => {
     const tab = normalizeTab(next)
@@ -246,7 +246,10 @@ export function Pipelines() {
           ) : (
             <div className="divide-y divide-border/70 rounded-md border border-border/70 bg-card">
               {filtered.map((p) => {
-                const meta = pipelineStatusMeta(p.status)
+                const isPausing =
+                  p.status === "pausing" ||
+                  (p.status === "running" && p.control_state === "pausing")
+                const meta = pipelineStatusMeta(isPausing ? "pausing" : p.status)
                 const repos = p.repos ?? []
                 const extraRepos = Math.max(0, repos.length - 2)
                 const elapsed = formatPipelineElapsed(p.started_at, p.finished_at, nowMs)
@@ -320,7 +323,7 @@ export function Pipelines() {
                           </Button>
                         ) : null}
 
-                        {p.status === "running" ? (
+                        {p.status === "running" && !isPausing ? (
                           <Tooltip label="Pause pipeline">
                             <Button
                               size="icon-sm"

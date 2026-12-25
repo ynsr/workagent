@@ -27,7 +27,7 @@ export interface PipelineItemRowProps {
   pipelineStatus: PipelineStatus
   upstreamIds: string[]
   onRetry: (item: PipelineItem) => void
-  onSkip: (item: PipelineItem, reason: string) => Promise<void>
+  onSkip: (item: PipelineItem, reason: string) => Promise<boolean>
   skipping?: boolean
   highlighted?: boolean
   nowMs?: number
@@ -56,7 +56,7 @@ export function PipelineItemRow({
     (typeof item.outputs?.worktree_ref === "string" && item.outputs.worktree_ref) ||
     (item.flow?.worktree_ref ?? item.canonical_target ?? "")
   const outPrUrl =
-    typeof item.outputs?.pr_url === "string" && item.outputs.pr_url.startsWith("http")
+    typeof item.outputs?.pr_url === "string" && /^https?:\/\//i.test(item.outputs.pr_url)
       ? item.outputs.pr_url
       : ""
   const runId = item.run_id ?? item.run?.id ?? null
@@ -71,9 +71,11 @@ export function PipelineItemRow({
   const elapsed = formatPipelineElapsed(item.started_at, item.finished_at, nowMs)
 
   const handleConfirmSkip = async () => {
-    await onSkip(item, skipReason.trim())
-    setSkipReason("")
-    setSkipOpen(false)
+    const ok = await onSkip(item, skipReason.trim())
+    if (ok) {
+      setSkipReason("")
+      setSkipOpen(false)
+    }
   }
 
   return (
@@ -95,9 +97,11 @@ export function PipelineItemRow({
           <Badge variant="outline" className="text-[11px] font-normal">
             {item.kind}: {specLabel}
           </Badge>
-          <span className="truncate text-xs text-muted-foreground" title={item.ref}>
-            {item.ref}
-          </span>
+          <Tooltip label={item.ref}>
+            <span className="truncate text-xs text-muted-foreground">
+              {item.ref}
+            </span>
+          </Tooltip>
           {item.repo_key ? (
             <Badge variant="secondary" className="text-[11px] font-normal">
               {item.repo_key}

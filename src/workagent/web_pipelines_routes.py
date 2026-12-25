@@ -1,6 +1,7 @@
 """REST API routes for multi-wave pipelines and templates (``/api/pipelines*``)."""
 from __future__ import annotations
 
+from collections import deque
 from typing import Any
 
 from fastapi import FastAPI, Query, Request
@@ -222,11 +223,16 @@ def register_pipelines_routes(app: FastAPI) -> None:
                     "truncated": False,
                     "exists": False,
                 }
-            all_lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
-            truncated = len(all_lines) > tail
+            buf: deque[str] = deque(maxlen=tail)
+            line_count = 0
+            with log_path.open("r", encoding="utf-8", errors="replace") as fh:
+                for raw_line in fh:
+                    buf.append(raw_line.rstrip("\r\n"))
+                    line_count += 1
+            truncated = line_count > tail
             return {
                 "pipeline_id": pipeline_id,
-                "lines": all_lines[-tail:] if truncated else all_lines,
+                "lines": list(buf),
                 "truncated": truncated,
                 "exists": True,
             }

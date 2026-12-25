@@ -78,4 +78,23 @@ describe("PipelineDagOverview", () => {
     fireEvent.click(screen.getByRole("button", { name: /w1_i0/i }))
     expect(onSelectItem).toHaveBeenCalledWith(items[1])
   })
+
+  it("routes intra-wave edges cleanly without backward curves", () => {
+    const waves = [makeWave(0, "Single")]
+    const items = [makeItem("w0_i0", 0), makeItem("w0_i1", 0)]
+    const edges: PipelineEdge[] = [{ from: "w0_i0", to: "w0_i1" }]
+
+    const { container } = render(
+      <PipelineDagOverview
+        waves={waves}
+        items={items}
+        edges={edges}
+        onSelectItem={vi.fn()}
+      />,
+    )
+
+    const path = container.querySelector("svg[data-testid='pipeline-dag-edges'] path")
+    expect(path).not.toBeNull()
+    expect(path?.getAttribute("d")).toMatch(/^M \d+ \d+ L \d+ \d+$/)
+  })
 })

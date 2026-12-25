@@ -105,11 +105,14 @@ export function PipelineTemplates() {
     try {
       const parsed = await api.parsePipelineSpec(specText)
       if (editing) {
+        const trimmedLabel = label.trim()
         await updateMut.mutateAsync({
           label: editing.label,
           name: name.trim(),
           description: description.trim(),
           spec: parsed.spec,
+          new_label:
+            trimmedLabel && trimmedLabel !== editing.label ? trimmedLabel : undefined,
         })
         toast.success(`Updated template ${name.trim()}`)
       } else {
@@ -209,10 +212,10 @@ export function PipelineTemplates() {
                           {counts.waves} {counts.waves === 1 ? "wave" : "waves"} · {counts.items}{" "}
                           {counts.items === 1 ? "item" : "items"}
                         </span>
-                        {tpl.updated_at ? (
-                          <Tooltip label={exactDateTime(tpl.updated_at)}>
+                        {tpl.modified_at ? (
+                          <Tooltip label={exactDateTime(tpl.modified_at)}>
                             <span className="tabular-nums">
-                              Updated {relativeDate(tpl.updated_at)}
+                              Updated {relativeDate(tpl.modified_at)}
                             </span>
                           </Tooltip>
                         ) : null}
@@ -278,18 +281,18 @@ export function PipelineTemplates() {
                   className="h-8 text-sm"
                 />
               </div>
-              {!editing ? (
-                <div className="space-y-1">
-                  <Label htmlFor="ptpl-label" className="text-xs">Label (optional)</Label>
-                  <Input
-                    id="ptpl-label"
-                    value={label}
-                    onChange={(e) => setLabel(e.target.value)}
-                    placeholder="auto-generated"
-                    className="h-8 font-mono text-xs"
-                  />
-                </div>
-              ) : null}
+              <div className="space-y-1">
+                <Label htmlFor="ptpl-label" className="text-xs">
+                  {editing ? "Label" : "Label (optional)"}
+                </Label>
+                <Input
+                  id="ptpl-label"
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  placeholder="auto-generated"
+                  className="h-8 font-mono text-xs"
+                />
+              </div>
             </div>
 
             <div className="space-y-1">

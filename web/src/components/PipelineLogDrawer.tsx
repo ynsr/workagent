@@ -7,8 +7,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Copy, RefreshCw } from "@/components/ui/icon"
+import { Copy, RefreshCw, X } from "@/components/ui/icon"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Tooltip } from "@/components/ui/tooltip"
 import { usePipelineLog } from "@/lib/queries"
 
 export interface PipelineLogDrawerProps {
@@ -40,7 +41,7 @@ export function PipelineLogDrawer({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
-          <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <DialogTitle>Coordinator log — {pipelineName}</DialogTitle>
               <DialogDescription className="font-mono text-xs">
@@ -67,6 +68,16 @@ export function PipelineLogDrawer({
                 <Copy className="size-3.5" />
                 Copy
               </Button>
+              <Tooltip label="Close">
+                <Button
+                  size="icon-sm"
+                  variant="quiet"
+                  aria-label="Close"
+                  onClick={() => onOpenChange(false)}
+                >
+                  <X className="size-4" />
+                </Button>
+              </Tooltip>
             </div>
           </div>
         </DialogHeader>

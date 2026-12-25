@@ -35,7 +35,7 @@ const SAMPLE_TPL: PipelineTemplate = {
     ],
   },
   created_at: "2026-12-25T00:00:00Z",
-  updated_at: "2026-12-25T00:00:00Z",
+  modified_at: "2026-12-25T00:00:00Z",
 }
 
 function renderTemplates() {
@@ -120,5 +120,37 @@ describe("PipelineTemplates tab", () => {
       expect(confirmArg?.description).toContain("release_train")
       expect(mockDeleteMut).toHaveBeenCalledWith("release_train")
     })
+  })
+
+  it("supports renaming label via new_label in edit dialog", async () => {
+    const parseSpy = vi.spyOn(api, "parsePipelineSpec").mockResolvedValueOnce({
+      spec: SAMPLE_TPL.spec,
+      normalized: {
+        name: "Release Train",
+        on_failure: "continue-independent",
+        max_concurrency: 4,
+        max_per_repo: 2,
+        waves: [],
+        edges: [],
+      },
+    })
+    mockUpdateMut.mockResolvedValueOnce({ template: { ...SAMPLE_TPL, label: "release_v2" } })
+
+    renderTemplates()
+    fireEvent.click(screen.getByRole("button", { name: "Edit Release Train" }))
+    const labelInput = screen.getByLabelText<HTMLInputElement>(/^Label$/i)
+    expect(labelInput.value).toBe("release_train")
+    fireEvent.change(labelInput, { target: { value: "release_v2" } })
+    fireEvent.click(screen.getByRole("button", { name: /Save changes/i }))
+
+    await waitFor(() => {
+      expect(mockUpdateMut).toHaveBeenCalledWith(
+        expect.objectContaining({
+          label: "release_train",
+          new_label: "release_v2",
+        }),
+      )
+    })
+    parseSpy.mockRestore()
   })
 })

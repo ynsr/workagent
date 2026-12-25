@@ -21,8 +21,11 @@ export function PipelinePreflightCard({ preview }: { preview: PipelinePreflightR
             </div>
             <div className="mt-1 space-y-0.5 text-muted-foreground">
               {w.items.map((it) => (
-                <div key={it.id} className="font-mono">
-                  {it.id} · {it.kind} · {it.canonical_target ?? it.ref}
+                <div key={it.item_id} className="font-mono">
+                  {it.item_id} · {it.kind} ·{" "}
+                  {it.canonical_target && it.canonical_target.length > 0
+                    ? it.canonical_target
+                    : it.ref}
                   {it.repo_key ? ` (${it.repo_key})` : ""}
                 </div>
               ))}
