@@ -261,7 +261,7 @@ VAL_FLAGS: dict[str, tuple[str, ...]] = {
     "flow template compose": ("--from", "--name"),
     "flow template suggest-icon": ("--name", "--label", "--steps", "--pre-execution", "--post-execution", "--used-icons", "--harness"),
     "flow list": ("--worktree",),
-    "flow run": ("--resume", "--from-step", "--steps", "--harness", "--run-mode", "--model", "--effort", "--prompt"),
+    "flow run": ("--resume", "--from-step", "--steps", "--harness", "--run-mode", "--model", "--effort", "--prompt", "--notify-orchestrator", "--notify-on", "--idle-timeout", "--step-timeout"),
     "backup export": ("--path",),
     "backup import": (),
     "backup run-scheduled": ("--keep",),

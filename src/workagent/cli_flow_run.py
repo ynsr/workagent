@@ -379,6 +379,48 @@ def _apply_cascade(steps: list[dict], cascade: dict, default_harness: str) -> No
             cfg.update(non_harness)
 
 
+def _maybe_emit_flow_notification(
+    flow_id: int,
+    *,
+    event: str,
+    notify_uri: str | None = None,
+    notify_on: str | None = None,
+    error: str = "",
+    run_id: int | None = None,
+) -> dict | None:
+    """Emit a standalone flow lifecycle notification unless suppressed by a parent pipeline."""
+    import os as _os
+
+    if (_os.environ.get("WORKAGENT_PIPELINE_ID") or "").strip():
+        return None
+    uri = (notify_uri or "").strip()
+    if not uri:
+        return None
+    from . import notify_service as _ns
+
+    if notify_on and notify_on.strip():
+        enabled = {t.strip() for t in notify_on.split(",") if t.strip()}
+    else:
+        enabled = set(_ns.DEFAULT_NOTIFY_ON)
+    if event not in enabled:
+        return None
+    msg, payload = _ns.build_engine_notification_payload(
+        event=event,
+        flow_id=int(flow_id),
+        run_id=int(run_id) if run_id else None,
+        error=error,
+    )
+    return _ns.dispatch_notification_async(
+        uri=uri,
+        event=event,
+        message=msg,
+        metadata=payload,
+        source="engine",
+        flow_id=int(flow_id),
+        run_id=int(run_id) if run_id else None,
+    )
+
+
 @flow_app.command("run")
 @_catch_harness_errors
 def flow_run(
@@ -397,6 +439,10 @@ def flow_run(
     no_auto_register: bool = typer.Option(False, "--no-auto-register", help="Do not auto-register a worktree when ref is an unlinked PR/MR."),
     prompt: Optional[str] = typer.Option(None, "--prompt", help="Follow-up prompt for interactive harness-session resume (requires --resume; conflicts with --fresh-retry)."),
     fresh_retry: bool = typer.Option(False, "--fresh-retry", help="Force a fresh retry attempt instead of resuming the previous harness session (requires --resume)."),
+    notify_orchestrator: Optional[str] = typer.Option(None, "--notify-orchestrator", help="Orchestrator URI for standalone flow notifications (suppressed inside pipelines)."),
+    notify_on: Optional[str] = typer.Option(None, "--notify-on", help="Comma-separated events for standalone flow notifications."),
+    idle_timeout: Optional[str] = typer.Option(None, "--idle-timeout", help="Optional idle watchdog timeout hint (e.g. 15m, 0 to disable)."),
+    step_timeout: Optional[str] = typer.Option(None, "--step-timeout", help="Optional step wall-clock watchdog timeout hint (e.g. 60m, 0 to disable)."),
 ) -> None:
     """Run a flow template against an issue ref or worktree."""
     if harness:
@@ -1151,6 +1197,23 @@ def flow_run(
                 _run_flow_hook("post_execution", post, snap_wt)
         store.update_flow(fid, status="done", step_results=results)
         _flow_terminal = True
+        _eff_notify_uri = (
+            (notify_orchestrator or "").strip()
+            or (_os.environ.get("WORKAGENT_ORCHESTRATOR_URI") or "").strip()
+        )
+        if not _eff_notify_uri and _flow_parent_rid:
+            try:
+                from .orchestrator_uri import resolve_orchestrator_uri_from_run as _res_uri
+                _eff_notify_uri = _res_uri(_flow_parent_rid) or ""
+            except Exception:
+                _eff_notify_uri = ""
+        _maybe_emit_flow_notification(
+            fid,
+            event="done",
+            notify_uri=_eff_notify_uri,
+            notify_on=notify_on,
+            run_id=_flow_parent_rid,
+        )
         _print_result({"flow": fid, "status": "done",
                        "steps": len(merged_steps)}, json_output)
     except typer.Exit as _te:
@@ -1161,6 +1224,12 @@ def flow_run(
                 store.update_flow(fid, status="failed")
             except Exception:
                 pass
+            _maybe_emit_flow_notification(
+                fid, event="failed",
+                notify_uri=(notify_orchestrator or _os.environ.get("WORKAGENT_ORCHESTRATOR_URI") or "").strip(),
+                notify_on=notify_on, error=f"flow exited with code {_top_exit_code}",
+                run_id=_flow_parent_rid,
+            )
         raise
     except HarnessError as _he:
         _top_exit_code = int(getattr(_he, "exit_code", 1) or 1)
@@ -1170,6 +1239,12 @@ def flow_run(
                 store.update_flow(fid, status="failed")
             except Exception:
                 pass
+            _maybe_emit_flow_notification(
+                fid, event="failed",
+                notify_uri=(notify_orchestrator or _os.environ.get("WORKAGENT_ORCHESTRATOR_URI") or "").strip(),
+                notify_on=notify_on, error=str(_he),
+                run_id=_flow_parent_rid,
+            )
         raise
     except BaseException as _be:
         _raw = getattr(_be, "code", 1)
@@ -1180,6 +1255,12 @@ def flow_run(
                 store.update_flow(fid, status="failed")
             except Exception:
                 pass
+            _maybe_emit_flow_notification(
+                fid, event="failed",
+                notify_uri=(notify_orchestrator or _os.environ.get("WORKAGENT_ORCHESTRATOR_URI") or "").strip(),
+                notify_on=notify_on, error=f"{type(_be).__name__}: {_be}",
+                run_id=_flow_parent_rid,
+            )
         raise
     finally:
         if _prev_sigterm is not None:
