@@ -31,6 +31,8 @@ export interface PipelineWaveAccordionProps {
   approvingGate?: boolean
   onRetryItem: (item: PipelineItem) => void
   onSkipItem: (item: PipelineItem, reason: string) => Promise<boolean>
+  onTriggerAutoFix?: (bugId: string) => void
+  autoFixingBugId?: string | null
   skipping?: boolean
   nowMs?: number
 }
@@ -48,6 +50,8 @@ export function PipelineWaveAccordion({
   approvingGate = false,
   onRetryItem,
   onSkipItem,
+  onTriggerAutoFix,
+  autoFixingBugId = null,
   skipping = false,
   nowMs,
 }: PipelineWaveAccordionProps) {
@@ -177,6 +181,8 @@ export function PipelineWaveAccordion({
                         upstreamIds={upstreamByItem.get(item.item_id) ?? []}
                         onRetry={onRetryItem}
                         onSkip={onSkipItem}
+                        onTriggerAutoFix={onTriggerAutoFix}
+                        autoFixingBugId={autoFixingBugId}
                         skipping={skipping}
                         highlighted={highlightedItemId === item.item_id}
                         nowMs={nowMs}

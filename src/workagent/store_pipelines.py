@@ -29,6 +29,7 @@ _PIPELINE_UPDATE_COLS = frozenset({
     "waiting_gate_wave", "summary_artifact_id", "error", "started_at", "finished_at",
     "notify_orchestrator_uri", "notify_on_json", "step_timeout_s",
     "idle_timeout_s", "wave_timeout_s", "max_recovery_attempts",
+    "auto_fix_tool_bugs",
 })
 _WAVE_UPDATE_COLS = frozenset({
     "name", "status", "on_failure", "approval_gate_json", "approved_at",
@@ -204,6 +205,7 @@ def _pipeline_summary(row: sqlite3.Row) -> dict[str, Any]:
         "idle_timeout_s": row["idle_timeout_s"] if "idle_timeout_s" in keys else 900,
         "wave_timeout_s": row["wave_timeout_s"] if "wave_timeout_s" in keys else 10800,
         "max_recovery_attempts": row["max_recovery_attempts"] if "max_recovery_attempts" in keys else 3,
+        "auto_fix_tool_bugs": bool(row["auto_fix_tool_bugs"]) if "auto_fix_tool_bugs" in keys else False,
     }
 
 
@@ -225,6 +227,7 @@ def create_pipeline(
     idle_timeout_s: int = 900,
     wave_timeout_s: int = 10800,
     max_recovery_attempts: int = 3,
+    auto_fix_tool_bugs: bool = False,
     db: Path | None = None,
 ) -> dict[str, Any]:
     now = _now_iso()
@@ -244,14 +247,14 @@ def create_pipeline(
                     "(id, name, template_label, spec_json, status, on_failure, max_concurrency, "
                     "max_per_repo, parent_run_id, notify_orchestrator_uri, notify_on_json, "
                     "step_timeout_s, idle_timeout_s, wave_timeout_s, max_recovery_attempts, "
-                    "created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "auto_fix_tool_bugs, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         candidate, name, template_label or "", spec_s, on_failure,
                         int(max_concurrency), int(max_per_repo), parent_run_id,
                         str(notify_orchestrator_uri or ""), notify_on_s,
                         int(step_timeout_s), int(idle_timeout_s), int(wave_timeout_s),
-                        int(max_recovery_attempts), now, now,
+                        int(max_recovery_attempts), int(bool(auto_fix_tool_bugs)), now, now,
                     ),
                 )
                 pid = candidate

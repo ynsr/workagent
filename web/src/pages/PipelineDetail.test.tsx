@@ -14,6 +14,7 @@ const mockCancelMut = vi.fn()
 const mockDeleteMut = vi.fn()
 const mockPauseMut = vi.fn()
 const mockResumeMut = vi.fn()
+const mockAutoFixBugMut = vi.fn()
 const mockConfirm = vi.fn()
 
 vi.mock("@/lib/queries", () => ({
@@ -27,6 +28,7 @@ vi.mock("@/lib/queries", () => ({
   useCancelPipeline: () => ({ mutateAsync: mockCancelMut, isPending: false }),
   useApprovePipelineGate: () => ({ mutateAsync: mockApproveMut, isPending: false }),
   useDeletePipeline: () => ({ mutateAsync: mockDeleteMut, isPending: false }),
+  useTriggerToolBugAutoFix: () => ({ mutateAsync: mockAutoFixBugMut, isPending: false, variables: undefined }),
 }))
 
 vi.mock("@/lib/confirm", () => ({
@@ -240,6 +242,54 @@ describe("PipelineDetail page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /View summary/i }))
     expect(screen.getByTestId("artifact-reader")).toHaveTextContent("pipeline-summary.md")
+  })
+
+  it("renders tool-bug issue chips, auto-fix flow link, and manual trigger button", async () => {
+    mockAutoFixBugMut.mockResolvedValueOnce({ flow_id: 99, status: "launched", tool_bug: {} })
+    const detail = sampleDetail()
+    detail.items[1]!.tool_bugs = [
+      {
+        id: "bug_launched",
+        tool_name: "gitsmith",
+        target_repo: "ynsr/gitsmith",
+        title: "crash",
+        status: "filed",
+        issue_url: "https://github.com/ynsr/gitsmith/issues/12",
+        issue_number: 12,
+        issue_ref: "github:ynsr/gitsmith#12",
+        pipeline_item_id: "w1_i0",
+        auto_fix_status: "launched",
+        auto_fix_flow_id: 88,
+      },
+      {
+        id: "bug_manual",
+        tool_name: "workagent",
+        target_repo: "ynsr/workagent",
+        title: "bad flag",
+        status: "filed",
+        issue_url: "https://github.com/ynsr/workagent/issues/367",
+        issue_number: 367,
+        issue_ref: "github:ynsr/workagent#367",
+        pipeline_item_id: "w1_i0",
+        auto_fix_status: "",
+        auto_fix_flow_id: null,
+      },
+    ]
+    mockUsePipeline.mockReturnValue({ isPending: false, isFetching: false, error: null, data: { pipeline: detail } })
+    renderDetail()
+
+    expect(screen.getByRole("link", { name: "ynsr/gitsmith#12" })).toHaveAttribute(
+      "href",
+      "https://github.com/ynsr/gitsmith/issues/12",
+    )
+    expect(screen.getByRole("link", { name: "auto-fix #88" })).toHaveAttribute(
+      "href",
+      "/runs?tab=flows&flow=88",
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Auto-fix" }))
+    await waitFor(() => {
+      expect(mockAutoFixBugMut).toHaveBeenCalledWith({ bugId: "bug_manual" })
+    })
   })
 
   it("enforces fresh_retry and prompt mutual exclusion in PipelineRetryDialog", async () => {

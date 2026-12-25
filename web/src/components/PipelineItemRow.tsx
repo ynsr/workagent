@@ -28,10 +28,18 @@ export interface PipelineItemRowProps {
   upstreamIds: string[]
   onRetry: (item: PipelineItem) => void
   onSkip: (item: PipelineItem, reason: string) => Promise<boolean>
+  onTriggerAutoFix?: (bugId: string) => void
+  autoFixingBugId?: string | null
   skipping?: boolean
   highlighted?: boolean
   nowMs?: number
 }
+
+const AUTO_FIX_BLOCKED_STATUSES = new Set([
+  "blocked_recursion",
+  "skipped_not_allowed",
+  "skipped_duplicate",
+])
 
 export function PipelineItemRow({
   item,
@@ -39,6 +47,8 @@ export function PipelineItemRow({
   upstreamIds,
   onRetry,
   onSkip,
+  onTriggerAutoFix,
+  autoFixingBugId = null,
   skipping = false,
   highlighted = false,
   nowMs,
@@ -222,6 +232,62 @@ export function PipelineItemRow({
         <p className="pl-0 text-xs text-muted-foreground sm:pl-26">
           Skipped: {item.skip_reason}
         </p>
+      ) : null}
+
+      {item.tool_bugs && item.tool_bugs.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-1.5 pl-0 sm:pl-26">
+          {item.tool_bugs.map((bug) => {
+            const shortRef = bug.issue_ref.startsWith("github:")
+              ? bug.issue_ref.slice("github:".length)
+              : bug.issue_ref || `${bug.tool_name} (${bug.status})`
+            const canAutoFix =
+              !bug.auto_fix_flow_id &&
+              !AUTO_FIX_BLOCKED_STATUSES.has(bug.auto_fix_status) &&
+              (bug.status === "filed" || bug.status === "commented") &&
+              Boolean(onTriggerAutoFix)
+            return (
+              <div
+                key={bug.id}
+                className="inline-flex items-center gap-1.5 rounded border border-border/70 bg-muted/40 px-2 py-0.5 text-[11px]"
+              >
+                {bug.issue_url ? (
+                  <a
+                    href={bug.issue_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-foreground hover:underline"
+                  >
+                    {shortRef}
+                  </a>
+                ) : (
+                  <span className="font-mono text-muted-foreground">{shortRef}</span>
+                )}
+                <Badge variant="outline" className="text-[10px] font-normal">
+                  {bug.status}
+                </Badge>
+                {bug.auto_fix_flow_id ? (
+                  <Link
+                    to={`/runs?tab=flows&flow=${bug.auto_fix_flow_id}`}
+                    className="text-primary hover:underline"
+                  >
+                    auto-fix #{bug.auto_fix_flow_id}
+                  </Link>
+                ) : canAutoFix ? (
+                  <Button
+                    size="xs"
+                    variant="quiet"
+                    disabled={autoFixingBugId === bug.id}
+                    onClick={() => onTriggerAutoFix?.(bug.id)}
+                  >
+                    Auto-fix
+                  </Button>
+                ) : bug.auto_fix_status ? (
+                  <span className="text-muted-foreground">{bug.auto_fix_status}</span>
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
       ) : null}
     </div>
   )

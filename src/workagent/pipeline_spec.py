@@ -200,6 +200,11 @@ def normalize_and_validate_spec(raw: dict[str, Any]) -> dict[str, Any]:
     if max_recovery_attempts < 0:
         raise PipelineSpecError("max_recovery_attempts must be >= 0")
 
+    raw_auto_fix = raw.get("auto_fix_tool_bugs", False)
+    if not isinstance(raw_auto_fix, bool):
+        raise PipelineSpecError("auto_fix_tool_bugs must be a boolean")
+    auto_fix_tool_bugs = raw_auto_fix
+
     idle_timeout = raw.get("idle_timeout") if raw.get("idle_timeout") not in (None, "") else None
     step_timeout = raw.get("step_timeout") if raw.get("step_timeout") not in (None, "") else None
     wave_timeout = raw.get("wave_timeout") if raw.get("wave_timeout") not in (None, "") else None
@@ -405,6 +410,7 @@ def normalize_and_validate_spec(raw: dict[str, Any]) -> dict[str, Any]:
         "step_timeout": step_timeout,
         "wave_timeout": wave_timeout,
         "max_recovery_attempts": max_recovery_attempts,
+        "auto_fix_tool_bugs": auto_fix_tool_bugs,
         "waves": waves,
         "items_by_id": items_by_id,
         "edges": edges,

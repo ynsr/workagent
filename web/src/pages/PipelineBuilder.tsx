@@ -364,6 +364,26 @@ export function PipelineBuilder() {
                 />
               </div>
             </div>
+            <div className="sm:col-span-4 flex items-center gap-2 pt-1">
+              <input
+                id="pipeline-auto-fix-tool-bugs"
+                type="checkbox"
+                checked={state.auto_fix_tool_bugs}
+                onChange={(e) =>
+                  updateBuilderState((s) => ({
+                    ...s,
+                    auto_fix_tool_bugs: e.target.checked,
+                  }))
+                }
+                className="size-3.5 rounded border-border accent-primary"
+              />
+              <Label htmlFor="pipeline-auto-fix-tool-bugs" className="text-xs font-normal text-foreground">
+                Auto-fix detected tool bugs
+              </Label>
+              <span className="text-[11px] text-muted-foreground">
+                PR-only flow (never releases); recursion-blocked.
+              </span>
+            </div>
           </div>
 
           <PipelineWaveEditor

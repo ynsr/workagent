@@ -591,7 +591,10 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
     ),
 }
 
+from .cli_help_tool_bug import TOOL_BUG_SUBCOMMAND_HELP_META
+
 SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
     **ADMIN_SUBCOMMAND_HELP_META,
     **_AUTOMATION_SUBCOMMAND_HELP_META,
+    **TOOL_BUG_SUBCOMMAND_HELP_META,
 }

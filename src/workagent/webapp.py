@@ -70,6 +70,7 @@ from .web_args import (  # noqa: F401
 from .web_runs_routes import register_runs_routes  # noqa: E402
 from .web_artifacts_routes import register_artifacts_routes  # noqa: E402
 from .web_pipelines_routes import register_pipelines_routes  # noqa: E402
+from .web_tool_bugs_routes import register_tool_bugs_routes  # noqa: E402
 from .web_runs import (  # noqa: F401  (test compatibility)
     CANCEL_GRACE,
     MAX_LINES,
@@ -1396,6 +1397,7 @@ def create_app(static_dir: Path, host: str, port: int,
     register_runs_routes(app, registry)
     register_artifacts_routes(app)
     register_pipelines_routes(app)
+    register_tool_bugs_routes(app)
 
     @app.exception_handler(ApiError)
     async def api_error(request: Request, exc: ApiError) -> JSONResponse:

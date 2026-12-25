@@ -150,4 +150,21 @@ describe("PipelineBuilder page", () => {
       )
     })
   })
+
+  it("defaults auto_fix_tool_bugs off and serializes it when toggled on", async () => {
+    mockCreateMut.mockResolvedValueOnce({ pipeline: { id: "pipe_af", name: "New pipeline" } })
+    renderBuilder()
+    const toggle = screen.getByRole("checkbox", { name: /Auto-fix detected tool bugs/i })
+    expect(toggle).not.toBeChecked()
+
+    fireEvent.click(toggle)
+    expect(toggle).toBeChecked()
+
+    fireEvent.click(screen.getByRole("button", { name: /Launch pipeline/i }))
+    await waitFor(() => {
+      expect(mockCreateMut).toHaveBeenCalledTimes(1)
+      const [arg] = mockCreateMut.mock.calls[0] as [{ spec: { auto_fix_tool_bugs?: boolean } }]
+      expect(arg.spec.auto_fix_tool_bugs).toBe(true)
+    })
+  })
 })

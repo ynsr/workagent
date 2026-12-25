@@ -141,6 +141,8 @@ CREATE TABLE IF NOT EXISTS flows (
   current_step INTEGER NOT NULL DEFAULT 0,
   step_results TEXT NOT NULL DEFAULT '[]',
   effective_steps TEXT NOT NULL DEFAULT '',
+  origin TEXT NOT NULL DEFAULT '',
+  source_bug_id TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL, modified_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_flows_worktree ON flows(worktree_ref);
 CREATE TABLE IF NOT EXISTS messages (
@@ -560,6 +562,7 @@ CDC_TABLES: tuple[tuple[str, str], ...] = (
     ("pipeline_waves", "id"),
     ("pipeline_items", "id"),
     ("notifications", "id"),
+    ("tool_bugs", "id"),
 )
 
 _CDC_TRIGGER_NAMES: frozenset[str] = frozenset(
@@ -776,6 +779,7 @@ def _migrate_pipelines(conn) -> None:
         ("idle_timeout_s", "INTEGER NOT NULL DEFAULT 900"),
         ("wave_timeout_s", "INTEGER NOT NULL DEFAULT 10800"),
         ("max_recovery_attempts", "INTEGER NOT NULL DEFAULT 3"),
+        ("auto_fix_tool_bugs", "INTEGER NOT NULL DEFAULT 0"),
     ):
         if _col not in _p_cols:
             conn.execute(f"ALTER TABLE pipelines ADD COLUMN {_col} {_ddl}")
@@ -829,6 +833,57 @@ def _migrate_notifications(conn) -> None:
         "CREATE INDEX IF NOT EXISTS idx_notifications_flow "
         "ON notifications(flow_id, created_at DESC)"
     )
+
+
+def _migrate_flows_origin(conn) -> None:
+    """Add origin and source_bug_id columns to flows table (idempotent)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(flows)").fetchall()}
+    if "origin" not in cols:
+        conn.execute("ALTER TABLE flows ADD COLUMN origin TEXT NOT NULL DEFAULT ''")
+    if "source_bug_id" not in cols:
+        conn.execute("ALTER TABLE flows ADD COLUMN source_bug_id TEXT NOT NULL DEFAULT ''")
+
+
+def _migrate_tool_bugs(conn) -> None:
+    """Create tool_bugs audit table and indexes."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS tool_bugs ("
+        "id TEXT PRIMARY KEY NOT NULL, "
+        "tool_name TEXT NOT NULL, "
+        "target_repo TEXT NOT NULL DEFAULT '', "
+        "title TEXT NOT NULL, "
+        "fingerprint TEXT NOT NULL, "
+        "category TEXT NOT NULL DEFAULT 'tool_bug', "
+        "confidence TEXT NOT NULL DEFAULT 'medium', "
+        "status TEXT NOT NULL DEFAULT 'recorded', "
+        "issue_url TEXT NOT NULL DEFAULT '', "
+        "issue_number INTEGER, "
+        "issue_ref TEXT NOT NULL DEFAULT '', "
+        "command TEXT NOT NULL DEFAULT '', "
+        "exit_code INTEGER, "
+        "root_cause TEXT NOT NULL DEFAULT '', "
+        "expected TEXT NOT NULL DEFAULT '', "
+        "actual TEXT NOT NULL DEFAULT '', "
+        "workaround TEXT NOT NULL DEFAULT '', "
+        "log_excerpt TEXT NOT NULL DEFAULT '', "
+        "pipeline_id TEXT NOT NULL DEFAULT '', "
+        "wave_index INTEGER, "
+        "pipeline_item_id TEXT NOT NULL DEFAULT '', "
+        "source_flow_id INTEGER, "
+        "source_run_id INTEGER, "
+        "auto_fix_requested INTEGER NOT NULL DEFAULT 0, "
+        "auto_fix_status TEXT NOT NULL DEFAULT '', "
+        "auto_fix_flow_id INTEGER, "
+        "auto_fix_error TEXT NOT NULL DEFAULT '', "
+        "mask_summary TEXT NOT NULL DEFAULT '', "
+        "error TEXT NOT NULL DEFAULT '', "
+        "created_at TEXT NOT NULL, "
+        "updated_at TEXT NOT NULL)"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tool_bugs_fingerprint ON tool_bugs(fingerprint)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tool_bugs_pipeline ON tool_bugs(pipeline_id, pipeline_item_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tool_bugs_created ON tool_bugs(created_at DESC)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_tool_bugs_issue_ref ON tool_bugs(issue_ref)")
 
 
 def _migrate_change_log(conn) -> None:
@@ -3408,6 +3463,7 @@ def init_db(path: Path, defer_backfill: bool = False) -> Path:
                 _migrate_flow_template_icon(conn)
                 _migrate_flow_template_harness_defaults(conn)
                 _migrate_flow_step_defaults(conn)
+                _migrate_flows_origin(conn)
                 migrate_sessions_into_runs(conn, path.parent)
                 _migrate_prodtest_cols(conn)
                 _migrate_prodtest_release_runs(conn)
@@ -3420,6 +3476,7 @@ def init_db(path: Path, defer_backfill: bool = False) -> Path:
                 _migrate_artifacts(conn)
                 _migrate_pipelines(conn)
                 _migrate_notifications(conn)
+                _migrate_tool_bugs(conn)
                 _migrate_change_log(conn)
                 _migrate_run_events(conn)
                 _migrate_backfill_parent_worktree_ref(conn)

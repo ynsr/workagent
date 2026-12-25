@@ -1208,6 +1208,27 @@ export const api = {
     request<{ deleted: string }>(`/api/pipeline-templates/${encodeURIComponent(label)}`, {
       method: "DELETE",
     }),
+
+  /** GET /api/tool-bugs */
+  toolBugs: (filters?: { pipeline_id?: string; tool_name?: string; status?: string; limit?: number }) => {
+    const qs = new URLSearchParams()
+    if (filters?.pipeline_id) qs.set("pipeline_id", filters.pipeline_id)
+    if (filters?.tool_name) qs.set("tool_name", filters.tool_name)
+    if (filters?.status) qs.set("status", filters.status)
+    if (filters?.limit) qs.set("limit", String(filters.limit))
+    const q = qs.toString()
+    return request<{ tool_bugs: ToolBugSummary[]; count: number }>(`/api/tool-bugs${q ? `?${q}` : ""}`)
+  },
+
+  /** POST /api/tool-bugs/{bugId}/auto-fix */
+  triggerToolBugAutoFix: (bugId: string, body?: { template?: string }) =>
+    request<{ tool_bug: ToolBugSummary; flow_id: number; status: string }>(
+      `/api/tool-bugs/${encodeURIComponent(bugId)}/auto-fix`,
+      {
+        method: "POST",
+        body: JSON.stringify(body ?? {}),
+      },
+    ),
 }
 
 export type CacheStatus = "fresh" | "stale" | "refreshing" | "error" | "empty"
@@ -1479,6 +1500,21 @@ export interface PipelineItem {
   updated_at: string
   flow?: FlowRow | null
   run?: PipelineRunRef | null
+  tool_bugs?: ToolBugSummary[]
+}
+
+export interface ToolBugSummary {
+  id: string
+  tool_name: string
+  target_repo: string
+  title: string
+  status: string
+  issue_url: string
+  issue_number: number | null
+  issue_ref: string
+  pipeline_item_id: string
+  auto_fix_status: string
+  auto_fix_flow_id: number | null
 }
 
 export interface PipelineEdge {
@@ -1492,6 +1528,8 @@ export interface PipelineDetail extends PipelineSummary {
   edges: PipelineEdge[]
   outputs: Record<string, Record<string, unknown>>
   parent_run?: PipelineParentRunRef | null
+  auto_fix_tool_bugs?: boolean
+  tool_bugs?: ToolBugSummary[]
 }
 
 export interface PipelineTemplate {

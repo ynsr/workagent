@@ -48,6 +48,7 @@ import {
   useResumePipeline,
   useRetryPipeline,
   useSkipPipelineItem,
+  useTriggerToolBugAutoFix,
 } from "@/lib/queries"
 
 export function PipelineDetail() {
@@ -67,6 +68,7 @@ export function PipelineDetail() {
   const cancelMut = useCancelPipeline()
   const approveMut = useApprovePipelineGate()
   const deleteMut = useDeletePipeline()
+  const autoFixBugMut = useTriggerToolBugAutoFix()
 
   const [openWaves, setOpenWaves] = useState<string[]>([])
   const [initializedWavesFor, setInitializedWavesFor] = useState<string>("")
@@ -438,6 +440,13 @@ export function PipelineDetail() {
           setRetryTarget({ open: true, itemId: it.item_id })
         }}
         onSkipItem={handleSkipItem}
+        onTriggerAutoFix={(bugId) => {
+          void autoFixBugMut.mutateAsync({ bugId }).then(
+            (res) => toast.success(`Auto-fix flow #${res.flow_id} launched`),
+            (err) => toast.error(err instanceof Error ? err.message : "Failed to launch auto-fix"),
+          )
+        }}
+        autoFixingBugId={autoFixBugMut.isPending ? (autoFixBugMut.variables?.bugId ?? null) : null}
         skipping={skipMut.isPending}
         nowMs={nowMs}
       />

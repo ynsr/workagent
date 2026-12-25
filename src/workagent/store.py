@@ -113,6 +113,42 @@ def load_disabled_tracker_domains() -> list[str]:
     return sorted({str(d).lower().strip().lstrip(".") for d in raw if str(d).strip()})
 
 
+def tool_bug_config() -> dict:
+    """Return merged tool_bug configuration defaults from config.json."""
+    defaults = {
+        "auto_fix_enabled": False,
+        "auto_fix_allowlist": [],
+        "auto_fix_template": "",
+        "max_issues_per_24h": 5,
+        "max_concurrent_auto_fix": 2,
+        "tool_repos": {},
+        "skill_dir": "",
+    }
+    raw = load_config().get("tool_bug")
+    if isinstance(raw, dict):
+        merged = dict(defaults)
+        for key in defaults:
+            if key in raw and raw[key] is not None:
+                merged[key] = raw[key]
+        if not isinstance(merged["auto_fix_allowlist"], list):
+            merged["auto_fix_allowlist"] = []
+        if not isinstance(merged["tool_repos"], dict):
+            merged["tool_repos"] = {}
+        merged["auto_fix_enabled"] = bool(merged["auto_fix_enabled"])
+        merged["auto_fix_template"] = str(merged["auto_fix_template"] or "")
+        merged["skill_dir"] = str(merged["skill_dir"] or "")
+        try:
+            merged["max_issues_per_24h"] = max(0, int(merged["max_issues_per_24h"]))
+        except (TypeError, ValueError):
+            merged["max_issues_per_24h"] = defaults["max_issues_per_24h"]
+        try:
+            merged["max_concurrent_auto_fix"] = max(0, int(merged["max_concurrent_auto_fix"]))
+        except (TypeError, ValueError):
+            merged["max_concurrent_auto_fix"] = defaults["max_concurrent_auto_fix"]
+        return merged
+    return defaults
+
+
 HARNESS_OPTIONS_CACHE_TTL_S = 86400
 HARNESS_OPTIONS_PROBE_TIMEOUT_S = 15
 
@@ -1394,5 +1430,18 @@ from .store_notifications import (  # noqa: E402,F401
     get_notification,
     list_notifications,
     update_notification,
+)
+
+from .store_tool_bugs import (  # noqa: E402,F401
+    count_active_auto_fix_flows,
+    count_filed_last_24h,
+    create_tool_bug,
+    find_active_auto_fix_for_issue,
+    generate_tool_bug_id,
+    get_tool_bug,
+    is_auto_fix_origin,
+    list_tool_bugs,
+    list_tool_bugs_for_pipeline,
+    update_tool_bug,
 )
 

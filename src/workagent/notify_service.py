@@ -90,6 +90,7 @@ def build_engine_notification_payload(
     max_recovery_attempts: int = 3,
     consecutive_same_fingerprint: int = 0,
     circuit_open: bool = False,
+    auto_fix_tool_bugs: bool = False,
     summary: str = "",
 ) -> tuple[str, dict[str, Any]]:
     """Build ``(markdown_message, structured_dict)`` for engine lifecycle notifications."""
@@ -110,6 +111,7 @@ def build_engine_notification_payload(
         "max_recovery_attempts": int(max_recovery_attempts),
         "remaining_nudge_budget": remaining,
         "circuit_open": bool(circuit_open),
+        "auto_fix_tool_bugs": bool(auto_fix_tool_bugs),
     }
 
     target_label = f"pipeline `{pipeline_id}`" if pipeline_id else f"flow #{flow_id}"
@@ -434,6 +436,7 @@ def emit_pipeline_notification(
         max_recovery_attempts=max_rec,
         consecutive_same_fingerprint=consec,
         circuit_open=circuit_open,
+        auto_fix_tool_bugs=bool(detail.get("auto_fix_tool_bugs", False)),
         summary=summary,
     )
     return dispatch_notification_async(

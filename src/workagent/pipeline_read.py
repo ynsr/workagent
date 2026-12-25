@@ -169,6 +169,33 @@ def enrich_pipeline_detail(
         finally:
             conn.close()
 
+    from . import store_tool_bugs
+
+    tool_bugs_all = store_tool_bugs.list_tool_bugs_for_pipeline(
+        str(pipeline.get("id") or ""), db=db
+    )
+    compact_bugs: list[dict[str, Any]] = [
+        {
+            "id": b["id"],
+            "tool_name": b["tool_name"],
+            "target_repo": b["target_repo"],
+            "title": b["title"],
+            "status": b["status"],
+            "issue_url": b["issue_url"],
+            "issue_number": b["issue_number"],
+            "issue_ref": b["issue_ref"],
+            "pipeline_item_id": b["pipeline_item_id"],
+            "auto_fix_status": b["auto_fix_status"],
+            "auto_fix_flow_id": b["auto_fix_flow_id"],
+        }
+        for b in tool_bugs_all
+    ]
+    bugs_by_item: dict[str, list[dict[str, Any]]] = {}
+    for cb in compact_bugs:
+        item_key = str(cb.get("pipeline_item_id") or "")
+        if item_key:
+            bugs_by_item.setdefault(item_key, []).append(cb)
+
     enriched_items: list[dict[str, Any]] = []
     for it in items:
         fid = it.get("flow_id")
@@ -177,6 +204,7 @@ def enrich_pipeline_detail(
             **it,
             "flow": flows_by_id.get(int(fid)) if fid is not None else None,
             "run": runs_by_id.get(int(rid)) if rid is not None else None,
+            "tool_bugs": bugs_by_item.get(str(it.get("item_id") or ""), []),
         })
 
     parent_run_full = runs_by_id.get(parent_rid_int) if parent_rid_int is not None else None
@@ -196,4 +224,5 @@ def enrich_pipeline_detail(
         **pipeline,
         "items": enriched_items,
         "parent_run": parent_run,
+        "tool_bugs": compact_bugs,
     }
