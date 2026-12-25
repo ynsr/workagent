@@ -9,6 +9,15 @@ from workagent import pipeline_engine as pe
 from workagent import store
 
 
+class _FakeProc:
+    def __init__(self, rc: int = 0, pid: int = 9999):
+        self.rc = rc
+        self.pid = pid
+
+    def poll(self):
+        return self.rc
+
+
 def _mk_pipeline(
     spec_waves,
     items,
@@ -262,3 +271,127 @@ def test_flow_extra_prompt_preserved_when_upstream_context_disabled():
     env = pe._item_env(detail, item, [], {}, "explicit flow prompt")
     assert env["WORKAGENT_PIPELINE_EXTRA_PROMPT"] == "explicit flow prompt"
     assert "WORKAGENT_PIPELINE_UPSTREAM_JSON" not in env
+
+
+def test_retry_persists_options_and_forwards_to_build_item_command():
+    waves = [{"wave_index": 0, "name": "w0"}]
+    items = [
+        {
+            "item_id": "f1",
+            "wave_index": 0,
+            "kind": "flow",
+            "ref": "r#1",
+            "canonical_target": "t1",
+            "repo_key": "r1",
+            "spec_json": '{"template":"std"}',
+        }
+    ]
+    p = _mk_pipeline(waves, items, [])
+    store.update_pipeline_item(p["id"], "f1", status="failed", flow_id=42, error="boom")
+    store.update_pipeline(p["id"], status="failed")
+
+    pe.retry_pipeline(p["id"], item_id="f1", fresh_retry=True, spawn=False)
+    it = store.get_pipeline(p["id"])["items"][0]
+    assert it["retry_fresh"] is True
+    assert it["retry_prompt"] == ""
+
+    seen_cmds: list[list[str]] = []
+
+    def _fake_spawn(item, cmd, env, log_fh):
+        seen_cmds.append(cmd)
+        return _FakeProc(0)
+
+    status = pe.run_coordinator(p["id"], spawner=_fake_spawn, poll_interval=0.0)
+    assert status == "done"
+    assert "--resume" in seen_cmds[0] and "42" in seen_cmds[0]
+    assert "--fresh-retry" in seen_cmds[0]
+    # Cleared after launch
+    it_after = store.get_pipeline(p["id"])["items"][0]
+    assert it_after["retry_fresh"] is False
+
+
+def test_child_stdout_json_captures_flow_id_and_run_id(tmp_path):
+    waves = [{"wave_index": 0, "name": "w0"}]
+    items = [
+        {
+            "item_id": "f1",
+            "wave_index": 0,
+            "kind": "flow",
+            "ref": "r#1",
+            "canonical_target": "t1",
+            "repo_key": "r1",
+            "spec_json": '{"template":"std"}',
+        }
+    ]
+    p = _mk_pipeline(waves, items, [])
+    out_file = tmp_path / "child.stdout.json"
+    out_file.write_text('{"flow_id": 99, "run_id": 321}\n', encoding="utf-8")
+
+    class _StdoutProc(_FakeProc):
+        _stdout_path = out_file
+
+    status = pe.run_coordinator(
+        p["id"],
+        spawner=lambda item, cmd, env, log_fh: _StdoutProc(0),
+        poll_interval=0.0,
+    )
+    assert status == "done"
+    it = store.get_pipeline(p["id"])["items"][0]
+    assert it["flow_id"] == 99
+    assert it["run_id"] == 321
+    assert it["outputs"]["flow_id"] == 99
+    assert it["outputs"]["run_id"] == 321
+
+
+def test_hook_template_rendering_uses_shlex_quote():
+    seen: list[str] = []
+    wave = {
+        "wave_index": 0,
+        "pre_wave": [{"cmd": "echo {{items.a.branch}}", "repo": ""}],
+    }
+    p = _mk_pipeline([{"wave_index": 0, "name": "w0"}], [], [])
+    outputs = {"a": {"status": "done", "branch": "feat/$(touch /tmp/pwn); echo hi"}}
+    ok, err = pe.run_wave_hooks(
+        p["id"],
+        wave,
+        "pre_wave",
+        ["/tmp/repo"],
+        runner=lambda cmd, cwd, log_fh: (seen.append(cmd) or (0, "")),
+        outputs_by_item=outputs,
+        item_meta={"a": {}},
+    )
+    assert ok is True and err == ""
+    assert seen == ["echo 'feat/$(touch /tmp/pwn); echo hi'"]
+
+
+def test_cancel_pipeline_escalates_sigterm_to_sigkill():
+    import signal
+
+    waves = [{"wave_index": 0, "name": "w0"}]
+    items = [
+        {
+            "item_id": "a",
+            "wave_index": 0,
+            "kind": "action",
+            "ref": "r#1",
+            "canonical_target": "t1",
+            "repo_key": "r1",
+            "spec_json": '{"action":"sync"}',
+        }
+    ]
+    p = _mk_pipeline(waves, items, [])
+    store.update_pipeline(p["id"], status="running", coordinator_pid=5001)
+    store.update_pipeline_item(p["id"], "a", status="running", child_pid=5002)
+
+    signals: list[tuple[int, int]] = []
+    pe.cancel_pipeline(
+        p["id"],
+        kill_fn=lambda pid, sig: signals.append((pid, sig)),
+        pid_alive=lambda pid: True,
+        grace_seconds=0.0,
+    )
+    assert (5002, signal.SIGTERM) in signals
+    assert (5001, signal.SIGTERM) in signals
+    assert (5002, signal.SIGKILL) in signals
+    assert (5001, signal.SIGKILL) in signals
+    assert store.get_pipeline(p["id"])["status"] == "cancelled"

@@ -6,7 +6,7 @@ import re
 import sys
 from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import yaml
 
@@ -349,6 +349,7 @@ def render_template_string(
     outputs_by_item: dict[str, dict[str, Any]],
     *,
     item_meta: dict[str, dict[str, Any]] | None = None,
+    quote_fn: Callable[[str], str] | None = None,
 ) -> str:
     """Replace ``{{items.<id>.<field>}}`` placeholders with upstream output values."""
     if not template or "{{" not in template:
@@ -363,13 +364,15 @@ def render_template_string(
                 raise PipelineSpecError(
                     f"required upstream item {item_id!r} was skipped; cannot resolve {{{{items.{item_id}.{field}}}}}"
                 )
-            return ""
+            return quote_fn("") if quote_fn is not None else ""
         val = out.get(field, "")
         if val is None:
-            return ""
-        if isinstance(val, list):
-            return ",".join(str(x) for x in val)
-        return str(val)
+            rendered = ""
+        elif isinstance(val, list):
+            rendered = ",".join(str(x) for x in val)
+        else:
+            rendered = str(val)
+        return quote_fn(rendered) if quote_fn is not None else rendered
 
     return INTERP_RE.sub(_replace, template)
 

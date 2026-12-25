@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from . import pipeline_outputs as po
 from . import pipeline_spec as ps
 from . import store
 
@@ -17,25 +18,14 @@ SEQUENTIAL_ACTIONS = frozenset({"sync", "cleanup", "release"})
 HARNESS_ACTIONS = frozenset({"start", "review", "fix-comments", "prodtest", "action", "fix-ci"})
 HEARTBEAT_INTERVAL_SECONDS = 5.0
 
+pipelines_dir = po.pipelines_dir
+pipeline_log_path = po.pipeline_log_path
+upstream_snapshot_path = po.upstream_snapshot_path
+item_stdout_path = po.item_stdout_path
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def pipelines_dir() -> Path:
-    p = store.config_dir() / "pipelines"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
-
-
-def pipeline_log_path(pipeline_id: str) -> Path:
-    return pipelines_dir() / f"{pipeline_id}.log"
-
-
-def upstream_snapshot_path(pipeline_id: str, item_id: str) -> Path:
-    d = pipelines_dir() / pipeline_id
-    d.mkdir(parents=True, exist_ok=True)
-    return d / f"upstream-{item_id}.json"
 
 
 def _heartbeat_stale_seconds() -> float:
@@ -167,51 +157,25 @@ def build_item_command(
 
 
 def _default_spawner(item: dict[str, Any], cmd: list[str], env: dict[str, str], log_fh) -> Any:
-    return subprocess.Popen(
-        cmd,
-        stdin=subprocess.DEVNULL,
-        stdout=log_fh,
-        stderr=log_fh,
-        env=env,
-        start_new_session=True,
-    )
-
-
-def collect_item_outputs(item: dict[str, Any]) -> dict[str, Any]:
-    """Collect structured outputs for a completed pipeline item."""
-    out: dict[str, Any] = {
-        "status": str(item.get("status") or "done"),
-        "flow_id": item.get("flow_id"),
-        "run_id": item.get("run_id"),
-        "worktree_ref": "",
-        "branch": "",
-        "pr_url": "",
-        "merged_sha": "",
-        "artifact_ids": [],
-    }
-    target = str(item.get("canonical_target") or "").strip()
+    pipeline_id = str(item.get("pipeline_id") or env.get("WORKAGENT_PIPELINE_ID") or "")
+    item_id = str(item.get("item_id") or env.get("WORKAGENT_PIPELINE_ITEM_ID") or "")
+    out_path = item_stdout_path(pipeline_id, item_id) if pipeline_id and item_id else None
+    out_fh = open(out_path, "w", encoding="utf-8") if out_path is not None else log_fh
     try:
-        links = store.load_links(include_inactive=True, include_deleted=True)
-        entry = links.get(target) if target else None
-        if isinstance(entry, dict):
-            out["worktree_ref"] = target
-            out["branch"] = str(entry.get("branch") or "")
-            out["pr_url"] = str(entry.get("pr_url") or "")
-            out["merged_sha"] = str(entry.get("merged_sha") or "")
-    except Exception:
-        pass
-    if out["worktree_ref"]:
-        try:
-            arts = store.list_artifacts(worktree_ref=out["worktree_ref"])
-            started = str(item.get("started_at") or "")
-            out["artifact_ids"] = [
-                str(a["id"])
-                for a in arts
-                if not started or str(a.get("updated_at") or "") >= started
-            ]
-        except Exception:
-            pass
-    return out
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=out_fh,
+            stderr=log_fh,
+            env=env,
+            start_new_session=True,
+        )
+    finally:
+        if out_fh is not log_fh:
+            out_fh.close()
+    if out_path is not None:
+        proc._stdout_path = out_path  # type: ignore[attr-defined]
+    return proc
 
 
 def _upstream_deps_for(detail: dict[str, Any]) -> dict[str, list[str]]:
@@ -316,8 +280,27 @@ def run_coordinator(
                 if cur_item is None:
                     continue
                 now = _now_iso()
+                stdout_path = getattr(proc, "_stdout_path", None)
+                if stdout_path is not None and Path(stdout_path).is_file():
+                    try:
+                        captured = Path(stdout_path).read_text(encoding="utf-8", errors="replace")
+                        if captured:
+                            log_fh.write(f"[item:{iid}:stdout]\n{captured}\n")
+                            log_fh.flush()
+                    except OSError:
+                        pass
+                flow_id, run_id = pc.extract_child_ids(
+                    Path(stdout_path) if stdout_path is not None else None,
+                    str(cur_item.get("kind") or ""),
+                )
+                id_updates: dict[str, Any] = {}
+                if flow_id is not None:
+                    id_updates["flow_id"] = flow_id
+                if run_id is not None:
+                    id_updates["run_id"] = run_id
+                merged_item = {**cur_item, **id_updates}
                 if rc == 0:
-                    outs = collect_item_outputs({**cur_item, "status": "done"})
+                    outs = pc.collect_item_outputs({**merged_item, "status": "done"})
                     store.update_pipeline_item(
                         pipeline_id,
                         iid,
@@ -325,9 +308,10 @@ def run_coordinator(
                         outputs_json=outs,
                         finished_at=now,
                         error="",
+                        **id_updates,
                     )
                 else:
-                    outs = collect_item_outputs({**cur_item, "status": "failed"})
+                    outs = pc.collect_item_outputs({**merged_item, "status": "failed"})
                     store.update_pipeline_item(
                         pipeline_id,
                         iid,
@@ -335,6 +319,7 @@ def run_coordinator(
                         outputs_json=outs,
                         finished_at=now,
                         error=f"exit code {rc}",
+                        **id_updates,
                     )
 
             detail = store.get_pipeline(pipeline_id)
@@ -385,7 +370,8 @@ def run_coordinator(
                 if cur_wave.get("pre_wave") and cur_wave.get("hook_status") != "done":
                     repos = sorted({_repo_path_for(i.get("repo_key") or "") for i in wave_items if i.get("repo_key")})
                     ok, err = pc.run_wave_hooks(
-                        pipeline_id, cur_wave, "pre_wave", repos, log_fh=log_fh, runner=hook_runner
+                        pipeline_id, cur_wave, "pre_wave", repos, log_fh=log_fh, runner=hook_runner,
+                        outputs_by_item=outputs_by_item, item_meta=item_meta,
                     )
                     if not ok:
                         store.update_pipeline_wave(pipeline_id, wi, status="failed", hook_status="failed", hook_phase="pre_wave", hook_error=err)
@@ -443,6 +429,8 @@ def run_coordinator(
                         rendered_ref=rendered_ref,
                         rendered_extra_prompt=rendered_extra,
                         rendered_args=rendered_args,
+                        retry_fresh=bool(item.get("retry_fresh")),
+                        retry_prompt=str(item.get("retry_prompt") or ""),
                         repo_scope=_repo_path_for(rkey),
                     )
                     env = _item_env(detail, item, dep_ids, outputs_by_item, rendered_extra)
@@ -455,6 +443,8 @@ def run_coordinator(
                         status="running",
                         attempt_number=int(item.get("attempt_number") or 0) + 1,
                         child_pid=getattr(proc, "pid", None),
+                        retry_fresh=0,
+                        retry_prompt="",
                         started_at=_now_iso(),
                         error="",
                     )
@@ -473,7 +463,8 @@ def run_coordinator(
                     if cur_wave.get("post_wave"):
                         repos = sorted({_repo_path_for(i.get("repo_key") or "") for i in w_items if i.get("repo_key")})
                         ok, err = pc.run_wave_hooks(
-                            pipeline_id, cur_wave, "post_wave", repos, log_fh=log_fh, runner=hook_runner
+                            pipeline_id, cur_wave, "post_wave", repos, log_fh=log_fh, runner=hook_runner,
+                            outputs_by_item=outputs_by_item, item_meta=item_meta,
                         )
                         if not ok:
                             store.update_pipeline_wave(pipeline_id, wi, status="failed", hook_status="failed", hook_phase="post_wave", hook_error=err)

@@ -281,6 +281,24 @@ def pipeline_pause(
     _print_result(out, json_output)
 
 
+def _wait_for_pipeline(pipeline_id: str, json_output: bool) -> None:
+    while True:
+        cur = store.get_pipeline(pipeline_id)
+        if cur is None:
+            _fail(f"pipeline {pipeline_id} disappeared", EXIT_GENERAL)
+        st = cur["status"]
+        if st == "done":
+            _print_result(cur, json_output)
+            raise typer.Exit(EXIT_OK)
+        if st in ("paused", "waiting_approval"):
+            _print_result(cur, json_output)
+            raise typer.Exit(EXIT_USAGE)
+        if st in ("failed", "cancelled"):
+            _print_result(cur, json_output)
+            raise typer.Exit(EXIT_GENERAL)
+        time.sleep(0.25)
+
+
 @pipeline_app.command("resume")
 @_catch_harness_errors
 def pipeline_resume(
@@ -293,6 +311,9 @@ def pipeline_resume(
         out = pc.resume_pipeline(pipeline_id, spawn=True)
     except (store.PipelineNotFoundError, store.PipelineConflictError) as exc:
         _fail(str(exc), EXIT_USAGE)
+    if not detach:
+        _wait_for_pipeline(pipeline_id, json_output)
+        return
     _print_result(out, json_output)
 
 
@@ -317,6 +338,9 @@ def pipeline_retry(
         )
     except (store.PipelineNotFoundError, store.PipelineConflictError, store.PipelineValidationError) as exc:
         _fail(str(exc), EXIT_USAGE)
+    if not detach:
+        _wait_for_pipeline(pipeline_id, json_output)
+        return
     _print_result(out, json_output)
 
 
@@ -367,6 +391,9 @@ def pipeline_approve_gate(
         out = pc.approve_pipeline_gate(pipeline_id, spawn=True)
     except (store.PipelineNotFoundError, store.PipelineConflictError) as exc:
         _fail(str(exc), EXIT_USAGE)
+    if not detach:
+        _wait_for_pipeline(pipeline_id, json_output)
+        return
     _print_result(out, json_output)
 
 

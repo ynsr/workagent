@@ -18,7 +18,9 @@ Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, deco
 - Always pass `--json` when parsing CLI output (stdout = JSON/data only; logs and errors go to stderr) and `--yes` / `--no-tty` for non-interactive execution.
 - Preview destructive operations (`cleanup`, `release`, `rollback apply`) with `--dry-run --json` before executing, and never run `release` unless explicitly authorized.
 
-## 1. Discovery & Inspection Commands
+## Instructions
+
+### 1. Discovery & Inspection Commands
 
 - `workagent status [<ref>] [--refresh-pr] --json` — inspect active worktrees, branches, PRs/MRs, CI, and display status.
 - `workagent candidates [--repo <repo>] [--issues-days 30] --json` — inspect unlinked open PRs/MRs and recent issues.

@@ -725,6 +725,8 @@ def _migrate_pipelines(conn) -> None:
         "child_pid INTEGER, "
         "flow_id INTEGER, "
         "run_id INTEGER, "
+        "retry_fresh INTEGER NOT NULL DEFAULT 0, "
+        "retry_prompt TEXT NOT NULL DEFAULT '', "
         "outputs_json TEXT NOT NULL DEFAULT '{}', "
         "error TEXT NOT NULL DEFAULT '', "
         "skip_reason TEXT NOT NULL DEFAULT '', "
@@ -733,6 +735,17 @@ def _migrate_pipelines(conn) -> None:
         "updated_at TEXT NOT NULL, "
         "UNIQUE (pipeline_id, item_id))"
     )
+    _item_cols = {
+        r[1] for r in conn.execute("PRAGMA table_info(pipeline_items)").fetchall()
+    }
+    if "retry_fresh" not in _item_cols:
+        conn.execute(
+            "ALTER TABLE pipeline_items ADD COLUMN retry_fresh INTEGER NOT NULL DEFAULT 0"
+        )
+    if "retry_prompt" not in _item_cols:
+        conn.execute(
+            "ALTER TABLE pipeline_items ADD COLUMN retry_prompt TEXT NOT NULL DEFAULT ''"
+        )
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_pipeline_items_pipeline "
         "ON pipeline_items(pipeline_id, wave_index)"

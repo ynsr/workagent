@@ -1,16 +1,24 @@
 """Pipeline hooks, approval gates, crash reconciliation, control primitives, and summary artifact."""
 from __future__ import annotations
 
+import json
 import os
+import shlex
 import signal
 import subprocess
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
 
 from . import pipeline_engine as pe
+from . import pipeline_outputs as po
+from . import pipeline_spec as ps
 from . import store
 from . import store_artifacts
+
+collect_item_outputs = po.collect_item_outputs
+extract_child_ids = po.extract_child_ids
 
 
 def _now_iso() -> str:
@@ -25,6 +33,8 @@ def run_wave_hooks(
     *,
     log_fh=None,
     runner: Callable[[str, str, Any], tuple[int, str]] | None = None,
+    outputs_by_item: dict[str, dict[str, Any]] | None = None,
+    item_meta: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[bool, str]:
     """Execute ``pre_wave`` or ``post_wave`` hooks for a wave."""
     hooks = wave.get(phase) or []
@@ -37,6 +47,13 @@ def run_wave_hooks(
         cmd = str(hook.get("cmd") or "").strip()
         if not cmd:
             continue
+        if outputs_by_item is not None and "{{" in cmd:
+            try:
+                cmd = ps.render_template_string(
+                    cmd, outputs_by_item, item_meta=item_meta, quote_fn=shlex.quote
+                )
+            except ps.PipelineSpecError as exc:
+                return False, str(exc)
         explicit_repo = str(hook.get("repo") or "").strip()
         targets = [pe._repo_path_for(explicit_repo)] if explicit_repo else (repos or [os.getcwd()])
         for cwd in targets:
@@ -225,11 +242,12 @@ def retry_pipeline(
         targets = [i for i in detail["items"] if i["status"] in ("failed", "paused")]
 
     for it in targets:
-        # Persist retry options for #364 delegation when coordinator launches it
         store.update_pipeline_item(
             pipeline_id,
             it["item_id"],
             status="pending",
+            retry_fresh=int(bool(fresh_retry)),
+            retry_prompt=prompt or "",
             error="",
             finished_at="",
         )
@@ -267,6 +285,8 @@ def cancel_pipeline(
     pipeline_id: str,
     *,
     kill_fn: Callable[[int, int], None] | None = None,
+    pid_alive: Callable[[int | None], bool] | None = None,
+    grace_seconds: float | None = None,
 ) -> dict[str, Any]:
     detail = store.get_pipeline(pipeline_id)
     if detail is None:
@@ -274,10 +294,23 @@ def cancel_pipeline(
     if detail["status"] in store.PIPELINE_TERMINAL_STATUSES:
         return detail
     killer = kill_fn or (lambda pid, sig: os.killpg(pid, sig))
+    is_alive = pid_alive or pe._default_pid_alive
+    if grace_seconds is None:
+        if kill_fn is not None and pid_alive is None:
+            grace_seconds = 0.0
+        else:
+            try:
+                from .web_runs import CANCEL_GRACE
+                grace_seconds = float(CANCEL_GRACE)
+            except Exception:
+                grace_seconds = 10.0
+
     store.update_pipeline(pipeline_id, control_state="cancelling")
+    target_pids: list[int] = []
     for it in detail["items"]:
         cpid = it.get("child_pid")
         if it["status"] == "running" and cpid:
+            target_pids.append(int(cpid))
             try:
                 killer(int(cpid), signal.SIGTERM)
             except OSError:
@@ -288,10 +321,25 @@ def cancel_pipeline(
             )
     coord_pid = detail.get("coordinator_pid")
     if coord_pid:
+        target_pids.append(int(coord_pid))
         try:
             killer(int(coord_pid), signal.SIGTERM)
         except OSError:
             pass
+
+    if target_pids:
+        deadline = time.monotonic() + max(0.0, grace_seconds)
+        while time.monotonic() < deadline:
+            if not any(is_alive(p) for p in target_pids):
+                break
+            time.sleep(0.05)
+        for p in target_pids:
+            if is_alive(p):
+                try:
+                    killer(p, signal.SIGKILL)
+                except OSError:
+                    pass
+
     for w in detail.get("waves") or []:
         if w["status"] not in ("done", "failed"):
             store.update_pipeline_wave(pipeline_id, w["wave_index"], status="cancelled", finished_at=_now_iso())

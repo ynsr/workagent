@@ -5,6 +5,7 @@ from typing import Any
 
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from . import pipeline_controls as pc
 from . import pipeline_engine as pe
@@ -84,7 +85,7 @@ def register_pipelines_routes(app: FastAPI) -> None:
         status: str | None = Query(None),
         limit: int = Query(50, ge=1, le=500),
     ):
-        return {"pipelines": store.list_pipelines(status=status, limit=limit)}
+        return {"pipelines": await run_in_threadpool(store.list_pipelines, status=status, limit=limit)}
 
     @app.post("/api/pipelines")
     async def api_create_pipeline(request: Request):
@@ -108,7 +109,9 @@ def register_pipelines_routes(app: FastAPI) -> None:
         force = bool(body.get("force", False))
         skip_remote = bool(body.get("skip_remote_check", False))
         dry_run = bool(body.get("dry_run", False))
-        report = pf.run_preflight(raw_spec, force=force, skip_remote_check=skip_remote)
+        report = await run_in_threadpool(
+            pf.run_preflight, raw_spec, force=force, skip_remote_check=skip_remote
+        )
         if not report["ok"]:
             if report["collision"]:
                 raise _err(409, "target_collision", "; ".join(report["errors"]))
@@ -128,16 +131,20 @@ def register_pipelines_routes(app: FastAPI) -> None:
             except (TypeError, ValueError) as exc:
                 raise _err(400, "invalid_parent_run_id", "parent_run_id must be an integer") from exc
 
-        p = _persist_pipeline(
-            report, raw_spec=raw_spec, template_label=tpl_label, parent_run_id=parent_run_id
+        p = await run_in_threadpool(
+            _persist_pipeline,
+            report,
+            raw_spec=raw_spec,
+            template_label=tpl_label,
+            parent_run_id=parent_run_id,
         )
-        pe.spawn_coordinator(p["id"])
-        detail = store.get_pipeline(p["id"])
+        await run_in_threadpool(pe.spawn_coordinator, p["id"])
+        detail = await run_in_threadpool(store.get_pipeline, p["id"])
         return JSONResponse(status_code=201, content={"pipeline": detail})
 
     @app.get("/api/pipelines/{pipeline_id}")
     async def api_get_pipeline(pipeline_id: str):
-        detail = store.get_pipeline(pipeline_id)
+        detail = await run_in_threadpool(store.get_pipeline, pipeline_id)
         if detail is None:
             raise _err(404, "not_found", f"unknown pipeline: {pipeline_id}")
         return {"pipeline": detail}
@@ -145,7 +152,7 @@ def register_pipelines_routes(app: FastAPI) -> None:
     @app.delete("/api/pipelines/{pipeline_id}")
     async def api_delete_pipeline(pipeline_id: str):
         try:
-            deleted = store.delete_pipeline(pipeline_id)
+            deleted = await run_in_threadpool(store.delete_pipeline, pipeline_id)
         except store.PipelineConflictError as exc:
             raise _err(409, "conflict", str(exc)) from exc
         if not deleted:
@@ -155,7 +162,7 @@ def register_pipelines_routes(app: FastAPI) -> None:
     @app.post("/api/pipelines/{pipeline_id}/pause")
     async def api_pause_pipeline(pipeline_id: str):
         try:
-            return {"pipeline": pc.pause_pipeline(pipeline_id)}
+            return {"pipeline": await run_in_threadpool(pc.pause_pipeline, pipeline_id)}
         except store.PipelineNotFoundError as exc:
             raise _err(404, "not_found", str(exc)) from exc
         except store.PipelineConflictError as exc:
@@ -164,7 +171,7 @@ def register_pipelines_routes(app: FastAPI) -> None:
     @app.post("/api/pipelines/{pipeline_id}/resume")
     async def api_resume_pipeline(pipeline_id: str):
         try:
-            return {"pipeline": pc.resume_pipeline(pipeline_id, spawn=True)}
+            return {"pipeline": await run_in_threadpool(pc.resume_pipeline, pipeline_id, spawn=True)}
         except store.PipelineNotFoundError as exc:
             raise _err(404, "not_found", str(exc)) from exc
         except store.PipelineConflictError as exc:
@@ -174,7 +181,8 @@ def register_pipelines_routes(app: FastAPI) -> None:
     async def api_retry_pipeline(pipeline_id: str, request: Request):
         body = await _json_body(request)
         try:
-            out = pc.retry_pipeline(
+            out = await run_in_threadpool(
+                pc.retry_pipeline,
                 pipeline_id,
                 item_id=str(body.get("item_id")).strip() if body.get("item_id") else None,
                 fresh_retry=bool(body.get("fresh_retry", False)),
@@ -197,8 +205,11 @@ def register_pipelines_routes(app: FastAPI) -> None:
             raise _err(400, "missing_item_id", "'item_id' is required")
         try:
             return {
-                "pipeline": pc.skip_pipeline_item(
-                    pipeline_id, item_id, reason=str(body.get("reason") or "")
+                "pipeline": await run_in_threadpool(
+                    pc.skip_pipeline_item,
+                    pipeline_id,
+                    item_id,
+                    reason=str(body.get("reason") or ""),
                 )
             }
         except store.PipelineNotFoundError as exc:
@@ -209,14 +220,14 @@ def register_pipelines_routes(app: FastAPI) -> None:
     @app.post("/api/pipelines/{pipeline_id}/cancel")
     async def api_cancel_pipeline(pipeline_id: str):
         try:
-            return {"pipeline": pc.cancel_pipeline(pipeline_id)}
+            return {"pipeline": await run_in_threadpool(pc.cancel_pipeline, pipeline_id)}
         except store.PipelineNotFoundError as exc:
             raise _err(404, "not_found", str(exc)) from exc
 
     @app.post("/api/pipelines/{pipeline_id}/approve-gate")
     async def api_approve_gate(pipeline_id: str):
         try:
-            return {"pipeline": pc.approve_pipeline_gate(pipeline_id, spawn=True)}
+            return {"pipeline": await run_in_threadpool(pc.approve_pipeline_gate, pipeline_id, spawn=True)}
         except store.PipelineNotFoundError as exc:
             raise _err(404, "not_found", str(exc)) from exc
         except store.PipelineConflictError as exc:

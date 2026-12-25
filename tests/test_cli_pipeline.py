@@ -92,3 +92,31 @@ def test_pipeline_template_cli_roundtrip(tmp_path):
         cli.app, ["pipeline", "template", "delete", "release_tpl", "--yes", "--json"]
     )
     assert r3.exit_code == 0
+
+
+def test_pipeline_controls_no_detach_waits_for_completion(monkeypatch):
+    from workagent import pipeline_controls as pc
+
+    monkeypatch.setattr(pipeline_engine, "spawn_coordinator", lambda pid: 12345)
+    for cmd_name, init_status in [
+        ("resume", "paused"),
+        ("retry", "failed"),
+        ("approve-gate", "waiting_approval"),
+    ]:
+        p = store.create_pipeline(
+            name=f"p-{cmd_name}", spec={"name": "p", "waves": []}, waves=[], items=[], edges=[]
+        )
+        store.update_pipeline(p["id"], status=init_status)
+        waited: list[str] = []
+
+        def _fake_wait(pid, json_output):
+            waited.append(pid)
+            return None
+
+        monkeypatch.setattr("workagent.cli_pipeline._wait_for_pipeline", _fake_wait)
+        res = runner.invoke(
+            cli.app, ["pipeline", cmd_name, p["id"], "--no-detach", "--json"]
+        )
+        assert res.exit_code == 0, f"{cmd_name}: {res.output}"
+        assert waited == [p["id"]]
+    assert pc is not None

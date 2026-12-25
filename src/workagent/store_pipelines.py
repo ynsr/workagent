@@ -35,6 +35,7 @@ _WAVE_UPDATE_COLS = frozenset({
 })
 _ITEM_UPDATE_COLS = frozenset({
     "status", "attempt_number", "child_pid", "flow_id", "run_id",
+    "retry_fresh", "retry_prompt",
     "outputs_json", "error", "skip_reason", "started_at", "finished_at",
     "canonical_target", "repo_key", "ref",
 })
@@ -153,6 +154,8 @@ def _item_dict(row: sqlite3.Row) -> dict[str, Any]:
         "child_pid": row["child_pid"],
         "flow_id": row["flow_id"],
         "run_id": row["run_id"],
+        "retry_fresh": bool(row["retry_fresh"]),
+        "retry_prompt": row["retry_prompt"],
         "outputs": _json_loads(row["outputs_json"], {}),
         "outputs_json": row["outputs_json"],
         "error": row["error"],
