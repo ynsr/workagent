@@ -4,7 +4,9 @@ from __future__ import annotations
 import os
 import re
 import signal
+import sqlite3
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -140,6 +142,18 @@ def resolve_timeout_settings(
     }
 
 
+def _parse_iso_epoch(raw: Any) -> float | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return float(dt.timestamp())
+    except ValueError:
+        return None
+
+
 def latest_activity_epoch(paths: list[Path], *, floor_epoch: float) -> float:
     """Return max ``st_mtime`` across item-scoped *paths*, floored at *floor_epoch*."""
     latest = float(floor_epoch)
@@ -152,6 +166,95 @@ def latest_activity_epoch(paths: list[Path], *, floor_epoch: float) -> float:
         except OSError:
             continue
     return latest
+
+
+def probe_item_activity_epoch(
+    paths: list[Path],
+    *,
+    floor_epoch: float,
+    flow_id: int | None = None,
+    run_id: int | None = None,
+    db_path: Path | None = None,
+) -> float:
+    """Return max activity epoch across item files, child transcripts, and DB rows."""
+    latest = float(floor_epoch)
+    probe_paths: list[Path] = [Path(p) for p in paths if p is not None]
+
+    def _bump_iso(val: Any) -> None:
+        nonlocal latest
+        ep = _parse_iso_epoch(val)
+        if ep is not None and ep > latest:
+            latest = ep
+
+    if flow_id or run_id:
+        try:
+            from . import store_sqlite as _sq
+
+            db = db_path if db_path is not None else _sq.db_path()
+            if db.exists():
+                conn = _sq.connect(db)
+                conn.row_factory = sqlite3.Row
+                try:
+                    item_run_ids: set[int] = set()
+
+                    def _collect_runs(rrows: list[sqlite3.Row]) -> None:
+                        for rrow in rrows:
+                            item_run_ids.add(int(rrow["id"]))
+                            fp = str(rrow["file_path"] or "").strip()
+                            if fp:
+                                probe_paths.append(Path(fp))
+                            _bump_iso(rrow["created_at"])
+                            _bump_iso(rrow["finished_at"])
+
+                    if flow_id and int(flow_id) > 0:
+                        fid = int(flow_id)
+                        frow = conn.execute(
+                            "SELECT created_at, modified_at FROM flows WHERE id = ?",
+                            (fid,),
+                        ).fetchone()
+                        if frow is not None:
+                            _bump_iso(frow["created_at"])
+                            _bump_iso(frow["modified_at"])
+                        _collect_runs(
+                            conn.execute(
+                                "SELECT id, file_path, created_at, finished_at FROM runs "
+                                "WHERE flow_id = ? AND command != 'orchestrate'",
+                                (fid,),
+                            ).fetchall()
+                        )
+                    if run_id and int(run_id) > 0:
+                        rid = int(run_id)
+                        _collect_runs(
+                            conn.execute(
+                                "SELECT id, file_path, created_at, finished_at FROM runs "
+                                "WHERE (id = ? OR parent_run_id = ?) AND command != 'orchestrate'",
+                                (rid, rid),
+                            ).fetchall()
+                        )
+                    if item_run_ids:
+                        ids_list = sorted(item_run_ids)
+                        ph = ",".join("?" for _ in ids_list)
+                        ev_row = conn.execute(
+                            f"SELECT MAX(created_at) AS max_ts FROM run_events "
+                            f"WHERE run_id IN ({ph}) OR step_run_id IN ({ph})",
+                            ids_list + ids_list,
+                        ).fetchone()
+                        if ev_row is not None and ev_row["max_ts"] is not None:
+                            ev_ep = float(ev_row["max_ts"])
+                            if ev_ep > latest:
+                                latest = ev_ep
+                finally:
+                    conn.close()
+        except Exception:
+            pass
+
+    seen: set[Path] = set()
+    unique_paths: list[Path] = []
+    for p in probe_paths:
+        if p not in seen:
+            seen.add(p)
+            unique_paths.append(p)
+    return latest_activity_epoch(unique_paths, floor_epoch=latest)
 
 
 def evaluate_item_timeout(

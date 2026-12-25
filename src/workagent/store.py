@@ -1471,6 +1471,7 @@ from .store_pipelines import (  # noqa: E402,F401
     generate_pipeline_id,
     get_pipeline,
     get_pipeline_template,
+    link_active_pipeline_item,
     list_pipeline_templates,
     list_pipelines,
     update_pipeline,
