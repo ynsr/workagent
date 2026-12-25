@@ -77,7 +77,10 @@ CREATE TABLE IF NOT EXISTS runs (
   input_tokens INTEGER,
   output_tokens INTEGER,
   cached_tokens INTEGER,
-  cost_usd REAL);
+  cost_usd REAL,
+  retry_of_run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,
+  attempt_number INTEGER NOT NULL DEFAULT 1,
+  failure_phase TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS issue_cache (
   source TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL,
   fetched_at TEXT NOT NULL);
@@ -371,6 +374,29 @@ def _migrate_runs_parent(conn) -> None:
             "ALTER TABLE runs ADD COLUMN parent_run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL")
     if "step_index" not in cols:
         conn.execute("ALTER TABLE runs ADD COLUMN step_index INTEGER")
+
+
+def _migrate_runs_retry_lineage(conn) -> None:
+    """Runs gains retry_of_run_id, attempt_number, and failure_phase (#364)."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(runs)")}
+    if not cols:
+        return
+    if "retry_of_run_id" not in cols:
+        conn.execute(
+            "ALTER TABLE runs ADD COLUMN retry_of_run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL"
+        )
+    if "attempt_number" not in cols:
+        conn.execute(
+            "ALTER TABLE runs ADD COLUMN attempt_number INTEGER NOT NULL DEFAULT 1"
+        )
+    if "failure_phase" not in cols:
+        conn.execute(
+            "ALTER TABLE runs ADD COLUMN failure_phase TEXT NOT NULL DEFAULT ''"
+        )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_runs_retry_of ON runs(retry_of_run_id)"
+        " WHERE retry_of_run_id IS NOT NULL"
+    )
 
 
 def _migrate_runs_telemetry(conn) -> None:
@@ -1445,7 +1471,8 @@ MAX_RUN_OUTPUT_LINES = 10000
 
 #: Allowed values for runs.session_type — an enum, never free text (NULL = unknown).
 SESSION_TYPES = ("start", "review", "sync", "fix_comments", "custom_action",
-                 "flow", "prodtest_plan", "prodtest_run", "fix_ci",
+                 "flow", "flow_pre_execution", "flow_post_execution",
+                 "prodtest_plan", "prodtest_run", "fix_ci",
                  "cleanup", "release", "rollback")
 
 #: Allowed values for runs.state — the lifecycle of one execution row.
@@ -1618,7 +1645,10 @@ def insert_run(path: Path, command: str, args: list[str],
                input_tokens: int | None = None,
                output_tokens: int | None = None,
                cached_tokens: int | None = None,
-               cost_usd: float | None = None) -> int:
+               cost_usd: float | None = None,
+               retry_of_run_id: int | None = None,
+               attempt_number: int = 1,
+               failure_phase: str = "") -> int:
     """Insert one execution row; returns its id.
 
     A run owns its transcript identity (``worktree_ref``, harness,
@@ -1638,6 +1668,10 @@ def insert_run(path: Path, command: str, args: list[str],
     if state not in RUN_STATES:
         raise ValueError(f"state must be one of {', '.join(RUN_STATES)}"
                          f" (got {state!r})")
+    from .errors import FAILURE_PHASES
+    if failure_phase not in FAILURE_PHASES:
+        raise ValueError(f"failure_phase must be one of {', '.join(repr(p) for p in FAILURE_PHASES)}"
+                         f" (got {failure_phase!r})")
     init_db(path)
     created = datetime.now(timezone.utc).isoformat()
     out_lines = list(output or [])
@@ -1675,7 +1709,8 @@ def insert_run(path: Path, command: str, args: list[str],
              "session_type", "metadata", "state", "continued_from_run_id",
              "parent_run_id", "step_index",
              "finished_at", "duration_ms", "model_id", "effort",
-             "input_tokens", "output_tokens", "cached_tokens", "cost_usd"]
+             "input_tokens", "output_tokens", "cached_tokens", "cost_usd",
+             "retry_of_run_id", "attempt_number", "failure_phase"]
     vals: list = [command, json.dumps(args), exit_code, created,
                   "\n".join(lines), 1 if truncated else 0,
                   json.dumps(validation or {}), worktree_ref or None,
@@ -1683,7 +1718,8 @@ def insert_run(path: Path, command: str, args: list[str],
                   session_type, json.dumps(metadata or {}), state,
                   continued_from_run_id, parent_run_id, step_index,
                   finished_at or "", duration_ms, model_id or "", effort or "",
-                  input_tokens, output_tokens, cached_tokens, cost_usd]
+                  input_tokens, output_tokens, cached_tokens, cost_usd,
+                  retry_of_run_id, int(attempt_number or 1), failure_phase or ""]
     with connect(path) as conn:
         if env_parent and parent_run_id is not None:
             if conn.execute("SELECT 1 FROM runs WHERE id = ?",
@@ -1741,7 +1777,8 @@ def finish_run(path: Path, run_id: int, state: str, *,
                input_tokens: int | None = None,
                output_tokens: int | None = None,
                cached_tokens: int | None = None,
-               cost_usd: float | None = None) -> None:
+               cost_usd: float | None = None,
+               failure_phase: str | None = None) -> None:
     """Set a run's terminal state (finished/failed/preview/unknown) and optional telemetry."""
     if state not in ("finished", "failed", "preview", "unknown"):
         raise ValueError(f"unknown run state: {state!r}")
@@ -1785,8 +1822,35 @@ def finish_run(path: Path, run_id: int, state: str, *,
         if cost_usd is not None:
             sets.append("cost_usd = ?")
             vals.append(float(cost_usd))
+        if failure_phase is not None:
+            from .errors import FAILURE_PHASES
+            if failure_phase not in FAILURE_PHASES:
+                raise ValueError(
+                    f"failure_phase must be one of {', '.join(repr(p) for p in FAILURE_PHASES)}"
+                    f" (got {failure_phase!r})"
+                )
+            sets.append("failure_phase = ?")
+            vals.append(failure_phase)
         conn.execute(f"UPDATE runs SET {', '.join(sets)} WHERE id = ?",
                      (*vals, run_id))
+
+
+def set_run_failure_phase(path: Path, run_id: int, failure_phase: str) -> None:
+    """Backfill failure_phase on a run row when not yet set (#364)."""
+    from .errors import FAILURE_PHASES
+    if failure_phase not in FAILURE_PHASES:
+        raise ValueError(
+            f"failure_phase must be one of {', '.join(repr(p) for p in FAILURE_PHASES)}"
+            f" (got {failure_phase!r})"
+        )
+    if not failure_phase or not path.exists():
+        return
+    with connect(path) as conn:
+        conn.execute(
+            "UPDATE runs SET failure_phase = ? WHERE id = ?"
+            " AND (failure_phase IS NULL OR failure_phase = '')",
+            (failure_phase, int(run_id)),
+        )
 
 
 def adopt_run(path: Path, run_id: int, *,
@@ -2168,7 +2232,8 @@ def list_runs(path: Path, limit: int = 200,
              " r.metadata, r.continued_from_run_id,"
              " r.parent_run_id, r.step_index,"
              " r.finished_at, r.duration_ms, r.model_id, r.effort,"
-             " r.input_tokens, r.output_tokens, r.cached_tokens, r.cost_usd"
+             " r.input_tokens, r.output_tokens, r.cached_tokens, r.cost_usd,"
+             " r.retry_of_run_id, r.attempt_number, r.failure_phase"
              " FROM runs r LEFT JOIN worktrees w ON w.ref_key = r.worktree_ref")
         clauses: list[str] = []
         params: list[object] = []
@@ -2196,7 +2261,8 @@ def runs_by_parent(path: Path, parent_run_id: int,
              " r.file_path, r.worktree_ref,"
              " r.session_type, r.state, r.harness_name, r.initiator_command,"
              " r.metadata, r.continued_from_run_id,"
-             " r.parent_run_id, r.step_index"
+             " r.parent_run_id, r.step_index,"
+             " r.retry_of_run_id, r.attempt_number, r.failure_phase"
              " FROM runs r LEFT JOIN worktrees w ON w.ref_key = r.worktree_ref")
         if not include_deleted_worktrees:
             q += " WHERE " + _NOT_DELETED + " AND r.parent_run_id = ?"
@@ -2204,6 +2270,52 @@ def runs_by_parent(path: Path, parent_run_id: int,
             q += " WHERE r.parent_run_id = ?"
         q += " ORDER BY r.id DESC"
         return [_run_dict(r) for r in conn.execute(q, (parent_run_id,)).fetchall()]
+
+
+def latest_step_run(path: Path, flow_id: int, *,
+                    step_index: int | None = None,
+                    session_type: str | None = None) -> dict | None:
+    """Latest run row for a flow step (by step_index) or flow hook (by session_type)."""
+    if not path.exists():
+        return None
+    with connect(path) as conn:
+        conn.row_factory = sqlite3.Row
+        if step_index is not None:
+            row = conn.execute(
+                "SELECT r.* FROM runs r WHERE r.flow_id = ? AND r.step_index = ?"
+                " ORDER BY r.id DESC LIMIT 1",
+                (int(flow_id), int(step_index)),
+            ).fetchone()
+        elif session_type:
+            row = conn.execute(
+                "SELECT r.* FROM runs r WHERE r.flow_id = ? AND r.step_index IS NULL"
+                " AND r.session_type = ? ORDER BY r.id DESC LIMIT 1",
+                (int(flow_id), session_type),
+            ).fetchone()
+        else:
+            return None
+    return _run_dict(row) if row is not None else None
+
+
+def retried_by_map(path: Path, run_ids: list[int]) -> dict[int, int]:
+    """Map retry_of_run_id -> latest child retry runs.id for the given run IDs."""
+    if not path.exists() or not run_ids:
+        return {}
+    ids = [int(i) for i in run_ids if i is not None]
+    if not ids:
+        return {}
+    placeholders = ", ".join("?" for _ in ids)
+    out: dict[int, int] = {}
+    with connect(path) as conn:
+        for parent_id, child_id in conn.execute(
+            f"SELECT retry_of_run_id, MAX(id) FROM runs"
+            f" WHERE retry_of_run_id IN ({placeholders})"
+            f" GROUP BY retry_of_run_id",
+            ids,
+        ):
+            if parent_id is not None and child_id is not None:
+                out[int(parent_id)] = int(child_id)
+    return out
 
 
 def find_web_run(path: Path, web_run_id: str) -> dict | None:
@@ -2889,7 +3001,8 @@ def _schema_current(path: Path) -> bool:
                 "session_type", "metadata", "state",
                 "continued_from_run_id", "parent_run_id", "step_index",
                 "finished_at", "duration_ms", "model_id", "effort",
-                "input_tokens", "output_tokens", "cached_tokens", "cost_usd"} <= cols:
+                "input_tokens", "output_tokens", "cached_tokens", "cost_usd",
+                "retry_of_run_id", "attempt_number", "failure_phase"} <= cols:
             return False
         fks = list(conn.execute("PRAGMA foreign_key_list(runs)"))
         if any(r[2] == "sessions" for r in fks):
@@ -3098,6 +3211,7 @@ def init_db(path: Path, defer_backfill: bool = False) -> Path:
                 _migrate_change_log(conn)
                 _migrate_run_events(conn)
                 _migrate_backfill_parent_worktree_ref(conn)
+                _migrate_runs_retry_lineage(conn)
         except sqlite3.OperationalError as e:
             last = e
             if "locked" not in str(e).lower():

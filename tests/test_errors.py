@@ -88,3 +88,28 @@ def test_run_cmd_honors_env_file_no_proxy(tmp_path, monkeypatch):
     E.run_cmd("gh", "pr", "list", echo=False)
     child = seen.get("env") or {}
     assert child.get("NO_PROXY", "") == "localhost,chat.jibit.cloud"
+
+
+def test_harness_error_default_failure_phase():
+    err = E.HarnessError("boom")
+    assert err.exit_code == 1
+    assert err.failure_phase == ""
+
+
+def test_harness_error_explicit_failure_phase():
+    for phase in E.FAILURE_PHASES:
+        err = E.HarnessError("boom", exit_code=1, failure_phase=phase)
+        assert err.failure_phase == phase
+
+
+def test_harness_error_rejects_unknown_failure_phase():
+    import pytest
+
+    with pytest.raises(ValueError, match="failure_phase"):
+        E.HarnessError("boom", failure_phase="invalid_phase")
+
+
+def test_harness_timeout_is_harness_phase():
+    err = E.HarnessTimeout("timed out")
+    assert err.exit_code == 1
+    assert err.failure_phase == "harness"

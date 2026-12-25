@@ -187,7 +187,7 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
     "flow list": ("--json", "--csv"),
     "flow show": ("--json",),
     "flow schema": ("--json",),
-    "flow run": ("--dry-run", "--json", "--acp", "--no-auto-register"),
+    "flow run": ("--dry-run", "--json", "--acp", "--no-auto-register", "--fresh-retry"),
     "backup export": ("--json",),
     "backup import": ("--yes", "--json"),
     "backup run-scheduled": ("--json",),
@@ -261,7 +261,7 @@ VAL_FLAGS: dict[str, tuple[str, ...]] = {
     "flow template compose": ("--from", "--name"),
     "flow template suggest-icon": ("--name", "--label", "--steps", "--pre-execution", "--post-execution", "--used-icons", "--harness"),
     "flow list": ("--worktree",),
-    "flow run": ("--resume", "--from-step", "--steps", "--harness", "--run-mode", "--model", "--effort"),
+    "flow run": ("--resume", "--from-step", "--steps", "--harness", "--run-mode", "--model", "--effort", "--prompt"),
     "backup export": ("--path",),
     "backup import": (),
     "backup run-scheduled": ("--keep",),
@@ -503,6 +503,25 @@ def _validate_args(command: str, args: list[str], body_force: bool = False) -> N
             raise
         except Exception:
             pass
+    if sub == "flow run":
+        has_resume = has_prompt = has_fresh = False
+        _fi = 0
+        while _fi < len(rest):
+            _tok = rest[_fi]
+            _name = _tok.split("=", 1)[0]
+            if _name == "--resume":
+                has_resume = True
+            elif _name == "--prompt":
+                has_prompt = True
+            elif _tok == "--fresh-retry":
+                has_fresh = True
+            _fi += 2 if (_name in vals and "=" not in _tok) else 1
+        if has_prompt and not has_resume:
+            raise ApiError("bad_arg", "--prompt requires --resume <flow_id>", 400)
+        if has_fresh and not has_resume:
+            raise ApiError("bad_arg", "--fresh-retry requires --resume <flow_id>", 400)
+        if has_prompt and has_fresh:
+            raise ApiError("bad_arg", "--prompt cannot be combined with --fresh-retry", 400)
     if sub == "tracker add":
         try:
             uidx = rest.index("add")
@@ -591,7 +610,10 @@ def _build_argv(command: str, args: list[str]) -> list[str]:
         # with '-' would be read as the next flag — always use the = form.
         # Same for --overlay-buttons and --ci-ignore: hide-only values
         # (`-adhoc`) and the empty reset (`""`) must survive as one token.
-        if rest[i] in ("--extra-prompt", "--overlay-buttons", "--ci-ignore") and i + 1 < len(rest):
+        if i + 1 < len(rest) and (
+            rest[i] in ("--extra-prompt", "--overlay-buttons", "--ci-ignore")
+            or (rest[i] == "--prompt" and rest[i + 1].startswith("-"))
+        ):
             out.append(f"{rest[i]}={rest[i + 1]}")
             i += 2
         else:

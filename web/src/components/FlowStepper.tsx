@@ -18,6 +18,7 @@ interface StepItem {
   label: string
   status: StepStatus
   runId?: string
+  attemptCount?: number
 }
 
 const KIND_LABELS: Record<string, string> = {
@@ -40,6 +41,12 @@ function stepLabel(kind: string, actionLabel?: string): string {
 }
 
 const HOOK_KINDS = new Set(["pre_execution", "post_execution"])
+
+function maxAttemptCount(flow: FlowRow, idx: number): number {
+  const list = flow.step_attempts?.[String(idx)]
+  if (!list || list.length === 0) return 1
+  return Math.max(...list.map((a) => a.attempt_number || 1), 1)
+}
 const COMPLETED_STATUSES = new Set(["ok", "done", "skipped"])
 
 function deriveSteps(flow: FlowRow): StepItem[] {
@@ -70,7 +77,7 @@ function deriveSteps(flow: FlowRow): StepItem[] {
       else if (res.status === "skipped") status = "skipped"
       else if (res.status === "running") status = "running"
       const runId = flow.step_run_ids?.[String(i)] ?? res.run_id ?? undefined
-      return { label, status, runId }
+      return { label, status, runId, attemptCount: maxAttemptCount(flow, i) }
     })
   }
 
@@ -111,7 +118,7 @@ function deriveSteps(flow: FlowRow): StepItem[] {
         fallbackRunId = res?.run_id ?? undefined
       }
       const runId = flow.step_run_ids?.[String(i)] ?? fallbackRunId
-      return { label, status, runId }
+      return { label, status, runId, attemptCount: maxAttemptCount(flow, i) }
     })
   }
   const completedResults = stepResults.filter((r) => COMPLETED_STATUSES.has(r.status))
@@ -148,7 +155,7 @@ function deriveSteps(flow: FlowRow): StepItem[] {
     }
 
     const runId = flow.step_run_ids?.[String(i)] ?? fallbackRunId
-    items.push({ label, status, runId })
+    items.push({ label, status, runId, attemptCount: maxAttemptCount(flow, i) })
   }
   return items
 }
@@ -196,6 +203,14 @@ export function FlowStepper({
           const stepContent = (
             <>
               <span>{step.label}</span>
+              {(step.attemptCount ?? 1) > 1 ? (
+                <span
+                  className="rounded bg-muted px-1 text-[10px] font-medium text-muted-foreground"
+                  title={`${step.attemptCount} attempts`}
+                >
+                  ×{step.attemptCount}
+                </span>
+              ) : null}
               <span aria-hidden className={g.cls}>
                 {g.char}
               </span>

@@ -135,27 +135,33 @@ def _default_harness_invoke(key: str, entry: dict, cfg: RecoveryConfig, prompt: 
     branch = str(entry.get("branch", "") or "")
     _guard_harness(key, wt)
     mode = "acp" if cfg.run_mode == "acp" else "headless"
-    _run_harness(
-        cfg.harness or store.default_harness(),
-        prompt,
-        wt,
-        repo,
-        True,
-        mode == "headless",
-        {
-            "command": "cleanup",
-            "key": key,
-            "branch": branch,
-            "session_metadata": {"action": "cleanup_fix_tests", "mode": mode},
-        },
-        cfg.json_output,
-        run_key=key,
-        env_file=cfg.env_file,
-        acp=(mode == "acp"),
-        run_mode=mode,
-        model=cfg.model,
-        effort=cfg.effort,
-    )
+    try:
+        _run_harness(
+            cfg.harness or store.default_harness(),
+            prompt,
+            wt,
+            repo,
+            True,
+            mode == "headless",
+            {
+                "command": "cleanup",
+                "key": key,
+                "branch": branch,
+                "session_metadata": {"action": "cleanup_fix_tests", "mode": mode},
+            },
+            cfg.json_output,
+            run_key=key,
+            env_file=cfg.env_file,
+            acp=(mode == "acp"),
+            run_mode=mode,
+            model=cfg.model,
+            effort=cfg.effort,
+        )
+    except HarnessError as e:
+        if not e.failure_phase:
+            raise HarnessError(str(e), exit_code=e.exit_code,
+                               failure_phase="harness") from e
+        raise
 
 
 def run_tests_with_autofix(

@@ -356,7 +356,7 @@ export function RunDetail() {
 
   return (
     <div>
-      {run.parent_run_id || run.worktree_ref ? (
+      {run.parent_run_id || run.worktree_ref || run.retry_of_run_id || run.retried_by_run_id || (run.attempt_number ?? 1) > 1 ? (
         <nav
           aria-label="Run context"
           className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
@@ -386,6 +386,36 @@ export function RunDetail() {
               <span className="font-mono text-foreground/80">{run.worktree_ref}</span>
             </Link>
           ) : null}
+          {(run.attempt_number ?? 1) > 1 || run.retry_of_run_id ? (
+            <>
+              <span aria-hidden className="text-border">·</span>
+              <span>
+                Attempt #{run.attempt_number ?? 1}
+                {run.retry_of_run_id ? (
+                  <>
+                    {" · "}
+                    <Link
+                      to={`/runs/${run.retry_of_run_id}`}
+                      className="font-mono text-primary underline-offset-2 hover:underline"
+                    >
+                      retry of {run.retry_of_run_id}
+                    </Link>
+                  </>
+                ) : null}
+              </span>
+            </>
+          ) : null}
+          {run.retried_by_run_id ? (
+            <>
+              <span aria-hidden className="text-border">·</span>
+              <Link
+                to={`/runs/${run.retried_by_run_id}`}
+                className="font-mono text-primary underline-offset-2 hover:underline"
+              >
+                Retried by {run.retried_by_run_id}
+              </Link>
+            </>
+          ) : null}
         </nav>
       ) : null}
 
@@ -393,6 +423,11 @@ export function RunDetail() {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             {state ? <RunStateBadge state={state} /> : null}
+            {run.failure_phase ? (
+              <span className="rounded border px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                {run.failure_phase}
+              </span>
+            ) : null}
             <h1 className="text-[22px] font-semibold tracking-tight">
               {kindLabel} · <span className="font-mono font-medium">{shortId(runId)}</span>
             </h1>

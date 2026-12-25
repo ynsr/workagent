@@ -46,6 +46,45 @@ def test_api_issues_missing_cli(client, monkeypatch):
     assert called == []
 
 
+def test_api_runs_expose_retry_lineage_fields(client):
+    """GET /api/runs and GET /api/runs/{id} expose retry_of_run_id, attempt_number, failure_phase, and retried_by_run_id (#364)."""
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    r1 = sq.insert_run(
+        db, "review", ["k1"], 1, state="failed",
+        session_type="review", step_index=0,
+        attempt_number=1, failure_phase="harness",
+    )
+    r2 = sq.insert_run(
+        db, "review", ["k1"], 0, state="finished",
+        session_type="review", step_index=0,
+        retry_of_run_id=r1, attempt_number=2, failure_phase="",
+    )
+
+    list_resp = client.get("/api/runs")
+    assert list_resp.status_code == 200
+    by_id = {item["id"]: item for item in list_resp.json()}
+    assert by_id[f"db-{r1}"]["retry_of_run_id"] is None
+    assert by_id[f"db-{r1}"]["attempt_number"] == 1
+    assert by_id[f"db-{r1}"]["failure_phase"] == "harness"
+    assert by_id[f"db-{r1}"]["retried_by_run_id"] == f"db-{r2}"
+    assert by_id[f"db-{r2}"]["retry_of_run_id"] == f"db-{r1}"
+    assert by_id[f"db-{r2}"]["attempt_number"] == 2
+    assert by_id[f"db-{r2}"]["retried_by_run_id"] is None
+
+    det_r1 = client.get(f"/api/runs/db-{r1}")
+    assert det_r1.status_code == 200
+    assert det_r1.json()["retried_by_run_id"] == f"db-{r2}"
+    assert det_r1.json()["failure_phase"] == "harness"
+
+    det_r2 = client.get(f"/api/runs/db-{r2}")
+    assert det_r2.status_code == 200
+    assert det_r2.json()["retry_of_run_id"] == f"db-{r1}"
+    assert det_r2.json()["attempt_number"] == 2
+
+
 def test_api_issues_force_bypasses_cache(client, monkeypatch):
     """?force=true is a non-blocking alias that enqueues a background refresh."""
     enqueued: list[tuple[str, str]] = []
@@ -1050,3 +1089,23 @@ def test_api_flows_shows_deleted_worktree_when_filtered(client):
 
     filtered = client.get("/api/flows?worktree=wt-del").json()["flows"]
     assert [f["id"] for f in filtered] == [fl["id"]]
+
+
+def test_web_args_validate_flow_run_recovery_flags():
+    import pytest
+    from workagent.web_args import ApiError, _validate_args
+
+    with pytest.raises(ApiError) as e1:
+        _validate_args("flow", ["run", "tpl", "ref", "--prompt", "hi"])
+    assert e1.value.status == 400 and "--resume" in e1.value.message
+
+    with pytest.raises(ApiError) as e2:
+        _validate_args("flow", ["run", "tpl", "ref", "--fresh-retry"])
+    assert e2.value.status == 400 and "--resume" in e2.value.message
+
+    with pytest.raises(ApiError) as e3:
+        _validate_args("flow", ["run", "--resume", "5", "--prompt", "hi", "--fresh-retry"])
+    assert e3.value.status == 400 and "--fresh-retry" in e3.value.message
+
+    _validate_args("flow", ["run", "--resume", "5", "--prompt", "hi"])
+    _validate_args("flow", ["run", "--resume", "5", "--fresh-retry"])

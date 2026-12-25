@@ -1357,3 +1357,86 @@ def test_pr_cache_single_row_update_does_not_churn_other_rows(isolated_config):
     pr_events = [e for e in events if e["table"] == "pr_cache"]
     assert len(pr_events) == 1
     assert "/repo\x1ffeat/one" in pr_events[0]["row_key"]
+
+
+def test_runs_retry_lineage_schema_and_migration_idempotent(tmp_path):
+    db = tmp_path / "state.db"
+    sq.init_db(db)
+    assert sq._schema_current(db) is True
+    with sq.connect(db) as conn:
+        sq._migrate_runs_retry_lineage(conn)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(runs)")}
+        assert {"retry_of_run_id", "attempt_number", "failure_phase"} <= cols
+        idxs = {r[1] for r in conn.execute("PRAGMA index_list(runs)")}
+        assert "idx_runs_retry_of" in idxs
+
+
+def test_insert_finish_and_lineage_helpers(tmp_path):
+    from workagent import store_flows as sf
+
+    db = tmp_path / "state.db"
+    sq.init_db(db)
+    flow = sf.create_flow(db, template_label="t", worktree_ref="")
+    fid = flow["id"]
+
+    r1 = sq.insert_run(
+        db, "start", ["X"], None, state="running",
+        flow_id=fid, step_index=0, session_type="start",
+    )
+    sq.finish_run(db, r1, "failed", exit_code=1, failure_phase="harness")
+    row1 = sq.get_run(db, r1, include_deleted_worktrees=True)
+    assert row1["attempt_number"] == 1
+    assert row1["retry_of_run_id"] is None
+    assert row1["failure_phase"] == "harness"
+
+    # Backfill helper updates failure_phase on an already-failed row when unset
+    r_bf = sq.insert_run(
+        db, "review", ["X"], None, state="running",
+        flow_id=fid, step_index=1, session_type="review",
+    )
+    sq.finish_run(db, r_bf, "failed", exit_code=1)
+    sq.set_run_failure_phase(db, r_bf, "harness")
+    assert sq.get_run(db, r_bf, include_deleted_worktrees=True)["failure_phase"] == "harness"
+    # Does not overwrite an already-set phase
+    sq.set_run_failure_phase(db, r_bf, "deterministic")
+    assert sq.get_run(db, r_bf, include_deleted_worktrees=True)["failure_phase"] == "harness"
+
+    r2 = sq.insert_run(
+        db, "start", ["X"], None, state="running",
+        flow_id=fid, step_index=0, session_type="start",
+        retry_of_run_id=r1, attempt_number=2,
+    )
+    sq.finish_run(db, r2, "finished", exit_code=0)
+
+    latest = sq.latest_step_run(db, fid, step_index=0)
+    assert latest is not None and latest["id"] == r2
+    assert sq.retried_by_map(db, [r1, r2]) == {r1: r2}
+
+    listed = sq.list_runs(db, include_deleted_worktrees=True)
+    by_id = {r["id"]: r for r in listed}
+    assert by_id[r2]["retry_of_run_id"] == r1
+    assert by_id[r2]["attempt_number"] == 2
+    assert by_id[r1]["failure_phase"] == "harness"
+
+    hook = sq.insert_run(
+        db, "flow", ["pre_execution"], None, state="running",
+        flow_id=fid, step_index=None, session_type="flow_pre_execution",
+        metadata={"step": "pre_execution"},
+    )
+    sq.finish_run(db, hook, "failed", exit_code=1, failure_phase="pre_execution")
+    latest_hook = sq.latest_step_run(db, fid, session_type="flow_pre_execution")
+    assert latest_hook is not None and latest_hook["id"] == hook
+
+
+def test_retry_of_run_id_set_null_on_parent_delete(tmp_path):
+    db = tmp_path / "state.db"
+    sq.init_db(db)
+    r1 = sq.insert_run(db, "sync", ["X"], 1, state="failed", failure_phase="deterministic")
+    r2 = sq.insert_run(db, "sync", ["X"], 0, state="finished", retry_of_run_id=r1, attempt_number=2)
+    with sq.connect(db) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("DELETE FROM runs WHERE id = ?", (r1,))
+    row2 = sq.get_run(db, r2, include_deleted_worktrees=True)
+    assert row2["retry_of_run_id"] is None
+    assert row2["attempt_number"] == 2
+    assert sq.retried_by_map(db, [r1, r2]) == {}

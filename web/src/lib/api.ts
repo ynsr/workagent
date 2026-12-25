@@ -540,6 +540,14 @@ export interface Run {
   parent_run_id?: string | null
   /** 0-based step index within the parent run (null when unindexed). */
   step_index?: number | null
+  /** Previous attempt run ID when this run is a GitLab-style retry (#364). */
+  retry_of_run_id?: string | null
+  /** 1-based attempt number for this flow step or hook (#364). */
+  attempt_number?: number
+  /** Failure phase attribution ('', 'pre_execution', 'harness', 'post_execution', 'deterministic'). */
+  failure_phase?: string
+  /** Latest child retry run ID when this run was retried (#364). */
+  retried_by_run_id?: string | null
   /** Newest unanswered ACP question (null when none) — drives QuestionCard. */
   pending_question?: PendingQuestion | null
   /** Epoch seconds when the run finished (null while running). */
@@ -627,7 +635,26 @@ export type FlowExecutionMode = "sequential" | "parallel"
 export interface FlowStep { kind: string; action_label?: string; execution_mode?: FlowExecutionMode; config?: Record<string, unknown> }
 export interface FlowTemplateRow { id: number; label: string; name: string; icon?: string; steps: FlowStep[]; pre_execution: string; post_execution: string; parent_labels?: string[]; protected?: boolean; sort_order?: number; dedicated_top_bar?: boolean; dedicated_overlay?: boolean; category?: string; run_immediately?: boolean; default_harness?: string; default_model?: string; default_effort?: string; created_at: string; modified_at: string }
 export interface FlowStepResult { kind: string; status: string; detail?: string; run_id?: string | null }
-export interface FlowRow { id: number; template_label: string; worktree_ref: string; repo_snapshot: { repo?: string; launch_ref?: string; default_branch?: string; release_branch?: string }; status: string; current_step: number; step_results: FlowStepResult[]; effective_steps?: FlowStep[] | null; step_run_ids?: Record<string, string>; latest_run_id?: string | null; latest_run_at?: string | null; created_at: string; modified_at: string }
+export interface FlowStepAttempt {
+  run_id: string
+  state: string
+  exit_code: number | null
+  attempt_number: number
+  retry_of_run_id: string | null
+  continued_from_run_id: string | null
+  failure_phase: string
+  created_at: string
+  finished_at: string
+  resumable: boolean
+}
+export interface FlowRecovery {
+  mode: "resume_session" | "retry_step"
+  step_index: number | null
+  phase: string
+  failed_run_id: string | null
+  can_fresh_retry: boolean
+}
+export interface FlowRow { id: number; template_label: string; worktree_ref: string; repo_snapshot: { repo?: string; launch_ref?: string; default_branch?: string; release_branch?: string }; status: string; current_step: number; step_results: FlowStepResult[]; effective_steps?: FlowStep[] | null; step_run_ids?: Record<string, string>; step_attempts?: Record<string, FlowStepAttempt[]>; recovery?: FlowRecovery | null; latest_run_id?: string | null; latest_run_at?: string | null; created_at: string; modified_at: string }
 
 /** Display label for a PR/MR URL: "PR #33" (GitHub) or "MR #42" (GitLab);
  * falls back to the raw URL when the kind cannot be determined. */

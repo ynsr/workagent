@@ -74,28 +74,47 @@ export function Flows() {
   const { activeRepo, setActiveRepo } = useActiveRepo()
   const [detail, setDetail] = useState<FlowRow | null>(null)
   const [resuming, setResuming] = useState(false)
+  const [resumePrompt, setResumePrompt] = useState("")
   const pausedCmd = (detail?.step_results ?? []).find((r) => r.status === "paused")?.detail ?? ""
 
-  async function handleResumeFor(flow: FlowRow, fromStep?: number) {
+  function openDetail(flow: FlowRow) {
+    setResumePrompt("")
+    setDetail(flow)
+  }
+
+  function closeDetail() {
+    setResumePrompt("")
+    setDetail(null)
+  }
+
+  async function handleResumeFor(
+    flow: FlowRow,
+    fromStep?: number,
+    opts?: { prompt?: string; freshRetry?: boolean },
+  ) {
     if (resuming) return
     setResuming(true)
     try {
       const args = ["run", "--resume", String(flow.id)]
       if (fromStep !== undefined) args.push("--from-step", String(fromStep))
+      if (opts?.freshRetry) args.push("--fresh-retry")
+      else if (opts?.prompt?.trim()) args.push("--prompt", opts.prompt.trim())
       const { run_id } = await createRun.mutateAsync({
         command: "flow",
         args,
         confirm: true,
       })
       toast.success(
-        fromStep !== undefined
-          ? `Flow ${flow.template_label} resumed from step ${fromStep}`
-          : `Flow ${flow.template_label} resumed`,
+        opts?.freshRetry
+          ? `Flow ${flow.template_label} retrying fresh`
+          : fromStep !== undefined
+            ? `Flow ${flow.template_label} resumed from step ${fromStep}`
+            : `Flow ${flow.template_label} resumed`,
         {
           action: { label: "View run", onClick: () => navigate(`/runs/${run_id}`) },
         },
       )
-      setDetail(null)
+      closeDetail()
       void refetch()
     } catch (err) {
       toast.error(errorText(err))
@@ -104,9 +123,12 @@ export function Flows() {
     }
   }
 
-  async function handleResume(fromStep?: number) {
+  async function handleResume(
+    fromStep?: number,
+    opts?: { prompt?: string; freshRetry?: boolean },
+  ) {
     if (!detail) return
-    await handleResumeFor(detail, fromStep)
+    await handleResumeFor(detail, fromStep, opts)
   }
   const allRows: FlowRow[] = useMemo(() => {
     const repoList = repos ?? []
@@ -241,7 +263,7 @@ export function Flows() {
                           <Button variant="ghost"
                             type="button"
                             className="underline decoration-dotted underline-offset-2"
-                            onClick={() => setDetail(f)}
+                            onClick={() => openDetail(f)}
                           >
                             #{f.id}
                           </Button>
@@ -275,24 +297,58 @@ export function Flows() {
         </div>
       )}
 
-      {detail ? (
+      {detail ? (() => {
+        const isHook = (k: string) => k === "pre_execution" || k === "post_execution"
+        const stepResults = (detail.step_results ?? []).filter((r) => !isHook(r.kind))
+        const hookAttempts = (["pre_execution", "post_execution"] as const)
+          .map((phase) => ({ phase, list: detail.step_attempts?.[phase] ?? [] }))
+          .filter((h) => h.list.length > 0)
+        const canRecover = detail.status === "paused" || detail.status === "failed"
+        const isResumeSession = canRecover && detail.recovery?.mode === "resume_session"
+        return (
         <ActionDialog
           title={`Flow #${detail.id} — ${detail.template_label}`}
           description={`${detail.worktree_ref || "no worktree yet"} · ${detail.status}`}
-          onClose={() => setDetail(null)}
+          onClose={closeDetail}
           footer={
             <>
-              {detail.status === "paused" ? (
+              {isResumeSession ? (
+                <>
+                  <input
+                    type="text"
+                    value={resumePrompt}
+                    onChange={(e) => setResumePrompt(e.target.value)}
+                    placeholder="Optional follow-up prompt…"
+                    aria-label="Follow-up prompt"
+                    className="h-8 min-w-44 flex-1 rounded-md border bg-background px-2 text-xs"
+                  />
+                  <Button
+                    size="sm"
+                    onClick={() => void handleResume(undefined, { prompt: resumePrompt })}
+                    disabled={resuming}
+                  >
+                    {resuming ? "Resuming…" : "Resume session"}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleResume(undefined, { freshRetry: true })}
+                    disabled={resuming}
+                  >
+                    Fresh retry
+                  </Button>
+                </>
+              ) : canRecover ? (
                 <Button
                   size="sm"
                   onClick={() => void handleResume()}
                   disabled={resuming}
-                  title={pausedCmd ? `Resume from step ${detail.current_step}: ${pausedCmd}` : "Resume from the paused step"}
+                  title={pausedCmd ? `Resume from step ${detail.current_step}: ${pausedCmd}` : "Resume from the failed/paused step"}
                 >
-                  {resuming ? "Resuming…" : "Resume"}
+                  {resuming ? "Resuming…" : detail.status === "failed" ? "Retry step" : "Resume"}
                 </Button>
               ) : null}
-              {detail.status === "paused" && detail.current_step + 1 < Math.max(detail.effective_steps?.length ?? 0, detail.step_results?.length ?? 0) ? (
+              {detail.status === "paused" && detail.current_step + 1 < Math.max(detail.effective_steps?.length ?? 0, stepResults.length) ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -329,8 +385,9 @@ export function Flows() {
             </p>
           ) : null}
           <ol className="grid gap-2">
-            {(detail.step_results ?? []).map((r, i) => {
+            {stepResults.map((r, i) => {
               const stepRunId = detail.step_run_ids?.[String(i)] ?? r.run_id ?? undefined
+              const attempts = detail.step_attempts?.[String(i)] ?? []
               return (
               <li key={i} className="flex items-start gap-2 rounded-md border p-2 text-sm">
                 <StepIcon status={r.status} />
@@ -362,6 +419,30 @@ export function Flows() {
                       </Link>
                     ) : null}
                   </div>
+                  {attempts.length > 1 ? (
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                      <span>Attempts:</span>
+                      {attempts.map((a) => (
+                        <Link
+                          key={a.run_id}
+                          to={`/runs/${encodeURIComponent(a.run_id)}`}
+                          className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px] hover:bg-muted"
+                          title={[a.state, a.failure_phase ? `phase: ${a.failure_phase}` : "", a.retry_of_run_id ? `retry of ${a.retry_of_run_id}` : "", a.continued_from_run_id ? `continued from ${a.continued_from_run_id}` : ""].filter(Boolean).join(" · ")}
+                        >
+                          <span>#{a.attempt_number} ({a.run_id})</span>
+                          <span className="text-[10px] opacity-80">{a.state}</span>
+                          {a.failure_phase ? (
+                            <span className="rounded bg-muted px-1 text-[10px]">{a.failure_phase}</span>
+                          ) : null}
+                          {a.retry_of_run_id ? (
+                            <span className="text-[10px] opacity-80">retry of {a.retry_of_run_id}</span>
+                          ) : a.continued_from_run_id ? (
+                            <span className="text-[10px] opacity-80">cont. {a.continued_from_run_id}</span>
+                          ) : null}
+                        </Link>
+                      ))}
+                    </div>
+                  ) : null}
                   {r.detail ? (
                     <p className="truncate text-muted-foreground" title={r.detail}>
                       {r.detail}
@@ -371,17 +452,38 @@ export function Flows() {
               </li>
               )
             })}
-            {(detail.step_results ?? []).length === 0 ? (
+            {stepResults.length === 0 ? (
               <li className="text-sm text-muted-foreground">No steps executed yet.</li>
             ) : null}
           </ol>
+          {hookAttempts.length > 0 ? (
+            <div className="mt-3 space-y-1.5">
+              <p className="text-xs font-medium text-muted-foreground">Hooks</p>
+              {hookAttempts.map(({ phase, list }) => (
+                <div key={phase} className="flex flex-wrap items-center gap-1.5 rounded-md border p-2 text-xs">
+                  <span className="font-mono">{phase}</span>
+                  {list.map((a) => (
+                    <Link
+                      key={a.run_id}
+                      to={`/runs/${encodeURIComponent(a.run_id)}`}
+                      className="rounded border px-1.5 py-0.5 font-mono text-[11px] hover:bg-muted"
+                      title={a.failure_phase ? `${a.state} · ${a.failure_phase}` : a.state}
+                    >
+                      #{a.attempt_number} ({a.run_id})
+                    </Link>
+                  ))}
+                </div>
+              ))}
+            </div>
+          ) : null}
           {detail.repo_snapshot?.repo ? (
             <p className="text-sm text-muted-foreground">
               Repo snapshot: <span className="font-mono text-[13px]">{detail.repo_snapshot.repo}</span>
             </p>
           ) : null}
         </ActionDialog>
-      ) : null}
+        )
+      })() : null}
     </div>
   )
 }

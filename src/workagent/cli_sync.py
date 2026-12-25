@@ -394,12 +394,18 @@ def _handle_merge_conflict(key: str, wt: str, branch: str, db: str,
                                        harness=selected_harness)
         use_acp = bool(acp or (run_mode or "").strip().lower() == "acp")
         _cli._guard_harness(key, wt)
-        _cli._run_harness(selected_harness, prompt, wt, wt,
-                     no_tty=bool(yes),
-                     launch=not use_acp,
-                     result=result, json_output=json_output, run_key=key,
-                     session_file=session_file, env_file=env_file,
-                     acp=use_acp, run_mode=run_mode, model=model, effort=effort)
+        try:
+            _cli._run_harness(selected_harness, prompt, wt, wt,
+                         no_tty=bool(yes),
+                         launch=not use_acp,
+                         result=result, json_output=json_output, run_key=key,
+                         session_file=session_file, env_file=env_file,
+                         acp=use_acp, run_mode=run_mode, model=model, effort=effort)
+        except HarnessError as e:
+            if not e.failure_phase:
+                raise HarnessError(str(e), exit_code=e.exit_code,
+                                   failure_phase="harness") from e
+            raise
     elif sys.stdin.isatty():
         _fail("aborted (merge left in progress; abort with `git merge --abort`)"
               if merge else "aborted", EXIT_USAGE)

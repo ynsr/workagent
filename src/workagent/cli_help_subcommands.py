@@ -186,8 +186,8 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         panel="Automation & Flows",
         safety=("mutates-local", "mutates-remote", "invokes-harness"),
         required="<template> <ref> (or --resume <flow_id>)",
-        key_flags="--resume, --from-step, --steps, --dry-run, --json, --harness, --acp",
-        constraints="Preview with --dry-run; fresh runs always start a new flow row; pass --resume <id> to resume (optional --from-step N).",
+        key_flags="--resume, --from-step, --prompt, --fresh-retry, --steps, --dry-run, --json, --harness, --acp",
+        constraints="Preview with --dry-run; --resume continues harness session by default (pass --prompt or --fresh-retry; --from-step N restarts from step N).",
         input_shape=(
             "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|fix_ci|cleanup|release|prodtest_run', "
             "execution_mode?: 'sequential|parallel', action_label?: '<str>', config?: {repo, related_repo, use_flow_default, model, effort, harness, acp, ...}}]\n"
