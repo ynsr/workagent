@@ -5,11 +5,11 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
 import time
-import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -414,7 +414,54 @@ def mint_orchestrator_uri(
         path.parent.mkdir(parents=True, exist_ok=True)
         return format_orchestrator_uri(OmpAcpHarness.name, "file", str(path.resolve()))
     if harness == AgyAcpHarness.name:
-        return format_orchestrator_uri(AgyAcpHarness.name, "conversation", f"orch-{safe_scope}-{uuid.uuid4().hex[:8]}")
+        binary = AgyAcpHarness.binary
+        try:
+            from . import backend
+
+            h = backend.get_harness(AgyAcpHarness.name)
+            candidate = getattr(h, "binary", "") or AgyAcpHarness.binary
+            binary = shutil.which(candidate) or candidate
+        except Exception:
+            binary = shutil.which(AgyAcpHarness.binary) or shutil.which(AgyAcpHarness.name) or AgyAcpHarness.binary
+        prompt = bootstrap_prompt or (
+            f"Initialize an orchestrator thread for {safe_scope}. Reply READY and wait for notifications."
+        )
+        run_fn = runner or subprocess.run
+        try:
+            proc = run_fn(
+                [binary, "--dangerously-skip-permissions", "--output-format", "stream-json", f"-p={prompt}"],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+        except Exception as exc:
+            print(f"warning: failed to auto-mint {AgyAcpHarness.name} orchestrator URI for {safe_scope}: {exc}", file=sys.stderr, flush=True)
+            return ""
+        rc = getattr(proc, "returncode", None)
+        stdout = str(getattr(proc, "stdout", "") or "")
+        if rc == 0:
+            for line in stdout.splitlines():
+                s = line.strip()
+                if not s:
+                    continue
+                try:
+                    ev = json.loads(s)
+                except (ValueError, TypeError):
+                    continue
+                if isinstance(ev, dict):
+                    cid = str(ev.get("conversation_id") or "").strip()
+                    if not cid and isinstance(ev.get("result"), dict):
+                        cid = str(ev["result"].get("conversation_id") or "").strip()
+                    if cid:
+                        return format_orchestrator_uri(AgyAcpHarness.name, "conversation", cid)
+        print(
+            f"warning: auto-mint {AgyAcpHarness.name} orchestrator URI for {safe_scope} returned no conversation_id "
+            f"(exit={rc})",
+            file=sys.stderr,
+            flush=True,
+        )
+        return ""
     if harness == GmdHarness.name:
         binary = resolve_gmd_binary()
         prompt = bootstrap_prompt or (

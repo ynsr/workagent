@@ -128,8 +128,51 @@ def test_mint_orchestrator_uri_omp_agy_gmd_and_unknown(isolated_config):
     assert omp_uri.startswith("omp://file/")
     assert "omp/orchestrator/pipeline-pipe_1.jsonl" in omp_uri
 
-    agy_uri = mint_orchestrator_uri("agy", scope="pipeline-pipe_2")
-    assert agy_uri.startswith("agy://conversation/orch-pipeline-pipe_2-")
+    agy_calls: list[list[str]] = []
+
+    def _agy_ok(argv, **kwargs):
+        agy_calls.append(list(argv))
+        out = (
+            json.dumps({"event": "init", "conversation_id": "real-conv-123"}) + "\n"
+            + json.dumps({"event": "result", "result": {"status": "SUCCESS"}}) + "\n"
+        )
+        return subprocess.CompletedProcess(argv, returncode=0, stdout=out, stderr="")
+
+    agy_uri = mint_orchestrator_uri("agy", scope="pipeline-pipe_2", runner=_agy_ok)
+    assert agy_uri == "agy://conversation/real-conv-123"
+    assert len(agy_calls) == 1
+    assert "--dangerously-skip-permissions" in agy_calls[0]
+    assert "--output-format" in agy_calls[0] and "stream-json" in agy_calls[0]
+    assert any(a.startswith("-p=") for a in agy_calls[0])
+    assert "--resume" not in agy_calls[0]
+    assert "--conversation" not in agy_calls[0]
+
+    def _agy_nested(argv, **kwargs):
+        out = json.dumps({"event": "result", "result": {"conversation_id": "nested-conv-456"}}) + "\n"
+        return subprocess.CompletedProcess(argv, returncode=0, stdout=out, stderr="")
+
+    assert mint_orchestrator_uri("agy", scope="pipeline-pipe_2", runner=_agy_nested) == "agy://conversation/nested-conv-456"
+
+    def _agy_nonzero(argv, **kwargs):
+        out = json.dumps({"event": "init", "conversation_id": "should-ignore"}) + "\n"
+        return subprocess.CompletedProcess(argv, returncode=1, stdout=out, stderr="boom")
+
+    assert mint_orchestrator_uri("agy", scope="pipeline-pipe_2", runner=_agy_nonzero) == ""
+
+    def _agy_empty(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, returncode=0, stdout="not json\n{}\n", stderr="")
+
+    assert mint_orchestrator_uri("agy", scope="pipeline-pipe_2", runner=_agy_empty) == ""
+
+    def _agy_timeout(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, timeout=60)
+
+    assert mint_orchestrator_uri("agy", scope="pipeline-pipe_2", runner=_agy_timeout) == ""
+
+    def _agy_oserror(argv, **kwargs):
+        raise OSError("missing binary")
+
+    assert mint_orchestrator_uri("agy", scope="pipeline-pipe_2", runner=_agy_oserror) == ""
 
     def _gmd_ok(argv, **kwargs):
         out = (
