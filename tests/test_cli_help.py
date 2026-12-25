@@ -142,6 +142,7 @@ def test_strict_format_root_group_and_leaf():
         assert field in root_res.output
     assert "watch-and-exec" not in root_res.output
     assert "_run-supervised" not in root_res.output
+    assert "_terminal-wrap" not in root_res.output
 
     flow_res = runner.invoke(app, ["flow", "--help"])
     assert flow_res.exit_code == 0

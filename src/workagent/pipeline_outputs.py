@@ -76,6 +76,8 @@ def extract_child_ids(stdout_path: Path | None, kind: str) -> tuple[int | None, 
 
     flow_id = _as_int(payload.get("flow_id"))
     if flow_id is None and kind == "flow":
+        flow_id = _as_int(payload.get("flow"))
+    if flow_id is None and kind == "flow":
         flow_id = _as_int(payload.get("id"))
     run_id = _as_int(payload.get("run_id"))
     if run_id is None:

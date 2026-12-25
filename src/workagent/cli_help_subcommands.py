@@ -186,8 +186,8 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         panel="Automation & Flows",
         safety=("mutates-local", "mutates-remote", "invokes-harness"),
         required="<template> <ref> (or --resume <flow_id>)",
-        key_flags="--resume, --from-step, --prompt, --fresh-retry, --steps, --dry-run, --json, --harness, --acp, --notify-orchestrator, --notify-on, --step-timeout",
-        constraints="Preview with --dry-run; --resume continues harness session by default (pass --prompt or --fresh-retry; --from-step N restarts from step N).",
+        key_flags="--resume, --from-step, --mark-step-done, --prompt, --fresh-retry, --steps, --dry-run, --json, --harness, --acp, --notify-orchestrator, --notify-on, --step-timeout",
+        constraints="Preview with --dry-run; --resume continues harness session by default (--mark-step-done advances past a paused step; --prompt or --fresh-retry customize retry; --from-step N restarts at step N).",
         env_vars="WORKAGENT_ORCHESTRATOR_URI, WORKAGENT_PIPELINE_ID",
         input_shape=(
             "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|fix_ci|cleanup|release|prodtest_run', "

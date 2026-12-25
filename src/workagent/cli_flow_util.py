@@ -298,6 +298,11 @@ def spawn_terminal_step(kind: str, args: list[str], cwd: str = "",
     keep the command as-is (manual pause). Spawn failure degrades to a
     plain manual pause — the command is always printed either way.
 
+    When running inside a ``flow run`` (``WORKAGENT_FLOW_ID`` set and
+    ``WORKAGENT_TERMINAL_NO_WRAP`` != ``"1"``), wraps the spawned command in
+    ``workagent _terminal-wrap`` with a completion sentinel so ``flow run``
+    tracks the real inner harness lifecycle (#372).
+
     Option A scope: the detached terminal mints its .jsonl seconds after
     we return, so the scope (fresh session id + created parent dir) is
     minted HERE and returned as ``session_scope``/``session_dir``. The
@@ -305,6 +310,7 @@ def spawn_terminal_step(kind: str, args: list[str], cwd: str = "",
     ``adopt_terminal_transcript`` — the file itself is never pre-touched
     (the harness rejects empty transcripts). Best effort: ("", "") on failure.
     """
+    import os as _os
     from . import store as _store
     harness = harness or _store.default_harness()
     scope_file, scope_dir = mint_terminal_scope(kind, branch, harness)
@@ -318,11 +324,59 @@ def spawn_terminal_step(kind: str, args: list[str], cwd: str = "",
     if scope_file:
         base["session_scope"] = scope_file
         base["session_dir"] = scope_dir
+
+    spawn_cmd = full
+    wrap_meta: dict = {}
+    raw_fid = (_os.environ.get("WORKAGENT_FLOW_ID") or "").strip()
+    if raw_fid.isdigit() and _os.environ.get("WORKAGENT_TERMINAL_NO_WRAP") != "1":
+        try:
+            from . import flow_terminal as _ft
+            fid_i = int(raw_fid)
+            raw_step = (_os.environ.get("WORKAGENT_STEP_INDEX") or "0").strip()
+            step_i = int(raw_step) if raw_step.isdigit() else 0
+            raw_rid = (_os.environ.get("WORKAGENT_STEP_RUN_ID") or "0").strip()
+            rid_i = int(raw_rid) if raw_rid.isdigit() else 0
+            raw_total = (_os.environ.get("WORKAGENT_FLOW_TOTAL_STEPS") or "0").strip()
+            total_i = int(raw_total) if raw_total.isdigit() else 0
+            auto_cont = (
+                _os.environ.get("WORKAGENT_STEP_AUTO_CONTINUE") == "1"
+                or _os.environ.get("WORKAGENT_TERMINAL_AUTO_CONTINUE") == "1"
+            )
+            use_tmux = (
+                _os.environ.get("WORKAGENT_STEP_TMUX") == "1"
+                or _os.environ.get("WORKAGENT_TERMINAL_TMUX") == "1"
+            )
+            sentinel = _ft.sentinel_path_for(fid_i, step_i)
+            spawn_cmd = _ft.build_wrapper_command(
+                flow_id=fid_i,
+                step_index=step_i,
+                run_id=rid_i,
+                sentinel=sentinel,
+                parent_pid=_os.getpid(),
+                parent_ticks=_store._proc_start_ticks(_os.getpid()),
+                inner_cmd=full,
+                next_step_kind=_os.environ.get("WORKAGENT_STEP_NEXT_KIND", ""),
+                total_steps=total_i,
+                auto_continue=auto_cont,
+                use_tmux=use_tmux,
+                harness=harness,
+                key=_os.environ.get("WORKAGENT_FLOW_KEY", ""),
+                ref=_os.environ.get("WORKAGENT_FLOW_REF", ""),
+            )
+            wrap_meta = {
+                "terminal_wrapped": True,
+                "sentinel_path": str(sentinel),
+                "wrapped_command": spawn_cmd,
+            }
+        except Exception:
+            spawn_cmd = full
+            wrap_meta = {}
+
     try:
-        tpid = _h.spawn_in_terminal(full, cwd)
+        tpid = _h.spawn_in_terminal(spawn_cmd, cwd)
     except Exception as e:
         return {**base, "terminal_error": str(e)}
-    out = {**base, "terminal_pid": tpid}
+    out = {**base, "terminal_pid": tpid, **wrap_meta}
     if cwd:
         out["terminal_cwd"] = cwd
     return out

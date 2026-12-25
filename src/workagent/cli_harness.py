@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Optional
 
 from . import backend, store
 from .cli_core import _HARNESS_ARGS, _fail, _print_result, app, eprint
@@ -412,6 +413,52 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                 term_cmd = " ".join(shlex.quote(a) for a in watch_shim)
             except Exception:
                 term_cmd = full_cmd
+        if os.environ.get("WORKAGENT_IN_TERMINAL_WRAP") == "1":
+            key_t = run_key or str(result.get("key", "")) or ""
+            claimed_lock = False
+            rc = 1
+            try:
+                if key_t:
+                    blocker = store.record_harness_run(
+                        key_t, harness_name, worktree or fallback_dir,
+                        origin="terminal", pid=os.getpid())
+                    if blocker is not None:
+                        _fail(f"worktree {worktree or fallback_dir} already has a live harness "
+                              f"({blocker['harness']}, pid {blocker['pid']}) — wait for it to "
+                              "finish or kill it", 1)
+                    claimed_lock = True
+                inline_argv = shlex.split(term_cmd)
+                proc_res = subprocess.run(
+                    inline_argv,
+                    cwd=worktree or fallback_dir or None,
+                    check=False,
+                )
+                rc = int(proc_res.returncode)
+            except KeyboardInterrupt:
+                rc = 130
+                raise
+            finally:
+                if claimed_lock and key_t:
+                    try:
+                        store.clear_harness_run(key_t)
+                    except Exception:
+                        pass
+                if rid:
+                    try:
+                        _db_inline = _sq.db_path()
+                        if _db_inline.exists():
+                            _sq.finish_run(
+                                _db_inline, rid,
+                                "finished" if rc == 0 else "failed",
+                                exit_code=rc,
+                            )
+                    except Exception:
+                        pass
+            if rc != 0:
+                raise typer.Exit(rc)
+            result["inline_terminal"] = True
+            _print_result(result, json_output)
+            return
         tpid = spawn_in_terminal(term_cmd, worktree or fallback_dir)
         key_t = run_key or str(result.get("key", "")) or ""
         if key_t:
@@ -1225,6 +1272,48 @@ def watch_and_exec(
         )
         t.start()
         os.execvp(argv[0], argv)
+
+@app.command("_terminal-wrap", hidden=True,
+              context_settings={"allow_extra_args": True,
+                                "ignore_unknown_options": True})
+def terminal_wrap_cmd(
+    ctx: typer.Context,
+    flow_id: int = typer.Option(..., "--flow-id", help="Parent flow id."),
+    step: int = typer.Option(..., "--step", help="0-indexed flow step index."),
+    run_id: int = typer.Option(0, "--run-id", help="SQLite step run id."),
+    sentinel: str = typer.Option(..., "--sentinel", help="Sentinel JSON path."),
+    parent_pid: int = typer.Option(0, "--parent-pid", help="Waiting parent flow-run PID."),
+    parent_ticks: Optional[int] = typer.Option(None, "--parent-ticks", help="Waiting parent process start ticks."),
+    total_steps: int = typer.Option(0, "--total-steps", help="Total steps in flow."),
+    next_step_kind: str = typer.Option("", "--next-step-kind", help="Next step kind label."),
+    auto_continue: bool = typer.Option(False, "--auto-continue", help="Continue without TTY prompt."),
+    tmux: bool = typer.Option(False, "--tmux", help="Wrap inner command in a named tmux session."),
+    harness: str = typer.Option("", "--harness", help="Harness name."),
+    key: str = typer.Option("", "--key", help="Worktree link key."),
+    ref: str = typer.Option("", "--ref", help="Original launch ref."),
+) -> None:
+    """Run an interactive terminal flow step and write a completion sentinel."""
+    from .flow_terminal import run_terminal_wrap as _run_wrap
+    inner = [a for a in (ctx.args or []) if a != "--"]
+    raise SystemExit(
+        _run_wrap(
+            flow_id=flow_id,
+            step_index=step,
+            run_id=run_id,
+            sentinel=Path(sentinel),
+            parent_pid=parent_pid,
+            parent_ticks=parent_ticks,
+            inner_argv=inner,
+            next_step_kind=next_step_kind,
+            total_steps=total_steps,
+            auto_continue=auto_continue,
+            use_tmux=tmux,
+            harness=harness,
+            key=key,
+            ref=ref,
+        )
+    )
+
 
 @app.command("_run-supervised", hidden=True,
               context_settings={"allow_extra_args": True,

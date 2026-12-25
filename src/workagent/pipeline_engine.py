@@ -426,6 +426,20 @@ def run_coordinator(
                         timeout_kind="",
                         **id_updates,
                     )
+                elif rc == 2 and str(cur_item.get("kind") or "") == "flow" and flow_id is not None and (
+                    (store.get_flow(flow_id, include_deleted_worktrees=True) or {}).get("status") == "paused"
+                ):
+                    outs = pc.collect_item_outputs({**merged_item, "status": "paused"})
+                    store.update_pipeline_item(
+                        pipeline_id,
+                        iid,
+                        status="paused",
+                        outputs_json=outs,
+                        finished_at=now,
+                        error="",
+                        timeout_kind="",
+                        **id_updates,
+                    )
                 else:
                     outs = pc.collect_item_outputs({**merged_item, "status": "failed"})
                     err = f"exit code {rc}"

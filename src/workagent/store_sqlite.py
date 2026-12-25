@@ -2778,6 +2778,17 @@ def reconcile_stale_flows(
             finish_run(path, rid, "failed", exit_code=-1)
             reconcile_failed_flow_run(path, rid, -1)
 
+        def _meta_wrapper_alive(meta_obj: object) -> bool:
+            if not isinstance(meta_obj, dict):
+                return False
+            tw_pid = meta_obj.get("terminal_wrapper_pid")
+            if not isinstance(tw_pid, int) or tw_pid <= 0:
+                return False
+            tw_ticks = meta_obj.get("terminal_wrapper_ticks")
+            return _store._pid_alive(tw_pid) and (
+                tw_ticks is None or _store._proc_start_ticks(tw_pid) in (None, tw_ticks)
+            )
+
         # Pass 1b: dead web-run runs (when active_web_ids is known) before Pass 2
         # so their still-running flow-step children are also reconciled.
         if active_web_ids is not None:
@@ -2802,6 +2813,23 @@ def reconcile_stale_flows(
                     if _is_live_web_run_dir(f"db-{rid}") or (
                         wid and wid != f"db-{rid}" and _is_live_web_run_dir(wid)
                     ):
+                        continue
+                    if _meta_wrapper_alive(meta):
+                        continue
+                    child_rows = conn.execute(
+                        "SELECT metadata FROM runs WHERE parent_run_id = ? AND state = 'running'",
+                        (rid,),
+                    ).fetchall()
+                    child_alive = False
+                    for crow in child_rows:
+                        try:
+                            cmeta = json.loads(crow["metadata"] or "{}")
+                        except Exception:
+                            cmeta = {}
+                        if _meta_wrapper_alive(cmeta):
+                            child_alive = True
+                            break
+                    if child_alive:
                         continue
                     dead_web_rids.append((rid, int(row["flow_id"]) if row["flow_id"] is not None else None))
             for rid, fid in dead_web_rids:
@@ -2831,6 +2859,8 @@ def reconcile_stale_flows(
                     or (isinstance(meta, dict) and meta.get("origin") == "flow-step")
                 )
                 if not is_flow_step:
+                    continue
+                if _meta_wrapper_alive(meta):
                     continue
                 pstate = row["parent_state"]
                 if pstate is None or str(pstate) != "running":
@@ -2911,6 +2941,15 @@ def reconcile_stale_flows(
                     has_live = True
                     break
                 if rstate == "running":
+                    tw_pid = meta.get("terminal_wrapper_pid")
+                    tw_ticks = meta.get("terminal_wrapper_ticks")
+                    if isinstance(tw_pid, int) and tw_pid > 0:
+                        tw_alive = _store._pid_alive(tw_pid) and (
+                            tw_ticks is None or _store._proc_start_ticks(tw_pid) in (None, tw_ticks)
+                        )
+                        if tw_alive:
+                            has_live = True
+                            break
                     if active_web_ids is not None and meta.get("origin") == "web-run":
                         if _is_live_web_run_dir(f"db-{rid}") or (
                             wid and wid != f"db-{rid}" and _is_live_web_run_dir(wid)
