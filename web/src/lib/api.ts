@@ -1082,6 +1082,132 @@ export const api = {
     request<{ deleted: string }>(`/api/artifacts/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
+
+  /** GET /api/pipelines — list pipelines with optional status & parent_run_id filters. */
+  pipelines: (filters?: PipelineFilters) =>
+    request<{ pipelines: PipelineSummary[] }>(
+      `/api/pipelines${qs({
+        status: filters?.status || undefined,
+        parent_run_id: filters?.parent_run_id !== undefined ? String(filters.parent_run_id) : undefined,
+        limit: filters?.limit !== undefined ? String(filters.limit) : undefined,
+      })}`,
+    ),
+
+  /** GET /api/pipelines/{id} — enriched pipeline detail. */
+  pipeline: (id: string) =>
+    request<{ pipeline: PipelineDetail }>(`/api/pipelines/${encodeURIComponent(id)}`),
+
+  /** GET /api/pipelines/{id}/log — tail of coordinator log. */
+  pipelineLog: (id: string, tail = 200) =>
+    request<PipelineLogResponse>(
+      `/api/pipelines/${encodeURIComponent(id)}/log${qs({ tail: String(tail) })}`,
+    ),
+
+  /** POST /api/pipelines/parse-spec — read-only JSON/YAML parser and validator. */
+  parsePipelineSpec: (text: string) =>
+    request<PipelineParseSpecResponse>("/api/pipelines/parse-spec", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+
+  /** POST /api/pipelines — dry-run preflight preview or create + launch pipeline. */
+  createPipeline: (input: CreatePipelineInput) =>
+    request<PipelineCreateResponse>("/api/pipelines", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  /** POST /api/pipelines/{id}/pause */
+  pausePipeline: (id: string) =>
+    request<{ pipeline: PipelineDetail }>(`/api/pipelines/${encodeURIComponent(id)}/pause`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  /** POST /api/pipelines/{id}/resume */
+  resumePipeline: (id: string) =>
+    request<{ pipeline: PipelineDetail }>(`/api/pipelines/${encodeURIComponent(id)}/resume`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  /** POST /api/pipelines/{id}/retry */
+  retryPipeline: (
+    id: string,
+    opts?: { item_id?: string; fresh_retry?: boolean; prompt?: string },
+  ) =>
+    request<{ pipeline: PipelineDetail }>(`/api/pipelines/${encodeURIComponent(id)}/retry`, {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
+    }),
+
+  /** POST /api/pipelines/{id}/skip */
+  skipPipelineItem: (id: string, itemId: string, reason = "") =>
+    request<{ pipeline: PipelineDetail }>(`/api/pipelines/${encodeURIComponent(id)}/skip`, {
+      method: "POST",
+      body: JSON.stringify({ item_id: itemId, reason }),
+    }),
+
+  /** POST /api/pipelines/{id}/cancel */
+  cancelPipeline: (id: string) =>
+    request<{ pipeline: PipelineDetail }>(`/api/pipelines/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  /** POST /api/pipelines/{id}/approve-gate */
+  approvePipelineGate: (id: string) =>
+    request<{ pipeline: PipelineDetail }>(`/api/pipelines/${encodeURIComponent(id)}/approve-gate`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  /** DELETE /api/pipelines/{id} */
+  deletePipeline: (id: string) =>
+    request<{ deleted: string }>(`/api/pipelines/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  /** GET /api/pipeline-templates */
+  pipelineTemplates: () =>
+    request<{ templates: PipelineTemplate[] }>("/api/pipeline-templates"),
+
+  /** GET /api/pipeline-templates/{label} */
+  pipelineTemplate: (label: string) =>
+    request<{ template: PipelineTemplate }>(`/api/pipeline-templates/${encodeURIComponent(label)}`),
+
+  /** POST /api/pipeline-templates */
+  createPipelineTemplate: (input: {
+    name: string
+    spec: Record<string, unknown>
+    label?: string
+    description?: string
+  }) =>
+    request<{ template: PipelineTemplate }>("/api/pipeline-templates", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+
+  /** PUT /api/pipeline-templates/{label} */
+  updatePipelineTemplate: (
+    label: string,
+    input: {
+      name?: string
+      description?: string
+      spec?: Record<string, unknown>
+      new_label?: string
+    },
+  ) =>
+    request<{ template: PipelineTemplate }>(`/api/pipeline-templates/${encodeURIComponent(label)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+
+  /** DELETE /api/pipeline-templates/{label} */
+  deletePipelineTemplate: (label: string) =>
+    request<{ deleted: string }>(`/api/pipeline-templates/${encodeURIComponent(label)}`, {
+      method: "DELETE",
+    }),
 }
 
 export type CacheStatus = "fresh" | "stale" | "refreshing" | "error" | "empty"
@@ -1216,4 +1342,227 @@ export async function fetchArtifactText(id: string, version?: number): Promise<s
     throw new Error(`Failed to load artifact content (${res.status})`)
   }
   return res.text()
+}
+
+export type PipelineStatus =
+  | "pending"
+  | "running"
+  | "pausing"
+  | "paused"
+  | "waiting_approval"
+  | "done"
+  | "failed"
+  | "cancelled"
+
+export type PipelineWaveStatus =
+  | "pending"
+  | "running"
+  | "waiting_approval"
+  | "done"
+  | "failed"
+  | "cancelled"
+
+export type PipelineItemStatus =
+  | "pending"
+  | "running"
+  | "done"
+  | "failed"
+  | "paused"
+  | "skipped"
+  | "cancelled"
+
+export interface PipelineHook {
+  cmd: string
+  repo?: string
+}
+
+export interface PipelineApprovalGate {
+  message?: string
+}
+
+export interface PipelineRunRef {
+  id: number
+  state: string
+  command: string
+  worktree_ref: string
+  harness_name: string
+  session_type: string
+  created_at: string
+  finished_at: string
+  exit_code: number | null
+  conversation_id: string
+}
+
+export interface PipelineParentRunRef {
+  id: number
+  command: string
+  state: string
+  worktree_ref: string
+  harness_name: string
+  created_at: string
+  finished_at: string
+}
+
+export interface PipelineSummary {
+  id: string
+  name: string
+  template_label: string
+  spec: Record<string, unknown>
+  status: PipelineStatus
+  control_state: string
+  on_failure: string
+  max_concurrency: number
+  max_per_repo: number
+  coordinator_pid: number | null
+  heartbeat_at: string
+  parent_run_id: number | null
+  waiting_gate_wave: number | null
+  summary_artifact_id: string
+  error: string
+  created_at: string
+  started_at: string
+  finished_at: string
+  updated_at: string
+  wave_count?: number
+  completed_waves?: number
+  item_count?: number
+  done_items?: number
+  failed_items?: number
+  running_items?: number
+  repos?: string[]
+}
+
+export interface PipelineWave {
+  id: number
+  pipeline_id: string
+  wave_index: number
+  name: string
+  status: PipelineWaveStatus
+  on_failure: string
+  approval_gate: PipelineApprovalGate | null
+  approval_gate_json: string
+  approved_at: string
+  pre_wave: PipelineHook[]
+  post_wave: PipelineHook[]
+  hook_status: string
+  hook_phase: string
+  hook_error: string
+  started_at: string
+  finished_at: string
+  updated_at: string
+}
+
+export interface PipelineItem {
+  id: number
+  pipeline_id: string
+  item_id: string
+  wave_index: number
+  kind: "flow" | "action"
+  ref: string
+  canonical_target: string
+  repo_key: string
+  spec: Record<string, unknown>
+  spec_json: string
+  status: PipelineItemStatus
+  attempt_number: number
+  child_pid: number | null
+  flow_id: number | null
+  run_id: number | null
+  retry_fresh: boolean
+  retry_prompt: string
+  outputs: Record<string, unknown>
+  outputs_json: string
+  error: string
+  skip_reason: string
+  started_at: string
+  finished_at: string
+  updated_at: string
+  flow?: FlowRow | null
+  run?: PipelineRunRef | null
+}
+
+export interface PipelineEdge {
+  from: string
+  to: string
+}
+
+export interface PipelineDetail extends PipelineSummary {
+  waves: PipelineWave[]
+  items: PipelineItem[]
+  edges: PipelineEdge[]
+  outputs: Record<string, Record<string, unknown>>
+  parent_run?: PipelineParentRunRef | null
+}
+
+export interface PipelineTemplate {
+  id: number
+  label: string
+  name: string
+  description: string
+  spec: Record<string, unknown>
+  created_at: string
+  modified_at: string
+}
+
+export interface PipelineFilters {
+  status?: string
+  parent_run_id?: number
+  limit?: number
+}
+
+export interface PipelinePreflightWave {
+  wave_index: number
+  name: string
+  items: {
+    item_id: string
+    kind: string
+    ref: string
+    canonical_target?: string
+    repo_key?: string
+    template?: string
+    action?: string
+  }[]
+}
+
+export interface PipelinePreflightResult {
+  ok: true
+  dry_run: true
+  warnings: string[]
+  waves: PipelinePreflightWave[]
+}
+
+export type PipelineCreateResponse =
+  | PipelinePreflightResult
+  | { pipeline: PipelineDetail }
+
+export interface CreatePipelineInput {
+  spec?: Record<string, unknown>
+  template_label?: string
+  name?: string
+  on_failure?: string
+  max_concurrency?: number
+  max_per_repo?: number
+  dry_run?: boolean
+  force?: boolean
+  skip_remote_check?: boolean
+  parent_run_id?: number
+}
+
+export interface PipelineLogResponse {
+  pipeline_id: string
+  lines: string[]
+  truncated: boolean
+  exists: boolean
+}
+
+export interface PipelineParseSpecResponse {
+  spec: Record<string, unknown>
+  normalized: {
+    name: string
+    on_failure: string
+    max_concurrency: number
+    max_per_repo: number
+    waves: Array<Record<string, unknown>>
+    edges: PipelineEdge[]
+  }
 }

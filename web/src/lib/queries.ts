@@ -3,10 +3,13 @@ import type { QueryClient } from "@tanstack/react-query"
 import {
   api,
   type ArtifactFilters,
+  type CreatePipelineInput,
   type CreateRunInput,
+  type PipelineFilters,
   type WorktreeEntry,
   type WorktreeMap,
 } from "./api"
+import { isPipelineActive } from "./pipelines"
 import { getVerbose } from "./settings"
 import { useServerEventsConnected } from "@/hooks/useServerEvents"
 
@@ -53,6 +56,11 @@ export const queryKeys = {
   artifacts: (filters?: ArtifactFilters) =>
     ["artifacts", filters?.worktree_ref ?? "", filters?.prodtest_ref ?? "", filters?.kind ?? "", filters?.name ?? ""] as const,
   artifactDetail: (id: string) => ["artifacts", "detail", id] as const,
+  pipelines: (filters?: PipelineFilters) =>
+    ["pipelines", filters?.status ?? "", filters?.parent_run_id ?? "", filters?.limit ?? ""] as const,
+  pipeline: (id: string) => ["pipelines", "detail", id] as const,
+  pipelineLog: (id: string) => ["pipelines", "log", id] as const,
+  pipelineTemplates: ["pipeline-templates"] as const,
 }
 
 /** Stale-while-revalidate: cached rows render instantly; a background
@@ -554,6 +562,189 @@ export function useClearCache() {
     mutationFn: (name: string) => api.clearCache(name),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.caches })
+    },
+  })
+}
+
+export function usePipelines(filters?: PipelineFilters, enabled = true) {
+  const sseConnected = useServerEventsConnected()
+  return useQuery({
+    queryKey: queryKeys.pipelines(filters),
+    queryFn: () => api.pipelines(filters),
+    enabled,
+    staleTime: 5_000,
+    refetchInterval: (query) => {
+      const list = query.state.data?.pipelines ?? []
+      const anyActive = list.some((p) => isPipelineActive(p.status))
+      return sseConnected && !anyActive ? SSE_FALLBACK_POLL_MS : STATUS_ACTIVE_POLL_MS
+    },
+    refetchIntervalInBackground: false,
+  })
+}
+
+export function usePipeline(id: string | undefined) {
+  const sseConnected = useServerEventsConnected()
+  return useQuery({
+    queryKey: queryKeys.pipeline(id ?? ""),
+    queryFn: () => api.pipeline(id!),
+    enabled: Boolean(id),
+    staleTime: 2_000,
+    refetchInterval: (query) => {
+      const st = query.state.data?.pipeline?.status
+      return sseConnected && !isPipelineActive(st) ? SSE_FALLBACK_POLL_MS : STATUS_ACTIVE_POLL_MS
+    },
+    refetchIntervalInBackground: false,
+  })
+}
+
+export function usePipelineLog(id: string | undefined, enabled = false, tail = 200) {
+  return useQuery({
+    queryKey: queryKeys.pipelineLog(id ?? ""),
+    queryFn: () => api.pipelineLog(id!, tail),
+    enabled: Boolean(id) && enabled,
+    staleTime: 0,
+  })
+}
+
+export function usePipelineTemplates() {
+  return useQuery({
+    queryKey: queryKeys.pipelineTemplates,
+    queryFn: api.pipelineTemplates,
+    staleTime: 30_000,
+  })
+}
+
+export function useCreatePipeline() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: CreatePipelineInput) => api.createPipeline(input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["pipelines"] })
+    },
+  })
+}
+
+export function usePausePipeline() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.pausePipeline(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["pipelines"] })
+    },
+  })
+}
+
+export function useResumePipeline() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.resumePipeline(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["pipelines"] })
+    },
+  })
+}
+
+export function useRetryPipeline() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      id,
+      item_id,
+      fresh_retry,
+      prompt,
+    }: {
+      id: string
+      item_id?: string
+      fresh_retry?: boolean
+      prompt?: string
+    }) => api.retryPipeline(id, { item_id, fresh_retry, prompt }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["pipelines"] })
+    },
+  })
+}
+
+export function useSkipPipelineItem() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, item_id, reason }: { id: string; item_id: string; reason?: string }) =>
+      api.skipPipelineItem(id, item_id, reason ?? ""),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["pipelines"] })
+    },
+  })
+}
+
+export function useCancelPipeline() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.cancelPipeline(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["pipelines"] })
+    },
+  })
+}
+
+export function useApprovePipelineGate() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.approvePipelineGate(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["pipelines"] })
+    },
+  })
+}
+
+export function useDeletePipeline() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.deletePipeline(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["pipelines"] })
+    },
+  })
+}
+
+export function useCreatePipelineTemplate() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: {
+      name: string
+      spec: Record<string, unknown>
+      label?: string
+      description?: string
+    }) => api.createPipelineTemplate(input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.pipelineTemplates })
+    },
+  })
+}
+
+export function useUpdatePipelineTemplate() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      label,
+      ...input
+    }: {
+      label: string
+      name?: string
+      description?: string
+      spec?: Record<string, unknown>
+      new_label?: string
+    }) => api.updatePipelineTemplate(label, input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.pipelineTemplates })
+    },
+  })
+}
+
+export function useDeletePipelineTemplate() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (label: string) => api.deletePipelineTemplate(label),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.pipelineTemplates })
     },
   })
 }

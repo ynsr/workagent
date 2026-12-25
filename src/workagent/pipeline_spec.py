@@ -26,19 +26,9 @@ class PipelineSpecError(ValueError):
     """Raised when a pipeline spec fails parsing or structural/DAG validation."""
 
 
-def load_spec_from_file(path: str) -> dict[str, Any]:
-    """Load a pipeline spec dict from a JSON/YAML file path (or '-' for stdin)."""
-    if path == "-":
-        raw_text = sys.stdin.read()
-        ext = ""
-    else:
-        p = Path(path)
-        if not p.is_file():
-            raise PipelineSpecError(f"pipeline spec file not found: {path}")
-        raw_text = p.read_text(encoding="utf-8")
-        ext = p.suffix.lower()
-
-    if not raw_text.strip():
+def parse_spec_text(raw_text: str, *, ext: str = "") -> dict[str, Any]:
+    """Parse a raw JSON or YAML pipeline spec string into a mapping."""
+    if not isinstance(raw_text, str) or not raw_text.strip():
         raise PipelineSpecError("pipeline spec is empty")
 
     data: Any
@@ -64,6 +54,21 @@ def load_spec_from_file(path: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise PipelineSpecError("pipeline spec root must be a mapping/object")
     return data
+
+
+def load_spec_from_file(path: str) -> dict[str, Any]:
+    """Load a pipeline spec dict from a JSON/YAML file path (or '-' for stdin)."""
+    if path == "-":
+        raw_text = sys.stdin.read()
+        ext = ""
+    else:
+        p = Path(path)
+        if not p.is_file():
+            raise PipelineSpecError(f"pipeline spec file not found: {path}")
+        raw_text = p.read_text(encoding="utf-8")
+        ext = p.suffix.lower()
+
+    return parse_spec_text(raw_text, ext=ext)
 
 
 def parse_wave_shorthand(waves: list[str], *, name: str = "cli-pipeline") -> dict[str, Any]:

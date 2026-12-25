@@ -7,6 +7,7 @@ import {
   FlaskConical,
   FolderGit2,
   GitBranch,
+  Layers,
   LayoutDashboard,
   Library,
   MessageSquare,
@@ -30,6 +31,7 @@ const NAV_TOP_GROUPS = [
   [
     { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
     { to: "/messages", label: "Messages", icon: MessageSquare },
+    { to: "/pipelines", label: "Pipelines", icon: Layers },
     { to: "/runs", label: "Runs & Flows", icon: SquareTerminal },
     { to: "/prodtests", label: "Prodtests", icon: FlaskConical },
     { to: "/library", label: "Automation Library", icon: Library },

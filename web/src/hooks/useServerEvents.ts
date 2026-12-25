@@ -97,6 +97,8 @@ export function useServerEvents(): void {
         void qc.invalidateQueries({ queryKey: ["harnesses", "options"] })
         void qc.invalidateQueries({ queryKey: queryKeys.caches })
         void qc.invalidateQueries({ queryKey: ["artifacts"] })
+        void qc.invalidateQueries({ queryKey: ["pipelines"] })
+        void qc.invalidateQueries({ queryKey: queryKeys.pipelineTemplates })
       }
     }
 
@@ -184,6 +186,14 @@ export function useServerEvents(): void {
           break
         case "artifacts":
           scheduleInvalidate(["artifacts"])
+          break
+        case "pipelines":
+        case "pipeline_waves":
+        case "pipeline_items":
+          scheduleInvalidate(["pipelines"])
+          break
+        case "pipeline_templates":
+          scheduleInvalidate(queryKeys.pipelineTemplates)
           break
         case "prodtest_items":
           scheduleInvalidate(queryKeys.prodtests)
