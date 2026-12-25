@@ -402,6 +402,7 @@ def _maybe_emit_flow_notification(
     notify_uri: str | None = None,
     notify_on: str | None = None,
     error: str = "",
+    timeout_kind: str = "",
     run_id: int | None = None,
 ) -> dict | None:
     """Emit a standalone flow lifecycle notification unless suppressed by a parent pipeline."""
@@ -425,6 +426,7 @@ def _maybe_emit_flow_notification(
             event=event,
             flow_id=int(flow_id),
             run_id=int(run_id) if run_id else None,
+            timeout_kind=timeout_kind,
             error=error,
         )
         return _ns.dispatch_notification_async(
@@ -467,11 +469,28 @@ def flow_run(
     notify_orchestrator = notify_orchestrator if isinstance(notify_orchestrator, str) else None
     notify_on = notify_on if isinstance(notify_on, str) else None
     step_timeout = step_timeout if isinstance(step_timeout, str) else None
+    if notify_orchestrator and notify_orchestrator.strip():
+        from .orchestrator_uri import OrchestratorUriError as _UriErr, parse_orchestrator_uri as _parse_uri
+
+        try:
+            notify_orchestrator = _parse_uri(notify_orchestrator).canonical
+        except _UriErr as _exc:
+            _fail(f"invalid --notify-orchestrator {notify_orchestrator!r}: {_exc}", EXIT_USAGE)
+    if notify_on and notify_on.strip():
+        from .notify_service import VALID_NOTIFY_EVENTS as _VALID_NOTIFY_EVENTS
+
+        _notify_tokens = [t.strip() for t in notify_on.split(",") if t.strip()]
+        _bad_events = [t for t in _notify_tokens if t not in _VALID_NOTIFY_EVENTS]
+        if not _notify_tokens:
+            _fail("invalid --notify-on: must specify at least one event", EXIT_USAGE)
+        if _bad_events:
+            _fail(f"invalid --notify-on event(s): {', '.join(_bad_events)}", EXIT_USAGE)
+    _step_timeout_s: int | None = None
     if step_timeout:
         from .pipeline_watchdog import parse_duration_seconds as _parse_dur
 
         try:
-            _parse_dur(step_timeout)
+            _step_timeout_s = _parse_dur(step_timeout)
         except ValueError as _exc:
             _fail(f"invalid --step-timeout {step_timeout!r}: {_exc}", EXIT_USAGE)
     if harness:
@@ -689,6 +708,10 @@ def flow_run(
     _flow_terminal = False
     _notify_emitted = False
     _flow_started = False
+    _last_step_error = ""
+    _last_step_is_timeout = False
+    _prev_step_timeout_env = _os.environ.get("WORKAGENT_FLOW_STEP_TIMEOUT_S")
+    _set_step_timeout_env = False
     _flow_parent_rid: int | None = None
     _standalone_top_rid: int | None = None
     _standalone_db = None
@@ -724,6 +747,12 @@ def flow_run(
             "detail": "skipped (--from-step)",
         })
     try:
+        if _step_timeout_s is not None:
+            if _step_timeout_s > 0:
+                _os.environ["WORKAGENT_FLOW_STEP_TIMEOUT_S"] = str(_step_timeout_s)
+            else:
+                _os.environ.pop("WORKAGENT_FLOW_STEP_TIMEOUT_S", None)
+            _set_step_timeout_env = True
         update_fields: dict = {"status": "running"}
         if flow_is_resumed and any(s["kind"] == "start" for s in merged_steps[:current]):
             key, adopted = _futil.adopt_skipped_start_key(_resolve_ref, ref, key)
@@ -1108,6 +1137,10 @@ def flow_run(
                                 print(_STEP_MARKER, file=_sys.stderr, flush=True)
                         store.update_flow(fid, status="failed", current_step=rb_idx,
                                           step_results=results)
+                    from .errors import HarnessTimeout as _HarnessTimeout
+
+                    _last_step_error = str(e)
+                    _last_step_is_timeout = isinstance(e, _HarnessTimeout) or "timed out" in _last_step_error.lower()
                     _flow_terminal = True
                     raise typer.Exit(e.exit_code)
                 except BaseException as exc:
@@ -1249,9 +1282,12 @@ def flow_run(
             if not _notify_emitted:
                 _notify_emitted = True
                 _maybe_emit_flow_notification(
-                    fid, event="failed",
+                    fid,
+                    event="timeout" if _last_step_is_timeout else "failed",
                     notify_uri=_resolve_flow_notify_uri(notify_orchestrator, _flow_parent_rid),
-                    notify_on=notify_on, error=f"flow exited with code {_top_exit_code}",
+                    notify_on=notify_on,
+                    error=_last_step_error or f"flow exited with code {_top_exit_code}",
+                    timeout_kind="wall" if _last_step_is_timeout else "",
                     run_id=_flow_parent_rid,
                 )
         raise
@@ -1266,10 +1302,14 @@ def flow_run(
                     pass
             if not _notify_emitted:
                 _notify_emitted = True
+                from .errors import HarnessTimeout as _HarnessTimeout
+
+                _is_to = isinstance(_he, _HarnessTimeout) or "timed out" in str(_he).lower()
                 _maybe_emit_flow_notification(
-                    fid, event="failed",
+                    fid, event="timeout" if _is_to else "failed",
                     notify_uri=_resolve_flow_notify_uri(notify_orchestrator, _flow_parent_rid),
                     notify_on=notify_on, error=str(_he),
+                    timeout_kind="wall" if _is_to else "",
                     run_id=_flow_parent_rid,
                 )
         raise
@@ -1293,6 +1333,11 @@ def flow_run(
                 )
         raise
     finally:
+        if _set_step_timeout_env:
+            if _prev_step_timeout_env is None:
+                _os.environ.pop("WORKAGENT_FLOW_STEP_TIMEOUT_S", None)
+            else:
+                _os.environ["WORKAGENT_FLOW_STEP_TIMEOUT_S"] = _prev_step_timeout_env
         if _prev_sigterm is not None:
             try:
                 _signal.signal(_signal.SIGTERM, _prev_sigterm)

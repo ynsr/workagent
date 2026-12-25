@@ -54,7 +54,7 @@ def _resolve_target_uri(pos_uri: str | None, opt_uri: str | None) -> str:
 
 
 def _resolve_message(message: str | None, file_path: str | None) -> str:
-    if message is not None and message.strip():
+    if message is not None:
         return message
     if file_path:
         if file_path == "-":
@@ -127,9 +127,12 @@ def notify(
         from .pipeline_watchdog import parse_duration_seconds
 
         try:
-            timeout_s = float(parse_duration_seconds(timeout) or 120)
+            parsed_timeout = parse_duration_seconds(timeout)
         except ValueError as exc:
             _fail(str(exc), EXIT_USAGE)
+        if parsed_timeout <= 0:
+            _fail("delivery --timeout must be > 0", EXIT_USAGE)
+        timeout_s = float(parsed_timeout)
 
     if eff_source == "worker" and not force:
         allowed, reason = ns.check_worker_rate_limit(

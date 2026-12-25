@@ -133,3 +133,91 @@ def test_watchdog_idle_timeout_terminates_and_notifies(monkeypatch):
     it = store.get_pipeline(p["id"])["items"][0]
     assert it["timeout_kind"] == "idle"
     assert any(e["event"] == "timeout" for e in events)
+
+
+def test_watchdog_stderr_activity_prevents_idle_timeout(monkeypatch, tmp_path):
+    killed = []
+    monkeypatch.setattr(
+        "workagent.pipeline_watchdog.terminate_process_group",
+        lambda proc, **kw: killed.append(proc.pid),
+    )
+    p = store.create_pipeline(
+        name="wd-active",
+        spec={"name": "wd-active", "waves": []},
+        waves=[{"wave_index": 0, "name": "w0"}],
+        items=[
+            {
+                "item_id": "active",
+                "wave_index": 0,
+                "kind": "action",
+                "ref": "o/r#3",
+                "canonical_target": "github:o/r#3",
+                "repo_key": "",
+                "spec": {"id": "active", "kind": "action", "action": "sync", "ref": "o/r#3"},
+            }
+        ],
+        edges=[],
+        idle_timeout_s=5,
+        step_timeout_s=60,
+        wave_timeout_s=120,
+    )
+
+    err_file = tmp_path / "item-active.stderr.log"
+    err_file.write_text("starting\n", encoding="utf-8")
+    base = time.time()
+    clock = [base]
+    monkeypatch.setattr("workagent.pipeline_engine.time.time", lambda: clock[0])
+
+    class ActiveProc:
+        pid = 65432
+        _stderr_path = err_file
+
+        def __init__(self):
+            self.ticks = 0
+
+        def poll(self):
+            self.ticks += 1
+            if self.ticks == 1:
+                clock[0] = base + 8.0
+                os.utime(err_file, (base + 7.0, base + 7.0))
+                return None
+            return 0
+
+    status = pe.run_coordinator(p["id"], spawner=lambda *a, **k: ActiveProc(), poll_interval=0)
+    assert status == "done"
+    assert killed == []
+
+
+def test_api_pipelines_resolves_notify_uri_from_parent_run_id(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from workagent import store_sqlite as sq
+    from workagent.web_pipelines_routes import register_pipelines_routes
+
+    db = sq.init_db(sq.db_path())
+    parent_rid = sq.insert_run(
+        db,
+        "orchestrate",
+        [],
+        None,
+        harness_name="agy",
+        metadata={"conversation_id": "conv-parent-1"},
+        state="running",
+    )
+    monkeypatch.setattr("workagent.pipeline_engine.spawn_coordinator", lambda pid: 9999)
+    api = FastAPI()
+    register_pipelines_routes(api)
+    client = TestClient(api)
+    resp = client.post(
+        "/api/pipelines",
+        json={
+            "spec": {
+                "name": "from-parent",
+                "waves": [{"name": "w0", "items": [{"id": "a", "kind": "action", "action": "sync", "ref": "o/r#1"}]}],
+            },
+            "parent_run_id": parent_rid,
+            "skip_remote_check": True,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["pipeline"]["notify_orchestrator_uri"] == "agy://conversation/conv-parent-1"

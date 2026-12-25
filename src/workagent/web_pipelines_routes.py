@@ -13,6 +13,7 @@ from . import pipeline_preflight as pf
 from . import pipeline_spec as ps
 from . import pipeline_watchdog as pw
 from . import store
+from .orchestrator_uri import resolve_orchestrator_uri_from_run
 from .web_args import ApiError
 
 
@@ -125,6 +126,17 @@ def register_pipelines_routes(app: FastAPI) -> None:
             if body.get(field) is not None:
                 raw_spec[field] = body[field]
 
+        parent_run_id = body.get("parent_run_id")
+        if parent_run_id is not None:
+            try:
+                parent_run_id = int(parent_run_id)
+            except (TypeError, ValueError):
+                raise _err(400, "invalid_parent_run_id", "parent_run_id must be an integer")
+        if not raw_spec.get("notify_orchestrator") and parent_run_id:
+            resolved_uri = await run_in_threadpool(resolve_orchestrator_uri_from_run, parent_run_id)
+            if resolved_uri:
+                raw_spec["notify_orchestrator"] = resolved_uri
+
         force = bool(body.get("force", False))
         skip_remote = bool(body.get("skip_remote_check", False))
         dry_run = bool(body.get("dry_run", False))
@@ -142,13 +154,6 @@ def register_pipelines_routes(app: FastAPI) -> None:
                 "warnings": report["warnings"],
                 "waves": report["waves"],
             }
-
-        parent_run_id = body.get("parent_run_id")
-        if parent_run_id is not None:
-            try:
-                parent_run_id = int(parent_run_id)
-            except (TypeError, ValueError) as exc:
-                raise _err(400, "invalid_parent_run_id", "parent_run_id must be an integer") from exc
 
         p = await run_in_threadpool(
             _persist_pipeline,

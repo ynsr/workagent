@@ -58,3 +58,10 @@ def test_cli_notify_detach_and_rate_limit(monkeypatch):
     )
     rl = runner.invoke(app, ["notify", "omp://session/s1", "--message", "spam"])
     assert rl.exit_code == 2
+
+
+def test_cli_notify_rejects_zero_timeout_and_empty_message():
+    r_to = runner.invoke(app, ["notify", "omp://session/s1", "--message", "hi", "--timeout", "0", "--dry-run"])
+    assert r_to.exit_code == 2
+    r_empty = runner.invoke(app, ["notify", "omp://session/s1", "--message", ""], input="should-not-read")
+    assert r_empty.exit_code == 2

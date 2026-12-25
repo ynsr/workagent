@@ -24,6 +24,7 @@ pipelines_dir = po.pipelines_dir
 pipeline_log_path = po.pipeline_log_path
 upstream_snapshot_path = po.upstream_snapshot_path
 item_stdout_path = po.item_stdout_path
+item_stderr_path = po.item_stderr_path
 
 
 def _now_iso() -> str:
@@ -162,21 +163,31 @@ def _default_spawner(item: dict[str, Any], cmd: list[str], env: dict[str, str], 
     pipeline_id = str(item.get("pipeline_id") or env.get("WORKAGENT_PIPELINE_ID") or "")
     item_id = str(item.get("item_id") or env.get("WORKAGENT_PIPELINE_ITEM_ID") or "")
     out_path = item_stdout_path(pipeline_id, item_id) if pipeline_id and item_id else None
-    out_fh = open(out_path, "w", encoding="utf-8") if out_path is not None else log_fh
+    err_path = item_stderr_path(pipeline_id, item_id) if pipeline_id and item_id else None
+    out_fh = log_fh
+    err_fh = log_fh
     try:
+        if out_path is not None:
+            out_fh = open(out_path, "w", encoding="utf-8")
+        if err_path is not None:
+            err_fh = open(err_path, "w", encoding="utf-8")
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.DEVNULL,
             stdout=out_fh,
-            stderr=log_fh,
+            stderr=err_fh,
             env=env,
             start_new_session=True,
         )
     finally:
         if out_fh is not log_fh:
             out_fh.close()
+        if err_fh is not log_fh:
+            err_fh.close()
     if out_path is not None:
         proc._stdout_path = out_path  # type: ignore[attr-defined]
+    if err_path is not None:
+        proc._stderr_path = err_path  # type: ignore[attr-defined]
     return proc
 
 
@@ -327,7 +338,8 @@ def run_coordinator(
                         )
                         started_ep = active_started.get(iid, now_epoch)
                         sp = getattr(proc, "_stdout_path", None)
-                        act_paths = [Path(sp)] if sp is not None else []
+                        ep = getattr(proc, "_stderr_path", None)
+                        act_paths = [Path(p) for p in (sp, ep) if p is not None]
                         if cur_item.get("run_id"):
                             try:
                                 from . import store_sqlite as _sq_act
@@ -347,6 +359,15 @@ def run_coordinator(
                         if hit is not None:
                             kind, elapsed, limit_s = hit
                             pw.terminate_process_group(proc)
+                            for label, p_log in (("stdout", sp), ("stderr", ep)):
+                                if p_log is not None and Path(p_log).is_file():
+                                    try:
+                                        cap = Path(p_log).read_text(encoding="utf-8", errors="replace")
+                                        if cap:
+                                            log_fh.write(f"[item:{iid}:{label}]\n{cap}\n")
+                                            log_fh.flush()
+                                    except OSError:
+                                        pass
                             active_procs.pop(iid, None)
                             active_repo.pop(iid, None)
                             active_started.pop(iid, None)
@@ -371,6 +392,15 @@ def run_coordinator(
                         captured = Path(stdout_path).read_text(encoding="utf-8", errors="replace")
                         if captured:
                             log_fh.write(f"[item:{iid}:stdout]\n{captured}\n")
+                            log_fh.flush()
+                    except OSError:
+                        pass
+                stderr_path = getattr(proc, "_stderr_path", None)
+                if stderr_path is not None and Path(stderr_path).is_file():
+                    try:
+                        captured_err = Path(stderr_path).read_text(encoding="utf-8", errors="replace")
+                        if captured_err:
+                            log_fh.write(f"[item:{iid}:stderr]\n{captured_err}\n")
                             log_fh.flush()
                     except OSError:
                         pass
@@ -477,6 +507,7 @@ def run_coordinator(
                     store.update_pipeline_item(pipeline_id, iid, status="cancelled", finished_at=_now_iso())
                 active_procs.clear()
                 active_repo.clear()
+                active_started.clear()
 
             # Launch ready pending items within concurrency caps
             max_global = int(detail.get("max_concurrency", 4))
@@ -508,8 +539,10 @@ def run_coordinator(
                             for a in (spec.get("args") or [])
                         ]
                     except ps.PipelineSpecError as exc:
-                        store.update_pipeline_item(
-                            pipeline_id, item["item_id"], status="failed", error=str(exc), finished_at=_now_iso()
+                        ns.record_item_failure_state(
+                            pipeline_id, item, str(exc), timeout_kind="",
+                            max_recovery_attempts=max_rec_cfg,
+                            extra_updates={"status": "failed", "error": str(exc), "finished_at": _now_iso()},
                         )
                         continue
 
