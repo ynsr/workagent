@@ -6,6 +6,7 @@ for its side effect.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -387,6 +388,9 @@ def action_run(
                 f"harness command: pre-execution failed: {e}",
                 exit_code=1, harness_name=harness_name or "",
                 metadata={"action": label, "mode": mode})
+            if os.environ.get("WORKAGENT_FLOW_ID"):
+                raise HarnessError(str(e), exit_code=e.exit_code or 1,
+                                   failure_phase="pre_execution") from e
             return
     if not (action.get("prompt") or "").strip():
         eprint(f"{key}: prompt empty — scripts only, no harness session")
@@ -433,5 +437,8 @@ def action_run(
         except HarnessError as e:
             eprint(f"{key}: post-execution failed: {e}")
             _print_result({**result, "post_failed": str(e)}, json_output)
+            if os.environ.get("WORKAGENT_FLOW_ID"):
+                raise HarnessError(str(e), exit_code=e.exit_code or 1,
+                                   failure_phase="post_execution") from e
             import sys as _sys2
             _sys2.exit(1)

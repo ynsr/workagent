@@ -124,6 +124,9 @@ def adhoc(
                         run_result["resume_session_id"] = prev_sid
                     prev_path = str(prev.get("file_path") or "")
                     prev_chat = str(prev_meta.get("chat_url") or prev_meta.get("conversation_id") or "")
+                    prev_conv_id = str(prev_meta.get("conversation_id") or "").strip()
+                    if prev_conv_id:
+                        run_meta["conversation_id"] = prev_conv_id
                     if not prev_chat and prev_path:
                         try:
                             from .gmd_harness import resolve_chat_url as _resolve_chat_url
