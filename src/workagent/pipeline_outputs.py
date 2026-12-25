@@ -30,6 +30,12 @@ def item_stdout_path(pipeline_id: str, item_id: str) -> Path:
     return d / f"item-{item_id}.stdout.json"
 
 
+def item_stderr_path(pipeline_id: str, item_id: str) -> Path:
+    d = pipelines_dir() / pipeline_id
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"item-{item_id}.stderr.log"
+
+
 def extract_child_ids(stdout_path: Path | None, kind: str) -> tuple[int | None, int | None]:
     """Extract ``(flow_id, run_id)`` from the last JSON object in a child's stdout file."""
     if stdout_path is None or not stdout_path.is_file():

@@ -6,6 +6,9 @@ from typing import Any, Callable
 
 from . import backend, refs, store
 from . import pipeline_spec as ps
+from . import pipeline_watchdog as pw
+from .notify_service import VALID_NOTIFY_EVENTS
+from .orchestrator_uri import OrchestratorUriError, parse_orchestrator_uri
 
 
 def _resolve_repo_key(raw_repo: str, parsed_ref: dict[str, Any] | None, reg: dict[str, Any]) -> tuple[str, str]:
@@ -113,6 +116,47 @@ def run_preflight(
     except Exception:
         pass
     known_harnesses = set(backend.HARNESSES.keys()) if isinstance(backend.HARNESSES, dict) else set()
+
+    # Validate orchestrator URI, notify_on events, and watchdog durations
+    raw_uri = str(norm.get("notify_orchestrator") or "").strip()
+    if raw_uri:
+        try:
+            parsed_uri = parse_orchestrator_uri(raw_uri)
+            norm["notify_orchestrator"] = parsed_uri.canonical
+        except OrchestratorUriError as exc:
+            errors.append(f"invalid notify_orchestrator URI {raw_uri!r}: {exc}")
+
+    notify_on = norm.get("notify_on")
+    if notify_on is not None:
+        bad_events = [e for e in notify_on if e not in VALID_NOTIFY_EVENTS]
+        if bad_events:
+            errors.append(f"invalid notify_on event(s): {', '.join(bad_events)}")
+
+    for key in ("idle_timeout", "step_timeout", "wave_timeout"):
+        val = norm.get(key)
+        if val is not None and val != "":
+            try:
+                pw.parse_duration_seconds(val)
+            except ValueError as exc:
+                errors.append(f"invalid {key} {val!r}: {exc}")
+
+    for w in norm["waves"]:
+        for key in ("idle_timeout", "step_timeout", "wave_timeout"):
+            val = w.get(key)
+            if val is not None and val != "":
+                try:
+                    pw.parse_duration_seconds(val)
+                except ValueError as exc:
+                    errors.append(f"wave {w['wave_index']}: invalid {key} {val!r}: {exc}")
+
+    for iid, it in norm["items_by_id"].items():
+        for key in ("idle_timeout", "step_timeout"):
+            val = it.get(key)
+            if val is not None and val != "":
+                try:
+                    pw.parse_duration_seconds(val)
+                except ValueError as exc:
+                    errors.append(f"item {iid!r}: invalid {key} {val!r}: {exc}")
 
     item_summaries: list[dict[str, Any]] = []
     targets_to_check: list[str] = []

@@ -11,7 +11,9 @@ from . import pipeline_controls as pc
 from . import pipeline_engine as pe
 from . import pipeline_preflight as pf
 from . import pipeline_spec as ps
+from . import pipeline_watchdog as pw
 from . import store
+from .orchestrator_uri import resolve_orchestrator_uri_from_run
 from .web_args import ApiError
 
 
@@ -63,6 +65,7 @@ def _persist_pipeline(
         }
         for item in norm["items_by_id"].values()
     ]
+    to_cfg = pw.resolve_timeout_settings(pipeline_cfg=norm)
     return store.create_pipeline(
         name=norm["name"],
         spec=raw_spec,
@@ -74,6 +77,12 @@ def _persist_pipeline(
         max_concurrency=norm["max_concurrency"],
         max_per_repo=norm["max_per_repo"],
         parent_run_id=parent_run_id,
+        notify_orchestrator_uri=str(norm.get("notify_orchestrator") or ""),
+        notify_on=norm.get("notify_on"),
+        step_timeout_s=to_cfg["step_timeout_s"],
+        idle_timeout_s=to_cfg["idle_timeout_s"],
+        wave_timeout_s=to_cfg["wave_timeout_s"],
+        max_recovery_attempts=int(norm.get("max_recovery_attempts", 3)),
     )
 
 
@@ -102,9 +111,31 @@ def register_pipelines_routes(app: FastAPI) -> None:
         if not isinstance(raw_spec, dict):
             raise _err(400, "invalid_spec", "'spec' object or 'template_label' is required")
 
-        for field in ("name", "on_failure", "max_concurrency", "max_per_repo"):
+        for field in (
+            "name",
+            "on_failure",
+            "max_concurrency",
+            "max_per_repo",
+            "notify_orchestrator",
+            "notify_on",
+            "idle_timeout",
+            "step_timeout",
+            "wave_timeout",
+            "max_recovery_attempts",
+        ):
             if body.get(field) is not None:
                 raw_spec[field] = body[field]
+
+        parent_run_id = body.get("parent_run_id")
+        if parent_run_id is not None:
+            try:
+                parent_run_id = int(parent_run_id)
+            except (TypeError, ValueError):
+                raise _err(400, "invalid_parent_run_id", "parent_run_id must be an integer")
+        if not raw_spec.get("notify_orchestrator") and parent_run_id:
+            resolved_uri = await run_in_threadpool(resolve_orchestrator_uri_from_run, parent_run_id)
+            if resolved_uri:
+                raw_spec["notify_orchestrator"] = resolved_uri
 
         force = bool(body.get("force", False))
         skip_remote = bool(body.get("skip_remote_check", False))
@@ -124,13 +155,6 @@ def register_pipelines_routes(app: FastAPI) -> None:
                 "waves": report["waves"],
             }
 
-        parent_run_id = body.get("parent_run_id")
-        if parent_run_id is not None:
-            try:
-                parent_run_id = int(parent_run_id)
-            except (TypeError, ValueError) as exc:
-                raise _err(400, "invalid_parent_run_id", "parent_run_id must be an integer") from exc
-
         p = await run_in_threadpool(
             _persist_pipeline,
             report,
@@ -148,6 +172,17 @@ def register_pipelines_routes(app: FastAPI) -> None:
         if detail is None:
             raise _err(404, "not_found", f"unknown pipeline: {pipeline_id}")
         return {"pipeline": detail}
+
+    @app.get("/api/pipelines/{pipeline_id}/notifications")
+    async def api_list_pipeline_notifications(
+        pipeline_id: str,
+        limit: int = Query(50, ge=1, le=500),
+    ):
+        detail = await run_in_threadpool(store.get_pipeline, pipeline_id)
+        if detail is None:
+            raise _err(404, "not_found", f"unknown pipeline: {pipeline_id}")
+        rows = await run_in_threadpool(store.list_notifications, pipeline_id=pipeline_id, limit=limit)
+        return {"notifications": rows}
 
     @app.delete("/api/pipelines/{pipeline_id}")
     async def api_delete_pipeline(pipeline_id: str):

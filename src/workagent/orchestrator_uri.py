@@ -1,0 +1,154 @@
+"""Canonical multi-harness orchestrator URI parser and run-metadata resolver."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Any
+from urllib.parse import urlparse
+
+from .acp_harness import OmpAcpHarness
+from .agy_harness import AgyAcpHarness
+from .gmd_harness import GmdHarness
+
+_OMP = OmpAcpHarness.name
+_AGY = AgyAcpHarness.name
+_GMD = GmdHarness.name
+
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
+_VALID_SCHEME_KINDS: dict[str, frozenset[str]] = {
+    _OMP: frozenset({"session", "file"}),
+    _AGY: frozenset({"conversation"}),
+    _GMD: frozenset({"chat"}),
+}
+
+
+class OrchestratorUriError(ValueError):
+    """Raised when an orchestrator URI is empty, unknown, or malformed."""
+
+
+@dataclass(frozen=True)
+class OrchestratorUri:
+    raw: str
+    scheme: str
+    kind: str
+    target: str
+    canonical: str
+
+
+def format_orchestrator_uri(scheme: str, kind: str, target: str) -> str:
+    return f"{scheme}://{kind}/{target}"
+
+
+def parse_orchestrator_uri(raw: str) -> OrchestratorUri:
+    text = (raw or "").strip()
+    if not text:
+        raise OrchestratorUriError("orchestrator URI must not be empty")
+
+    if text.startswith("https://"):
+        parsed_url = urlparse(text)
+        if parsed_url.hostname == "gemini.google.com":
+            return OrchestratorUri(
+                raw=text,
+                scheme=_GMD,
+                kind="chat",
+                target=text,
+                canonical=format_orchestrator_uri(_GMD, "chat", text),
+            )
+        raise OrchestratorUriError(f"unsupported bare URL orchestrator URI: {text!r}")
+
+    if "://" not in text:
+        raise OrchestratorUriError(f"missing scheme in orchestrator URI: {text!r}")
+    scheme, rest = text.split("://", 1)
+    scheme = scheme.lower().strip()
+    if scheme not in _VALID_SCHEME_KINDS:
+        raise OrchestratorUriError(f"unsupported orchestrator URI scheme: {scheme!r}")
+    if "/" not in rest:
+        raise OrchestratorUriError(f"missing kind/target in orchestrator URI: {text!r}")
+    if scheme == _OMP and rest.lower().startswith("file:///"):
+        kind, target = "file", rest[len("file://"):]
+    else:
+        kind, target = rest.split("/", 1)
+    kind = kind.lower().strip()
+    if kind not in _VALID_SCHEME_KINDS[scheme]:
+        raise OrchestratorUriError(f"invalid kind {kind!r} for scheme {scheme!r}")
+    if not target:
+        raise OrchestratorUriError(f"empty target in orchestrator URI: {text!r}")
+
+    if scheme == _OMP and kind == "file":
+        norm = target
+        while norm.startswith("//"):
+            norm = norm[1:]
+        if not norm.startswith("/"):
+            raise OrchestratorUriError(f"omp://file path must be absolute: {text!r}")
+        if ".." in PurePosixPath(norm).parts:
+            raise OrchestratorUriError(f"omp://file path must not contain '..': {text!r}")
+        target = norm
+    elif scheme == _GMD and kind == "chat":
+        u = urlparse(target)
+        if u.scheme != "https" or not u.netloc:
+            raise OrchestratorUriError(f"gmd://chat target must be an https:// URL: {text!r}")
+    else:
+        if not _TOKEN_RE.match(target):
+            raise OrchestratorUriError(f"invalid {scheme}://{kind} identifier: {target!r}")
+
+    return OrchestratorUri(
+        raw=text,
+        scheme=scheme,
+        kind=kind,
+        target=target,
+        canonical=format_orchestrator_uri(scheme, kind, target),
+    )
+
+
+def resolve_orchestrator_uri_from_run(run_id: int | None) -> str:
+    if not run_id or int(run_id) <= 0:
+        return ""
+    from . import store_sqlite as sq
+
+    db = sq.db_path()
+    if not db.exists():
+        return ""
+    row = sq.get_run(db, int(run_id), include_deleted_worktrees=True)
+    if not row:
+        return ""
+    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    harness = str(row.get("harness_name") or "").strip().lower()
+    chat_url = str(meta.get("chat_url") or "").strip()
+    if (harness == _GMD or chat_url.startswith("https://")) and chat_url.startswith("https://"):
+        return format_orchestrator_uri(_GMD, "chat", chat_url)
+    cid = str(meta.get("conversation_id") or "").strip()
+    if harness == _AGY and cid:
+        return format_orchestrator_uri(_AGY, "conversation", cid)
+    acp_sid = str(meta.get("acp_session_id") or "").strip()
+    if harness == _OMP and acp_sid:
+        return format_orchestrator_uri(_OMP, "session", acp_sid)
+    fp = str(row.get("file_path") or "").strip()
+    if harness == _OMP and fp.startswith("/"):
+        return format_orchestrator_uri(_OMP, "file", fp)
+    return ""
+
+
+def resolve_worker_session_uri(item: dict[str, Any]) -> str:
+    rid = item.get("run_id")
+    if rid:
+        uri = resolve_orchestrator_uri_from_run(int(rid))
+        if uri:
+            return uri
+    fid = item.get("flow_id")
+    if fid:
+        from . import store_sqlite as sq
+
+        db = sq.db_path()
+        if db.exists():
+            conn = sq.connect(db)
+            try:
+                row = conn.execute(
+                    "SELECT id FROM runs WHERE flow_id = ? ORDER BY id DESC LIMIT 1",
+                    (int(fid),),
+                ).fetchone()
+            finally:
+                conn.close()
+            if row:
+                return resolve_orchestrator_uri_from_run(int(row[0]))
+    return ""

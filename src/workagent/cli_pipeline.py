@@ -14,7 +14,9 @@ from . import pipeline_controls as pc
 from . import pipeline_engine as pe
 from . import pipeline_preflight as pf
 from . import pipeline_spec as ps
+from . import pipeline_watchdog as pw
 from . import store
+from .orchestrator_uri import resolve_orchestrator_uri_from_run
 from .cli_core import (
     EXIT_GENERAL,
     EXIT_OK,
@@ -99,6 +101,7 @@ def _persist_from_preflight(
         }
         for item in norm["items_by_id"].values()
     ]
+    to_cfg = pw.resolve_timeout_settings(pipeline_cfg=norm)
     return store.create_pipeline(
         name=norm["name"],
         spec=raw_spec,
@@ -110,6 +113,12 @@ def _persist_from_preflight(
         max_concurrency=norm["max_concurrency"],
         max_per_repo=norm["max_per_repo"],
         parent_run_id=parent_run_id,
+        notify_orchestrator_uri=str(norm.get("notify_orchestrator") or ""),
+        notify_on=norm.get("notify_on"),
+        step_timeout_s=to_cfg["step_timeout_s"],
+        idle_timeout_s=to_cfg["idle_timeout_s"],
+        wave_timeout_s=to_cfg["wave_timeout_s"],
+        max_recovery_attempts=int(norm.get("max_recovery_attempts", 3)),
     )
 
 
@@ -127,12 +136,15 @@ def pipeline_validate(
     template: Optional[str] = typer.Option(None, "--template", help="Saved pipeline template label."),
     wave: Optional[list[str]] = typer.Option(None, "--wave", help="Repeatable wave shorthand (<flow|action>:<name>:<ref>,...)."),
     name: Optional[str] = typer.Option(None, "--name", help="Override pipeline name."),
+    notify_orchestrator: Optional[str] = typer.Option(None, "--notify-orchestrator", help="Orchestrator URI to validate (omp://, agy://, gmd://)."),
     force: bool = typer.Option(False, "--force", help="Downgrade target collision errors to warnings."),
     skip_remote_check: bool = typer.Option(False, "--skip-remote-check", help="Skip remote issue/PR existence probes."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
 ) -> None:
     """Validate a pipeline spec, DAG, refs, and target collisions without launching."""
     raw, _ = _load_raw_spec(file=file, template=template, wave=wave, name=name)
+    if notify_orchestrator is not None:
+        raw["notify_orchestrator"] = notify_orchestrator
     report = pf.run_preflight(raw, force=force, skip_remote_check=skip_remote_check)
     out = {
         "ok": report["ok"],
@@ -156,6 +168,12 @@ def pipeline_run(
     on_failure: Optional[str] = typer.Option(None, "--on-failure", help="Override on_failure: continue-independent|fail-fast."),
     max_concurrency: Optional[int] = typer.Option(None, "--max-concurrency", help="Override global concurrency cap."),
     max_per_repo: Optional[int] = typer.Option(None, "--max-per-repo", help="Override per-repo concurrency cap."),
+    notify_orchestrator: Optional[str] = typer.Option(None, "--notify-orchestrator", help="Orchestrator URI for lifecycle notifications (defaults to WORKAGENT_ORCHESTRATOR_URI)."),
+    notify_on: Optional[str] = typer.Option(None, "--notify-on", help="Comma-separated events: done,waiting_approval,failed,timeout,wave_done,item_failed."),
+    idle_timeout: Optional[str] = typer.Option(None, "--idle-timeout", help="Per-item idle watchdog timeout (e.g. 15m, 0 to disable)."),
+    step_timeout: Optional[str] = typer.Option(None, "--step-timeout", help="Per-item wall-clock watchdog timeout (e.g. 60m, 0 to disable)."),
+    wave_timeout: Optional[str] = typer.Option(None, "--wave-timeout", help="Per-wave wall-clock watchdog timeout (e.g. 180m, 0 to disable)."),
+    max_recovery_attempts: Optional[int] = typer.Option(None, "--max-recovery-attempts", help="Max recovery attempts per failed item."),
     detach: bool = typer.Option(False, "--detach", help="Return immediately after spawning detached coordinator."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Run pre-flight checks and print plan without launching."),
     force: bool = typer.Option(False, "--force", help="Override intra-wave and cross-pipeline target collisions."),
@@ -171,6 +189,25 @@ def pipeline_run(
         raw["max_concurrency"] = max_concurrency
     if max_per_repo is not None:
         raw["max_per_repo"] = max_per_repo
+    parent_run_id = _read_parent_run_id()
+    if notify_orchestrator is not None:
+        raw["notify_orchestrator"] = notify_orchestrator
+    elif not raw.get("notify_orchestrator"):
+        env_uri = (os.environ.get("WORKAGENT_ORCHESTRATOR_URI") or "").strip()
+        if not env_uri and parent_run_id:
+            env_uri = resolve_orchestrator_uri_from_run(parent_run_id) or ""
+        if env_uri:
+            raw["notify_orchestrator"] = env_uri
+    if notify_on is not None:
+        raw["notify_on"] = notify_on
+    if idle_timeout is not None:
+        raw["idle_timeout"] = idle_timeout
+    if step_timeout is not None:
+        raw["step_timeout"] = step_timeout
+    if wave_timeout is not None:
+        raw["wave_timeout"] = wave_timeout
+    if max_recovery_attempts is not None:
+        raw["max_recovery_attempts"] = max_recovery_attempts
 
     report = pf.run_preflight(raw, force=force, skip_remote_check=skip_remote_check)
     for w in report["warnings"]:
@@ -191,7 +228,6 @@ def pipeline_run(
         )
         return
 
-    parent_run_id = _read_parent_run_id()
     p = _persist_from_preflight(report, raw_spec=raw, template_label=tpl_label, parent_run_id=parent_run_id)
     pid = p["id"]
     coord_pid = pe.spawn_coordinator(pid)

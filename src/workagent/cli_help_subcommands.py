@@ -186,8 +186,9 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         panel="Automation & Flows",
         safety=("mutates-local", "mutates-remote", "invokes-harness"),
         required="<template> <ref> (or --resume <flow_id>)",
-        key_flags="--resume, --from-step, --prompt, --fresh-retry, --steps, --dry-run, --json, --harness, --acp",
+        key_flags="--resume, --from-step, --prompt, --fresh-retry, --steps, --dry-run, --json, --harness, --acp, --notify-orchestrator, --notify-on, --step-timeout",
         constraints="Preview with --dry-run; --resume continues harness session by default (pass --prompt or --fresh-retry; --from-step N restarts from step N).",
+        env_vars="WORKAGENT_ORCHESTRATOR_URI, WORKAGENT_PIPELINE_ID",
         input_shape=(
             "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|fix_ci|cleanup|release|prodtest_run', "
             "execution_mode?: 'sequential|parallel', action_label?: '<str>', config?: {repo, related_repo, use_flow_default, model, effort, harness, acp, ...}}]\n"
@@ -426,7 +427,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         summary="Validate a pipeline spec, DAG, refs, and target collisions.",
         panel="Automation & Orchestration",
         safety=("read-only",),
-        key_flags="--file, --wave, --template, --force, --skip-remote-check, --json",
+        key_flags="--file, --wave, --template, --notify-orchestrator, --force, --skip-remote-check, --json",
         constraints="Read-only pre-flight; exits 2 on validation or collision errors.",
         examples=("workagent pipeline validate --file pipe.yaml --json",),
         output_shape="json={ok,errors,warnings,collision,waves}",
@@ -435,10 +436,10 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         summary="Create and execute a multi-wave pipeline via detached coordinator.",
         panel="Automation & Orchestration",
         safety=("mutates-local", "invokes-harness"),
-        key_flags="--file, --wave, --template, --name, --on-failure, --max-concurrency, --max-per-repo, --detach, --dry-run, --force, --skip-remote-check, --json",
+        key_flags="--file, --wave, --template, --name, --on-failure, --max-concurrency, --max-per-repo, --notify-orchestrator, --notify-on, --idle-timeout, --step-timeout, --wave-timeout, --max-recovery-attempts, --detach, --dry-run, --force, --skip-remote-check, --json",
         constraints="Collision guard refuses active duplicate targets (exit 2); --force overrides.",
         examples=("workagent pipeline run --file pipe.yaml --detach --json",),
-        env_vars="WORKAGENT_PARENT_RUN_ID, WORKAGENT_CONFIG_DIR",
+        env_vars="WORKAGENT_PARENT_RUN_ID, WORKAGENT_ORCHESTRATOR_URI, WORKAGENT_IDLE_TIMEOUT_S, WORKAGENT_STEP_TIMEOUT_S, WORKAGENT_WAVE_TIMEOUT_S, WORKAGENT_CONFIG_DIR",
     ),
     "pipeline list": HelpMeta(
         summary="List persisted multi-wave pipelines.",

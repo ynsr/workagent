@@ -251,6 +251,10 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
     _pipe_extra = (os.environ.get("WORKAGENT_PIPELINE_EXTRA_PROMPT") or "").strip()
     if _pipe_extra and _pipe_extra not in (prompt or ""):
         prompt = append_extra_prompt(prompt or "", _pipe_extra)
+    if timeout_s is None:
+        _raw_step_to = (os.environ.get("WORKAGENT_FLOW_STEP_TIMEOUT_S") or "").strip()
+        if _raw_step_to.isdigit() and int(_raw_step_to) > 0:
+            timeout_s = int(_raw_step_to)
     from . import store_sqlite as _sq
     if not isinstance(terminal, bool):
         terminal = False
@@ -597,11 +601,42 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
              if not no_tty and run_id else None)
     _prev_parent_env = os.environ.get("WORKAGENT_PARENT_RUN_ID")
     _set_parent_env = False
+    _prev_orch_env = os.environ.get("WORKAGENT_ORCHESTRATOR_URI")
+    _set_orch_env = False
     if result.get("propagate_parent_run_id"):
         _parent_rid = str(run_id or os.environ.get("WORKAGENT_RUN_ID") or "").strip()
         if _parent_rid:
             os.environ["WORKAGENT_PARENT_RUN_ID"] = _parent_rid
             _set_parent_env = True
+        _orch_uri = ""
+        try:
+            from .orchestrator_uri import (
+                format_orchestrator_uri as _fmt_orch_uri,
+                resolve_orchestrator_uri_from_run as _res_orch_uri,
+            )
+
+            if run_id:
+                _orch_uri = _res_orch_uri(int(run_id)) or ""
+            if not _orch_uri:
+                from .acp_harness import OmpAcpHarness as _OmpH
+                from .agy_harness import AgyAcpHarness as _AgyH
+                from .gmd_harness import GmdHarness as _GmdH
+
+                _h_norm = (harness_name or "").strip().lower()
+                _smeta = result.get("session_metadata") if isinstance(result.get("session_metadata"), dict) else {}
+                if _h_norm == _OmpH.name and session_path:
+                    _orch_uri = _fmt_orch_uri(_OmpH.name, "file", str(Path(session_path).resolve()))
+                elif _h_norm == _OmpH.name and result.get("resume_session_id"):
+                    _orch_uri = _fmt_orch_uri(_OmpH.name, "session", str(result["resume_session_id"]))
+                elif _h_norm == _AgyH.name and _smeta.get("conversation_id"):
+                    _orch_uri = _fmt_orch_uri(_AgyH.name, "conversation", str(_smeta["conversation_id"]))
+                elif _h_norm == _GmdH.name and str(_smeta.get("chat_url") or "").startswith("https://"):
+                    _orch_uri = _fmt_orch_uri(_GmdH.name, "chat", str(_smeta["chat_url"]))
+        except Exception:
+            _orch_uri = ""
+        if _orch_uri:
+            os.environ["WORKAGENT_ORCHESTRATOR_URI"] = _orch_uri
+            _set_orch_env = True
     _prev_wt_env = os.environ.get("WORKAGENT_WORKTREE_REF")
     _set_wt_env = False
     _wt_ref = (
@@ -866,6 +901,11 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                 os.environ.pop("WORKAGENT_PARENT_RUN_ID", None)
             else:
                 os.environ["WORKAGENT_PARENT_RUN_ID"] = _prev_parent_env
+        if _set_orch_env:
+            if _prev_orch_env is None:
+                os.environ.pop("WORKAGENT_ORCHESTRATOR_URI", None)
+            else:
+                os.environ["WORKAGENT_ORCHESTRATOR_URI"] = _prev_orch_env
         if _set_wt_env:
             if _prev_wt_env is None:
                 os.environ.pop("WORKAGENT_WORKTREE_REF", None)

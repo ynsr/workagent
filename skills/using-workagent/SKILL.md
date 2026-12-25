@@ -91,3 +91,22 @@ workagent pipeline template delete nightly --yes --json
 - **Orchestrator linkage:** When `WORKAGENT_PARENT_RUN_ID` is set, `pipeline run` records it on the pipeline and child flows; use `--detach --json` to return `pipeline_id` immediately.
 - **Collision guard:** Pre-flight refuses (exit `2` / HTTP `409`) if another active pipeline claims the same target; pass `--force` only when intentional.
 - **Output propagation:** Downstream items receive upstream `{{items.<id>.<field>}}` interpolation, `WORKAGENT_PIPELINE_*` env vars, and a compact prompt context block (opt out with `inject_upstream_context: false`).
+
+## Orchestrator Notifications (`workagent notify`)
+
+Send a targeted nudge to an AI orchestrator session using canonical multi-harness URIs:
+- `omp://session/<id>` or `omp://file/<abs-path>`
+- `agy://conversation/<id>`
+- `gmd://chat/<https-url>` (raw `https://gemini.google.com/...` is normalized automatically)
+
+```bash
+# Worker escalation (defaults to WORKAGENT_ORCHESTRATOR_URI when URI arg is omitted)
+workagent notify --source worker --event worker_escalation --message "Spec is ambiguous on auth flow" --json
+
+# Explicit target URI + stdin body + detached delivery
+echo "Smoke check" | workagent notify agy://conversation/<id> --file - --detach --json
+```
+
+- **Engine owns lifecycle notifications:** `pipeline run` (and standalone `flow run`, suppressed when `WORKAGENT_PIPELINE_ID` is set) automatically emits `source=engine` notifications on `done`, `waiting_approval`, blocking `failed`, and `timeout` (plus opt-in `wave_done`, `item_failed`).
+- **Worker escalations:** Use `source=worker` only for mid-run semantic escalations (e.g. ambiguous spec, missing secret). Never duplicate engine completion/failure notifications.
+- **Rate limiting:** Worker sends are bounded per `(uri, pipeline_id|flow_id|run_id)` by `WORKAGENT_WORKER_NOTIFY_MAX` (default `5`) and `WORKAGENT_WORKER_NOTIFY_COOLDOWN_S` (default `30`).

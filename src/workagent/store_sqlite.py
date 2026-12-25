@@ -559,6 +559,7 @@ CDC_TABLES: tuple[tuple[str, str], ...] = (
     ("pipelines", "id"),
     ("pipeline_waves", "id"),
     ("pipeline_items", "id"),
+    ("notifications", "id"),
 )
 
 _CDC_TRIGGER_NAMES: frozenset[str] = frozenset(
@@ -764,6 +765,69 @@ def _migrate_pipelines(conn) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_pipeline_edges_to "
         "ON pipeline_edges(pipeline_id, to_item_id)"
+    )
+    _p_cols = {
+        r[1] for r in conn.execute("PRAGMA table_info(pipelines)").fetchall()
+    }
+    for _col, _ddl in (
+        ("notify_orchestrator_uri", "TEXT NOT NULL DEFAULT ''"),
+        ("notify_on_json", "TEXT NOT NULL DEFAULT '[\"done\",\"waiting_approval\",\"failed\",\"timeout\"]'"),
+        ("step_timeout_s", "INTEGER NOT NULL DEFAULT 3600"),
+        ("idle_timeout_s", "INTEGER NOT NULL DEFAULT 900"),
+        ("wave_timeout_s", "INTEGER NOT NULL DEFAULT 10800"),
+        ("max_recovery_attempts", "INTEGER NOT NULL DEFAULT 3"),
+    ):
+        if _col not in _p_cols:
+            conn.execute(f"ALTER TABLE pipelines ADD COLUMN {_col} {_ddl}")
+    _pi_cols = {
+        r[1] for r in conn.execute("PRAGMA table_info(pipeline_items)").fetchall()
+    }
+    for _col, _ddl in (
+        ("recovery_attempts", "INTEGER NOT NULL DEFAULT 0"),
+        ("max_recovery_attempts", "INTEGER NOT NULL DEFAULT 3"),
+        ("last_failure_fingerprint", "TEXT NOT NULL DEFAULT ''"),
+        ("consecutive_same_fingerprint", "INTEGER NOT NULL DEFAULT 0"),
+        ("circuit_open", "INTEGER NOT NULL DEFAULT 0"),
+        ("timeout_kind", "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if _col not in _pi_cols:
+            conn.execute(f"ALTER TABLE pipeline_items ADD COLUMN {_col} {_ddl}")
+
+
+def _migrate_notifications(conn) -> None:
+    """Create notifications audit table and indexes."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS notifications ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "source TEXT NOT NULL DEFAULT 'engine', "
+        "event TEXT NOT NULL, "
+        "uri TEXT NOT NULL, "
+        "harness TEXT NOT NULL DEFAULT '', "
+        "pipeline_id TEXT NOT NULL DEFAULT '', "
+        "wave_index INTEGER, "
+        "item_id TEXT NOT NULL DEFAULT '', "
+        "flow_id INTEGER, "
+        "run_id INTEGER, "
+        "status TEXT NOT NULL DEFAULT 'pending', "
+        "attempts INTEGER NOT NULL DEFAULT 0, "
+        "exit_code INTEGER, "
+        "error TEXT NOT NULL DEFAULT '', "
+        "payload_json TEXT NOT NULL DEFAULT '{}', "
+        "fingerprint TEXT NOT NULL DEFAULT '', "
+        "created_at TEXT NOT NULL, "
+        "delivered_at TEXT NOT NULL DEFAULT '')"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_notifications_pipeline "
+        "ON notifications(pipeline_id, created_at DESC)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_notifications_source_uri "
+        "ON notifications(source, uri, created_at DESC)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_notifications_flow "
+        "ON notifications(flow_id, created_at DESC)"
     )
 
 
@@ -3211,10 +3275,29 @@ def _schema_current(path: Path) -> bool:
             return False
         if "run_events" not in tables:
             return False
-        if not {"pipeline_templates", "pipelines", "pipeline_waves", "pipeline_items", "pipeline_edges"} <= tables:
+        if not {"pipeline_templates", "pipelines", "pipeline_waves", "pipeline_items", "pipeline_edges", "notifications"} <= tables:
+            return False
+        p_cols = {r[1] for r in conn.execute("PRAGMA table_info(pipelines)")}
+        if not {
+            "notify_orchestrator_uri",
+            "notify_on_json",
+            "step_timeout_s",
+            "idle_timeout_s",
+            "wave_timeout_s",
+            "max_recovery_attempts",
+        } <= p_cols:
             return False
         pi_cols = {r[1] for r in conn.execute("PRAGMA table_info(pipeline_items)")}
-        if not {"retry_fresh", "retry_prompt"} <= pi_cols:
+        if not {
+            "retry_fresh",
+            "retry_prompt",
+            "recovery_attempts",
+            "max_recovery_attempts",
+            "last_failure_fingerprint",
+            "consecutive_same_fingerprint",
+            "circuit_open",
+            "timeout_kind",
+        } <= pi_cols:
             return False
         triggers = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'trigger'")}
@@ -3336,6 +3419,7 @@ def init_db(path: Path, defer_backfill: bool = False) -> Path:
                 _migrate_persistent_caches(conn)
                 _migrate_artifacts(conn)
                 _migrate_pipelines(conn)
+                _migrate_notifications(conn)
                 _migrate_change_log(conn)
                 _migrate_run_events(conn)
                 _migrate_backfill_parent_worktree_ref(conn)

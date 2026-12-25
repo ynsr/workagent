@@ -213,6 +213,8 @@ API passes `--yes` only when the request carries `confirm: true`
 - Web UI: `RollbackDialog.tsx` opened from `ReleaseCard.tsx` (shown for all release-branched repos even when `diff_count === 0`) and `Repos.tsx` (plus edit-modal fields for rollback defaults); `ChainEditor.tsx`, `FlowStepper.tsx`, `FlowTemplateForm.tsx`, and `FlowWizard.tsx` support `rollback` steps.
 
 ## Multi-Wave Pipelines (#365)
-- CLI: `workagent pipeline validate|run|list|show|pause|resume|retry|skip|cancel|approve-gate|delete` + `pipeline template add|list|show|update|delete` (all `--json`; dedicated REST API, not `/api/runs`).
-- Web API: `GET/POST /api/pipelines`, `GET/DELETE /api/pipelines/{id}`, `POST /api/pipelines/{id}/{pause,resume,retry,skip,cancel,approve-gate}`, and CRUD under `/api/pipeline-templates`.
+- CLI: `workagent pipeline validate|run|list|show|pause|resume|retry|skip|cancel|approve-gate|delete` + `pipeline template add|list|show|update|delete` (all `--json`; dedicated REST API, not `/api/runs`). `pipeline run` adds `--notify-orchestrator`, `--notify-on`, `--idle-timeout`, `--step-timeout`, `--wave-timeout`, `--max-recovery-attempts`; `pipeline validate` adds `--notify-orchestrator`.
+- CLI: `workagent notify [<uri>] --message <text> [--file <path|->] [--source manual|worker|engine] [--event ...] [--detach] [--json]` — sends canonical multi-harness (`omp://`, `agy://`, `gmd://`) notifications with worker rate limiting.
+- Standalone `workagent flow run` adds `--notify-orchestrator`, `--notify-on`, `--step-timeout` (engine auto-notify suppressed when `WORKAGENT_PIPELINE_ID` is set).
+- Web API: `GET/POST /api/pipelines`, `GET/DELETE /api/pipelines/{id}`, `GET /api/pipelines/{id}/notifications`, `POST /api/pipelines/{id}/{pause,resume,retry,skip,cancel,approve-gate}`, and CRUD under `/api/pipeline-templates`.
 - Web UI: tracked separately in `#370`.

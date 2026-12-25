@@ -27,6 +27,8 @@ _PIPELINE_UPDATE_COLS = frozenset({
     "name", "status", "control_state", "on_failure", "max_concurrency",
     "max_per_repo", "coordinator_pid", "heartbeat_at", "parent_run_id",
     "waiting_gate_wave", "summary_artifact_id", "error", "started_at", "finished_at",
+    "notify_orchestrator_uri", "notify_on_json", "step_timeout_s",
+    "idle_timeout_s", "wave_timeout_s", "max_recovery_attempts",
 })
 _WAVE_UPDATE_COLS = frozenset({
     "name", "status", "on_failure", "approval_gate_json", "approved_at",
@@ -38,6 +40,8 @@ _ITEM_UPDATE_COLS = frozenset({
     "retry_fresh", "retry_prompt",
     "outputs_json", "error", "skip_reason", "started_at", "finished_at",
     "canonical_target", "repo_key", "ref",
+    "recovery_attempts", "max_recovery_attempts", "last_failure_fingerprint",
+    "consecutive_same_fingerprint", "circuit_open", "timeout_kind",
 })
 
 
@@ -163,10 +167,17 @@ def _item_dict(row: sqlite3.Row) -> dict[str, Any]:
         "started_at": row["started_at"],
         "finished_at": row["finished_at"],
         "updated_at": row["updated_at"],
+        "recovery_attempts": row["recovery_attempts"] if "recovery_attempts" in row.keys() else 0,
+        "max_recovery_attempts": row["max_recovery_attempts"] if "max_recovery_attempts" in row.keys() else 3,
+        "last_failure_fingerprint": row["last_failure_fingerprint"] if "last_failure_fingerprint" in row.keys() else "",
+        "consecutive_same_fingerprint": row["consecutive_same_fingerprint"] if "consecutive_same_fingerprint" in row.keys() else 0,
+        "circuit_open": bool(row["circuit_open"]) if "circuit_open" in row.keys() else False,
+        "timeout_kind": row["timeout_kind"] if "timeout_kind" in row.keys() else "",
     }
 
 
 def _pipeline_summary(row: sqlite3.Row) -> dict[str, Any]:
+    keys = set(row.keys())
     return {
         "id": row["id"],
         "name": row["name"],
@@ -187,6 +198,12 @@ def _pipeline_summary(row: sqlite3.Row) -> dict[str, Any]:
         "started_at": row["started_at"],
         "finished_at": row["finished_at"],
         "updated_at": row["updated_at"],
+        "notify_orchestrator_uri": row["notify_orchestrator_uri"] if "notify_orchestrator_uri" in keys else "",
+        "notify_on": _json_loads(row["notify_on_json"], ["done", "waiting_approval", "failed", "timeout"]) if "notify_on_json" in keys else ["done", "waiting_approval", "failed", "timeout"],
+        "step_timeout_s": row["step_timeout_s"] if "step_timeout_s" in keys else 3600,
+        "idle_timeout_s": row["idle_timeout_s"] if "idle_timeout_s" in keys else 900,
+        "wave_timeout_s": row["wave_timeout_s"] if "wave_timeout_s" in keys else 10800,
+        "max_recovery_attempts": row["max_recovery_attempts"] if "max_recovery_attempts" in keys else 3,
     }
 
 
@@ -202,10 +219,18 @@ def create_pipeline(
     max_concurrency: int = 4,
     max_per_repo: int = 2,
     parent_run_id: int | None = None,
+    notify_orchestrator_uri: str = "",
+    notify_on: list[str] | tuple[str, ...] | None = None,
+    step_timeout_s: int = 3600,
+    idle_timeout_s: int = 900,
+    wave_timeout_s: int = 10800,
+    max_recovery_attempts: int = 3,
     db: Path | None = None,
 ) -> dict[str, Any]:
     now = _now_iso()
     spec_s = _json_str(spec)
+    notify_on_list = list(notify_on) if notify_on is not None else ["done", "waiting_approval", "failed", "timeout"]
+    notify_on_s = json.dumps(notify_on_list)
     path = _ensure_db(db)
     conn = _connect_rows(path)
     try:
@@ -217,9 +242,17 @@ def create_pipeline(
                 conn.execute(
                     "INSERT INTO pipelines "
                     "(id, name, template_label, spec_json, status, on_failure, max_concurrency, "
-                    "max_per_repo, parent_run_id, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)",
-                    (candidate, name, template_label or "", spec_s, on_failure, int(max_concurrency), int(max_per_repo), parent_run_id, now, now),
+                    "max_per_repo, parent_run_id, notify_orchestrator_uri, notify_on_json, "
+                    "step_timeout_s, idle_timeout_s, wave_timeout_s, max_recovery_attempts, "
+                    "created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        candidate, name, template_label or "", spec_s, on_failure,
+                        int(max_concurrency), int(max_per_repo), parent_run_id,
+                        str(notify_orchestrator_uri or ""), notify_on_s,
+                        int(step_timeout_s), int(idle_timeout_s), int(wave_timeout_s),
+                        int(max_recovery_attempts), now, now,
+                    ),
                 )
                 pid = candidate
                 break

@@ -1294,10 +1294,18 @@ def test_change_log_triggers_and_pruning(tmp_path):
         conn.execute("DELETE FROM pipeline_waves WHERE pipeline_id = 'pipe_deadbeef'")
         conn.execute("DELETE FROM pipelines WHERE id = 'pipe_deadbeef'")
 
+        conn.execute(
+            "INSERT INTO notifications (source, event, uri, harness, status, payload_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("engine", "done", "omp://session/s1", "omp", "pending", "{}", "2026-01-01T00:00:00Z"),
+        )
+        conn.execute("UPDATE notifications SET status = 'sent' WHERE id = 1")
+        conn.execute("DELETE FROM notifications WHERE id = 1")
+
         conn.execute("DELETE FROM worktrees WHERE ref_key = 'jira:IPG-1'")
 
     events = sq.read_change_log(db, after_seq=0, limit=100)
-    assert len(events) == 66
+    assert len(events) == 69
     by_table_op = {(e["table"], e["op"]) for e in events}
     for tbl, _ in sq.CDC_TABLES:
         for op in ("insert", "update", "delete"):
@@ -1306,7 +1314,7 @@ def test_change_log_triggers_and_pruning(tmp_path):
 
     # Pruning keeps at most max_rows newest entries
     deleted = sq.prune_change_log(db, max_rows=5)
-    assert deleted == 61
+    assert deleted == 64
     remaining = sq.read_change_log(db, after_seq=0, limit=100)
     assert len(remaining) == 5
     assert [e["seq"] for e in remaining] == [e["seq"] for e in events[-5:]]
