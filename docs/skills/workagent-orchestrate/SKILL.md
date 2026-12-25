@@ -10,7 +10,7 @@ description: Use when acting as a workagent multi-worktree orchestrator decompos
 - `GOAL` (required): High-level goal to decompose and coordinate.
 - `TARGET_REPOS` (optional): List of target repository names and paths.
 
-## Role & Environment
+## Instructions
 
 Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, decompose `{{GOAL}}` into independent tasks/issues/branches (grouping into parallel waves and sequential dependencies), and coordinate worker runs in their own worktrees.
 
