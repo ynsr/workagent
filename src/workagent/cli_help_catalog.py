@@ -221,6 +221,15 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
         constraints="--launch and --terminal are mutually exclusive.",
         examples=("workagent adhoc PROJ-123 --prompt 'Run pytest and summarize failures' --launch",),
     ),
+    "notify": HelpMeta(
+        summary="Send a notification to an orchestrator or worker harness session URI.",
+        panel="Automation & Flows",
+        safety=("mutates-local", "invokes-harness"),
+        required="none (URI or WORKAGENT_ORCHESTRATOR_URI; --message/--file/stdin)",
+        key_flags="--uri, --message/-m, --file/-f, --source, --event, --detach, --dry-run, --json",
+        examples=("workagent notify omp://session/s1 --message 'Need review' --json",),
+        env_vars="WORKAGENT_ORCHESTRATOR_URI, WORKAGENT_WORKER_NOTIFY_MAX, WORKAGENT_WORKER_NOTIFY_COOLDOWN_S",
+    ),
     "doctor": HelpMeta(
         summary="Check install sync and external tool availability.",
         panel="Inspection & Navigation",
