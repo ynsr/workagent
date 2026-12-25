@@ -382,3 +382,135 @@ def test_watchdog_hung_flow_with_stale_child_jsonl_still_times_out(monkeypatch, 
     it = store.get_pipeline(p["id"])["items"][0]
     assert it["timeout_kind"] == "idle"
     assert any(e["event"] == "timeout" for e in events)
+
+
+def test_watchdog_skips_db_probe_when_idle_disabled_or_within_window(monkeypatch):
+    import workagent.pipeline_watchdog as pw
+
+    calls = []
+    monkeypatch.setattr(
+        pw,
+        "probe_item_activity_epoch",
+        lambda *a, **kw: calls.append((a, kw)) or time.time(),
+    )
+
+    # Case 1: idle_timeout_s == 0 never probes.
+    p_off = store.create_pipeline(
+        name="wd-probe-off",
+        spec={"name": "wd-probe-off", "waves": []},
+        waves=[{"wave_index": 0, "name": "w0"}],
+        items=[
+            {
+                "item_id": "a",
+                "wave_index": 0,
+                "kind": "action",
+                "ref": "o/r#10",
+                "canonical_target": "github:o/r#10",
+                "repo_key": "",
+                "spec": {"id": "a", "kind": "action", "action": "sync", "ref": "o/r#10"},
+            }
+        ],
+        edges=[],
+        idle_timeout_s=0,
+        step_timeout_s=60,
+        wave_timeout_s=120,
+    )
+    base = time.time()
+    clock = [base]
+    monkeypatch.setattr("workagent.pipeline_engine.time.time", lambda: clock[0])
+
+    class QuickProc:
+        pid = 11111
+
+        def __init__(self):
+            self.ticks = 0
+
+        def poll(self):
+            self.ticks += 1
+            if self.ticks == 1:
+                clock[0] = base + 30.0
+                return None
+            return 0
+
+    assert pe.run_coordinator(p_off["id"], spawner=lambda *a, **k: QuickProc(), poll_interval=0) == "done"
+    assert calls == []
+
+    # Case 2: within idle window never probes.
+    p_within = store.create_pipeline(
+        name="wd-probe-within",
+        spec={"name": "wd-probe-within", "waves": []},
+        waves=[{"wave_index": 0, "name": "w0"}],
+        items=[
+            {
+                "item_id": "a",
+                "wave_index": 0,
+                "kind": "action",
+                "ref": "o/r#11",
+                "canonical_target": "github:o/r#11",
+                "repo_key": "",
+                "spec": {"id": "a", "kind": "action", "action": "sync", "ref": "o/r#11"},
+            }
+        ],
+        edges=[],
+        idle_timeout_s=10,
+        step_timeout_s=60,
+        wave_timeout_s=120,
+    )
+    clock[0] = base
+
+    class WithinWindowProc:
+        pid = 22222
+
+        def __init__(self):
+            self.ticks = 0
+
+        def poll(self):
+            self.ticks += 1
+            if self.ticks == 1:
+                clock[0] = base + 3.0
+                return None
+            return 0
+
+    assert pe.run_coordinator(p_within["id"], spawner=lambda *a, **k: WithinWindowProc(), poll_interval=0) == "done"
+    assert calls == []
+
+
+def test_bare_action_retry_clears_stale_run_id_before_spawn(monkeypatch):
+    p = store.create_pipeline(
+        name="wd-retry-clear",
+        spec={"name": "wd-retry-clear", "waves": []},
+        waves=[{"wave_index": 0, "name": "w0"}],
+        items=[
+            {
+                "item_id": "act1",
+                "wave_index": 0,
+                "kind": "action",
+                "ref": "o/r#12",
+                "canonical_target": "github:o/r#12",
+                "repo_key": "",
+                "spec": {"id": "act1", "kind": "action", "action": "sync", "ref": "o/r#12"},
+            }
+        ],
+        edges=[],
+    )
+    store.update_pipeline_item(p["id"], "act1", run_id=101)
+
+    seen_run_id_before_link = []
+
+    class DoneProc:
+        pid = 33333
+
+        def poll(self):
+            return 0
+
+    def spawner(item, cmd, env, log_fh):
+        cur = store.get_pipeline(p["id"])["items"][0]
+        seen_run_id_before_link.append(cur["run_id"])
+        monkeypatch.setenv("WORKAGENT_PIPELINE_ID", env["WORKAGENT_PIPELINE_ID"])
+        monkeypatch.setenv("WORKAGENT_PIPELINE_ITEM_ID", env["WORKAGENT_PIPELINE_ITEM_ID"])
+        assert store.link_active_pipeline_item(run_id=202, only_if_unset=True) is True
+        return DoneProc()
+
+    assert pe.run_coordinator(p["id"], spawner=spawner, poll_interval=0) == "done"
+    assert seen_run_id_before_link == [None]
+    assert store.get_pipeline(p["id"])["items"][0]["run_id"] == 202

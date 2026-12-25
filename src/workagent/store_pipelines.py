@@ -524,6 +524,7 @@ def link_active_pipeline_item(
     *,
     flow_id: int | None = None,
     run_id: int | None = None,
+    only_if_unset: bool = False,
     db: Path | None = None,
 ) -> bool:
     """Best-effort eager linkage of active ``flow_id`` / ``run_id`` to the current pipeline item."""
@@ -531,14 +532,33 @@ def link_active_pipeline_item(
     item_id = (os.environ.get("WORKAGENT_PIPELINE_ITEM_ID") or "").strip()
     if not pipeline_id or not item_id:
         return False
-    updates: dict[str, Any] = {}
-    if flow_id is not None and int(flow_id) > 0:
-        updates["flow_id"] = int(flow_id)
-    if run_id is not None and int(run_id) > 0:
-        updates["run_id"] = int(run_id)
-    if not updates:
-        return False
     try:
+        updates: dict[str, Any] = {}
+        if flow_id is not None:
+            fid = int(flow_id)
+            if fid > 0:
+                updates["flow_id"] = fid
+        if run_id is not None:
+            rid = int(run_id)
+            if rid > 0:
+                updates["run_id"] = rid
+        if not updates:
+            return False
+        if only_if_unset:
+            path = _ensure_db(db)
+            conn = _connect_rows(path)
+            try:
+                assignments = [f"{k} = COALESCE({k}, ?)" for k in updates]
+                assignments.append("updated_at = ?")
+                cur = conn.execute(
+                    f"UPDATE pipeline_items SET {', '.join(assignments)} "
+                    "WHERE pipeline_id = ? AND item_id = ?",
+                    [*updates.values(), _now_iso(), pipeline_id, item_id],
+                )
+                conn.commit()
+                return cur.rowcount > 0
+            finally:
+                conn.close()
         res = update_pipeline_item(pipeline_id, item_id, db=db, **updates)
         return res is not None
     except Exception:

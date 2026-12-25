@@ -220,3 +220,70 @@ def test_link_active_pipeline_item_links_flow_and_run_ids(monkeypatch):
     it2 = store.get_pipeline(p["id"])["items"][0]
     assert it2["flow_id"] == 42
     assert it2["run_id"] == 99
+
+    # only_if_unset=True must not overwrite existing flow_id/run_id.
+    assert store.link_active_pipeline_item(flow_id=777, run_id=888, only_if_unset=True) is True
+    it3 = store.get_pipeline(p["id"])["items"][0]
+    assert it3["flow_id"] == 42
+    assert it3["run_id"] == 99
+
+    # Invalid non-numeric IDs return False instead of raising.
+    assert store.link_active_pipeline_item(flow_id="not-a-number") is False  # type: ignore[arg-type]
+    assert store.link_active_pipeline_item(run_id="bad") is False  # type: ignore[arg-type]
+
+
+def test_probe_item_activity_tracks_run_id_parent_and_step_events(tmp_path):
+    from datetime import datetime, timezone
+
+    from workagent import store_sqlite as sq
+    from workagent.pipeline_watchdog import probe_item_activity_epoch
+
+    db = sq.init_db(sq.db_path())
+    base = time.time() - 500.0
+    floor = base
+
+    def _iso(ep: float) -> str:
+        return datetime.fromtimestamp(ep, tz=timezone.utc).isoformat()
+
+    root_rid = sq.insert_run(db, "start", ["root"], None, state="running")
+    child_jsonl = tmp_path / "child_step.jsonl"
+    child_jsonl.write_text("{}\n", encoding="utf-8")
+    os.utime(child_jsonl, (base + 110, base + 110))
+    child_rid = sq.insert_run(
+        db, "action", ["child"], None,
+        file_path=str(child_jsonl), parent_run_id=root_rid, state="running",
+    )
+    orch_jsonl = tmp_path / "orch_child.jsonl"
+    orch_jsonl.write_text("{}\n", encoding="utf-8")
+    os.utime(orch_jsonl, (base + 400, base + 400))
+    sq.insert_run(
+        db, "orchestrate", ["orch"], None,
+        file_path=str(orch_jsonl), parent_run_id=root_rid, state="running",
+    )
+    other_rid = sq.insert_run(db, "start", ["other"], None, state="running")
+    with sq.connect(db) as conn:
+        conn.execute(
+            "UPDATE runs SET created_at = ?, finished_at = ? WHERE id IN (?, ?, ?)",
+            (_iso(base - 100), "", root_rid, child_rid, other_rid),
+        )
+        conn.execute(
+            "UPDATE runs SET created_at = ?, finished_at = ? WHERE command = 'orchestrate'",
+            (_iso(base - 100), ""),
+        )
+        conn.commit()
+
+    # Child run transcript mtime advances root_rid; orchestrate child is ignored.
+    assert probe_item_activity_epoch([], floor_epoch=floor, run_id=root_rid, db_path=db) == pytest.approx(base + 110, abs=0.01)
+
+    # run_events matching step_run_id advances root_rid.
+    with sq.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO run_events (run_id, step_run_id, seq, stream, kind, payload, created_at) "
+            "VALUES (?, ?, 1, 'stdout', 'log', 'step-ev', ?)",
+            (other_rid, child_rid, base + 240),
+        )
+        conn.commit()
+    assert probe_item_activity_epoch([], floor_epoch=floor, run_id=root_rid, db_path=db) == pytest.approx(base + 240, abs=0.01)
+
+    # Non-positive run_id/flow_id are ignored cleanly.
+    assert probe_item_activity_epoch([], floor_epoch=floor, run_id=0, flow_id=0, db_path=db) == floor

@@ -257,6 +257,7 @@ def run_coordinator(
     active_procs: dict[str, Any] = {}
     active_repo: dict[str, str] = {}
     active_started: dict[str, float] = {}
+    active_activity: dict[str, float] = {}
     wave_started: dict[int, float] = {}
 
     try:
@@ -319,6 +320,7 @@ def run_coordinator(
                     active_procs.clear()
                     active_repo.clear()
                     active_started.clear()
+                    active_activity.clear()
                     store.update_pipeline_wave(pipeline_id, w_idx, status="failed", finished_at=_now_iso())
                     store.update_pipeline(pipeline_id, status="failed", error=err, finished_at=_now_iso())
                     pc.emit_summary_artifact(pipeline_id)
@@ -340,15 +342,24 @@ def run_coordinator(
                         sp = getattr(proc, "_stdout_path", None)
                         ep = getattr(proc, "_stderr_path", None)
                         act_paths = [Path(p) for p in (sp, ep) if p is not None]
-                        act_ep = pw.probe_item_activity_epoch(
-                            act_paths,
-                            floor_epoch=started_ep,
-                            flow_id=cur_item.get("flow_id"),
-                            run_id=cur_item.get("run_id"),
-                        )
+                        idle_limit_s = to_cfg["idle_timeout_s"]
+                        if idle_limit_s > 0:
+                            act_ep = max(active_activity.get(iid, started_ep), started_ep)
+                            if now_epoch - act_ep >= idle_limit_s:
+                                act_ep = pw.latest_activity_epoch(act_paths, floor_epoch=act_ep)
+                                if now_epoch - act_ep >= idle_limit_s:
+                                    act_ep = pw.probe_item_activity_epoch(
+                                        act_paths,
+                                        floor_epoch=act_ep,
+                                        flow_id=cur_item.get("flow_id"),
+                                        run_id=cur_item.get("run_id"),
+                                    )
+                            active_activity[iid] = act_ep
+                        else:
+                            act_ep = started_ep
                         hit = pw.evaluate_item_timeout(
                             started_epoch=started_ep, activity_epoch=act_ep, now_epoch=now_epoch,
-                            step_timeout_s=to_cfg["step_timeout_s"], idle_timeout_s=to_cfg["idle_timeout_s"],
+                            step_timeout_s=to_cfg["step_timeout_s"], idle_timeout_s=idle_limit_s,
                         )
                         if hit is not None:
                             kind, elapsed, limit_s = hit
@@ -365,6 +376,7 @@ def run_coordinator(
                             active_procs.pop(iid, None)
                             active_repo.pop(iid, None)
                             active_started.pop(iid, None)
+                            active_activity.pop(iid, None)
                             err = f"{kind} timeout ({elapsed:.0f}s >= {limit_s}s)"
                             rec = ns.record_item_failure_state(
                                 pipeline_id, cur_item, err, timeout_kind=kind,
@@ -376,6 +388,7 @@ def run_coordinator(
                 active_procs.pop(iid, None)
                 active_repo.pop(iid, None)
                 active_started.pop(iid, None)
+                active_activity.pop(iid, None)
                 cur_item = next((x for x in detail["items"] if x["item_id"] == iid), None)
                 if cur_item is None:
                     continue
@@ -516,6 +529,7 @@ def run_coordinator(
                 active_procs.clear()
                 active_repo.clear()
                 active_started.clear()
+                active_activity.clear()
 
             # Launch ready pending items within concurrency caps
             max_global = int(detail.get("max_concurrency", 4))
@@ -564,11 +578,14 @@ def run_coordinator(
                         repo_scope=_repo_path_for(rkey),
                     )
                     env = _item_env(detail, item, dep_ids, outputs_by_item, rendered_extra)
+                    if str(item.get("kind") or "") != "flow" and item.get("run_id") is not None:
+                        store.update_pipeline_item(pipeline_id, item["item_id"], run_id=None)
                     spawn_started = time.time()
                     proc = spawn_fn(item, cmd, env, log_fh)
                     active_procs[item["item_id"]] = proc
                     active_repo[item["item_id"]] = rkey
                     active_started[item["item_id"]] = spawn_started
+                    active_activity[item["item_id"]] = spawn_started
                     store.update_pipeline_item(
                         pipeline_id,
                         item["item_id"],

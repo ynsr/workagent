@@ -625,7 +625,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             run_id = None
             session_path = session_file or ""
     if run_id and not (os.environ.get("WORKAGENT_FLOW_ID") or "").strip():
-        store.link_active_pipeline_item(run_id=int(run_id))
+        store.link_active_pipeline_item(run_id=int(run_id), only_if_unset=True)
     if run_id and not result.get("session_file") and session_path:
         # First-run command with no minted transcript yet: report the pinned
         # scope path so callers carry the full path from the very first run

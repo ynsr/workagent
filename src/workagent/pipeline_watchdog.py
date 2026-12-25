@@ -196,7 +196,17 @@ def probe_item_activity_epoch(
                 conn.row_factory = sqlite3.Row
                 try:
                     item_run_ids: set[int] = set()
-                    if flow_id:
+
+                    def _collect_runs(rrows: list[sqlite3.Row]) -> None:
+                        for rrow in rrows:
+                            item_run_ids.add(int(rrow["id"]))
+                            fp = str(rrow["file_path"] or "").strip()
+                            if fp:
+                                probe_paths.append(Path(fp))
+                            _bump_iso(rrow["created_at"])
+                            _bump_iso(rrow["finished_at"])
+
+                    if flow_id and int(flow_id) > 0:
                         fid = int(flow_id)
                         frow = conn.execute(
                             "SELECT created_at, modified_at FROM flows WHERE id = ?",
@@ -205,32 +215,22 @@ def probe_item_activity_epoch(
                         if frow is not None:
                             _bump_iso(frow["created_at"])
                             _bump_iso(frow["modified_at"])
-                        rrows = conn.execute(
-                            "SELECT id, file_path, created_at, finished_at FROM runs "
-                            "WHERE flow_id = ? AND command != 'orchestrate'",
-                            (fid,),
-                        ).fetchall()
-                        for rrow in rrows:
-                            item_run_ids.add(int(rrow["id"]))
-                            fp = str(rrow["file_path"] or "").strip()
-                            if fp:
-                                probe_paths.append(Path(fp))
-                            _bump_iso(rrow["created_at"])
-                            _bump_iso(rrow["finished_at"])
-                    if run_id:
+                        _collect_runs(
+                            conn.execute(
+                                "SELECT id, file_path, created_at, finished_at FROM runs "
+                                "WHERE flow_id = ? AND command != 'orchestrate'",
+                                (fid,),
+                            ).fetchall()
+                        )
+                    if run_id and int(run_id) > 0:
                         rid = int(run_id)
-                        rrows = conn.execute(
-                            "SELECT id, file_path, created_at, finished_at FROM runs "
-                            "WHERE (id = ? OR parent_run_id = ?) AND command != 'orchestrate'",
-                            (rid, rid),
-                        ).fetchall()
-                        for rrow in rrows:
-                            item_run_ids.add(int(rrow["id"]))
-                            fp = str(rrow["file_path"] or "").strip()
-                            if fp:
-                                probe_paths.append(Path(fp))
-                            _bump_iso(rrow["created_at"])
-                            _bump_iso(rrow["finished_at"])
+                        _collect_runs(
+                            conn.execute(
+                                "SELECT id, file_path, created_at, finished_at FROM runs "
+                                "WHERE (id = ? OR parent_run_id = ?) AND command != 'orchestrate'",
+                                (rid, rid),
+                            ).fetchall()
+                        )
                     if item_run_ids:
                         ids_list = sorted(item_run_ids)
                         ph = ",".join("?" for _ in ids_list)

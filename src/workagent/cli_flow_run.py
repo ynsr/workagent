@@ -883,7 +883,7 @@ def flow_run(
                     _eager_run_id = int(_explicit_run_id)
             except ValueError:
                 _eager_run_id = None
-        store.link_active_pipeline_item(flow_id=int(fid), run_id=_eager_run_id)
+        store.link_active_pipeline_item(flow_id=int(fid), run_id=_eager_run_id, only_if_unset=True)
         if _standalone_top_rid and _standalone_db is not None:
             _tee_stack.enter_context(_tee_stdio(_standalone_db, _standalone_top_rid))
         def _run_flow_hook(phase: str, cmd_str: str, wt_dir: str) -> None:
