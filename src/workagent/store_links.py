@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -159,10 +160,31 @@ def purge_orphans(path: Path, dry_run: bool = False) -> dict:
         return purge_orphans_conn(conn, dry_run=dry_run)
 
 
+def _row_to_entry(row: sqlite3.Row) -> dict:
+    """Convert a joined worktrees+repos row into a legacy link dict entry."""
+    r = dict(row)
+    entry = json.loads(r.pop("payload", "{}") or "{}")
+    raw_parent = r.get("parent_key_ref", "") or ""
+    entry.update({
+        "worktree": r["path"], "branch": r["branch"],
+        "repo": r.get("repo_path") or r["repo_key"], "issue_url": r["issue_url"],
+        "pr_url": r["pr_url"], "added_at": r["added_at"],
+        "ref_key": r["ref_key"], "active": r.get("active", 1),
+        "deleted_at": r.get("deleted_at", "") or "",
+        "related_repos": json.loads(r.get("related_repos") or "[]"),
+        "parent_key_ref": "" if raw_parent == r["ref_key"] else raw_parent,
+    })
+    if "issue" not in entry and r["ref_key"].startswith("jira:"):
+        # ref_key may carry a repo suffix (jira:IPG-934@projectx);
+        # never leak it into `issue` — downstream parse_ref handles
+        # only bare keys (release discovery strips defensively too).
+        entry["issue"] = r["ref_key"].split(":", 1)[1].split("@", 1)[0]
+    return entry
+
+
 def load_links_rows(path: Path, include_inactive: bool = False,
                     include_deleted: bool = False) -> dict:
     """Reconstruct the legacy links.json dict from worktree rows + payloads."""
-    import json
     if not path.exists():
         return {}
     with connect(path) as conn:
@@ -181,24 +203,8 @@ def load_links_rows(path: Path, include_inactive: bool = False,
         if where:
             q += " WHERE " + " AND ".join(where)
         for row in conn.execute(q):
-            r = dict(row)
-            entry = json.loads(r.pop("payload", "{}") or "{}")
-            raw_parent = r.get("parent_key_ref", "") or ""
-            entry.update({
-                "worktree": r["path"], "branch": r["branch"],
-                "repo": r.get("repo_path") or r["repo_key"], "issue_url": r["issue_url"],
-                "pr_url": r["pr_url"], "added_at": r["added_at"],
-                "ref_key": r["ref_key"], "active": r.get("active", 1),
-                "deleted_at": r.get("deleted_at", "") or "",
-                "related_repos": json.loads(r.get("related_repos") or "[]"),
-                "parent_key_ref": "" if raw_parent == r["ref_key"] else raw_parent,
-            })
-            if "issue" not in entry and r["ref_key"].startswith("jira:"):
-                # ref_key may carry a repo suffix (jira:IPG-934@projectx);
-                # never leak it into `issue` — downstream parse_ref handles
-                # only bare keys (release discovery strips defensively too).
-                entry["issue"] = r["ref_key"].split(":", 1)[1].split("@", 1)[0]
-            out[r["ref_key"]] = entry
+            entry = _row_to_entry(row)
+            out[entry["ref_key"]] = entry
         return out
 
 
@@ -236,6 +242,147 @@ def _evict_collisions_conn(conn, key: str, wt_path: str, repo_key: str,
         _purge_dependents_conn(conn, stale)
 
 
+def _upsert_link_conn(conn, key: str, e: dict) -> None:
+    """Insert or update a single worktree row on an open connection."""
+    extra = {k: v for k, v in e.items() if k not in (
+        "worktree", "branch", "repo", "issue_url", "pr_url",
+        "added_at", "ref_key", "issue", "active", "deleted_at",
+        "related_repos", "parent_key_ref")}
+    repo = str(e.get("repo", ""))
+    repo_key = ""
+    if repo:
+        norm = _norm(repo)
+        row = conn.execute(
+            "SELECT key_ref FROM repos WHERE path = ? OR key_ref = ?",
+            (norm, repo)).fetchone()
+        if row is None:
+            with_tid = extra.get("tracker", "")
+            if with_tid:
+                _upsert_tracker_conn(conn, with_tid)
+            repo_key = _insert_path_keyed_repo(
+                conn, norm, norm.rsplit("/", 1)[-1] or norm)
+            if with_tid:
+                conn.execute("INSERT OR IGNORE INTO tracker_repos (tracker_key, repo_key)"
+                             " VALUES (?, ?)", (with_tid, repo_key))
+        else:
+            repo_key = row[0]
+    has_active = "active" in e
+    has_deleted = "deleted_at" in e
+    has_related = "related_repos" in e
+    has_parent = "parent_key_ref" in e
+    wt_path_str = str(e.get("worktree", ""))
+    _evict_collisions_conn(conn, key, wt_path_str, repo_key,
+                           str(e.get("branch", "")))
+    parent_ref = str(e.get("parent_key_ref", "") or "")
+    conn.execute(
+        "INSERT INTO worktrees (ref_key, path, branch, repo_key,"
+        " issue_url, pr_url, added_at, payload, active, deleted_at,"
+        " related_repos, parent_key_ref)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT(ref_key) DO UPDATE SET path=excluded.path,"
+        " branch=excluded.branch, repo_key=excluded.repo_key,"
+        " issue_url=excluded.issue_url, pr_url=excluded.pr_url,"
+        " added_at=excluded.added_at, payload=excluded.payload"
+        + (", active=excluded.active" if has_active else "")
+        + (", deleted_at=excluded.deleted_at" if has_deleted else "")
+        + (", related_repos=excluded.related_repos" if has_related else "")
+        + (", parent_key_ref=excluded.parent_key_ref" if has_parent else ""),
+        (key, wt_path_str, str(e.get("branch", "")),
+         repo_key, str(e.get("issue_url", "")),
+         str(e.get("pr_url", "")), str(e.get("added_at")
+         or datetime.now(timezone.utc).isoformat()),
+         json.dumps(extra), 1 if e.get("active", 1) else 0,
+         str(e.get("deleted_at", "") or ""),
+         json.dumps(e.get("related_repos", [])),
+         "" if parent_ref == key else parent_ref))
+
+
+def upsert_link_row(path: Path, key: str, entry: dict, *,
+                    now_iso: str | None = None) -> None:
+    """Atomically read-merge-upsert a single worktree row under BEGIN IMMEDIATE.
+
+    Never touches sibling rows, so concurrent writers cannot DELETE each
+    other's worktrees or cascade-delete their runs (issue #379).
+    """
+    init_db(path)
+    conn = connect(path)
+    conn.isolation_level = None
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("PRAGMA defer_foreign_keys = ON")
+        row = conn.execute(
+            "SELECT w.*, r.path AS repo_path FROM worktrees w"
+            " LEFT JOIN repos r ON r.key_ref = w.repo_key"
+            " WHERE w.ref_key = ?",
+            (key,),
+        ).fetchone()
+        existing = _row_to_entry(row) if row is not None else {}
+        merged = {**existing, **entry}
+        if not merged.get("added_at"):
+            merged["added_at"] = now_iso or datetime.now(timezone.utc).isoformat()
+        if merged.get("deleted_at"):
+            merged["deleted_at"] = ""
+        _upsert_link_conn(conn, key, merged)
+        conn.execute("COMMIT")
+    except BaseException:
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+def drop_link_fields_row(path: Path, key: str, fields: Iterable[str]) -> bool:
+    """Remove *fields* from one worktree row's JSON payload under BEGIN IMMEDIATE.
+
+    Returns True when the row existed and at least one field was removed.
+    """
+    drop = {str(f) for f in fields if f}
+    if not drop:
+        return False
+    init_db(path)
+    conn = connect(path)
+    conn.isolation_level = None
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT payload FROM worktrees WHERE ref_key = ?",
+            (key,),
+        ).fetchone()
+        if row is None:
+            conn.execute("COMMIT")
+            return False
+        try:
+            payload = json.loads(row[0] or "{}")
+        except (TypeError, ValueError):
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        changed = False
+        for field in drop:
+            if field in payload:
+                payload.pop(field, None)
+                changed = True
+        if changed:
+            conn.execute(
+                "UPDATE worktrees SET payload = ? WHERE ref_key = ?",
+                (json.dumps(payload), key),
+            )
+        conn.execute("COMMIT")
+        return changed
+    except BaseException:
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
 def save_links_rows(path: Path, links: dict) -> None:
     """Merge a legacy links dict into worktree rows (cutover writes).
 
@@ -265,57 +412,7 @@ def save_links_rows(path: Path, links: dict) -> None:
         _purge_dependents_conn(conn, gone)
 
         for key, e in links.items():
-            extra = {k: v for k, v in e.items() if k not in (
-                "worktree", "branch", "repo", "issue_url", "pr_url",
-                "added_at", "ref_key", "issue", "active", "deleted_at",
-                "related_repos", "parent_key_ref")}
-            repo = str(e.get("repo", ""))
-            repo_key = ""
-            if repo:
-                norm = _norm(repo)
-                row = conn.execute(
-                    "SELECT key_ref FROM repos WHERE path = ? OR key_ref = ?",
-                    (norm, repo)).fetchone()
-                if row is None:
-                    with_tid = extra.get("tracker", "")
-                    if with_tid:
-                        _upsert_tracker_conn(conn, with_tid)
-                    repo_key = _insert_path_keyed_repo(
-                        conn, norm, norm.rsplit("/", 1)[-1] or norm)
-                    if with_tid:
-                        conn.execute("INSERT OR IGNORE INTO tracker_repos (tracker_key, repo_key)"
-                                     " VALUES (?, ?)", (with_tid, repo_key))
-                else:
-                    repo_key = row[0]
-            has_active = "active" in e
-            has_deleted = "deleted_at" in e
-            has_related = "related_repos" in e
-            has_parent = "parent_key_ref" in e
-            wt_path_str = str(e.get("worktree", ""))
-            _evict_collisions_conn(conn, key, wt_path_str, repo_key,
-                                   str(e.get("branch", "")))
-            parent_ref = str(e.get("parent_key_ref", "") or "")
-            conn.execute(
-                "INSERT INTO worktrees (ref_key, path, branch, repo_key,"
-                " issue_url, pr_url, added_at, payload, active, deleted_at,"
-                " related_repos, parent_key_ref)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                " ON CONFLICT(ref_key) DO UPDATE SET path=excluded.path,"
-                " branch=excluded.branch, repo_key=excluded.repo_key,"
-                " issue_url=excluded.issue_url, pr_url=excluded.pr_url,"
-                " added_at=excluded.added_at, payload=excluded.payload"
-                + (", active=excluded.active" if has_active else "")
-                + (", deleted_at=excluded.deleted_at" if has_deleted else "")
-                + (", related_repos=excluded.related_repos" if has_related else "")
-                + (", parent_key_ref=excluded.parent_key_ref" if has_parent else ""),
-                (key, wt_path_str, str(e.get("branch", "")),
-                 repo_key, str(e.get("issue_url", "")),
-                 str(e.get("pr_url", "")), str(e.get("added_at")
-                 or datetime.now(timezone.utc).isoformat()),
-                 json.dumps(extra), 1 if e.get("active", 1) else 0,
-                 str(e.get("deleted_at", "") or ""),
-                 json.dumps(e.get("related_repos", [])),
-                 "" if parent_ref == key else parent_ref))
+            _upsert_link_conn(conn, key, e)
 
 
 def set_worktree_active(path: Path, key: str, active: bool) -> None:
