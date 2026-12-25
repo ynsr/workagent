@@ -476,9 +476,13 @@ def record_link(issue_key: str, entry: dict) -> None:
         return
 
     def _op(links: dict) -> tuple[None, bool]:
-        merged = {**links.get(issue_key, {}), **entry}
+        existing = links.get(issue_key, {})
+        merged = {**existing, **entry}
         # First-seen stamp; never bumped by later updates (Task 7 sorts by it).
-        merged.setdefault("added_at", _now_iso())
+        if not merged.get("added_at"):
+            merged["added_at"] = _now_iso()
+        if existing.get("deleted_at") and "deleted_at" not in entry:
+            merged["deleted_at"] = ""
         links[issue_key] = merged
         return None, True
 
@@ -486,7 +490,12 @@ def record_link(issue_key: str, entry: dict) -> None:
 
 
 def drop_link_fields(key: str, fields: Iterable[str]) -> bool:
-    """Remove *fields* from a single link entry without rewriting siblings."""
+    """Remove *fields* from a single link entry without rewriting siblings.
+
+    In SQLite mode only non-promoted JSON ``payload`` fields (e.g.
+    ``reviewed``, ``reviewed_at``) are removed; promoted columns are left
+    untouched.
+    """
     db = _sqlite_path()
     if db is not None:
         from . import store_sqlite as sq

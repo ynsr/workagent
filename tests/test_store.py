@@ -435,3 +435,54 @@ def test_clear_reviewed_single_row_preserves_soft_deleted_and_concurrent_sibling
         assert f"rev:new-{i}" in links
     with sq.connect(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM runs WHERE id = ?", (sib_run,)).fetchone()[0] == 1
+
+
+def test_json_fallback_record_link_revives_soft_deleted_backfills_added_at_and_drops_fields(
+    isolated_config, tmp_path, monkeypatch
+):
+    stamps = iter([
+        "2026-10-01T08:00:00+00:00",
+        "2026-10-01T09:00:00+00:00",
+        "2026-10-01T10:00:00+00:00",
+    ])
+    monkeypatch.setattr(store, "_now_iso", lambda: next(stamps))
+
+    store.record_link("json:sib", {**_wt(tmp_path, "jsib", "feat/jsib"), "reviewed": True})
+    store.record_link("json:t", {**_wt(tmp_path, "jt", "feat/jt"), "added_at": "",
+                                 "reviewed": True, "reviewed_at": "deadbeef"})
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    assert links["json:t"]["added_at"] == "2026-10-01T09:00:00+00:00"
+
+    store.soft_delete_worktree("json:t")
+    store.record_link("json:t", {"pr_title": "Revived JSON"})
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    assert links["json:t"]["deleted_at"] == ""
+    assert links["json:t"]["pr_title"] == "Revived JSON"
+    assert links["json:t"]["added_at"] == "2026-10-01T09:00:00+00:00"
+
+    assert store.drop_link_fields("json:t", ("reviewed", "reviewed_at")) is True
+    assert store.drop_link_fields("json:t", ("reviewed", "reviewed_at")) is False
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    assert "reviewed" not in links["json:t"] and "reviewed_at" not in links["json:t"]
+    assert links["json:sib"]["reviewed"] is True
+
+
+def test_row_to_entry_handles_corrupt_and_non_dict_payload(sqlite_store, tmp_path):
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    store.record_link("bad:json", _wt(tmp_path, "bj", "feat/bj"))
+    store.record_link("bad:list", _wt(tmp_path, "bl", "feat/bl"))
+    with sq.connect(db) as conn:
+        conn.execute("UPDATE worktrees SET payload = ? WHERE ref_key = ?", ("{not json", "bad:json"))
+        conn.execute("UPDATE worktrees SET payload = ? WHERE ref_key = ?", ('["a", "b"]', "bad:list"))
+
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    assert links["bad:json"]["branch"] == "feat/bj"
+    assert links["bad:list"]["branch"] == "feat/bl"
+
+    store.record_link("bad:json", {"pr_title": "Recovered"})
+    store.record_link("bad:list", {"pr_title": "Recovered List"})
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    assert links["bad:json"]["pr_title"] == "Recovered"
+    assert links["bad:list"]["pr_title"] == "Recovered List"

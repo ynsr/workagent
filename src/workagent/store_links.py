@@ -163,7 +163,12 @@ def purge_orphans(path: Path, dry_run: bool = False) -> dict:
 def _row_to_entry(row: sqlite3.Row) -> dict:
     """Convert a joined worktrees+repos row into a legacy link dict entry."""
     r = dict(row)
-    entry = json.loads(r.pop("payload", "{}") or "{}")
+    try:
+        entry = json.loads(r.pop("payload", "{}") or "{}")
+    except (TypeError, ValueError):
+        entry = {}
+    if not isinstance(entry, dict):
+        entry = {}
     raw_parent = r.get("parent_key_ref", "") or ""
     entry.update({
         "worktree": r["path"], "branch": r["branch"],
