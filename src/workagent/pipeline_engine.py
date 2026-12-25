@@ -10,8 +10,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from . import notify_service as ns
 from . import pipeline_outputs as po
 from . import pipeline_spec as ps
+from . import pipeline_watchdog as pw
 from . import store
 
 SEQUENTIAL_ACTIONS = frozenset({"sync", "cleanup", "release"})
@@ -201,6 +203,8 @@ def _item_env(
     env["WORKAGENT_PIPELINE_ITEM_ID"] = item["item_id"]
     if detail.get("parent_run_id") is not None:
         env["WORKAGENT_PARENT_RUN_ID"] = str(detail["parent_run_id"])
+    if detail.get("notify_orchestrator_uri"):
+        env["WORKAGENT_ORCHESTRATOR_URI"] = str(detail["notify_orchestrator_uri"])
     spec = item.get("spec") if isinstance(item.get("spec"), dict) else {}
     if spec.get("inject_upstream_context", True):
         snap_path = upstream_snapshot_path(detail["id"], item["item_id"])
@@ -241,6 +245,8 @@ def run_coordinator(
     last_hb = time.monotonic()
     active_procs: dict[str, Any] = {}
     active_repo: dict[str, str] = {}
+    active_started: dict[str, float] = {}
+    wave_started: dict[int, float] = {}
 
     try:
         while True:
@@ -269,13 +275,67 @@ def run_coordinator(
                 pc.emit_summary_artifact(pipeline_id)
                 return "cancelled"
 
-            # Poll active child processes
+            # Poll active child processes and evaluate item/wave watchdogs
+            now_epoch = time.time()
+            cur_wave_obj = next((w for w in (detail.get("waves") or []) if w["status"] not in ("done",)), None)
+            if cur_wave_obj is not None and cur_wave_obj["status"] == "running":
+                w_idx = cur_wave_obj["wave_index"]
+                w_start = wave_started.setdefault(w_idx, now_epoch)
+                w_to = pw.resolve_timeout_settings(wave_spec=cur_wave_obj, pipeline_cfg=detail)
+                w_hit = pw.evaluate_wave_timeout(started_epoch=w_start, now_epoch=now_epoch, wave_timeout_s=w_to["wave_timeout_s"])
+                if w_hit is not None:
+                    kind, elapsed, limit_s = w_hit
+                    err = f"wave {w_idx} wall-clock timeout ({elapsed:.0f}s >= {limit_s}s)"
+                    timed_item = None
+                    for iid, proc in list(active_procs.items()):
+                        pw.terminate_process_group(proc)
+                        cur_it = next((x for x in detail["items"] if x["item_id"] == iid), None)
+                        if cur_it is not None:
+                            rec = ns.record_item_failure_state(
+                                pipeline_id, cur_it, err, timeout_kind=kind,
+                                extra_updates={"status": "failed", "error": err, "finished_at": _now_iso()},
+                            )
+                            timed_item = {**cur_it, **rec}
+                    active_procs.clear()
+                    active_repo.clear()
+                    active_started.clear()
+                    store.update_pipeline_wave(pipeline_id, w_idx, status="failed", finished_at=_now_iso())
+                    store.update_pipeline(pipeline_id, status="failed", error=err, finished_at=_now_iso())
+                    pc.emit_summary_artifact(pipeline_id)
+                    ns.emit_pipeline_notification(detail, event="timeout", wave_index=w_idx, wave_name=cur_wave_obj.get("name", ""), item=timed_item, error=err, timeout_kind=kind)
+                    return "failed"
+
             for iid, proc in list(active_procs.items()):
                 rc = proc.poll()
                 if rc is None:
+                    cur_item = next((x for x in detail["items"] if x["item_id"] == iid), None)
+                    if cur_item is not None:
+                        w_obj = next((w for w in (detail.get("waves") or []) if w["wave_index"] == cur_item["wave_index"]), None)
+                        to_cfg = pw.resolve_timeout_settings(item_spec=cur_item.get("spec"), wave_spec=w_obj, pipeline_cfg=detail)
+                        started_ep = active_started.get(iid, now_epoch)
+                        sp = getattr(proc, "_stdout_path", None)
+                        act_paths = [Path(sp)] if sp is not None else []
+                        act_ep = pw.latest_activity_epoch(act_paths, floor_epoch=started_ep)
+                        hit = pw.evaluate_item_timeout(
+                            started_epoch=started_ep, activity_epoch=act_ep, now_epoch=now_epoch,
+                            step_timeout_s=to_cfg["step_timeout_s"], idle_timeout_s=to_cfg["idle_timeout_s"],
+                        )
+                        if hit is not None:
+                            kind, elapsed, limit_s = hit
+                            pw.terminate_process_group(proc)
+                            active_procs.pop(iid, None)
+                            active_repo.pop(iid, None)
+                            active_started.pop(iid, None)
+                            err = f"{kind} timeout ({elapsed:.0f}s >= {limit_s}s)"
+                            rec = ns.record_item_failure_state(
+                                pipeline_id, cur_item, err, timeout_kind=kind,
+                                extra_updates={"status": "failed", "error": err, "finished_at": _now_iso()},
+                            )
+                            ns.emit_pipeline_notification(detail, event="item_failed", wave_index=cur_item["wave_index"], item={**cur_item, **rec}, error=err, timeout_kind=kind)
                     continue
                 active_procs.pop(iid, None)
                 active_repo.pop(iid, None)
+                active_started.pop(iid, None)
                 cur_item = next((x for x in detail["items"] if x["item_id"] == iid), None)
                 if cur_item is None:
                     continue
@@ -308,19 +368,17 @@ def run_coordinator(
                         outputs_json=outs,
                         finished_at=now,
                         error="",
+                        timeout_kind="",
                         **id_updates,
                     )
                 else:
                     outs = pc.collect_item_outputs({**merged_item, "status": "failed"})
-                    store.update_pipeline_item(
-                        pipeline_id,
-                        iid,
-                        status="failed",
-                        outputs_json=outs,
-                        finished_at=now,
-                        error=f"exit code {rc}",
-                        **id_updates,
+                    err = f"exit code {rc}"
+                    rec = ns.record_item_failure_state(
+                        pipeline_id, merged_item, err, timeout_kind="",
+                        extra_updates={"status": "failed", "outputs_json": outs, "finished_at": now, "error": err, **id_updates},
                     )
+                    ns.emit_pipeline_notification(detail, event="item_failed", wave_index=cur_item["wave_index"], item={**merged_item, **rec}, error=err)
 
             detail = store.get_pipeline(pipeline_id)
             assert detail is not None
@@ -341,6 +399,7 @@ def run_coordinator(
             if not waves:
                 store.update_pipeline(pipeline_id, status="done", finished_at=_now_iso())
                 pc.emit_summary_artifact(pipeline_id)
+                ns.emit_pipeline_notification(detail, event="done")
                 return "done"
 
             # Find first non-done wave
@@ -348,6 +407,7 @@ def run_coordinator(
             if cur_wave is None:
                 store.update_pipeline(pipeline_id, status="done", finished_at=_now_iso())
                 pc.emit_summary_artifact(pipeline_id)
+                ns.emit_pipeline_notification(detail, event="done")
                 return "done"
 
             wi = cur_wave["wave_index"]
@@ -364,6 +424,7 @@ def run_coordinator(
                         status="waiting_approval",
                         waiting_gate_wave=wi,
                     )
+                    ns.emit_pipeline_notification(detail, event="waiting_approval", wave_index=wi, wave_name=cur_wave.get("name", ""))
                     return "waiting_approval"
 
                 # Run pre_wave hooks once before launching items
@@ -377,8 +438,10 @@ def run_coordinator(
                         store.update_pipeline_wave(pipeline_id, wi, status="failed", hook_status="failed", hook_phase="pre_wave", hook_error=err)
                         store.update_pipeline(pipeline_id, status="failed", error=f"wave {wi} pre_wave hook failed: {err}", finished_at=_now_iso())
                         pc.emit_summary_artifact(pipeline_id)
+                        ns.emit_pipeline_notification(detail, event="failed", wave_index=wi, wave_name=cur_wave.get("name", ""), error=f"pre_wave hook failed: {err}")
                         return "failed"
                 store.update_pipeline_wave(pipeline_id, wi, status="running", started_at=cur_wave.get("started_at") or _now_iso(), hook_status="", hook_phase="", hook_error="")
+                wave_started.setdefault(wi, time.time())
 
             # Fail-fast check
             any_failed = any(i["status"] == "failed" for i in wave_items)
@@ -434,9 +497,11 @@ def run_coordinator(
                         repo_scope=_repo_path_for(rkey),
                     )
                     env = _item_env(detail, item, dep_ids, outputs_by_item, rendered_extra)
+                    spawn_started = time.time()
                     proc = spawn_fn(item, cmd, env, log_fh)
                     active_procs[item["item_id"]] = proc
                     active_repo[item["item_id"]] = rkey
+                    active_started[item["item_id"]] = spawn_started
                     store.update_pipeline_item(
                         pipeline_id,
                         item["item_id"],
@@ -455,9 +520,14 @@ def run_coordinator(
                 assert refreshed is not None
                 w_items = [i for i in refreshed["items"] if i["wave_index"] == wi]
                 if any(i["status"] == "failed" for i in w_items):
+                    failed_it = next((i for i in w_items if i["status"] == "failed"), None)
+                    tk = str(failed_it.get("timeout_kind") or "") if failed_it else ""
+                    ev = "timeout" if tk else "failed"
+                    err_msg = str(failed_it.get("error") or f"wave {wi} has failed items") if failed_it else f"wave {wi} has failed items"
                     store.update_pipeline_wave(pipeline_id, wi, status="failed", finished_at=_now_iso())
                     store.update_pipeline(pipeline_id, status="failed", error=f"wave {wi} has failed items", finished_at=_now_iso())
                     pc.emit_summary_artifact(pipeline_id)
+                    ns.emit_pipeline_notification(refreshed, event=ev, wave_index=wi, wave_name=cur_wave.get("name", ""), item=failed_it, error=err_msg, timeout_kind=tk)
                     return "failed"
                 if all(i["status"] in ("done", "skipped") for i in w_items):
                     if cur_wave.get("post_wave"):
@@ -471,8 +541,10 @@ def run_coordinator(
                             store.update_pipeline_wave(pipeline_id, wi, status="failed", hook_status="failed", hook_phase="post_wave", hook_error=err)
                             store.update_pipeline(pipeline_id, status="failed", error=f"wave {wi} post_wave hook failed: {err}", finished_at=_now_iso())
                             pc.emit_summary_artifact(pipeline_id)
+                            ns.emit_pipeline_notification(refreshed, event="failed", wave_index=wi, wave_name=cur_wave.get("name", ""), error=f"post_wave hook failed: {err}")
                             return "failed"
                     store.update_pipeline_wave(pipeline_id, wi, status="done", finished_at=_now_iso())
+                    ns.emit_pipeline_notification(refreshed, event="wave_done", wave_index=wi, wave_name=cur_wave.get("name", ""))
                     continue
                 if any(i["status"] == "paused" for i in w_items):
                     store.update_pipeline(pipeline_id, status="paused", control_state="")
@@ -480,6 +552,7 @@ def run_coordinator(
                 store.update_pipeline_wave(pipeline_id, wi, status="failed", finished_at=_now_iso())
                 store.update_pipeline(pipeline_id, status="failed", error=f"wave {wi} has no runnable items", finished_at=_now_iso())
                 pc.emit_summary_artifact(pipeline_id)
+                ns.emit_pipeline_notification(refreshed, event="failed", wave_index=wi, wave_name=cur_wave.get("name", ""), error=f"wave {wi} has no runnable items")
                 return "failed"
 
             if poll_interval > 0:

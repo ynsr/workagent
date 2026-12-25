@@ -309,3 +309,114 @@ def dispatch_notification_async(
     t = threading.Thread(target=_worker, name=f"workagent-notify-{nid}", daemon=True)
     t.start()
     return row
+
+
+def record_item_failure_state(
+    pipeline_id: str,
+    item: dict[str, Any],
+    error: str,
+    *,
+    timeout_kind: str = "",
+    extra_updates: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compute fingerprint, update recovery/circuit-breaker counters, and persist."""
+    item_id = str(item["item_id"])
+    fp = compute_failure_fingerprint(item_id, error, timeout_kind=timeout_kind)
+    prev_fp = str(item.get("last_failure_fingerprint") or "")
+    prev_consec = int(item.get("consecutive_same_fingerprint") or 0)
+    consec = prev_consec + 1 if fp == prev_fp else 1
+    recovery_attempts = int(item.get("recovery_attempts") or 0) + 1
+    circuit_open = consec >= 2
+    updates: dict[str, Any] = {
+        "recovery_attempts": recovery_attempts,
+        "last_failure_fingerprint": fp,
+        "consecutive_same_fingerprint": consec,
+        "circuit_open": int(circuit_open),
+        "timeout_kind": timeout_kind,
+        **(extra_updates or {}),
+    }
+    store.update_pipeline_item(pipeline_id, item_id, **updates)
+    return {
+        "recovery_attempts": recovery_attempts,
+        "last_failure_fingerprint": fp,
+        "consecutive_same_fingerprint": consec,
+        "circuit_open": circuit_open,
+        "timeout_kind": timeout_kind,
+    }
+
+
+def _resolve_worker_session_uri(run_id: int | None) -> str:
+    if not run_id:
+        return ""
+    try:
+        from .orchestrator_uri import resolve_orchestrator_uri_from_run
+
+        return resolve_orchestrator_uri_from_run(int(run_id)) or ""
+    except Exception:
+        return ""
+
+
+def emit_pipeline_notification(
+    detail: dict[str, Any],
+    *,
+    event: str,
+    wave_index: int | None = None,
+    wave_name: str = "",
+    item: dict[str, Any] | None = None,
+    error: str = "",
+    timeout_kind: str = "",
+    summary: str = "",
+) -> dict[str, Any] | None:
+    """Emit an async engine notification if the pipeline has a URI and enables *event*."""
+    uri = str(detail.get("notify_orchestrator_uri") or "").strip()
+    if not uri:
+        return None
+    raw_on = detail.get("notify_on")
+    if isinstance(raw_on, list) and raw_on:
+        enabled = {str(x).strip() for x in raw_on if str(x).strip()}
+    else:
+        enabled = set(DEFAULT_NOTIFY_ON)
+    if event not in enabled:
+        return None
+
+    item = item or {}
+    run_id = item.get("run_id")
+    flow_id = item.get("flow_id")
+    worker_uri = _resolve_worker_session_uri(int(run_id)) if run_id else ""
+    fp = str(item.get("last_failure_fingerprint") or "")
+    attempt_count = int(item.get("recovery_attempts") or 0)
+    max_rec = int(detail.get("max_recovery_attempts") if detail.get("max_recovery_attempts") is not None else 3)
+    consec = int(item.get("consecutive_same_fingerprint") or 0)
+    circuit_open = bool(item.get("circuit_open"))
+
+    msg, payload = build_engine_notification_payload(
+        event=event,
+        pipeline_id=str(detail.get("id") or ""),
+        wave_index=wave_index,
+        wave_name=wave_name,
+        item_id=str(item.get("item_id") or ""),
+        flow_id=int(flow_id) if flow_id else None,
+        run_id=int(run_id) if run_id else None,
+        worker_session_uri=worker_uri,
+        timeout_kind=timeout_kind or str(item.get("timeout_kind") or ""),
+        error=error,
+        failure_fingerprint=fp,
+        attempt_count=attempt_count,
+        max_recovery_attempts=max_rec,
+        consecutive_same_fingerprint=consec,
+        circuit_open=circuit_open,
+        summary=summary,
+    )
+    return dispatch_notification_async(
+        uri=uri,
+        event=event,
+        message=msg,
+        metadata=payload,
+        source="engine",
+        pipeline_id=str(detail.get("id") or ""),
+        wave_index=wave_index,
+        item_id=str(item.get("item_id") or ""),
+        flow_id=int(flow_id) if flow_id else None,
+        run_id=int(run_id) if run_id else None,
+        fingerprint=fp,
+    )

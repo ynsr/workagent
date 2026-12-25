@@ -174,6 +174,31 @@ def normalize_and_validate_spec(raw: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw_waves, list) or not raw_waves:
         raise PipelineSpecError("pipeline must define at least one wave in 'waves'")
 
+    notify_orchestrator = str(raw.get("notify_orchestrator") or "").strip()
+    raw_notify_on = raw.get("notify_on")
+    if raw_notify_on is None or raw_notify_on == "":
+        notify_on: list[str] | None = None
+    elif isinstance(raw_notify_on, str):
+        notify_on = [t.strip() for t in raw_notify_on.split(",") if t.strip()]
+    elif isinstance(raw_notify_on, list):
+        notify_on = [str(t).strip() for t in raw_notify_on if str(t).strip()]
+    else:
+        raise PipelineSpecError("notify_on must be a list of event names or comma-separated string")
+
+    raw_max_rec = raw.get("max_recovery_attempts", 3)
+    if isinstance(raw_max_rec, bool):
+        raise PipelineSpecError("max_recovery_attempts must be an integer")
+    try:
+        max_recovery_attempts = int(raw_max_rec)
+    except (TypeError, ValueError) as exc:
+        raise PipelineSpecError("max_recovery_attempts must be an integer") from exc
+    if max_recovery_attempts < 0:
+        raise PipelineSpecError("max_recovery_attempts must be >= 0")
+
+    idle_timeout = raw.get("idle_timeout") if raw.get("idle_timeout") not in (None, "") else None
+    step_timeout = raw.get("step_timeout") if raw.get("step_timeout") not in (None, "") else None
+    wave_timeout = raw.get("wave_timeout") if raw.get("wave_timeout") not in (None, "") else None
+
     waves: list[dict[str, Any]] = []
     items_by_id: dict[str, dict[str, Any]] = {}
     wave_item_ids: list[list[str]] = []
@@ -222,6 +247,8 @@ def normalize_and_validate_spec(raw: dict[str, Any]) -> dict[str, Any]:
                 "inject_upstream_context": bool(ri.get("inject_upstream_context", True)),
                 "required": bool(ri.get("required", False)),
                 "args": [str(a) for a in (ri.get("args") or [])],
+                "idle_timeout": ri.get("idle_timeout") if ri.get("idle_timeout") not in (None, "") else None,
+                "step_timeout": ri.get("step_timeout") if ri.get("step_timeout") not in (None, "") else None,
             }
             if spec_entry["run_mode"] and spec_entry["run_mode"] not in VALID_RUN_MODES:
                 raise PipelineSpecError(
@@ -264,6 +291,9 @@ def normalize_and_validate_spec(raw: dict[str, Any]) -> dict[str, Any]:
             "approval_gate": gate,
             "pre_wave": pre_hooks,
             "post_wave": post_hooks,
+            "idle_timeout": rw.get("idle_timeout") if rw.get("idle_timeout") not in (None, "") else None,
+            "step_timeout": rw.get("step_timeout") if rw.get("step_timeout") not in (None, "") else None,
+            "wave_timeout": rw.get("wave_timeout") if rw.get("wave_timeout") not in (None, "") else None,
             "item_ids": w_ids,
         })
 
@@ -364,6 +394,12 @@ def normalize_and_validate_spec(raw: dict[str, Any]) -> dict[str, Any]:
         "on_failure": on_failure,
         "max_concurrency": max_concurrency,
         "max_per_repo": max_per_repo,
+        "notify_orchestrator": notify_orchestrator,
+        "notify_on": notify_on,
+        "idle_timeout": idle_timeout,
+        "step_timeout": step_timeout,
+        "wave_timeout": wave_timeout,
+        "max_recovery_attempts": max_recovery_attempts,
         "waves": waves,
         "items_by_id": items_by_id,
         "edges": edges,

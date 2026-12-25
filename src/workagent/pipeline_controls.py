@@ -250,6 +250,10 @@ def retry_pipeline(
         targets = [i for i in detail["items"] if i["status"] in ("failed", "paused")]
 
     for it in targets:
+        extra: dict[str, Any] = {}
+        if fresh_retry:
+            extra["consecutive_same_fingerprint"] = 0
+            extra["circuit_open"] = 0
         store.update_pipeline_item(
             pipeline_id,
             it["item_id"],
@@ -258,6 +262,7 @@ def retry_pipeline(
             retry_prompt=prompt or "",
             error="",
             finished_at="",
+            **extra,
         )
         store.update_pipeline_wave(pipeline_id, it["wave_index"], status="pending")
     for w in detail.get("waves") or []:
