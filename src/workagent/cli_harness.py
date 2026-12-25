@@ -236,9 +236,6 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                  acp: bool = False, run_mode: "str | None" = None,
                  model: "str | None" = None,
                  effort: "str | None" = None) -> None:
-    _pipe_extra = (os.environ.get("WORKAGENT_PIPELINE_EXTRA_PROMPT") or "").strip()
-    if _pipe_extra and _pipe_extra not in (prompt or ""):
-        prompt = append_extra_prompt(prompt or "", _pipe_extra)
     """Launch the harness in the worktree with --launch; without it print the exact
     command instead and hand the worktree to the user (shell exec on TTY).
 
@@ -251,6 +248,9 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
     the OS terminal and claims a terminal lock. Runs rows are recorded
     post-cutover (state.db exists) only.
     """
+    _pipe_extra = (os.environ.get("WORKAGENT_PIPELINE_EXTRA_PROMPT") or "").strip()
+    if _pipe_extra and _pipe_extra not in (prompt or ""):
+        prompt = append_extra_prompt(prompt or "", _pipe_extra)
     from . import store_sqlite as _sq
     if not isinstance(terminal, bool):
         terminal = False

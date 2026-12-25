@@ -230,3 +230,35 @@ def test_pre_wave_hook_failure_halts_wave():
     detail = store.get_pipeline(p["id"])
     assert detail["waves"][0]["hook_status"] == "failed"
     assert detail["waves"][0]["hook_phase"] == "pre_wave"
+
+
+def test_resume_and_retry_reject_running_pipeline_and_summary_idempotent():
+    import os
+    waves = [{"wave_index": 0, "name": "w0"}]
+    items = [
+        {"item_id": "a", "wave_index": 0, "kind": "action", "ref": "r#1", "canonical_target": "t1", "repo_key": "r1", "spec_json": '{"action":"sync"}'}
+    ]
+    p = _mk_pipeline(waves, items, [])
+    store.update_pipeline(p["id"], status="running", coordinator_pid=os.getpid())
+    with pytest.raises(store.PipelineConflictError, match="running"):
+        pe.resume_pipeline(p["id"], spawn=False)
+    with pytest.raises(store.PipelineConflictError, match="running"):
+        pe.retry_pipeline(p["id"], spawn=False)
+
+    aid1 = pe.emit_summary_artifact(p["id"])
+    aid2 = pe.emit_summary_artifact(p["id"])
+    assert aid1 == aid2
+
+
+def test_flow_extra_prompt_preserved_when_upstream_context_disabled():
+    p = _mk_pipeline([], [], [])
+    detail = store.get_pipeline(p["id"])
+    item = {
+        "item_id": "f1",
+        "wave_index": 0,
+        "kind": "flow",
+        "spec": {"inject_upstream_context": False},
+    }
+    env = pe._item_env(detail, item, [], {}, "explicit flow prompt")
+    assert env["WORKAGENT_PIPELINE_EXTRA_PROMPT"] == "explicit flow prompt"
+    assert "WORKAGENT_PIPELINE_UPSTREAM_JSON" not in env

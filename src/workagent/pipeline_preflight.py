@@ -1,7 +1,6 @@
 """Pre-flight validator for multi-wave pipelines (schema, refs, collisions)."""
 from __future__ import annotations
 
-from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 

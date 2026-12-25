@@ -163,8 +163,11 @@ def normalize_and_validate_spec(raw: dict[str, Any]) -> dict[str, Any]:
     if on_failure not in VALID_ON_FAILURE:
         raise PipelineSpecError(f"invalid on_failure {on_failure!r}")
 
-    max_concurrency = int(raw.get("max_concurrency", 4))
-    max_per_repo = int(raw.get("max_per_repo", 2))
+    try:
+        max_concurrency = int(raw.get("max_concurrency", 4))
+        max_per_repo = int(raw.get("max_per_repo", 2))
+    except (TypeError, ValueError) as exc:
+        raise PipelineSpecError("max_concurrency and max_per_repo must be integers") from exc
     if max_concurrency < 0 or max_per_repo < 0:
         raise PipelineSpecError("max_concurrency and max_per_repo must be >= 0")
 
@@ -278,6 +281,11 @@ def normalize_and_validate_spec(raw: dict[str, Any]) -> dict[str, Any]:
                     raise PipelineSpecError(f"item {iid!r} depends_on unknown item {d!r}")
                 if d == iid:
                     raise PipelineSpecError(f"item {iid!r} cannot depend on itself (cycle)")
+                if items_by_id[d]["wave_index"] > wi:
+                    raise PipelineSpecError(
+                        f"item {iid!r} (wave {wi}) cannot depend on later-wave item {d!r} "
+                        f"(wave {items_by_id[d]['wave_index']})"
+                    )
                 edges_set.add((d, iid))
                 if d not in deps_by_item[iid]:
                     deps_by_item[iid].append(d)

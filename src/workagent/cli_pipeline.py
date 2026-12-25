@@ -410,7 +410,9 @@ def pipeline_run_seq_hidden(
     scope: str = typer.Argument(...),
 ) -> None:
     """Internal child wrapper that acquires SequentialStepLock without blocking coordinator."""
-    argv = [a for a in ctx.args if a != "--"]
+    argv = list(ctx.args)
+    if argv and argv[0] == "--":
+        argv = argv[1:]
     if not argv:
         raise typer.Exit(EXIT_USAGE)
     lock = _flock.SequentialStepLock()

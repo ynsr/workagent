@@ -243,8 +243,8 @@ def _item_env(
         snap_data = {d: outputs_by_item.get(d, {}) for d in dep_ids}
         snap_path.write_text(json.dumps(snap_data, indent=2, sort_keys=True), encoding="utf-8")
         env["WORKAGENT_PIPELINE_UPSTREAM_JSON"] = str(snap_path)
-        if rendered_extra_prompt and item.get("kind") == "flow":
-            env["WORKAGENT_PIPELINE_EXTRA_PROMPT"] = rendered_extra_prompt
+    if rendered_extra_prompt and item.get("kind") == "flow":
+        env["WORKAGENT_PIPELINE_EXTRA_PROMPT"] = rendered_extra_prompt
     return env
 
 
@@ -294,6 +294,13 @@ def run_coordinator(
                 for iid in list(active_procs):
                     store.update_pipeline_item(pipeline_id, iid, status="cancelled", finished_at=_now_iso())
                 active_procs.clear()
+                active_repo.clear()
+                for it in detail["items"]:
+                    if it["status"] in ("pending", "paused"):
+                        store.update_pipeline_item(pipeline_id, it["item_id"], status="cancelled", finished_at=_now_iso())
+                for w in detail["waves"]:
+                    if w["status"] not in ("done", "failed"):
+                        store.update_pipeline_wave(pipeline_id, w["wave_index"], status="cancelled", finished_at=_now_iso())
                 store.update_pipeline(pipeline_id, status="cancelled", control_state="", finished_at=_now_iso())
                 pc.emit_summary_artifact(pipeline_id)
                 return "cancelled"

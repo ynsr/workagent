@@ -446,7 +446,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         safety=("read-only",),
         key_flags="--status, --limit, --json",
         examples=("workagent pipeline list --status running --json",),
-        output_shape="json={pipelines:[{id,name,status,on_failure,...}]}",
+        output_shape="json=[{id,name,status,on_failure,...}]",
     ),
     "pipeline show": HelpMeta(
         summary="Show full state, waves, items, and outputs for a pipeline.",
@@ -455,7 +455,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         required="<id>",
         key_flags="--json",
         examples=("workagent pipeline show pipe_a1b2c3d4 --json",),
-        output_shape="json={pipeline:{id,status,waves,items,edges,...}}",
+        output_shape="json={id,status,waves,items,edges,...}",
     ),
     "pipeline pause": HelpMeta(
         summary="Pause a running pipeline after active items finish.",
@@ -512,7 +512,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         safety=("destructive", "mutates-local"),
         required="<id>",
         key_flags="--yes, --json",
-        constraints="Only terminal pipelines (succeeded/failed/cancelled) can be deleted.",
+        constraints="Only terminal pipelines (done/failed/cancelled) can be deleted.",
         examples=("workagent pipeline delete pipe_a1b2c3d4 --yes --json",),
     ),
     "pipeline template add": HelpMeta(
@@ -529,7 +529,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         safety=("read-only",),
         key_flags="--json",
         examples=("workagent pipeline template list --json",),
-        output_shape="json={templates:[{label,name,description,spec,...}]}",
+        output_shape="json=[{label,name,description,id,modified_at}]",
     ),
     "pipeline template show": HelpMeta(
         summary="Show a saved pipeline template by label.",

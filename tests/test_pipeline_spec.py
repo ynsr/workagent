@@ -135,3 +135,23 @@ def test_format_upstream_context_and_list_interpolation():
     assert rendered == "arts=art_11111111,art_22222222"
     ctx = ps.format_upstream_context(["a"], outputs)
     assert "a" in ctx and "abc1234" in ctx and "art_11111111" in ctx
+
+
+def test_cross_wave_forward_depends_on_and_bad_concurrency_rejected():
+    raw_fwd = {
+        "name": "fwd-dep",
+        "waves": [
+            {"name": "w0", "items": [{"id": "a", "kind": "action", "action": "sync", "ref": "r#1", "depends_on": ["b"]}]},
+            {"name": "w1", "items": [{"id": "b", "kind": "action", "action": "sync", "ref": "r#2", "depends_on": []}]},
+        ],
+    }
+    with pytest.raises(ps.PipelineSpecError, match="later-wave"):
+        ps.normalize_and_validate_spec(raw_fwd)
+
+    raw_bad_int = {
+        "name": "bad-int",
+        "max_concurrency": "not-an-int",
+        "waves": [{"name": "w0", "items": [{"id": "a", "kind": "action", "action": "sync", "ref": "r#1"}]}],
+    }
+    with pytest.raises(ps.PipelineSpecError, match="integers"):
+        ps.normalize_and_validate_spec(raw_bad_int)

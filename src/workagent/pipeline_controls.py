@@ -175,6 +175,13 @@ def resume_pipeline(pipeline_id: str, *, spawn: bool = True) -> dict[str, Any]:
             f"pipeline {pipeline_id} is waiting_approval; use approve-gate"
         )
     reconcile_pipelines()
+    detail = store.get_pipeline(pipeline_id)
+    if detail is None:
+        raise store.PipelineNotFoundError(f"unknown pipeline: {pipeline_id}")
+    if detail["status"] in ("running", "pausing"):
+        raise store.PipelineConflictError(
+            f"cannot resume pipeline {pipeline_id} while status is {detail['status']!r}"
+        )
     for w in detail.get("waves") or []:
         if w.get("hook_status") == "failed":
             store.update_pipeline_wave(
@@ -199,6 +206,14 @@ def retry_pipeline(
     detail = store.get_pipeline(pipeline_id)
     if detail is None:
         raise store.PipelineNotFoundError(f"unknown pipeline: {pipeline_id}")
+    reconcile_pipelines()
+    detail = store.get_pipeline(pipeline_id)
+    if detail is None:
+        raise store.PipelineNotFoundError(f"unknown pipeline: {pipeline_id}")
+    if detail["status"] in ("running", "pausing"):
+        raise store.PipelineConflictError(
+            f"cannot retry pipeline {pipeline_id} while status is {detail['status']!r}"
+        )
 
     targets = []
     if item_id:
@@ -309,6 +324,9 @@ def emit_summary_artifact(pipeline_id: str) -> str:
     detail = store.get_pipeline(pipeline_id)
     if detail is None:
         raise store.PipelineNotFoundError(f"unknown pipeline: {pipeline_id}")
+    existing_aid = detail.get("summary_artifact_id")
+    if existing_aid:
+        return str(existing_aid)
     merged_prs = 0
     total_retries = 0
     artifact_ids: list[str] = []

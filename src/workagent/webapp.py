@@ -166,8 +166,16 @@ def run_startup_maintenance() -> dict:
     except Exception:
         pruned = 0
     try:
-        from . import pipeline_controls as _pc
-        _pc.reconcile_pipelines()
+        from .store_sqlite import connect as _sq_connect
+        _db = db_path()
+        if _db.exists():
+            with _sq_connect(_db) as _conn:
+                _has_pipes = _conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pipelines'"
+                ).fetchone()
+            if _has_pipes:
+                from . import pipeline_controls as _pc
+                _pc.reconcile_pipelines()
     except Exception as e:
         print(f"warning: pipeline reconciliation failed: {e}", file=sys.stderr)
     try:
