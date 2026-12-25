@@ -484,28 +484,39 @@ def flow_run(
         _fail(f"--steps invalid: {e}", EXIT_USAGE)
     orig_flow_status = str(flow.get("status") or "") if flow is not None else ""
     post_exec_only_resume = False
+    deferred_pre_resume = False
+    deferred_pre_all_done = False
     if flow_is_resumed and from_step is None and flow is not None:
         _raw_sr = list(flow.get("step_results") or [])
+        _non_hook_sr = [
+            r for r in _raw_sr
+            if r.get("kind") not in ("pre_execution", "post_execution")
+        ]
+        _all_steps_done = (
+            len(_non_hook_sr) == len(merged_steps)
+            and all(r.get("status") in ("ok", "done", "skipped") for r in _non_hook_sr)
+        )
         if (
+            _raw_sr
+            and isinstance(_raw_sr[-1], dict)
+            and _raw_sr[-1].get("kind") == "pre_execution"
+            and _raw_sr[-1].get("status") == "failed"
+        ):
+            deferred_pre_resume = True
+            deferred_pre_all_done = _all_steps_done
+        elif (
             _raw_sr
             and isinstance(_raw_sr[-1], dict)
             and _raw_sr[-1].get("kind") == "post_execution"
             and _raw_sr[-1].get("status") == "failed"
         ):
-            _non_hook_sr = [
-                r for r in _raw_sr
-                if r.get("kind") not in ("pre_execution", "post_execution")
-            ]
-            if (
-                len(_non_hook_sr) == len(merged_steps)
-                and all(r.get("status") in ("ok", "done", "skipped") for r in _non_hook_sr)
-            ):
+            if _all_steps_done:
                 post_exec_only_resume = True
     if from_step is not None:
         if from_step < 0 or from_step >= len(merged_steps):
             _fail(f"--from-step {from_step} out of range (0..{len(merged_steps) - 1})", EXIT_USAGE)
         start_idx = from_step
-    elif post_exec_only_resume:
+    elif post_exec_only_resume or deferred_pre_all_done:
         start_idx = len(merged_steps)
     elif flow is not None:
         start_idx = _resume_start_step(flow, len(merged_steps))
@@ -646,6 +657,8 @@ def flow_run(
                 _futil.backfill_terminal_transcripts(fid, key, ref)
             except Exception:
                 pass
+        elif flow_is_resumed and key and key != (flow.get("worktree_ref") or ""):
+            update_fields["worktree_ref"] = key
         if flow_is_resumed or results != raw_results or current != int(flow.get("current_step") or 0):
             update_fields["current_step"] = current
             update_fields["step_results"] = results
@@ -735,9 +748,14 @@ def flow_run(
 
         pre = (tpl.get("pre_execution") or "").strip()
         wt_path = str((entry or {}).get("worktree", "") or "")
-        if pre and current == 0:
-            if key and wt_path:
-                _run_flow_hook("pre_execution", pre, wt_path)
+        if pre and (current == 0 or deferred_pre_resume):
+            pre_wt = wt_path or (
+                str(((store.load_links().get(key, {}) or {}).get("worktree", "")) or "")
+                if key else ""
+            )
+            if key and pre_wt:
+                wt_path = pre_wt
+                _run_flow_hook("pre_execution", pre, pre_wt)
             # No worktree yet for issue flows: skip pre until step 0 lands
         with _flock.SequentialStepLock() as seq_lock:
             for idx in range(current, len(merged_steps)):

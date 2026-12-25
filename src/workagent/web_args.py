@@ -503,6 +503,25 @@ def _validate_args(command: str, args: list[str], body_force: bool = False) -> N
             raise
         except Exception:
             pass
+    if sub == "flow run":
+        has_resume = has_prompt = has_fresh = False
+        _fi = 0
+        while _fi < len(rest):
+            _tok = rest[_fi]
+            _name = _tok.split("=", 1)[0]
+            if _name == "--resume":
+                has_resume = True
+            elif _name == "--prompt":
+                has_prompt = True
+            elif _tok == "--fresh-retry":
+                has_fresh = True
+            _fi += 2 if (_name in vals and "=" not in _tok) else 1
+        if has_prompt and not has_resume:
+            raise ApiError("bad_arg", "--prompt requires --resume <flow_id>", 400)
+        if has_fresh and not has_resume:
+            raise ApiError("bad_arg", "--fresh-retry requires --resume <flow_id>", 400)
+        if has_prompt and has_fresh:
+            raise ApiError("bad_arg", "--prompt cannot be combined with --fresh-retry", 400)
     if sub == "tracker add":
         try:
             uidx = rest.index("add")

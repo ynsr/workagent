@@ -1089,3 +1089,23 @@ def test_api_flows_shows_deleted_worktree_when_filtered(client):
 
     filtered = client.get("/api/flows?worktree=wt-del").json()["flows"]
     assert [f["id"] for f in filtered] == [fl["id"]]
+
+
+def test_web_args_validate_flow_run_recovery_flags():
+    import pytest
+    from workagent.web_args import ApiError, _validate_args
+
+    with pytest.raises(ApiError) as e1:
+        _validate_args("flow", ["run", "tpl", "ref", "--prompt", "hi"])
+    assert e1.value.status == 400 and "--resume" in e1.value.message
+
+    with pytest.raises(ApiError) as e2:
+        _validate_args("flow", ["run", "tpl", "ref", "--fresh-retry"])
+    assert e2.value.status == 400 and "--resume" in e2.value.message
+
+    with pytest.raises(ApiError) as e3:
+        _validate_args("flow", ["run", "--resume", "5", "--prompt", "hi", "--fresh-retry"])
+    assert e3.value.status == 400 and "--fresh-retry" in e3.value.message
+
+    _validate_args("flow", ["run", "--resume", "5", "--prompt", "hi"])
+    _validate_args("flow", ["run", "--resume", "5", "--fresh-retry"])

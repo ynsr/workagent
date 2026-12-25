@@ -533,3 +533,114 @@ def test_flow_resume_from_step_links_subsequent_steps_too(monkeypatch, tmp_path)
     assert newest0["attempt_number"] == 2
     assert newest1["retry_of_run_id"] == r1
     assert newest1["attempt_number"] == 2
+
+
+def test_flow_deferred_pre_execution_hook_retried_on_resume(monkeypatch, tmp_path):
+    from typer.testing import CliRunner
+    from workagent import cli_flow, cli as cli_mod, store, store_sqlite as sq
+
+    steps = [{"kind": "start", "config": {}}, {"kind": "review", "config": {}}]
+    db, wt, _ = _seed_flow_env(tmp_path, steps, template_label="t_def_pre_resume", pre_execution="echo hi")
+    monkeypatch.setattr(cli_flow, "_resolve_ref", lambda ref, **k: ("", {}, {"kind": "issue", "id": "1"}))
+    monkeypatch.setattr(cli_flow, "_run_start_step", lambda *a, **k: {"key": "k1", "status": "ok"})
+    monkeypatch.setattr(cli_flow, "_tag_flow_run", lambda *a, **k: None)
+
+    hook_calls: list[str] = []
+
+    def _hook(label, heading, cmd, cwd):
+        hook_calls.append(heading)
+        if len(hook_calls) == 1:
+            raise HarnessError("bad deferred pre")
+
+    monkeypatch.setattr(cli_flow, "_run_repo_command", _hook)
+    review_calls: list[str] = []
+    monkeypatch.setattr(cli_flow, "_run_review_step", lambda *a, **k: (review_calls.append("ok"), {"status": "ok"})[1])
+
+    runner = CliRunner()
+    res1 = runner.invoke(cli_mod.app, ["flow", "run", "t_def_pre_resume", "gh:org/r#1"])
+    assert res1.exit_code == 1
+    fid = store.list_flows()[0]["id"]
+    h1 = sq.latest_step_run(db, fid, session_type="flow_pre_execution")
+    assert h1 is not None and h1["attempt_number"] == 1
+    assert review_calls == []
+
+    monkeypatch.setattr(cli_flow, "_resolve_ref", lambda ref, **k: ("k1", {"worktree": str(wt), "branch": "feat/x", "repo": "r"}, None))
+    res2 = runner.invoke(cli_mod.app, ["flow", "run", "--resume", str(fid), "--json"])
+    assert res2.exit_code == 0, res2.output
+    assert hook_calls == ["pre-execution", "pre-execution"]
+    assert review_calls == ["ok"]
+    h2 = sq.latest_step_run(db, fid, session_type="flow_pre_execution")
+    assert h2 is not None
+    assert h2["retry_of_run_id"] == h1["id"]
+    assert h2["attempt_number"] == 2
+    assert h2["state"] == "finished"
+
+
+def test_flow_resume_start_step_backfills_worktree_ref(monkeypatch, tmp_path):
+    from typer.testing import CliRunner
+    from workagent import cli_flow, cli_flow_run, cli as cli_mod, store, store_sqlite as sq
+
+    steps = [{"kind": "start", "config": {}}]
+    db, wt, transcript = _seed_flow_env(tmp_path, steps, template_label="t_start_wt")
+    flow = store.create_flow(template_label="t_start_wt", worktree_ref="",
+                             repo_snapshot={"repo": "r", "launch_ref": "gh:org/r#1"},
+                             effective_steps=steps)
+    r1 = sq.insert_run(
+        db, "start", ["gh:org/r#1"], 1, state="failed", worktree_ref=None,
+        harness_name="agy", session_type="start", flow_id=flow["id"],
+        step_index=0, file_path=str(transcript),
+        attempt_number=1, failure_phase="harness",
+    )
+    store.update_flow(
+        flow["id"], status="failed", current_step=0,
+        step_results=[{"kind": "start", "status": "failed", "detail": "boom", "run_id": f"db-{r1}"}],
+    )
+    monkeypatch.setattr(cli_flow, "_resolve_ref", lambda ref, **k: ("k1", {"worktree": str(wt), "branch": "feat/x", "repo": "r"}, None))
+    monkeypatch.setattr(cli_flow_run, "_invoke_resume_adhoc", lambda refs, **kw: None)
+    monkeypatch.setattr(cli_flow, "_tag_flow_run", lambda *a, **k: None)
+
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, ["flow", "run", "--resume", str(flow["id"]), "--json"])
+    assert res.exit_code == 0, res.output
+    updated = store.get_flow(flow["id"])
+    assert updated is not None
+    assert updated["worktree_ref"] == "k1"
+    assert updated["status"] == "done"
+
+
+def test_flow_single_start_deferred_pre_execution_resume_does_not_rerun_start(monkeypatch, tmp_path):
+    from typer.testing import CliRunner
+    from workagent import cli_flow, cli as cli_mod, store, store_sqlite as sq
+
+    steps = [{"kind": "start", "config": {}}]
+    db, wt, _ = _seed_flow_env(tmp_path, steps, template_label="t_single_def_pre", pre_execution="echo hi")
+    start_calls: list[str] = []
+    monkeypatch.setattr(cli_flow, "_resolve_ref", lambda ref, **k: ("", {}, {"kind": "issue", "id": "1"}))
+    monkeypatch.setattr(
+        cli_flow, "_run_start_step",
+        lambda *a, **k: (start_calls.append("start"), {"key": "k1", "status": "ok"})[1],
+    )
+    monkeypatch.setattr(cli_flow, "_tag_flow_run", lambda *a, **k: None)
+
+    hook_calls: list[str] = []
+
+    def _hook(label, heading, cmd, cwd):
+        hook_calls.append(heading)
+        if len(hook_calls) == 1:
+            raise HarnessError("bad deferred pre")
+
+    monkeypatch.setattr(cli_flow, "_run_repo_command", _hook)
+
+    runner = CliRunner()
+    res1 = runner.invoke(cli_mod.app, ["flow", "run", "t_single_def_pre", "gh:org/r#1"])
+    assert res1.exit_code == 1
+    fid = store.list_flows()[0]["id"]
+    assert start_calls == ["start"]
+
+    monkeypatch.setattr(cli_flow, "_resolve_ref", lambda ref, **k: ("k1", {"worktree": str(wt), "branch": "feat/x", "repo": "r"}, None))
+    res2 = runner.invoke(cli_mod.app, ["flow", "run", "--resume", str(fid), "--json"])
+    assert res2.exit_code == 0, res2.output
+    assert start_calls == ["start"]  # start step must NOT re-run
+    assert hook_calls == ["pre-execution", "pre-execution"]
+    h2 = sq.latest_step_run(db, fid, session_type="flow_pre_execution")
+    assert h2 is not None and h2["attempt_number"] == 2 and h2["state"] == "finished"
