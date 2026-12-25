@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -517,3 +518,28 @@ def find_stale_running_pipelines(
         return out
     finally:
         conn.close()
+
+
+def link_active_pipeline_item(
+    *,
+    flow_id: int | None = None,
+    run_id: int | None = None,
+    db: Path | None = None,
+) -> bool:
+    """Best-effort eager linkage of active ``flow_id`` / ``run_id`` to the current pipeline item."""
+    pipeline_id = (os.environ.get("WORKAGENT_PIPELINE_ID") or "").strip()
+    item_id = (os.environ.get("WORKAGENT_PIPELINE_ITEM_ID") or "").strip()
+    if not pipeline_id or not item_id:
+        return False
+    updates: dict[str, Any] = {}
+    if flow_id is not None and int(flow_id) > 0:
+        updates["flow_id"] = int(flow_id)
+    if run_id is not None and int(run_id) > 0:
+        updates["run_id"] = int(run_id)
+    if not updates:
+        return False
+    try:
+        res = update_pipeline_item(pipeline_id, item_id, db=db, **updates)
+        return res is not None
+    except Exception:
+        return False

@@ -340,18 +340,12 @@ def run_coordinator(
                         sp = getattr(proc, "_stdout_path", None)
                         ep = getattr(proc, "_stderr_path", None)
                         act_paths = [Path(p) for p in (sp, ep) if p is not None]
-                        if cur_item.get("run_id"):
-                            try:
-                                from . import store_sqlite as _sq_act
-                                _db_act = _sq_act.db_path()
-                                if _db_act.exists():
-                                    _r_act = _sq_act.get_run(_db_act, int(cur_item["run_id"]), include_deleted_worktrees=True)
-                                    _fp_act = str((_r_act or {}).get("file_path") or "").strip()
-                                    if _fp_act:
-                                        act_paths.append(Path(_fp_act))
-                            except Exception:
-                                pass
-                        act_ep = pw.latest_activity_epoch(act_paths, floor_epoch=started_ep)
+                        act_ep = pw.probe_item_activity_epoch(
+                            act_paths,
+                            floor_epoch=started_ep,
+                            flow_id=cur_item.get("flow_id"),
+                            run_id=cur_item.get("run_id"),
+                        )
                         hit = pw.evaluate_item_timeout(
                             started_epoch=started_ep, activity_epoch=act_ep, now_epoch=now_epoch,
                             step_timeout_s=to_cfg["step_timeout_s"], idle_timeout_s=to_cfg["idle_timeout_s"],

@@ -221,3 +221,164 @@ def test_api_pipelines_resolves_notify_uri_from_parent_run_id(monkeypatch):
     )
     assert resp.status_code == 201, resp.text
     assert resp.json()["pipeline"]["notify_orchestrator_uri"] == "agy://conversation/conv-parent-1"
+
+
+def test_watchdog_flow_child_jsonl_activity_prevents_idle_timeout(monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+
+    from workagent import store_sqlite as sq
+
+    killed = []
+    monkeypatch.setattr(
+        "workagent.pipeline_watchdog.terminate_process_group",
+        lambda proc, **kw: killed.append(proc.pid),
+    )
+    db = sq.init_db(sq.db_path())
+    p = store.create_pipeline(
+        name="wd-flow-jsonl",
+        spec={"name": "wd-flow-jsonl", "waves": []},
+        waves=[{"wave_index": 0, "name": "w0"}],
+        items=[
+            {
+                "item_id": "flow_item",
+                "wave_index": 0,
+                "kind": "flow",
+                "ref": "o/r#4",
+                "canonical_target": "github:o/r#4",
+                "repo_key": "",
+                "spec": {"id": "flow_item", "kind": "flow", "template": "impl", "ref": "o/r#4"},
+            }
+        ],
+        edges=[],
+        idle_timeout_s=5,
+        step_timeout_s=60,
+        wave_timeout_s=120,
+    )
+
+    fl = store.create_flow(template_label="impl", worktree_ref="", repo_snapshot={}, effective_steps=[])
+    fid = int(fl["id"])
+    child_jsonl = tmp_path / "step-0.jsonl"
+    child_jsonl.write_text('{"event":"start"}\n', encoding="utf-8")
+    stale_out = tmp_path / "item-flow_item.stdout.json"
+    stale_err = tmp_path / "item-flow_item.stderr.log"
+    stale_out.write_text("", encoding="utf-8")
+    stale_err.write_text("", encoding="utf-8")
+
+    base = time.time()
+    old_iso = datetime.fromtimestamp(base - 60, tz=timezone.utc).isoformat()
+    os.utime(stale_out, (base - 60, base - 60))
+    os.utime(stale_err, (base - 60, base - 60))
+    os.utime(child_jsonl, (base, base))
+    with sq.connect(db) as conn:
+        conn.execute("UPDATE flows SET created_at = ?, modified_at = ? WHERE id = ?", (old_iso, old_iso, fid))
+        conn.commit()
+    child_rid = sq.insert_run(db, "start", ["o/r#4"], None, file_path=str(child_jsonl), flow_id=fid, state="running")
+    with sq.connect(db) as conn:
+        conn.execute("UPDATE runs SET created_at = ?, finished_at = '' WHERE id = ?", (old_iso, child_rid))
+        conn.commit()
+
+    clock = [base]
+    monkeypatch.setattr("workagent.pipeline_engine.time.time", lambda: clock[0])
+
+    class ActiveFlowProc:
+        pid = 76543
+        _stdout_path = stale_out
+        _stderr_path = stale_err
+
+        def __init__(self):
+            self.ticks = 0
+
+        def poll(self):
+            self.ticks += 1
+            if self.ticks == 1:
+                clock[0] = base + 8.0
+                os.utime(child_jsonl, (base + 7.0, base + 7.0))
+                return None
+            return 0
+
+    def spawner(item, cmd, env, log_fh):
+        monkeypatch.setenv("WORKAGENT_PIPELINE_ID", env["WORKAGENT_PIPELINE_ID"])
+        monkeypatch.setenv("WORKAGENT_PIPELINE_ITEM_ID", env["WORKAGENT_PIPELINE_ITEM_ID"])
+        assert store.link_active_pipeline_item(flow_id=fid) is True
+        return ActiveFlowProc()
+
+    status = pe.run_coordinator(p["id"], spawner=spawner, poll_interval=0)
+    assert status == "done"
+    assert killed == []
+
+
+def test_watchdog_hung_flow_with_stale_child_jsonl_still_times_out(monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+
+    from workagent import store_sqlite as sq
+
+    events = []
+    monkeypatch.setattr(
+        "workagent.notify_service.dispatch_notification_async",
+        lambda **kw: events.append(kw) or {"id": len(events), "status": "pending"},
+    )
+    killed = []
+    monkeypatch.setattr(
+        "workagent.pipeline_watchdog.terminate_process_group",
+        lambda proc, **kw: killed.append(proc.pid),
+    )
+    db = sq.init_db(sq.db_path())
+    p = store.create_pipeline(
+        name="wd-flow-hung",
+        spec={"name": "wd-flow-hung", "waves": []},
+        waves=[{"wave_index": 0, "name": "w0"}],
+        items=[
+            {
+                "item_id": "hung_flow",
+                "wave_index": 0,
+                "kind": "flow",
+                "ref": "o/r#5",
+                "canonical_target": "github:o/r#5",
+                "repo_key": "",
+                "spec": {"id": "hung_flow", "kind": "flow", "template": "impl", "ref": "o/r#5"},
+            }
+        ],
+        edges=[],
+        notify_orchestrator_uri="omp://session/orch-hung",
+        idle_timeout_s=5,
+        step_timeout_s=60,
+        wave_timeout_s=120,
+    )
+
+    fl = store.create_flow(template_label="impl", worktree_ref="", repo_snapshot={}, effective_steps=[])
+    fid = int(fl["id"])
+    child_jsonl = tmp_path / "hung-step-0.jsonl"
+    child_jsonl.write_text('{"event":"start"}\n', encoding="utf-8")
+    base = time.time()
+    old_iso = datetime.fromtimestamp(base - 60, tz=timezone.utc).isoformat()
+    os.utime(child_jsonl, (base - 60, base - 60))
+    with sq.connect(db) as conn:
+        conn.execute("UPDATE flows SET created_at = ?, modified_at = ? WHERE id = ?", (old_iso, old_iso, fid))
+        conn.commit()
+    child_rid = sq.insert_run(db, "start", ["o/r#5"], None, file_path=str(child_jsonl), flow_id=fid, state="running")
+    with sq.connect(db) as conn:
+        conn.execute("UPDATE runs SET created_at = ?, finished_at = '' WHERE id = ?", (old_iso, child_rid))
+        conn.commit()
+
+    clock = [base]
+    monkeypatch.setattr("workagent.pipeline_engine.time.time", lambda: clock[0])
+
+    class HungFlowProc:
+        pid = 87654
+
+        def poll(self):
+            return None
+
+    def spawner(item, cmd, env, log_fh):
+        monkeypatch.setenv("WORKAGENT_PIPELINE_ID", env["WORKAGENT_PIPELINE_ID"])
+        monkeypatch.setenv("WORKAGENT_PIPELINE_ITEM_ID", env["WORKAGENT_PIPELINE_ITEM_ID"])
+        assert store.link_active_pipeline_item(flow_id=fid) is True
+        clock[0] = base + 10.0
+        return HungFlowProc()
+
+    status = pe.run_coordinator(p["id"], spawner=spawner, poll_interval=0)
+    assert status == "failed"
+    assert killed == [87654]
+    it = store.get_pipeline(p["id"])["items"][0]
+    assert it["timeout_kind"] == "idle"
+    assert any(e["event"] == "timeout" for e in events)
