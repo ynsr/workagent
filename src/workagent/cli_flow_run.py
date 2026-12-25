@@ -429,6 +429,8 @@ def flow_run(
         _fail("flow run requires <template> <ref> (or pass --resume <flow_id>)", EXIT_USAGE)
     assert template is not None and ref is not None
     tpl = store.get_template(template)
+    if tpl is None and template == "_inline" and steps_override:
+        tpl = {"label": "_inline", "name": "Inline", "steps": [], "pre_execution": "", "post_execution": ""}
     if tpl is None:
         _fail(f"unknown flow template: {template!r}", EXIT_USAGE)
     assert tpl is not None

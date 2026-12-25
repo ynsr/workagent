@@ -165,6 +165,11 @@ def run_startup_maintenance() -> dict:
     except Exception:
         pruned = 0
     try:
+        from . import pipeline_controls as _pc
+        _pc.reconcile_pipelines()
+    except Exception as e:
+        print(f"warning: pipeline reconciliation failed: {e}", file=sys.stderr)
+    try:
         from .store_sqlite import prune_run_events
         prune_run_events(db_path(), keep_runs=500)
     except Exception as e:
