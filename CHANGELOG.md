@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Auto-mint per-pipeline orchestrator URIs on failure or approval gate and fix gmd orchestrate chat URL and parent run propagation [385]
 - Fix pipeline idle watchdog eagerly linking flow/run IDs and probing active child-step transcripts and DB activity [383]
 - Fix parallel start and pipeline runs deleting each other's worktree and run records during concurrent link updates [379]
 - Add server-managed PTY and embedded xterm.js Web UI terminal drawer for interactive flow steps [373]

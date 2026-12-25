@@ -514,3 +514,125 @@ def test_bare_action_retry_clears_stale_run_id_before_spawn(monkeypatch):
     assert pe.run_coordinator(p["id"], spawner=spawner, poll_interval=0) == "done"
     assert seen_run_id_before_link == [None]
     assert store.get_pipeline(p["id"])["items"][0]["run_id"] == 202
+
+
+def test_coordinator_auto_mints_uri_on_failure_and_gate(monkeypatch):
+    events = []
+    mint_calls = []
+    monkeypatch.setenv("WORKAGENT_AUTO_ORCHESTRATOR_HARNESS", "omp")
+    monkeypatch.setattr(
+        "workagent.notify_service.dispatch_notification_async",
+        lambda **kw: events.append(kw) or {"id": len(events), "status": "pending"},
+    )
+    monkeypatch.setattr(
+        "workagent.notify_service.mint_orchestrator_uri",
+        lambda harness, *, scope: mint_calls.append((harness, scope)) or f"omp://session/mint-{scope}",
+    )
+
+    # Failure case
+    p_fail = store.create_pipeline(
+        name="auto-fail",
+        spec={"name": "auto-fail", "waves": []},
+        waves=[{"wave_index": 0, "name": "w0"}],
+        items=[
+            {
+                "item_id": "a",
+                "wave_index": 0,
+                "kind": "action",
+                "ref": "o/r#1",
+                "canonical_target": "github:o/r#1",
+                "repo_key": "",
+                "spec": {"id": "a", "kind": "action", "action": "sync", "ref": "o/r#1"},
+            }
+        ],
+        edges=[],
+    )
+
+    class FailProc:
+        pid = 11111
+
+        def poll(self):
+            return 1
+
+    assert pe.run_coordinator(p_fail["id"], spawner=lambda *a, **k: FailProc(), poll_interval=0) == "failed"
+    expected_fail_uri = f"omp://session/mint-pipeline-{p_fail['id']}"
+    assert store.get_pipeline(p_fail["id"])["notify_orchestrator_uri"] == expected_fail_uri
+    assert len(mint_calls) == 1
+    assert any(e["event"] == "failed" and e["uri"] == expected_fail_uri for e in events)
+
+    # Gate waiting_approval case
+    events.clear()
+    mint_calls.clear()
+    p_gate = store.create_pipeline(
+        name="auto-gate",
+        spec={"name": "auto-gate", "waves": []},
+        waves=[{"wave_index": 0, "name": "w0", "approval_gate": {"type": "manual"}}],
+        items=[
+            {
+                "item_id": "b",
+                "wave_index": 0,
+                "kind": "action",
+                "ref": "o/r#2",
+                "canonical_target": "github:o/r#2",
+                "repo_key": "",
+                "spec": {"id": "b", "kind": "action", "action": "sync", "ref": "o/r#2"},
+            }
+        ],
+        edges=[],
+    )
+    assert pe.run_coordinator(p_gate["id"], poll_interval=0) == "waiting_approval"
+    expected_gate_uri = f"omp://session/mint-pipeline-{p_gate['id']}"
+    assert store.get_pipeline(p_gate["id"])["notify_orchestrator_uri"] == expected_gate_uri
+    assert len(mint_calls) == 1
+    assert any(e["event"] == "waiting_approval" and e["uri"] == expected_gate_uri for e in events)
+
+
+def test_coordinator_late_resolves_parent_run_uri_before_minting(monkeypatch):
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    parent_rid = sq.insert_run(
+        db, "orchestrate", [], None, harness_name="gmd",
+        metadata={"chat_url": "https://gemini.google.com/app/late-parent"}, state="running",
+    )
+    events = []
+    monkeypatch.setenv("WORKAGENT_AUTO_ORCHESTRATOR_HARNESS", "omp")
+    monkeypatch.setattr(
+        "workagent.notify_service.dispatch_notification_async",
+        lambda **kw: events.append(kw) or {"id": len(events), "status": "pending"},
+    )
+    monkeypatch.setattr(
+        "workagent.notify_service.mint_orchestrator_uri",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("should resolve parent URI instead of minting")),
+    )
+
+    p = store.create_pipeline(
+        name="late-parent",
+        spec={"name": "late-parent", "waves": []},
+        waves=[{"wave_index": 0, "name": "w0"}],
+        items=[
+            {
+                "item_id": "a",
+                "wave_index": 0,
+                "kind": "action",
+                "ref": "o/r#3",
+                "canonical_target": "github:o/r#3",
+                "repo_key": "",
+                "spec": {"id": "a", "kind": "action", "action": "sync", "ref": "o/r#3"},
+            }
+        ],
+        edges=[],
+        parent_run_id=parent_rid,
+    )
+
+    class DoneProc:
+        pid = 22222
+
+        def poll(self):
+            return 0
+
+    assert pe.run_coordinator(p["id"], spawner=lambda *a, **k: DoneProc(), poll_interval=0) == "done"
+    expected_uri = "gmd://chat/https://gemini.google.com/app/late-parent"
+    assert store.get_pipeline(p["id"])["notify_orchestrator_uri"] == expected_uri
+    assert any(e["event"] == "done" and e["uri"] == expected_uri for e in events)

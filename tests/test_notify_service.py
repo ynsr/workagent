@@ -119,3 +119,119 @@ def test_dispatch_notification_async_creates_row_and_delivers():
         time.sleep(0.02)
     cur = store.get_notification(row["id"])
     assert cur is not None and cur["status"] == "sent" and done_ev == [1]
+
+
+def test_mint_orchestrator_uri_omp_agy_gmd_and_unknown(isolated_config):
+    from workagent.notify_service import mint_orchestrator_uri
+
+    omp_uri = mint_orchestrator_uri("omp", scope="pipeline-pipe_1")
+    assert omp_uri.startswith("omp://file/")
+    assert "omp/orchestrator/pipeline-pipe_1.jsonl" in omp_uri
+
+    agy_uri = mint_orchestrator_uri("agy", scope="pipeline-pipe_2")
+    assert agy_uri.startswith("agy://conversation/orch-pipeline-pipe_2-")
+
+    def _gmd_ok(argv, **kwargs):
+        out = (
+            json.dumps({"type": "start", "chat_url": "https://gemini.google.com/app/prelim1"}) + "\n"
+            + json.dumps({"type": "session", "chat_url": "https://gemini.google.com/app/minted42"}) + "\n"
+        )
+        return subprocess.CompletedProcess(argv, returncode=0, stdout=out, stderr="")
+
+    gmd_uri = mint_orchestrator_uri("gmd", scope="pipeline-pipe_3", runner=_gmd_ok)
+    assert gmd_uri == "gmd://chat/https://gemini.google.com/app/minted42"
+
+    def _gmd_fail(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, returncode=1, stdout="", stderr="boom")
+
+    assert mint_orchestrator_uri("gmd", scope="pipeline-pipe_3", runner=_gmd_fail) == ""
+    assert mint_orchestrator_uri("unknown", scope="pipeline-pipe_4") == ""
+
+
+def test_resolve_or_auto_mint_orchestrator_uri_policy(isolated_config):
+    from workagent import store_sqlite as sq
+    from workagent.notify_service import resolve_or_auto_mint_orchestrator_uri
+
+    persisted: list[str] = []
+    mint_calls: list[tuple[str, str]] = []
+
+    def _fake_mint(harness, *, scope):
+        mint_calls.append((harness, scope))
+        return f"omp://session/minted-{scope}"
+
+    # Existing URI always wins
+    uri = resolve_or_auto_mint_orchestrator_uri(
+        existing_uri="omp://session/existing",
+        event="failed",
+        enabled_events={"failed", "done"},
+        scope="pipe-1",
+        auto_harness="omp",
+        persist_fn=persisted.append,
+        mint_fn=_fake_mint,
+    )
+    assert uri == "omp://session/existing"
+    assert mint_calls == [] and persisted == []
+
+    # Never mint on done / wave_done
+    for ev in ("done", "wave_done"):
+        assert (
+            resolve_or_auto_mint_orchestrator_uri(
+                event=ev,
+                enabled_events={"done", "wave_done", "failed"},
+                scope="pipe-1",
+                auto_harness="omp",
+                persist_fn=persisted.append,
+                mint_fn=_fake_mint,
+            )
+            == ""
+        )
+    assert mint_calls == []
+
+    # No-op when auto_harness is disabled
+    assert (
+        resolve_or_auto_mint_orchestrator_uri(
+            event="failed",
+            enabled_events={"failed"},
+            scope="pipe-1",
+            auto_harness="",
+            persist_fn=persisted.append,
+            mint_fn=_fake_mint,
+        )
+        == ""
+    )
+    assert mint_calls == []
+
+    # Prefers parent_run_id URI before minting
+    db = sq.db_path()
+    sq.init_db(db)
+    parent_rid = sq.insert_run(
+        db, "orchestrate", [], None, harness_name="gmd",
+        metadata={"chat_url": "https://gemini.google.com/app/parent123"}, state="running",
+    )
+    uri_from_parent = resolve_or_auto_mint_orchestrator_uri(
+        parent_run_id=parent_rid,
+        event="failed",
+        enabled_events={"failed"},
+        scope="pipe-1",
+        auto_harness="omp",
+        persist_fn=persisted.append,
+        mint_fn=_fake_mint,
+    )
+    assert uri_from_parent == "gmd://chat/https://gemini.google.com/app/parent123"
+    assert persisted == ["gmd://chat/https://gemini.google.com/app/parent123"]
+    assert mint_calls == []
+
+    # Mints lazily on failure/timeout/waiting_approval and persists
+    persisted.clear()
+    for ev in ("failed", "timeout", "waiting_approval"):
+        minted = resolve_or_auto_mint_orchestrator_uri(
+            event=ev,
+            enabled_events={ev},
+            scope="pipe-2",
+            auto_harness="omp",
+            persist_fn=persisted.append,
+            mint_fn=_fake_mint,
+        )
+        assert minted == "omp://session/minted-pipe-2"
+    assert len(mint_calls) == 3
+    assert len(persisted) == 3

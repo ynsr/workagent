@@ -46,6 +46,7 @@ Clears the `workagent_session` cookie and returns `200 {"ok": true}`.
   "default_harness": "agy",
   "default_model": "",
   "default_effort": "",
+  "auto_orchestrator_harness": "",
   "supported_harnesses": ["agy", "gmd", "omp"],
   "harnesses": [
     {"name": "agy", "label": "Antigravity (agy-guard)", "binary": "agy-guard", "available": true, "supports_acp": true, "supports_bare_terminal": true},
@@ -55,7 +56,8 @@ Clears the `workagent_session` cookie and returns `200 {"ok": true}`.
 }
 ```
 Read-only runtime harness configuration (`store.default_harness()` — defaults
-to `"agy"` — plus `store.default_model()`, `store.default_effort()`, and every
+to `"agy"` — plus `store.default_model()`, `store.default_effort()`,
+`store.auto_orchestrator_harness()`, and every
 registered `Harness` in `backend.HARNESSES` with binary availability and
 `supports_acp`/`supports_bare_terminal` capability flags).
 Always 200.

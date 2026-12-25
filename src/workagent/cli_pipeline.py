@@ -124,7 +124,10 @@ def _persist_from_preflight(
 
 
 def _read_parent_run_id() -> int | None:
-    raw = (os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
+    raw = (
+        (os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
+        or (os.environ.get("WORKAGENT_RUN_ID") or "").strip()
+    )
     if raw.isdigit() and int(raw) > 0:
         return int(raw)
     return None

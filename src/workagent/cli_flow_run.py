@@ -410,9 +410,6 @@ def _maybe_emit_flow_notification(
 
     if (_os.environ.get("WORKAGENT_PIPELINE_ID") or "").strip():
         return None
-    uri = (notify_uri or "").strip()
-    if not uri:
-        return None
     try:
         from . import notify_service as _ns
 
@@ -421,6 +418,33 @@ def _maybe_emit_flow_notification(
         else:
             enabled = set(_ns.DEFAULT_NOTIFY_ON)
         if event not in enabled:
+            return None
+
+        existing_uri = (notify_uri or "").strip()
+        if not existing_uri:
+            try:
+                _flow_row = store.get_flow(int(flow_id), include_deleted_worktrees=True)
+                _snap = (_flow_row or {}).get("repo_snapshot")
+                if isinstance(_snap, dict):
+                    existing_uri = str(_snap.get("notify_orchestrator_uri") or "").strip()
+            except Exception:
+                existing_uri = ""
+
+        def _persist(new_uri: str) -> None:
+            _flow_row = store.get_flow(int(flow_id), include_deleted_worktrees=True)
+            _snap = dict((_flow_row or {}).get("repo_snapshot") or {})
+            _snap["notify_orchestrator_uri"] = new_uri
+            store.update_flow(int(flow_id), repo_snapshot=_snap)
+
+        uri = _ns.resolve_or_auto_mint_orchestrator_uri(
+            existing_uri=existing_uri,
+            parent_run_id=int(run_id) if run_id else None,
+            event=event,
+            enabled_events=enabled,
+            scope=f"flow-{int(flow_id)}",
+            persist_fn=_persist,
+        )
+        if not uri:
             return None
         msg, payload = _ns.build_engine_notification_payload(
             event=event,

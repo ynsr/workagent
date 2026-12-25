@@ -705,6 +705,7 @@ def create_app(static_dir: Path, host: str, port: int,
             "default_harness": store.default_harness(),
             "default_model": store.default_model(),
             "default_effort": store.default_effort(),
+            "auto_orchestrator_harness": store.auto_orchestrator_harness(),
             "supported_harnesses": sorted(backend.HARNESSES),
             "harnesses": harnesses_list,
         }

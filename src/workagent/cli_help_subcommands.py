@@ -343,8 +343,8 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         key_flags="--json",
         constraints="Pass --json for machine parsing.",
         examples=("workagent config show --json",),
-        output_shape="json={harness,model,effort,...}",
-        env_vars="WORKAGENT_CONFIG_DIR",
+        output_shape="json={harness,model,effort,auto_orchestrator_harness,...}",
+        env_vars="WORKAGENT_CONFIG_DIR, WORKAGENT_AUTO_ORCHESTRATOR_HARNESS",
     ),
     "config set": HelpMeta(
         summary="Update a configuration value.",
@@ -353,8 +353,8 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         required="<key> <value>",
         key_flags="--json",
         constraints="Writes to ~/.config/workagent/config.json (or WORKAGENT_CONFIG_DIR).",
-        examples=("workagent config set harness agy --json",),
-        env_vars="WORKAGENT_CONFIG_DIR",
+        examples=("workagent config set default-harness agy --json",),
+        env_vars="WORKAGENT_CONFIG_DIR, WORKAGENT_AUTO_ORCHESTRATOR_HARNESS",
     ),
     # ── completions ───────────────────────────────────────────────────
     "completions show": HelpMeta(
