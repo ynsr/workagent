@@ -15,7 +15,7 @@ import { useFinishPtySession, usePtySessions, useStopPtySession } from "@/lib/qu
 import { useOptionalTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 
-type ConnState = "connecting" | "connected" | "reconnecting" | "exited"
+type ConnState = "connecting" | "connected" | "reconnecting" | "disconnected" | "exited"
 
 function sessionTitle(session: PtySession | null, ptyId: string): string {
   if (!session) return `Terminal ${ptyId}`
@@ -111,6 +111,7 @@ export function PtyTerminalDrawer() {
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(containerRef.current)
+    term.focus()
     termRef.current = term
     fitRef.current = fit
 
@@ -129,6 +130,7 @@ export function PtyTerminalDrawer() {
     const rafId = window.requestAnimationFrame(sendResize)
 
     let disposed = false
+    let hasConnectedOnce = false
     let reconnectTimer: number | null = null
     let attempt = 0
 
@@ -143,9 +145,14 @@ export function PtyTerminalDrawer() {
           ws.close()
           return
         }
+        if (hasConnectedOnce) {
+          term.reset()
+        }
+        hasConnectedOnce = true
         attempt = 0
         setConnState("connected")
         sendResize()
+        term.focus()
       }
 
       ws.onmessage = (ev) => {
@@ -171,11 +178,15 @@ export function PtyTerminalDrawer() {
         }
       }
 
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         if (disposed || exitedRef.current) return
+        if (ev.code === 4401 || ev.code === 4403 || ev.code === 4404) {
+          setConnState("disconnected")
+          return
+        }
         attempt += 1
         if (attempt > 6) {
-          setConnState("exited")
+          setConnState("disconnected")
           return
         }
         setConnState("reconnecting")
@@ -277,7 +288,7 @@ export function PtyTerminalDrawer() {
                     "inline-block size-2 rounded-full",
                     connState === "connected" && isRunning
                       ? "bg-emerald-500 animate-pulse motion-reduce:animate-none"
-                      : connState === "exited" || !isRunning
+                      : connState === "exited" || connState === "disconnected" || !isRunning
                         ? "bg-muted-foreground/50"
                         : "bg-amber-500",
                   )}
@@ -289,7 +300,9 @@ export function PtyTerminalDrawer() {
                       ? "Reconnecting…"
                       : connState === "connecting"
                         ? "Connecting…"
-                        : `Exited${exitCode != null ? ` (${exitCode})` : ""}`}
+                        : connState === "disconnected"
+                          ? "Disconnected"
+                          : `Exited${exitCode != null ? ` (${exitCode})` : ""}`}
                 </span>
                 <span className="font-mono opacity-70">· {activePtyId}</span>
               </p>

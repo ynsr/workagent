@@ -159,21 +159,26 @@ def register_pty_routes(
 
         await websocket.accept()
         loop = asyncio.get_running_loop()
-        scrollback, queue = session.subscribe(loop)
+        scrollback, queue, snap_state, snap_exit_code = session.subscribe(loop)
         try:
-            await websocket.send_text(json.dumps({"type": "ready", **session.to_dict()}))
+            ready_payload = session.to_dict()
+            ready_payload["state"] = snap_state
+            ready_payload["exit_code"] = snap_exit_code
+            await websocket.send_text(json.dumps({"type": "ready", **ready_payload}))
             if scrollback:
                 await websocket.send_bytes(scrollback)
-            if session.state == "exited":
+            if snap_state == "exited":
                 await websocket.send_text(
                     json.dumps(
                         {
                             "type": "exit",
-                            "exit_code": session.exit_code,
+                            "exit_code": snap_exit_code,
                             "state": "exited",
                         }
                     )
                 )
+                await websocket.close(code=1000)
+                return
 
             async def _writer() -> None:
                 while True:
@@ -190,7 +195,7 @@ def register_pty_routes(
                         break
                     raw_bytes = msg.get("bytes")
                     if raw_bytes is not None:
-                        session.write_input(raw_bytes)
+                        await asyncio.to_thread(session.write_input, raw_bytes)
                         continue
                     raw_text = msg.get("text")
                     if raw_text is None:
@@ -205,7 +210,7 @@ def register_pty_routes(
                     if mtype == "input":
                         data = payload.get("data")
                         if isinstance(data, str) and data:
-                            session.write_input(data.encode("utf-8"))
+                            await asyncio.to_thread(session.write_input, data.encode("utf-8"))
                     elif mtype == "resize":
                         try:
                             session.resize(int(payload["cols"]), int(payload["rows"]))

@@ -59,7 +59,8 @@ def spawn_via_web_pty(
         headers=headers,
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=timeout_s) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     if not isinstance(data, dict) or not data.get("pty_id"):
         raise RuntimeError(f"invalid PTY response from {url}")
@@ -515,6 +516,13 @@ def run_terminal_wrap(
             finish_marker.unlink(missing_ok=True)
         except OSError:
             pass
+        if using_tmux and detached:
+            subprocess.run(
+                ["tmux", "kill-session", "-t", tmux_session],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
         base_state.update(
             state="ok",
             **{

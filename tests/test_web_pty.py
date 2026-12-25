@@ -338,3 +338,159 @@ def test_pty_manager_shutdown_stops_active_sessions(tmp_path: Path) -> None:
     while time.monotonic() < deadline and session.state != "exited":
         time.sleep(0.05)
     assert session.state == "exited"
+
+
+def test_pty_subscribe_exited_sends_single_exit_frame(tmp_path: Path) -> None:
+    app = _make_app(tmp_path)
+    with TestClient(app, base_url="http://localhost") as client:
+        resp = client.post(
+            "/api/pty/sessions",
+            json={"command": "echo DONE; exit 7", "cwd": str(tmp_path)},
+        )
+        assert resp.status_code == 200
+        pty_id = resp.json()["pty_id"]
+        final = _wait_for_exit(client, pty_id)
+        assert final["exit_code"] == 7
+
+        with client.websocket_connect(
+            f"/api/pty/sessions/{pty_id}/ws",
+            headers={"Host": "localhost"},
+        ) as ws:
+            ready = json.loads(ws.receive_text())
+            assert ready["type"] == "ready"
+            assert ready["state"] == "exited"
+            assert ready["exit_code"] == 7
+            replay = ws.receive_bytes()
+            assert b"DONE" in replay
+            exit_msg = json.loads(ws.receive_text())
+            assert exit_msg == {"type": "exit", "exit_code": 7, "state": "exited"}
+            # Confirm no duplicate exit frame follows.
+            try:
+                extra = ws.receive_text()
+            except Exception:
+                extra = None
+            assert extra is None
+
+
+def test_pty_finish_is_idempotent(monkeypatch, tmp_path: Path) -> None:
+    mgr = PtyManager()
+    session = mgr.create_session(command="sleep 30", cwd=str(tmp_path))
+    started_threads: list[str] = []
+    real_thread_cls = __import__("threading").Thread
+
+    class _SpyThread(real_thread_cls):
+        def start(self) -> None:
+            started_threads.append(self.name)
+            return super().start()
+
+    monkeypatch.setattr("workagent.web_pty.threading.Thread", _SpyThread)
+    try:
+        session.finish()
+        session.finish()
+        finish_threads = [n for n in started_threads if "workagent-pty-finish-" in n]
+        assert len(finish_threads) == 1
+    finally:
+        mgr.shutdown()
+
+
+def test_spawn_via_web_pty_bypasses_ambient_proxy(monkeypatch) -> None:
+    import urllib.request
+
+    captured: dict = {}
+
+    class _FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self) -> bytes:
+            return json.dumps({"pty_id": "p-123", "state": "running"}).encode("utf-8")
+
+    class _FakeOpener:
+        def open(self, req, timeout=None):
+            captured["url"] = req.full_url
+            captured["timeout"] = timeout
+            return _FakeResp()
+
+    def _fake_build_opener(*handlers):
+        captured["handlers"] = handlers
+        return _FakeOpener()
+
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.setattr(urllib.request, "build_opener", _fake_build_opener)
+
+    res = ft.spawn_via_web_pty("http://127.0.0.1:3344", "tok", command="echo hi")
+    assert res["pty_id"] == "p-123"
+    assert len(captured["handlers"]) == 1
+    assert isinstance(captured["handlers"][0], urllib.request.ProxyHandler)
+    assert captured["handlers"][0].proxies == {}
+
+
+def test_run_terminal_wrap_kills_tmux_session_on_web_finish(monkeypatch, tmp_path: Path) -> None:
+    sentinel = tmp_path / "flow-1-step-0.json"
+    sentinel.with_name(sentinel.name + ".finish").write_text("finish\n", encoding="utf-8")
+    killed: list[list[str]] = []
+
+    monkeypatch.setattr(ft.shutil, "which", lambda name: "/usr/bin/tmux" if name == "tmux" else None)
+    monkeypatch.setattr(ft, "_run_via_tmux", lambda **kwargs: (0, True))
+    monkeypatch.setattr(
+        ft.subprocess,
+        "run",
+        lambda argv, **kwargs: killed.append(argv) or __import__("types").SimpleNamespace(returncode=0),
+    )
+
+    rc = ft.run_terminal_wrap(
+        flow_id=1,
+        step_index=0,
+        run_id=0,
+        sentinel=sentinel,
+        parent_pid=os.getpid(),
+        inner_argv=["echo", "hi"],
+        use_tmux=True,
+    )
+    assert rc == 0
+    assert ["tmux", "kill-session", "-t", "wa-flow-1-step-0"] in killed
+    data = ft.read_sentinel(sentinel)
+    assert data is not None
+    assert data["state"] == "ok"
+    assert data["reason"] == "web_finish"
+
+
+def test_web_runs_spawn_scopes_pty_token_to_flow(monkeypatch, tmp_path: Path) -> None:
+    from workagent import run_store, run_supervised, web_runs
+
+    seen_envs: dict[str, dict[str, str]] = {}
+
+    def _fake_popen(argv, **kwargs):
+        cmd_key = kwargs.get("env", {}).get("TEST_CMD", "")
+        seen_envs[cmd_key] = dict(kwargs.get("env") or {})
+        return __import__("types").SimpleNamespace(pid=12345)
+
+    monkeypatch.setattr(web_runs.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(web_runs, "_precreate_run_row", lambda *a, **kw: None)
+    monkeypatch.setattr(run_store, "new_run_dir", lambda rid: tmp_path / rid)
+    monkeypatch.setattr(run_store, "write_meta", lambda *a, **kw: None)
+    monkeypatch.setattr(run_supervised, "supervisor_argv", lambda d, argv, run_id=0: argv)
+    monkeypatch.setattr(web_runs, "_start_tailer", lambda *a, **kw: None)
+
+    reg = web_runs.Registry()
+    reg.serve_url = "http://127.0.0.1:3344"
+    reg.pty_internal_token = "secret-internal-token"
+
+    for cmd in ("start", "flow"):
+        monkeypatch.setenv("TEST_CMD", cmd)
+        run = web_runs.Run(
+            id=f"r-{cmd}",
+            command=cmd,
+            args=[],
+            target=f"{cmd}:target",
+            argv=["echo", cmd],
+        )
+        web_runs._spawn(run, reg)
+
+    assert "WORKAGENT_PTY_INTERNAL_TOKEN" not in seen_envs["start"]
+    assert "WORKAGENT_SERVE_URL" not in seen_envs["start"]
+    assert seen_envs["flow"]["WORKAGENT_PTY_INTERNAL_TOKEN"] == "secret-internal-token"
+    assert seen_envs["flow"]["WORKAGENT_SERVE_URL"] == "http://127.0.0.1:3344"

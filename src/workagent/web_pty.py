@@ -6,6 +6,7 @@ import fcntl
 import os
 import pty
 import secrets
+import select
 import signal
 import struct
 import subprocess
@@ -89,6 +90,7 @@ class PtySession:
         self._reader_thread: threading.Thread | None = None
         self._log_fh: Any = None
         self._stopping = False
+        self._finishing = False
 
     def start(self) -> None:
         """Open the PTY, spawn the child command, and start the reader thread."""
@@ -232,40 +234,56 @@ class PtySession:
 
             self._broadcast({"type": "exit", "exit_code": rc, "state": "exited"})
 
-    def subscribe(self, loop: asyncio.AbstractEventLoop) -> tuple[bytes, asyncio.Queue[bytes | dict[str, Any]]]:
-        """Atomically snapshot scrollback and register a subscriber queue."""
+    def subscribe(
+        self,
+        loop: asyncio.AbstractEventLoop,
+    ) -> tuple[bytes, asyncio.Queue[bytes | dict[str, Any]], str, int | None]:
+        """Atomically snapshot scrollback/state and register a subscriber queue."""
         q: asyncio.Queue[bytes | dict[str, Any]] = asyncio.Queue(maxsize=256)
         with self._lock:
             scrollback = bytes(self._scrollback)
-            self._subscribers.append((loop, q))
-        return scrollback, q
+            state = self.state
+            exit_code = self.exit_code
+            if state == "running":
+                self._subscribers.append((loop, q))
+        return scrollback, q, state, exit_code
 
     def unsubscribe(self, q: asyncio.Queue[bytes | dict[str, Any]]) -> None:
         """Detach a subscriber queue without stopping the PTY session."""
         with self._lock:
             self._subscribers = [(lp, sq) for lp, sq in self._subscribers if sq is not q]
 
-    def write_input(self, data: bytes) -> None:
-        """Write raw bytes to the PTY master FD (no-op if exited)."""
+    def write_input(self, data: bytes, timeout_s: float = 1.0) -> None:
+        """Write raw bytes to the PTY master FD in bounded non-deadlocking chunks."""
         if not data:
             return
-        with self._lock:
-            fd = self._master_fd
-            if self.state != "running" or fd is None:
-                return
-            try:
-                view = memoryview(data)
-                written = 0
-                while written < len(view):
+        view = memoryview(data)
+        offset = 0
+        deadline = time.monotonic() + max(0.05, timeout_s)
+        while offset < len(view):
+            chunk = view[offset : offset + 1024]
+            with self._lock:
+                fd = self._master_fd
+                if self.state != "running" or fd is None:
+                    return
+                try:
+                    _, writable, _ = select.select([], [fd], [], 0.0)
+                except (OSError, ValueError):
+                    return
+                if writable:
                     try:
-                        n = os.write(fd, view[written:])
+                        n = os.write(fd, chunk)
                     except InterruptedError:
                         continue
+                    except OSError:
+                        return
                     if n <= 0:
-                        break
-                    written += n
-            except OSError:
-                pass
+                        return
+                    offset += n
+                    continue
+            if time.monotonic() >= deadline:
+                return
+            time.sleep(0.01)
 
     def resize(self, cols: int, rows: int) -> None:
         """Update PTY dimensions and notify the child process group."""
@@ -327,6 +345,9 @@ class PtySession:
         """Finish planning cleanly and signal #372 wrapper to continue the flow."""
         self._write_finish_marker()
         with self._lock:
+            if self._finishing:
+                return
+            self._finishing = True
             proc = self._proc
             running = self.state == "running"
             exit_code = self.exit_code

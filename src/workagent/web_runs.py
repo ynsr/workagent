@@ -1263,10 +1263,11 @@ def _spawn(run: Run, registry: Registry) -> None:
         spawn_env = dict(os.environ)
         if run.db_run_id:
             spawn_env["WORKAGENT_RUN_ID"] = str(run.db_run_id)
-        if getattr(registry, "serve_url", ""):
-            spawn_env["WORKAGENT_SERVE_URL"] = registry.serve_url
-        if getattr(registry, "pty_internal_token", ""):
-            spawn_env["WORKAGENT_PTY_INTERNAL_TOKEN"] = registry.pty_internal_token
+        if run.command == "flow":
+            if getattr(registry, "serve_url", ""):
+                spawn_env["WORKAGENT_SERVE_URL"] = registry.serve_url
+            if getattr(registry, "pty_internal_token", ""):
+                spawn_env["WORKAGENT_PTY_INTERNAL_TOKEN"] = registry.pty_internal_token
         subprocess.Popen(
             supervisor_argv(d, run.argv, run_id=run.db_run_id),
             stdin=subprocess.DEVNULL,
