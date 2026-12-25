@@ -23,10 +23,18 @@ from .tool_bug_registry import (
 
 VALID_CATEGORIES = ("tool_bug", "target_repo_error", "transient_external")
 VALID_CONFIDENCES = ("high", "medium", "low")
+MAX_LOG_EXCERPT_CHARS = 16_384
+_TRUNCATION_MARKER = "[... truncated ...]\n"
 
 _GH_ISSUE_URL_RE = re.compile(
     r"https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/(\d+)"
 )
+
+
+def _truncate_log_excerpt(text: str, limit: int = MAX_LOG_EXCERPT_CHARS) -> str:
+    if not text or len(text) <= limit:
+        return text
+    return f"{_TRUNCATION_MARKER}{text[-limit:]}"
 
 
 def _norm_title(title: str) -> str:
@@ -41,13 +49,21 @@ def _parse_issue_url(url: str) -> tuple[str, int]:
 
 
 def _default_run_gh(args: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["gh", *args],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
+    cmd = ["gh", *args]
+    try:
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        return subprocess.CompletedProcess(
+            cmd, 124, stdout="", stderr=f"gh command timed out after {exc.timeout}s"
+        )
+    except (FileNotFoundError, OSError) as exc:
+        return subprocess.CompletedProcess(cmd, 127, stdout="", stderr=str(exc))
 
 
 def _find_duplicate_issue(
@@ -187,8 +203,9 @@ def report_tool_bug(
             return val
         return mask_text_with_skill(val, skill_dir=skill_dir, search_dirs=search_dirs)[0]
 
+    bounded_excerpt = _truncate_log_excerpt(log_excerpt or "")
     masked_excerpt, mask_summary = mask_text_with_skill(
-        log_excerpt or "", skill_dir=skill_dir, search_dirs=search_dirs
+        bounded_excerpt, skill_dir=skill_dir, search_dirs=search_dirs
     )
     masked_title = _mask(title)
     masked_command = _mask(command)
@@ -278,6 +295,17 @@ def report_tool_bug(
     if issue_url:
         repo_slug, issue_num = _parse_issue_url(issue_url)
         issue_ref = f"github:{repo_slug}#{issue_num}"
+        if dry_run:
+            return {
+                "action": "recorded",
+                "dry_run": True,
+                "target_repo": repo_slug,
+                "repo_source": "issue_url",
+                "issue_url": issue_url.strip(),
+                "issue_number": issue_num,
+                "issue_ref": issue_ref,
+                "auto_fix_requested": auto_fix_requested,
+            }
         bug = store_tool_bugs.create_tool_bug(
             **common, target_repo=repo_slug, status="filed",
             issue_url=issue_url.strip(), issue_number=issue_num, issue_ref=issue_ref,
@@ -298,12 +326,12 @@ def report_tool_bug(
     raw_body = format_bug_issue_body(
         tool_name=tool_name,
         fingerprint=fingerprint,
-        root_cause=root_cause,
-        command=command,
+        root_cause=masked_root_cause,
+        command=masked_command,
         exit_code=exit_code,
-        expected=expected,
-        actual=actual,
-        workaround=workaround,
+        expected=masked_expected,
+        actual=masked_actual,
+        workaround=masked_workaround,
         log_excerpt=masked_excerpt,
     )
     masked_body, body_mask_summary = mask_text_with_skill(
@@ -311,7 +339,7 @@ def report_tool_bug(
     )
     common["mask_summary"] = body_mask_summary or mask_summary
     gh = run_gh or _default_run_gh
-    dup = _find_duplicate_issue(repo_slug, fingerprint, title, gh)
+    dup = _find_duplicate_issue(repo_slug, fingerprint, masked_title, gh)
 
     if dup is not None:
         issue_num = int(dup["number"])

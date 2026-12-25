@@ -26,6 +26,19 @@ tool_bug_app = typer.Typer(
 )
 app.add_typer(tool_bug_app, name="tool-bug")
 
+_MAX_LOG_FILE_BYTES = 65_536
+
+
+def _read_tail_text(path: Path, max_bytes: int = _MAX_LOG_FILE_BYTES) -> str:
+    size = path.stat().st_size
+    truncated = size > max_bytes
+    with path.open("rb") as fh:
+        if truncated:
+            fh.seek(size - max_bytes)
+        data = fh.read(max_bytes)
+    text = data.decode("utf-8", errors="replace")
+    return f"[... truncated ...]\n{text}" if truncated else text
+
 
 @tool_bug_app.command("report")
 @_catch_harness_errors
@@ -59,7 +72,7 @@ def tool_bug_report(
         p = Path(log_file).expanduser()
         if not p.is_file():
             _fail(f"log file not found: {log_file}", EXIT_USAGE)
-        excerpt = p.read_text(encoding="utf-8", errors="replace")
+        excerpt = _read_tail_text(p)
     res = report_tool_bug(
         tool_name=tool,
         title=title,

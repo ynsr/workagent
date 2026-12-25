@@ -35,6 +35,12 @@ export interface PipelineItemRowProps {
   nowMs?: number
 }
 
+const AUTO_FIX_BLOCKED_STATUSES = new Set([
+  "blocked_recursion",
+  "skipped_not_allowed",
+  "skipped_duplicate",
+])
+
 export function PipelineItemRow({
   item,
   pipelineStatus,
@@ -234,14 +240,9 @@ export function PipelineItemRow({
             const shortRef = bug.issue_ref.startsWith("github:")
               ? bug.issue_ref.slice("github:".length)
               : bug.issue_ref || `${bug.tool_name} (${bug.status})`
-            const blockedStatuses = new Set([
-              "blocked_recursion",
-              "skipped_not_allowed",
-              "skipped_duplicate",
-            ])
             const canAutoFix =
               !bug.auto_fix_flow_id &&
-              !blockedStatuses.has(bug.auto_fix_status) &&
+              !AUTO_FIX_BLOCKED_STATUSES.has(bug.auto_fix_status) &&
               (bug.status === "filed" || bug.status === "commented") &&
               Boolean(onTriggerAutoFix)
             return (

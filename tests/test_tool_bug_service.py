@@ -293,3 +293,106 @@ def test_duplicate_comment_and_stored_fields_are_masked(isolated_config, tmp_pat
     assert len(captured_comments) == 1
     assert secret not in captured_comments[0]
     assert gl_secret not in captured_comments[0]
+
+
+def test_duplicate_search_uses_masked_title(isolated_config, tmp_path):
+    _register_github_repo(tmp_path, "gitsmith", "ynsr/gitsmith")
+    gh_calls: list[list[str]] = []
+    secret = "ghp_1234567890abcdef123456"
+
+    def fake_gh(args):
+        gh_calls.append(args)
+        if args[:2] == ["issue", "list"]:
+            return _ok("[]")
+        if args[:2] == ["label", "list"]:
+            return _ok("[]")
+        if args[:2] == ["issue", "create"]:
+            return _ok("https://github.com/ynsr/gitsmith/issues/88\n")
+        return _ok("")
+
+    res = report_tool_bug(
+        tool_name="gitsmith",
+        title=f"crash {secret}",
+        fingerprint="gitsmith:search:mask",
+        root_cause="bad input",
+        auto_fix=False,
+        run_gh=fake_gh,
+        search_dirs=[tmp_path / "missing"],
+    )
+    assert res["action"] == "filed"
+    search_calls = [c for c in gh_calls if c[:2] == ["issue", "list"]]
+    assert search_calls
+    for call in search_calls:
+        assert all(secret not in arg for arg in call)
+
+
+def test_issue_url_dry_run_does_not_mutate_db(isolated_config, tmp_path):
+    res = report_tool_bug(
+        tool_name="workagent",
+        title="existing issue",
+        fingerprint="workagent:dryrun:url",
+        root_cause="test",
+        issue_url="https://github.com/ynsr/workagent/issues/401",
+        dry_run=True,
+        search_dirs=[tmp_path / "missing"],
+    )
+    assert res["action"] == "recorded"
+    assert res["dry_run"] is True
+    assert res["issue_ref"] == "github:ynsr/workagent#401"
+    assert store_tool_bugs.list_tool_bugs() == []
+
+
+def test_default_run_gh_handles_missing_binary_and_timeout(monkeypatch):
+    from workagent import tool_bug_service
+
+    def raise_missing(*args, **kwargs):
+        raise FileNotFoundError("gh not found")
+
+    monkeypatch.setattr(tool_bug_service.subprocess, "run", raise_missing)
+    missing = tool_bug_service._default_run_gh(["issue", "list"])
+    assert missing.returncode != 0
+    assert "gh not found" in missing.stderr
+
+    def raise_timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(["gh", "issue", "list"], timeout=30)
+
+    monkeypatch.setattr(tool_bug_service.subprocess, "run", raise_timeout)
+    timed_out = tool_bug_service._default_run_gh(["issue", "list"])
+    assert timed_out.returncode == 124
+    assert "timed out" in timed_out.stderr.lower()
+
+
+def test_auto_fix_dry_run_does_not_mutate_db_on_rejection(isolated_config):
+    bug = store_tool_bugs.create_tool_bug(
+        tool_name="gitsmith",
+        target_repo="ynsr/gitsmith",
+        title="t",
+        fingerprint="f",
+        status="filed",
+        issue_ref="github:ynsr/gitsmith#12",
+    )
+    res = trigger_auto_fix(bug["id"], dry_run=True)
+    assert res["launched"] is False
+    assert res["status"] == "skipped_not_allowed"
+    after = store_tool_bugs.get_tool_bug(bug["id"])
+    assert after is not None
+    assert after["auto_fix_status"] == ""
+    assert after["auto_fix_requested"] is False
+
+
+def test_oversized_log_excerpt_is_truncated(isolated_config, tmp_path):
+    big_excerpt = ("A" * 25_000) + "TAIL_MARKER_END"
+    res = report_tool_bug(
+        tool_name="gitsmith",
+        title="big log",
+        fingerprint="gitsmith:log:big",
+        root_cause="unclear",
+        confidence="medium",
+        log_excerpt=big_excerpt,
+        search_dirs=[tmp_path / "missing"],
+    )
+    assert res["action"] == "escalated"
+    stored = res["tool_bug"]["log_excerpt"]
+    assert stored.startswith("[... truncated ...]")
+    assert "TAIL_MARKER_END" in stored
+    assert len(stored) <= 16_500

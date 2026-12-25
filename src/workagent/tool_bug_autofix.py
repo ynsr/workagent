@@ -104,141 +104,77 @@ def trigger_auto_fix(
     if bug is None:
         raise HarnessError(f"unknown tool bug id: {bug_id!r}", exit_code=2)
 
+    def _reject(status: str, reason: str, *, flow_id: int | None = None) -> dict[str, Any]:
+        result_bug = bug
+        if not dry_run:
+            kwargs: dict[str, Any] = {
+                "auto_fix_requested": True,
+                "auto_fix_status": status,
+                "auto_fix_error": reason,
+            }
+            if flow_id is not None:
+                kwargs["auto_fix_flow_id"] = flow_id
+            result_bug = store_tool_bugs.update_tool_bug(bug_id, db=db, **kwargs) or bug
+        return {
+            "tool_bug": result_bug,
+            "launched": False,
+            "status": status,
+            "flow_id": flow_id,
+            "reason": reason,
+        }
+
     rec_origin = store_tool_bugs.is_auto_fix_origin(
         flow_id=bug.get("source_flow_id"),
         run_id=bug.get("source_run_id"),
         db=db,
     )
     if rec_origin:
-        updated = store_tool_bugs.update_tool_bug(
-            bug_id,
-            auto_fix_requested=True,
-            auto_fix_status="blocked_recursion",
-            auto_fix_error=f"blocked recursive auto-fix from {rec_origin}",
-            db=db,
-        ) or bug
-        return {
-            "tool_bug": updated,
-            "launched": False,
-            "status": "blocked_recursion",
-            "flow_id": None,
-            "reason": f"blocked recursive auto-fix originated by {rec_origin}",
-        }
+        return _reject("blocked_recursion", f"blocked recursive auto-fix originated by {rec_origin}")
 
     issue_ref = str(bug.get("issue_ref") or "").strip()
     target_repo = str(bug.get("target_repo") or "").strip()
     if not issue_ref or not target_repo:
-        reason = "cannot launch auto-fix without a resolved GitHub issue_ref and target_repo"
-        updated = store_tool_bugs.update_tool_bug(
-            bug_id,
-            auto_fix_requested=True,
-            auto_fix_status="failed",
-            auto_fix_error=reason,
-            db=db,
-        ) or bug
-        return {
-            "tool_bug": updated,
-            "launched": False,
-            "status": "failed",
-            "flow_id": None,
-            "reason": reason,
-        }
+        return _reject(
+            "failed",
+            "cannot launch auto-fix without a resolved GitHub issue_ref and target_repo",
+        )
 
     cfg = store.tool_bug_config()
     allowlist = list(cfg.get("auto_fix_allowlist") or [])
     if not _is_allowlisted(bug["tool_name"], target_repo, allowlist):
-        reason = f"{bug['tool_name']} ({target_repo}) is not in tool_bug.auto_fix_allowlist"
-        updated = store_tool_bugs.update_tool_bug(
-            bug_id,
-            auto_fix_requested=True,
-            auto_fix_status="skipped_not_allowed",
-            auto_fix_error=reason,
-            db=db,
-        ) or bug
-        return {
-            "tool_bug": updated,
-            "launched": False,
-            "status": "skipped_not_allowed",
-            "flow_id": None,
-            "reason": reason,
-        }
+        return _reject(
+            "skipped_not_allowed",
+            f"{bug['tool_name']} ({target_repo}) is not in tool_bug.auto_fix_allowlist",
+        )
 
     reg_repo = resolve_registered_repo_for_slug(target_repo)
     if reg_repo is None:
-        reason = f"repository {target_repo} is not registered locally in workagent"
-        updated = store_tool_bugs.update_tool_bug(
-            bug_id,
-            auto_fix_requested=True,
-            auto_fix_status="skipped_not_allowed",
-            auto_fix_error=reason,
-            db=db,
-        ) or bug
-        return {
-            "tool_bug": updated,
-            "launched": False,
-            "status": "skipped_not_allowed",
-            "flow_id": None,
-            "reason": reason,
-        }
+        return _reject(
+            "skipped_not_allowed",
+            f"repository {target_repo} is not registered locally in workagent",
+        )
 
     dup = store_tool_bugs.find_active_auto_fix_for_issue(issue_ref, db=db)
     if dup is not None:
-        reason = (
-            f"active auto-fix {dup['kind']} already exists for {issue_ref}"
+        return _reject(
+            "skipped_duplicate",
+            f"active auto-fix {dup['kind']} already exists for {issue_ref}",
+            flow_id=dup.get("flow_id"),
         )
-        updated = store_tool_bugs.update_tool_bug(
-            bug_id,
-            auto_fix_requested=True,
-            auto_fix_status="skipped_duplicate",
-            auto_fix_error=reason,
-            auto_fix_flow_id=dup.get("flow_id"),
-            db=db,
-        ) or bug
-        return {
-            "tool_bug": updated,
-            "launched": False,
-            "status": "skipped_duplicate",
-            "flow_id": dup.get("flow_id"),
-            "reason": reason,
-        }
 
     max_conc = int(cfg.get("max_concurrent_auto_fix", 2))
     active_count = store_tool_bugs.count_active_auto_fix_flows(db=db)
     if active_count >= max_conc:
-        reason = f"concurrent auto-fix cap reached ({active_count}/{max_conc})"
-        updated = store_tool_bugs.update_tool_bug(
-            bug_id,
-            auto_fix_requested=True,
-            auto_fix_status="skipped_concurrency",
-            auto_fix_error=reason,
-            db=db,
-        ) or bug
-        return {
-            "tool_bug": updated,
-            "launched": False,
-            "status": "skipped_concurrency",
-            "flow_id": None,
-            "reason": reason,
-        }
+        return _reject(
+            "skipped_concurrency",
+            f"concurrent auto-fix cap reached ({active_count}/{max_conc})",
+        )
 
     chosen_tpl = template if template is not None else str(cfg.get("auto_fix_template") or "")
     try:
         tpl_label, steps = _resolve_auto_fix_steps(chosen_tpl, str(reg_repo["name"]))
     except HarnessError as exc:
-        updated = store_tool_bugs.update_tool_bug(
-            bug_id,
-            auto_fix_requested=True,
-            auto_fix_status="failed",
-            auto_fix_error=str(exc),
-            db=db,
-        ) or bug
-        return {
-            "tool_bug": updated,
-            "launched": False,
-            "status": "failed",
-            "flow_id": None,
-            "reason": str(exc),
-        }
+        return _reject("failed", str(exc))
 
     if dry_run:
         return {

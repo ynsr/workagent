@@ -90,3 +90,27 @@ def test_notify_payload_includes_auto_fix_tool_bugs():
         auto_fix_tool_bugs=True,
     )
     assert payload["auto_fix_tool_bugs"] is True
+
+
+def test_tool_bug_cli_log_file_is_tail_bounded(isolated_config, tmp_path):
+    log_path = tmp_path / "huge.log"
+    log_path.write_text(("X" * 100_000) + "\nFINAL_TAIL_MARKER\n", encoding="utf-8")
+    res = runner.invoke(
+        cli.app,
+        [
+            "tool-bug", "report",
+            "--tool", "gitsmith",
+            "--title", "huge log file",
+            "--fingerprint", "gitsmith:log:huge",
+            "--root-cause", "needs triage",
+            "--confidence", "medium",
+            "--log-file", str(log_path),
+            "--json",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    excerpt = data["tool_bug"]["log_excerpt"]
+    assert excerpt.startswith("[... truncated ...]")
+    assert "FINAL_TAIL_MARKER" in excerpt
+    assert len(excerpt) <= 17_000
