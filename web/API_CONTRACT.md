@@ -752,3 +752,28 @@ Read-only wrapper over `gitsmith rollback status --json` using the repo's `relea
 
 ### Mutations (`POST /api/runs`)
 - `command: "rollback"`, `args: ["apply", "<repo>", "<ref>", ...]`, `confirm: true` (spawns `workagent rollback apply ... --yes`; target key `rollback:<repo>`). Pass `"--dry-run"` to preview payload/actions without acquiring `.release.lock` or writing a `runs` row.
+
+## Pipeline Endpoints (#365)
+
+Dedicated REST API for multi-wave pipeline orchestration (not `/api/runs`).
+
+### Pipelines
+- `GET /api/pipelines?status=<status>&limit=50` → `200 {"pipelines": [...]}`
+- `POST /api/pipelines` — body: `{"spec": {...} | "template_label": "...", "name"?, "on_failure"?, "max_concurrency"?, "max_per_repo"?, "dry_run"?, "force"?, "skip_remote_check"?, "parent_run_id"?}`. Returns `200 {"ok": true, "dry_run": true, "warnings": [...], "waves": [...]}` when `dry_run: true`, `201 {"pipeline": {...}}` on launch, `400` on invalid spec / preflight failure, `404` on unknown template, `409` on active target collision (`code: "target_collision"`).
+- `GET /api/pipelines/{id}` → `200 {"pipeline": {...}}` (includes `waves`, `items`, `edges`, `summary_artifact_id`) or `404`.
+- `DELETE /api/pipelines/{id}` → `200 {"deleted": "<id>"}`, `404` unknown, `409` non-terminal.
+
+### Pipeline Controls
+- `POST /api/pipelines/{id}/pause` → `200 {"pipeline": {...}}` (`404` / `409`)
+- `POST /api/pipelines/{id}/resume` → `200 {"pipeline": {...}}` (`404` / `409`)
+- `POST /api/pipelines/{id}/retry` — body: `{"item_id"?, "fresh_retry"?, "prompt"?}`. Rejects `fresh_retry` + `prompt` with `400`. (`404` / `409`)
+- `POST /api/pipelines/{id}/skip` — body: `{"item_id": "...", "reason"?}`. (`400` / `404` / `409`)
+- `POST /api/pipelines/{id}/cancel` → `200 {"pipeline": {...}}` (`404`)
+- `POST /api/pipelines/{id}/approve-gate` → `200 {"pipeline": {...}}` (`404` / `409`)
+
+### Pipeline Templates
+- `GET /api/pipeline-templates` → `200 {"templates": [...]}`
+- `POST /api/pipeline-templates` — body: `{"spec": {...}, "name"?, "label"?, "description"?}` → `201 {"template": {...}}` (`400` / `409`)
+- `GET /api/pipeline-templates/{label}` → `200 {"template": {...}}` (`404`)
+- `PUT /api/pipeline-templates/{label}` — body: `{"spec"?, "name"?, "description"?, "new_label"?}` → `200 {"template": {...}}` (`400` / `404` / `409`)
+- `DELETE /api/pipeline-templates/{label}` → `200 {"deleted": "<label>"}` (`404`)

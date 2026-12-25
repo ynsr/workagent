@@ -211,3 +211,8 @@ API passes `--yes` only when the request carries `confirm: true`
 - Flow step: `rollback` (sequential-only, non-harness; `trigger: "on_failure"` immediately after `release`/`prodtest_run` or standalone `"always"`).
 - Web API: `GET /api/repos/{name}/rollback/refs`, `GET /api/repos/{name}/rollback/status`, mutations via `POST /api/runs` (`command: "rollback"`, `args: ["apply", ...]`, `confirm: true`).
 - Web UI: `RollbackDialog.tsx` opened from `ReleaseCard.tsx` (shown for all release-branched repos even when `diff_count === 0`) and `Repos.tsx` (plus edit-modal fields for rollback defaults); `ChainEditor.tsx`, `FlowStepper.tsx`, `FlowTemplateForm.tsx`, and `FlowWizard.tsx` support `rollback` steps.
+
+## Multi-Wave Pipelines (#365)
+- CLI: `workagent pipeline validate|run|list|show|pause|resume|retry|skip|cancel|approve-gate|delete` + `pipeline template add|list|show|update|delete` (all `--json`; dedicated REST API, not `/api/runs`).
+- Web API: `GET/POST /api/pipelines`, `GET/DELETE /api/pipelines/{id}`, `POST /api/pipelines/{id}/{pause,resume,retry,skip,cancel,approve-gate}`, and CRUD under `/api/pipeline-templates`.
+- Web UI: tracked separately in `#370`.

@@ -3,7 +3,7 @@ name = "workagent"
 version = "0.3.0"
 description = "Launch AI agent harnesses in gitsmith worktrees from issue/PR links"
 requires-python = ">=3.10"
-dependencies = ["typer>=0.12", "rich>=13"]
+dependencies = ["typer>=0.12", "rich>=13", "pyyaml>=6.0"]
 
 [project.scripts]
 workagent = "workagent.cli:main"

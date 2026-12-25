@@ -55,3 +55,39 @@ workagent artifact delete art_a1b2c3d4 --yes --json
 - **Refs:** Accept full issue/PR URL, `OWNER/REPO#NUM`, Jira key (`PROJ-123`), branch, or worktree substring.
 - **Safety:** Preview destructive commands with `--dry-run`; pass `--yes` in non-interactive shells.
 - **Help:** `-h` / `--help` prints full agent-friendly help; `-hc` / `--help-compact` prints compact human help; `--help-json` emits structured JSON.
+
+## Pipelines (`workagent pipeline`)
+
+Orchestrate parallel waves (and optional DAG `depends_on` edges) of **flows** and bare **actions** across multiple worktrees, PRs/MRs, and issues via a detached SQLite-backed coordinator.
+
+```bash
+# Pre-flight validation (refs, DAG, intra-wave duplicates, active target collisions)
+workagent pipeline validate --file pipe.yaml --json
+
+# Launch from JSON/YAML spec, saved template, or repeatable --wave shorthand
+workagent pipeline run --file pipe.yaml --detach --json
+workagent pipeline run --template nightly --name release-wave --detach --json
+workagent pipeline run --wave "action:start:o/r#1,action:start:o/r#2" --wave "action:review:o/r#1" --dry-run --json
+
+# Inspect & control
+workagent pipeline list --status running --json
+workagent pipeline show pipe_a1b2c3d4 --json
+workagent pipeline pause pipe_a1b2c3d4 --json
+workagent pipeline resume pipe_a1b2c3d4 --json
+workagent pipeline retry pipe_a1b2c3d4 --item a --json   # --fresh-retry and --prompt are mutually exclusive
+workagent pipeline skip pipe_a1b2c3d4 --item a --reason "flaky" --json
+workagent pipeline approve-gate pipe_a1b2c3d4 --json
+workagent pipeline cancel pipe_a1b2c3d4 --yes --json
+workagent pipeline delete pipe_a1b2c3d4 --yes --json      # terminal pipelines only
+
+# Reusable templates
+workagent pipeline template add --name "Nightly" --file pipe.yaml --label nightly --json
+workagent pipeline template list --json
+workagent pipeline template show nightly --json
+workagent pipeline template update nightly --file pipe-v2.yaml --json
+workagent pipeline template delete nightly --yes --json
+```
+
+- **Orchestrator linkage:** When `WORKAGENT_PARENT_RUN_ID` is set, `pipeline run` records it on the pipeline and child flows; use `--detach --json` to return `pipeline_id` immediately.
+- **Collision guard:** Pre-flight refuses (exit `2` / HTTP `409`) if another active pipeline claims the same target; pass `--force` only when intentional.
+- **Output propagation:** Downstream items receive upstream `{{items.<id>.<field>}}` interpolation, `WORKAGENT_PIPELINE_*` env vars, and a compact prompt context block (opt out with `inject_upstream_context: false`).

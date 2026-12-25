@@ -404,6 +404,7 @@ def prompt_for_issue(title: str, body: str, issue_ref: str,
     from . import prompts as _prompts
 
     skill = _prompts.skill_ref("workagent-start", harness)
+    pr_skill = _prompts.skill_ref("opening-pull-requests", harness)
     parts: list[str] = [f"Use {skill} skill for {issue_ref}."]
     if plan_mode:
         parts.append("Plan mode: true")
@@ -415,6 +416,7 @@ def prompt_for_issue(title: str, body: str, issue_ref: str,
         parts.append(f"Related repo worktrees:\n{lines}")
     if (body or "").strip():
         parts.append(body.strip())
+    parts.append(f"When opening or updating a PR/MR, use the {pr_skill} skill.")
     prompt = "\n\n".join(parts)
 
     is_pr_ref = bool(pr_url) and issue_ref == pr_url
