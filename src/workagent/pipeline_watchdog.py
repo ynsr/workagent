@@ -79,34 +79,53 @@ def resolve_timeout_settings(
     wave_spec: dict[str, Any] | None = None,
     pipeline_cfg: dict[str, Any] | None = None,
 ) -> dict[str, int]:
-    """Resolve effective timeout seconds: item > wave > pipeline > env > default."""
+    """Resolve effective timeout seconds: item > wave > pipeline > env > default.
+
+    Interactive ``run_mode == "terminal"`` items are exempt from default/inherited
+    item watchdogs (returning ``0``) unless explicitly overridden on ``item_spec``.
+    """
     i_spec = item_spec or {}
     w_spec = wave_spec or {}
     p_cfg = pipeline_cfg or {}
+    is_terminal = str(i_spec.get("run_mode") or "").strip().lower() == "terminal"
+    item_idle = i_spec.get("idle_timeout") if i_spec.get("idle_timeout") not in (None, "") else i_spec.get("idle_timeout_s")
+    item_step = i_spec.get("step_timeout") if i_spec.get("step_timeout") not in (None, "") else i_spec.get("step_timeout_s")
     return {
-        "idle_timeout_s": _pick_timeout(
-            [
-                i_spec.get("idle_timeout"),
-                i_spec.get("idle_timeout_s"),
-                w_spec.get("idle_timeout"),
-                w_spec.get("idle_timeout_s"),
-                p_cfg.get("idle_timeout"),
-                p_cfg.get("idle_timeout_s"),
-            ],
-            "WORKAGENT_IDLE_TIMEOUT_S",
-            DEFAULT_IDLE_TIMEOUT_S,
+        "idle_timeout_s": (
+            parse_duration_seconds(item_idle)
+            if item_idle not in (None, "")
+            else (
+                0
+                if is_terminal
+                else _pick_timeout(
+                    [
+                        w_spec.get("idle_timeout"),
+                        w_spec.get("idle_timeout_s"),
+                        p_cfg.get("idle_timeout"),
+                        p_cfg.get("idle_timeout_s"),
+                    ],
+                    "WORKAGENT_IDLE_TIMEOUT_S",
+                    DEFAULT_IDLE_TIMEOUT_S,
+                )
+            )
         ),
-        "step_timeout_s": _pick_timeout(
-            [
-                i_spec.get("step_timeout"),
-                i_spec.get("step_timeout_s"),
-                w_spec.get("step_timeout"),
-                w_spec.get("step_timeout_s"),
-                p_cfg.get("step_timeout"),
-                p_cfg.get("step_timeout_s"),
-            ],
-            "WORKAGENT_STEP_TIMEOUT_S",
-            DEFAULT_STEP_TIMEOUT_S,
+        "step_timeout_s": (
+            parse_duration_seconds(item_step)
+            if item_step not in (None, "")
+            else (
+                0
+                if is_terminal
+                else _pick_timeout(
+                    [
+                        w_spec.get("step_timeout"),
+                        w_spec.get("step_timeout_s"),
+                        p_cfg.get("step_timeout"),
+                        p_cfg.get("step_timeout_s"),
+                    ],
+                    "WORKAGENT_STEP_TIMEOUT_S",
+                    DEFAULT_STEP_TIMEOUT_S,
+                )
+            )
         ),
         "wave_timeout_s": _pick_timeout(
             [

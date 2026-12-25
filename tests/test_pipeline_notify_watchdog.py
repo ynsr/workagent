@@ -71,12 +71,12 @@ def test_circuit_breaker_trips_and_fresh_retry_resets(monkeypatch):
     assert i2["consecutive_same_fingerprint"] == 2
     assert i2["circuit_open"] is True
 
-    # --fresh-retry resets circuit breaker while keeping recovery_attempts intact
+    # --fresh-retry resets recovery_attempts, consecutive_same_fingerprint, and circuit_open
     pc.retry_pipeline(p["id"], item_id="a", fresh_retry=True, spawn=False)
     i3 = store.get_pipeline(p["id"])["items"][0]
     assert i3["consecutive_same_fingerprint"] == 0
     assert i3["circuit_open"] is False
-    assert i3["recovery_attempts"] == 2
+    assert i3["recovery_attempts"] == 0
 
 
 def test_watchdog_idle_timeout_terminates_and_notifies(monkeypatch):

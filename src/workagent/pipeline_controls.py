@@ -252,6 +252,7 @@ def retry_pipeline(
     for it in targets:
         extra: dict[str, Any] = {}
         if fresh_retry:
+            extra["recovery_attempts"] = 0
             extra["consecutive_same_fingerprint"] = 0
             extra["circuit_open"] = 0
         store.update_pipeline_item(

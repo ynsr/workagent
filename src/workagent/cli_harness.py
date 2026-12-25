@@ -614,16 +614,20 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             if run_id:
                 _orch_uri = _res_orch_uri(int(run_id)) or ""
             if not _orch_uri:
+                from .acp_harness import OmpAcpHarness as _OmpH
+                from .agy_harness import AgyAcpHarness as _AgyH
+                from .gmd_harness import GmdHarness as _GmdH
+
                 _h_norm = (harness_name or "").strip().lower()
                 _smeta = result.get("session_metadata") if isinstance(result.get("session_metadata"), dict) else {}
-                if _h_norm == "omp" and session_path:
-                    _orch_uri = _fmt_orch_uri("omp", "file", str(Path(session_path).resolve()))
-                elif _h_norm == "omp" and result.get("resume_session_id"):
-                    _orch_uri = _fmt_orch_uri("omp", "session", str(result["resume_session_id"]))
-                elif _h_norm == "agy" and _smeta.get("conversation_id"):
-                    _orch_uri = _fmt_orch_uri("agy", "conversation", str(_smeta["conversation_id"]))
-                elif _h_norm == "gmd" and _smeta.get("chat_url"):
-                    _orch_uri = _fmt_orch_uri("gmd", "chat", str(_smeta["chat_url"]))
+                if _h_norm == _OmpH.name and session_path:
+                    _orch_uri = _fmt_orch_uri(_OmpH.name, "file", str(Path(session_path).resolve()))
+                elif _h_norm == _OmpH.name and result.get("resume_session_id"):
+                    _orch_uri = _fmt_orch_uri(_OmpH.name, "session", str(result["resume_session_id"]))
+                elif _h_norm == _AgyH.name and _smeta.get("conversation_id"):
+                    _orch_uri = _fmt_orch_uri(_AgyH.name, "conversation", str(_smeta["conversation_id"]))
+                elif _h_norm == _GmdH.name and str(_smeta.get("chat_url") or "").startswith("https://"):
+                    _orch_uri = _fmt_orch_uri(_GmdH.name, "chat", str(_smeta["chat_url"]))
         except Exception:
             _orch_uri = ""
         if _orch_uri:

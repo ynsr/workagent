@@ -277,11 +277,19 @@ def run_coordinator(
 
             # Poll active child processes and evaluate item/wave watchdogs
             now_epoch = time.time()
+            spec_waves = list((detail.get("spec") or {}).get("waves") or [])
+            max_rec_cfg = int(detail.get("max_recovery_attempts") if detail.get("max_recovery_attempts") is not None else 3)
+
+            def _wave_spec_for(w_idx: int, w_row: dict[str, Any] | None) -> dict[str, Any]:
+                if 0 <= w_idx < len(spec_waves) and isinstance(spec_waves[w_idx], dict):
+                    return {**(w_row or {}), **spec_waves[w_idx]}
+                return w_row or {}
+
             cur_wave_obj = next((w for w in (detail.get("waves") or []) if w["status"] not in ("done",)), None)
             if cur_wave_obj is not None and cur_wave_obj["status"] == "running":
                 w_idx = cur_wave_obj["wave_index"]
                 w_start = wave_started.setdefault(w_idx, now_epoch)
-                w_to = pw.resolve_timeout_settings(wave_spec=cur_wave_obj, pipeline_cfg=detail)
+                w_to = pw.resolve_timeout_settings(wave_spec=_wave_spec_for(w_idx, cur_wave_obj), pipeline_cfg=detail)
                 w_hit = pw.evaluate_wave_timeout(started_epoch=w_start, now_epoch=now_epoch, wave_timeout_s=w_to["wave_timeout_s"])
                 if w_hit is not None:
                     kind, elapsed, limit_s = w_hit
@@ -293,6 +301,7 @@ def run_coordinator(
                         if cur_it is not None:
                             rec = ns.record_item_failure_state(
                                 pipeline_id, cur_it, err, timeout_kind=kind,
+                                max_recovery_attempts=max_rec_cfg,
                                 extra_updates={"status": "failed", "error": err, "finished_at": _now_iso()},
                             )
                             timed_item = {**cur_it, **rec}
@@ -311,10 +320,25 @@ def run_coordinator(
                     cur_item = next((x for x in detail["items"] if x["item_id"] == iid), None)
                     if cur_item is not None:
                         w_obj = next((w for w in (detail.get("waves") or []) if w["wave_index"] == cur_item["wave_index"]), None)
-                        to_cfg = pw.resolve_timeout_settings(item_spec=cur_item.get("spec"), wave_spec=w_obj, pipeline_cfg=detail)
+                        to_cfg = pw.resolve_timeout_settings(
+                            item_spec=cur_item.get("spec"),
+                            wave_spec=_wave_spec_for(cur_item["wave_index"], w_obj),
+                            pipeline_cfg=detail,
+                        )
                         started_ep = active_started.get(iid, now_epoch)
                         sp = getattr(proc, "_stdout_path", None)
                         act_paths = [Path(sp)] if sp is not None else []
+                        if cur_item.get("run_id"):
+                            try:
+                                from . import store_sqlite as _sq_act
+                                _db_act = _sq_act.db_path()
+                                if _db_act.exists():
+                                    _r_act = _sq_act.get_run(_db_act, int(cur_item["run_id"]), include_deleted_worktrees=True)
+                                    _fp_act = str((_r_act or {}).get("file_path") or "").strip()
+                                    if _fp_act:
+                                        act_paths.append(Path(_fp_act))
+                            except Exception:
+                                pass
                         act_ep = pw.latest_activity_epoch(act_paths, floor_epoch=started_ep)
                         hit = pw.evaluate_item_timeout(
                             started_epoch=started_ep, activity_epoch=act_ep, now_epoch=now_epoch,
@@ -329,6 +353,7 @@ def run_coordinator(
                             err = f"{kind} timeout ({elapsed:.0f}s >= {limit_s}s)"
                             rec = ns.record_item_failure_state(
                                 pipeline_id, cur_item, err, timeout_kind=kind,
+                                max_recovery_attempts=max_rec_cfg,
                                 extra_updates={"status": "failed", "error": err, "finished_at": _now_iso()},
                             )
                             ns.emit_pipeline_notification(detail, event="item_failed", wave_index=cur_item["wave_index"], item={**cur_item, **rec}, error=err, timeout_kind=kind)
@@ -376,6 +401,7 @@ def run_coordinator(
                     err = f"exit code {rc}"
                     rec = ns.record_item_failure_state(
                         pipeline_id, merged_item, err, timeout_kind="",
+                        max_recovery_attempts=max_rec_cfg,
                         extra_updates={"status": "failed", "outputs_json": outs, "finished_at": now, "error": err, **id_updates},
                     )
                     ns.emit_pipeline_notification(detail, event="item_failed", wave_index=cur_item["wave_index"], item={**merged_item, **rec}, error=err)
@@ -520,7 +546,10 @@ def run_coordinator(
                 assert refreshed is not None
                 w_items = [i for i in refreshed["items"] if i["wave_index"] == wi]
                 if any(i["status"] == "failed" for i in w_items):
-                    failed_it = next((i for i in w_items if i["status"] == "failed"), None)
+                    failed_it = (
+                        next((i for i in w_items if i["status"] == "failed" and i.get("timeout_kind")), None)
+                        or next((i for i in w_items if i["status"] == "failed"), None)
+                    )
                     tk = str(failed_it.get("timeout_kind") or "") if failed_it else ""
                     ev = "timeout" if tk else "failed"
                     err_msg = str(failed_it.get("error") or f"wave {wi} has failed items") if failed_it else f"wave {wi} has failed items"

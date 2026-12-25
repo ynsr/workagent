@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 import re
+import subprocess
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -31,7 +33,6 @@ _HEX_RE = re.compile(r"\b[0-9a-fA-F]{7,64}\b")
 _PID_RE = re.compile(r"\bpid[=: ]+\d+\b", re.IGNORECASE)
 _DUR_RE = re.compile(r"\b\d+(?:\.\d+)?(?:ms|s|m|h)\b")
 _LINE_COL_RE = re.compile(r"\b(?:line\s+)?\d+:\d+\b", re.IGNORECASE)
-_NUM_RE = re.compile(r"\b\d+\b")
 
 
 def _now_iso() -> str:
@@ -66,7 +67,6 @@ def compute_failure_fingerprint(item_id: str, error: str, timeout_kind: str = ""
     norm = _DUR_RE.sub("<dur>", norm)
     norm = _LINE_COL_RE.sub("<loc>", norm)
     norm = _HEX_RE.sub("<hex>", norm)
-    norm = _NUM_RE.sub("<n>", norm)
     norm = re.sub(r"\s+", " ", norm).strip()
     digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:12]
     prefix = (timeout_kind or "error").strip().lower()
@@ -257,58 +257,87 @@ def dispatch_notification_async(
     fingerprint: str = "",
     timeout_s: float = 120.0,
     runner: Callable[..., Any] | None = None,
+    spawner: Callable[[list[str]], Any] | None = None,
 ) -> dict[str, Any]:
-    """Persist a notification row and deliver it on a daemon thread (never raises)."""
+    """Persist a notification row and dispatch delivery asynchronously (never raises).
+
+    Production calls (``runner is None``) spawn a detached child worker
+    (``python -m workagent _notify-deliver <id>`` with ``start_new_session=True``)
+    so terminal notifications survive coordinator/flow exit. Tests passing an
+    in-process ``runner`` run on a daemon thread.
+    """
     try:
-        parsed = parse_orchestrator_uri(uri)
-    except OrchestratorUriError as exc:
-        return store.create_notification(
+        try:
+            parsed = parse_orchestrator_uri(uri)
+        except OrchestratorUriError as exc:
+            row = store.create_notification(
+                source=source,
+                event=event,
+                uri=str(uri or ""),
+                harness="",
+                pipeline_id=pipeline_id,
+                wave_index=wave_index,
+                item_id=item_id,
+                flow_id=flow_id,
+                run_id=run_id,
+                status="failed",
+                payload={"message": message, **(metadata or {})},
+                fingerprint=fingerprint,
+            )
+            updated = store.update_notification(
+                int(row["id"]), status="failed", attempts=0, error=str(exc)
+            )
+            return updated or (row | {"error": str(exc)})
+
+        eff_timeout = _env_float("WORKAGENT_NOTIFY_TIMEOUT_S", timeout_s)
+        row = store.create_notification(
             source=source,
             event=event,
-            uri=str(uri or ""),
-            harness="",
+            uri=parsed.canonical,
+            harness=parsed.scheme,
             pipeline_id=pipeline_id,
             wave_index=wave_index,
             item_id=item_id,
             flow_id=flow_id,
             run_id=run_id,
-            status="failed",
+            status="pending",
             payload={"message": message, **(metadata or {})},
             fingerprint=fingerprint,
-        ) | {"error": str(exc)}
+        )
+        nid = int(row["id"])
 
-    eff_timeout = _env_float("WORKAGENT_NOTIFY_TIMEOUT_S", timeout_s)
-    row = store.create_notification(
-        source=source,
-        event=event,
-        uri=parsed.canonical,
-        harness=parsed.scheme,
-        pipeline_id=pipeline_id,
-        wave_index=wave_index,
-        item_id=item_id,
-        flow_id=flow_id,
-        run_id=run_id,
-        status="pending",
-        payload={"message": message, **(metadata or {})},
-        fingerprint=fingerprint,
-    )
-    nid = int(row["id"])
+        if runner is not None:
+            def _worker() -> None:
+                try:
+                    deliver_notification(
+                        nid,
+                        message,
+                        metadata=metadata,
+                        timeout_s=eff_timeout,
+                        runner=runner,
+                    )
+                except Exception:
+                    pass
 
-    def _worker() -> None:
-        try:
-            deliver_notification(
-                nid,
-                message,
-                metadata=metadata,
-                timeout_s=eff_timeout,
-                runner=runner,
+            t = threading.Thread(target=_worker, name=f"workagent-notify-{nid}", daemon=True)
+            t.start()
+            return row
+
+        cmd = [sys.executable, "-m", "workagent", "_notify-deliver", str(nid), "--timeout", str(eff_timeout)]
+        if spawner is not None:
+            spawner(cmd)
+        else:
+            subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
             )
-        except Exception:
-            pass
-
-    t = threading.Thread(target=_worker, name=f"workagent-notify-{nid}", daemon=True)
-    t.start()
-    return row
+        return row
+    except Exception as exc:
+        return {"id": None, "status": "failed", "error": str(exc)}
 
 
 def record_item_failure_state(
@@ -317,6 +346,7 @@ def record_item_failure_state(
     error: str,
     *,
     timeout_kind: str = "",
+    max_recovery_attempts: int = 3,
     extra_updates: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute fingerprint, update recovery/circuit-breaker counters, and persist."""
@@ -326,7 +356,8 @@ def record_item_failure_state(
     prev_consec = int(item.get("consecutive_same_fingerprint") or 0)
     consec = prev_consec + 1 if fp == prev_fp else 1
     recovery_attempts = int(item.get("recovery_attempts") or 0) + 1
-    circuit_open = consec >= 2
+    max_rec = int(max_recovery_attempts)
+    circuit_open = consec >= 2 or (max_rec > 0 and recovery_attempts >= max_rec)
     updates: dict[str, Any] = {
         "recovery_attempts": recovery_attempts,
         "last_failure_fingerprint": fp,
@@ -345,13 +376,11 @@ def record_item_failure_state(
     }
 
 
-def _resolve_worker_session_uri(run_id: int | None) -> str:
-    if not run_id:
-        return ""
+def _resolve_worker_session_uri(item: dict[str, Any]) -> str:
     try:
-        from .orchestrator_uri import resolve_orchestrator_uri_from_run
+        from .orchestrator_uri import resolve_worker_session_uri
 
-        return resolve_orchestrator_uri_from_run(int(run_id)) or ""
+        return resolve_worker_session_uri(item) or ""
     except Exception:
         return ""
 
@@ -382,7 +411,7 @@ def emit_pipeline_notification(
     item = item or {}
     run_id = item.get("run_id")
     flow_id = item.get("flow_id")
-    worker_uri = _resolve_worker_session_uri(int(run_id)) if run_id else ""
+    worker_uri = _resolve_worker_session_uri(item)
     fp = str(item.get("last_failure_fingerprint") or "")
     attempt_count = int(item.get("recovery_attempts") or 0)
     max_rec = int(detail.get("max_recovery_attempts") if detail.get("max_recovery_attempts") is not None else 3)

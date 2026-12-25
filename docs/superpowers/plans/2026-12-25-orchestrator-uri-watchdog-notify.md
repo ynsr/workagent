@@ -4,7 +4,7 @@
 
 **Goal:** Add generalized multi-harness orchestrator URIs (`omp://`, `agy://`, `gmd://`), pluggable notify adapters, SQLite-audited engine auto-notify with watchdog timeouts and failure-fingerprint circuit breakers on `workagent pipeline` and standalone `workagent flow run`, the thin `workagent notify` CLI, and `workagent orchestrate` auto-wiring.
 
-**Architecture:** `orchestrator_uri.py` parses/resolves session URIs and `notify_adapters.py` maps each scheme to its harness CLI (`omp -p --resume`, `<agy> -p --conversation`, `gmd notify --chat-url`). `notify_service.py` layers payload formatting, failure fingerprinting, worker rate-limiting, bounded transient retries, and async fire-and-forget dispatch over `store_notifications.py` (SQLite + CDC). `pipeline_watchdog.py` evaluates idle-output and wall-clock timeouts and terminates hung process groups before notifying; `cli_notify.py` exposes the shared transport primitive.
+**Architecture:** `orchestrator_uri.py` parses/resolves session URIs and `notify_adapters.py` maps each scheme to its harness CLI (`omp -p --resume=<id>`, `<agy> --dangerously-skip-permissions --conversation <id> -p=<msg>`, `gmd notify --chat-url`). `notify_service.py` layers payload formatting, failure fingerprinting, worker rate-limiting, bounded transient retries, and detached-subprocess async dispatch (`python -m workagent notify _deliver <id>`) over `store_notifications.py` (SQLite + CDC). `pipeline_watchdog.py` evaluates idle-output and wall-clock timeouts (skipping defaults on `run_mode: terminal` items) and terminates hung process groups before notifying; `cli_notify.py` exposes the shared transport primitive.
 
 **Tech Stack:** Python 3.10+, Typer, Rich, SQLite (WAL + CDC), FastAPI, pytest.
 
@@ -26,7 +26,7 @@
 1. **`omp://file/...` path normalization and traversal rejection** (`omp://file:///tmp/s.jsonl` must normalize to `/tmp/s.jsonl`; `omp://file/relative.jsonl` and `omp://file//tmp/../etc/passwd` must raise `OrchestratorUriError`, pinned in Task 1: `test_omp_file_normalization_and_traversal_rejected`).
 2. **Dynamic `WORKAGENT_PARENT_RUN_ID` fallback for brand-new AGY/GMD orchestrator sessions** whose `conversation_id` / `chat_url` is minted after spawn must resolve from `runs.metadata` when `WORKAGENT_ORCHESTRATOR_URI` is unset (pinned in Task 1: `test_resolve_orchestrator_uri_from_run`).
 3. **Item-scoped idle watchdog isolation** must never use the shared pipeline coordinator log; active output from a sibling item must not mask a hung item (pinned in Task 6: `test_idle_probe_ignores_sibling_output`).
-4. **Circuit breaker reset vs. budget retention:** two consecutive identical failure fingerprints must set `circuit_open=True`; `pipeline retry --fresh-retry` resets `consecutive_same_fingerprint=0` and `circuit_open=False` while keeping `recovery_attempts` intact (pinned in Task 7: `test_circuit_breaker_trips_and_fresh_retry_resets`).
+4. **Circuit breaker reset & budget semantics:** `max_recovery_attempts = 3` counts 3 total failed executions (1 initial + 2 retries); two consecutive identical failure fingerprints set `circuit_open=True`; `pipeline retry --fresh-retry` resets `recovery_attempts=0`, `consecutive_same_fingerprint=0`, and `circuit_open=False` for a clean slate on a fresh session (pinned in Task 7: `test_circuit_breaker_trips_and_fresh_retry_resets`).
 5. **Single-owner suppression:** a child `flow run` executing with `WORKAGENT_PIPELINE_ID` set must suppress engine auto-notify even when `WORKAGENT_ORCHESTRATOR_URI` is set in its environment (pinned in Task 8: `test_flow_run_suppresses_notify_inside_pipeline`).
 
 ---
@@ -306,7 +306,7 @@ git commit -m "[366] Add canonical multi-harness orchestrator URI parser and res
   - `register_notify_adapter(adapter: NotifyAdapter) -> None`
   - `get_notify_adapter(scheme: str) -> NotifyAdapter`
   - `is_transient_failure(exit_code: int | None, stderr: str) -> bool`
-  - `run_adapter_once(uri: OrchestratorUri, message: str, *, metadata=None, timeout_s: float = 120.0, runner=None) -> NotifyDeliveryResult`
+  - `run_adapter_once(uri: OrchestratorUri, message: str, *, metadata=None, timeout_s: float = 120.0, cwd: str | None = None, runner=None) -> NotifyDeliveryResult`
 
 - [ ] **Step 1: Write the failing test**
 
@@ -329,12 +329,12 @@ def test_omp_agy_gmd_commands(monkeypatch):
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     omp_u = parse_orchestrator_uri("omp://session/s-1")
     argv, stdin = get_notify_adapter("omp").build_command(omp_u, "hello")
-    assert argv == ["/usr/bin/omp", "-p", "--resume", "s-1", "hello"]
+    assert argv == ["/usr/bin/omp", "-p", "--resume=s-1", "hello"]
     assert stdin is None
 
     agy_u = parse_orchestrator_uri("agy://conversation/c-1")
     argv, stdin = get_notify_adapter("agy").build_command(agy_u, "wake")
-    assert argv[1:] == ["-p", "--conversation", "c-1", "wake"]
+    assert argv[1:] == ["--dangerously-skip-permissions", "--conversation", "c-1", "-p=wake"]
     assert stdin is None
 
     gmd_u = parse_orchestrator_uri("https://gemini.google.com/app/abc")
@@ -379,6 +379,24 @@ def test_custom_adapter_registration_and_missing_binary():
 
     res_t = run_adapter_once(parse_orchestrator_uri("omp://session/x"), "hi", timeout_s=5, runner=raise_timeout)
     assert res_t.ok is False and res_t.retryable is True
+
+
+def test_run_adapter_once_forwards_cwd(tmp_path):
+    seen = {}
+
+    def fake_runner(argv, **kwargs):
+        seen["argv"] = argv
+        seen["cwd"] = kwargs.get("cwd")
+        return subprocess.CompletedProcess(argv, 0, stdout="ok", stderr="")
+
+    res = run_adapter_once(
+        parse_orchestrator_uri("omp://session/s-cwd"),
+        "ping",
+        cwd=str(tmp_path),
+        runner=fake_runner,
+    )
+    assert res.ok is True
+    assert seen["cwd"] == str(tmp_path)
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -388,7 +406,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'workagent.notify_adap
 
 - [ ] **Step 3: Write minimal implementation**
 
-Create `src/workagent/notify_adapters.py` implementing `OmpNotifyAdapter`, `AgyNotifyAdapter`, `GmdNotifyAdapter`, `NOTIFY_ADAPTERS`, `register_notify_adapter`, `get_notify_adapter`, `is_transient_failure`, and `run_adapter_once` (using `subprocess.run(..., input=stdin_text, text=True, capture_output=True, timeout=timeout_s)` by default). Keep `<= 160` lines.
+Create `src/workagent/notify_adapters.py` implementing `OmpNotifyAdapter` (`[omp_bin, "-p", f"--resume={uri.target}", message]`), `AgyNotifyAdapter` (`[binary, "--dangerously-skip-permissions", "--conversation", uri.target, f"-p={message}"]`), `GmdNotifyAdapter`, `NOTIFY_ADAPTERS`, `register_notify_adapter`, `get_notify_adapter`, `is_transient_failure`, and `run_adapter_once` (using `subprocess.run(..., input=stdin_text, text=True, capture_output=True, timeout=timeout_s, cwd=cwd)` by default). Keep `<= 160` lines.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -513,8 +531,8 @@ git commit -m "[366] Add notifications table, CDC triggers, and pipeline watchdo
   - `compute_failure_fingerprint(item_id: str, error: str, timeout_kind: str = "") -> str`
   - `build_engine_notification_payload(*, event: str, pipeline_id: str = "", wave_index: int | None = None, wave_name: str = "", item_id: str = "", flow_id: int | None = None, run_id: int | None = None, worker_session_uri: str = "", timeout_kind: str = "", error: str = "", failure_fingerprint: str = "", attempt_count: int = 0, max_recovery_attempts: int = 3, consecutive_same_fingerprint: int = 0, circuit_open: bool = False, summary: str = "") -> tuple[str, dict[str, Any]]`
   - `check_worker_rate_limit(uri: str, *, pipeline_id: str = "", flow_id: int | None = None, run_id: int | None = None) -> tuple[bool, str]`
-  - `deliver_notification(notification_id: int, message: str, *, metadata: dict[str, Any] | None = None, timeout_s: float = 120.0, max_retries: int = 2, backoffs: tuple[float, ...] = (2.0, 6.0), runner=None, sleep_fn=time.sleep) -> dict[str, Any]`
-  - `dispatch_notification_async(*, uri: str, event: str, message: str, metadata: dict[str, Any] | None = None, source: str = "engine", pipeline_id: str = "", wave_index: int | None = None, item_id: str = "", flow_id: int | None = None, run_id: int | None = None, fingerprint: str = "", timeout_s: float = 120.0, runner=None) -> dict[str, Any]`
+  - `deliver_notification(notification_id: int, message: str, *, metadata: dict[str, Any] | None = None, timeout_s: float = 120.0, max_retries: int = 2, backoffs: tuple[float, ...] = (2.0, 6.0), cwd: str | None = None, runner=None, sleep_fn=time.sleep) -> dict[str, Any]`
+  - `dispatch_notification_async(*, uri: str, event: str, message: str, metadata: dict[str, Any] | None = None, source: str = "engine", pipeline_id: str = "", wave_index: int | None = None, item_id: str = "", flow_id: int | None = None, run_id: int | None = None, fingerprint: str = "", timeout_s: float = 120.0, cwd: str | None = None, spawner=None, runner=None) -> dict[str, Any]`
 
 - [ ] **Step 1: Write the failing test**
 
@@ -580,6 +598,27 @@ def test_worker_rate_limit_enforces_max_and_cooldown(monkeypatch):
     store.create_notification(source="worker", event="worker_escalation", uri="omp://session/s1", pipeline_id="pipe_rl", status="sent")
     ok2, reason = check_worker_rate_limit("omp://session/s1", pipeline_id="pipe_rl")
     assert ok2 is False and "cap" in reason.lower()
+
+
+def test_dispatch_notification_async_spawns_detached_worker():
+    calls = []
+
+    def fake_spawner(argv, **kwargs):
+        calls.append((argv, kwargs))
+        return type("P", (), {"pid": 9999})()
+
+    row = dispatch_notification_async(
+        uri="omp://session/s1",
+        event="done",
+        message="all done",
+        pipeline_id="pipe_det",
+        spawner=fake_spawner,
+    )
+    assert row["status"] == "pending" and row["id"] > 0
+    assert len(calls) == 1
+    argv, kwargs = calls[0]
+    assert argv[-3:] == ["notify", "_deliver", str(row["id"])]
+    assert kwargs.get("start_new_session") is True
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -589,7 +628,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'workagent.notify_serv
 
 - [ ] **Step 3: Write minimal implementation**
 
-Create `src/workagent/notify_service.py` implementing all functions in `Interfaces`. `dispatch_notification_async` inserts the `notifications` row synchronously and starts a daemon `threading.Thread` calling `deliver_notification(...)`, catching all exceptions so delivery never propagates into the coordinator loop.
+Create `src/workagent/notify_service.py` implementing all functions in `Interfaces`. Also resolve `cwd` from `metadata.get("cwd")` or the orchestrator parent run's workdir (via `WORKAGENT_PARENT_RUN_ID` / `runs` metadata, falling back to `os.getcwd()`) and forward it through `deliver_notification` → `run_adapter_once`. `dispatch_notification_async` inserts the `notifications` row synchronously (storing rendered message/metadata in `payload_json`) and spawns a detached child worker subprocess `[sys.executable, "-m", "workagent", "notify", "_deliver", str(nid)]` with `start_new_session=True`, `stdin=DEVNULL`, `stdout=DEVNULL`, `stderr=DEVNULL` via injectable `spawner` (or calls `deliver_notification` directly when `runner` is supplied in tests). Catch all exceptions so delivery never propagates into the coordinator loop.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -777,6 +816,25 @@ def test_idle_probe_ignores_sibling_output(tmp_path):
     )
     assert hit is not None and hit[0] == "idle"
     assert evaluate_wave_timeout(started_epoch=old, now_epoch=old + 11000, wave_timeout_s=10800)[0] == "wave_wall"
+
+
+def test_terminal_item_skips_default_watchdogs_unless_overridden():
+    s_default = resolve_timeout_settings(
+        item_spec={"run_mode": "terminal"},
+        wave_spec={"idle_timeout": "5m", "step_timeout": "30m", "wave_timeout": "1h"},
+        pipeline_cfg={"idle_timeout_s": 900, "step_timeout_s": 3600},
+    )
+    assert s_default["idle_timeout_s"] == 0
+    assert s_default["step_timeout_s"] == 0
+    assert s_default["wave_timeout_s"] == 3600
+
+    s_override = resolve_timeout_settings(
+        item_spec={"run_mode": "terminal", "idle_timeout": "10m", "step_timeout": "45m"},
+        wave_spec={"wave_timeout": "1h"},
+    )
+    assert s_override["idle_timeout_s"] == 600
+    assert s_override["step_timeout_s"] == 2700
+    assert s_override["wave_timeout_s"] == 3600
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -786,7 +844,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'workagent.pipeline_wa
 
 - [ ] **Step 3: Write minimal implementation**
 
-Create `src/workagent/pipeline_watchdog.py` implementing all functions in `Interfaces`. `terminate_process_group` sends `SIGTERM` to `os.killpg(proc.pid, signal.SIGTERM)`, waits `grace_s`, then sends `SIGKILL` if still alive (safely handling `ProcessLookupError`/`PermissionError` and non-POSIX fake proc objects in unit tests).
+Create `src/workagent/pipeline_watchdog.py` implementing all functions in `Interfaces`. `resolve_timeout_settings` automatically disables `idle_timeout_s` (`0`) and `step_timeout_s` (`0`) when `(item_spec or {}).get("run_mode") == "terminal"` unless explicitly set in `item_spec`; `headless`/`acp` items keep full default watchdogs and wave wall-clock timeout still applies. `terminate_process_group` sends `SIGTERM` to `os.killpg(proc.pid, signal.SIGTERM)`, waits `grace_s`, then sends `SIGKILL` if still alive (safely handling `ProcessLookupError`/`PermissionError` and non-POSIX fake proc objects in unit tests).
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -808,7 +866,7 @@ git commit -m "[366] Add pipeline watchdog duration parser, activity probe, and 
 - Modify: `src/workagent/pipeline_spec.py`
 - Modify: `src/workagent/pipeline_preflight.py`
 - Modify: `src/workagent/pipeline_engine.py`
-- Modify: `src/workagent/pipeline_controls.py` (`retry_pipeline()` resets circuit breaker on `fresh_retry=True`)
+- Modify: `src/workagent/pipeline_controls.py` (`retry_pipeline()` resets `recovery_attempts`, `consecutive_same_fingerprint`, and `circuit_open` on `fresh_retry=True`)
 - Modify: `src/workagent/cli_pipeline.py`
 - Modify: `src/workagent/web_pipelines_routes.py`
 - Modify: `src/workagent/cli_help_subcommands.py`
@@ -880,11 +938,11 @@ def test_circuit_breaker_trips_and_fresh_retry_resets(monkeypatch):
     i2 = store.get_pipeline(p["id"])["items"][0]
     assert i2["recovery_attempts"] == 2 and i2["consecutive_same_fingerprint"] == 2 and i2["circuit_open"] is True
 
-    # --fresh-retry resets circuit breaker while keeping recovery_attempts intact
+    # --fresh-retry resets recovery_attempts and circuit breaker for a clean slate
     from workagent import pipeline_controls as pc
     pc.retry_pipeline(p["id"], item_id="a", fresh_retry=True, spawn=False)
     i3 = store.get_pipeline(p["id"])["items"][0]
-    assert i3["consecutive_same_fingerprint"] == 0 and i3["circuit_open"] is False and i3["recovery_attempts"] == 2
+    assert i3["consecutive_same_fingerprint"] == 0 and i3["circuit_open"] is False and i3["recovery_attempts"] == 0
 ```
 
 - [ ] **Step 2: Run test to verify it fails**
@@ -894,7 +952,7 @@ Expected: FAIL (unexpected keyword `notify_orchestrator_uri` / preflight does no
 
 - [ ] **Step 3: Write minimal implementation**
 
-Update `pipeline_spec.py` (keep omitted timeout fields as `None` so env vars are never shadowed), `pipeline_preflight.py`, `pipeline_engine.py` (watchdog check per poll tick, fingerprint + circuit breaker update helper, `_emit_pipeline_event`), `pipeline_controls.py` (reset `consecutive_same_fingerprint=0` and `circuit_open=0` in `retry_pipeline()` when `fresh_retry=True`), `cli_pipeline.py` (merge CLI flags into `raw_spec`, resolve `WORKAGENT_ORCHESTRATOR_URI` / `WORKAGENT_PARENT_RUN_ID`, and resolve `spec -> env -> default` timeouts at persistence time), `web_pipelines_routes.py` (`GET /api/pipelines/{pipeline_id}/notifications` + POST overrides + env-aware timeout resolution), and `cli_help_subcommands.py`.
+Update `pipeline_spec.py` (keep omitted timeout fields as `None` so env vars are never shadowed), `pipeline_preflight.py`, `pipeline_engine.py` (watchdog check per poll tick, fingerprint + circuit breaker update helper, `_emit_pipeline_event`), `pipeline_controls.py` (reset `recovery_attempts=0`, `consecutive_same_fingerprint=0`, and `circuit_open=0` in `retry_pipeline()` when `fresh_retry=True`), `cli_pipeline.py` (merge CLI flags into `raw_spec`, resolve `WORKAGENT_ORCHESTRATOR_URI` / `WORKAGENT_PARENT_RUN_ID`, and resolve `spec -> env -> default` timeouts at persistence time), `web_pipelines_routes.py` (`GET /api/pipelines/{pipeline_id}/notifications` + POST overrides + env-aware timeout resolution), and `cli_help_subcommands.py`.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -921,7 +979,7 @@ git commit -m "[366] Integrate watchdogs, circuit breaker, and auto-notify into 
 **Interfaces:**
 - Consumes: `orchestrator_uri.parse_orchestrator_uri`, `orchestrator_uri.resolve_orchestrator_uri_from_run`, `notify_service.dispatch_notification_async`, `pipeline_watchdog.parse_duration_seconds`
 - Produces:
-  - `flow run` flags: `--notify-orchestrator`, `--notify-on`, `--idle-timeout`, `--step-timeout`
+  - `flow run` flags: `--notify-orchestrator`, `--notify-on`, `--step-timeout` (wired directly to `_run_harness(..., timeout_s=...)`; `--idle-timeout` stays strictly in `pipeline_engine.py`)
   - Single-owner suppression when `WORKAGENT_PIPELINE_ID` is non-empty
   - `cli_harness.py` exports `WORKAGENT_ORCHESTRATOR_URI` alongside `WORKAGENT_PARENT_RUN_ID` when `result.get("propagate_parent_run_id")` is truthy and restores it in `finally`.
 
@@ -970,9 +1028,9 @@ Expected: FAIL (`ImportError: cannot import name '_maybe_emit_flow_notification'
 
 - [ ] **Step 3: Write minimal implementation**
 
-1. Add `_maybe_emit_flow_notification(...)` and optional `--notify-orchestrator`, `--notify-on`, `--idle-timeout`, `--step-timeout` to `flow run` in `src/workagent/cli_flow_run.py`, calling it on terminal completion/failure/timeout only when `WORKAGENT_PIPELINE_ID` is empty.
+1. Add `_maybe_emit_flow_notification(...)` and optional `--notify-orchestrator`, `--notify-on`, `--step-timeout` (wired directly to `_run_harness(..., timeout_s=...)`) to `flow run` in `src/workagent/cli_flow_run.py`, calling it on terminal completion/failure/timeout only when `WORKAGENT_PIPELINE_ID` is empty.
 2. In `src/workagent/cli_harness.py`, when `result.get("propagate_parent_run_id")` is truthy, compute `orch_uri` (checking `resolve_orchestrator_uri_from_run(run_id)` first, then pre-launch `session_path` as `omp://file/<session_path>` / `resume_session_id` as `omp://session/<id>` for `omp`, or resumed `agy`/`gmd` metadata when `file_path` is not yet stored in DB), export `os.environ["WORKAGENT_ORCHESTRATOR_URI"]`, and restore in `finally`.
-3. Mirror the new `flow run` flags in `src/workagent/web_args.py` `VAL_FLAGS["flow run"]`.
+3. Mirror the 3 new `flow run` flags (`--notify-orchestrator`, `--notify-on`, `--step-timeout`) in `src/workagent/web_args.py` `VAL_FLAGS["flow run"]`.
 
 - [ ] **Step 4: Run test to verify it passes**
 

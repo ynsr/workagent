@@ -104,7 +104,7 @@ Send a targeted nudge to an AI orchestrator session using canonical multi-harnes
 workagent notify --source worker --event worker_escalation --message "Spec is ambiguous on auth flow" --json
 
 # Explicit target URI + stdin body + detached delivery
-echo "Smoke check" | workagent notify agy://conversation/<id> --message-file - --detach --json
+echo "Smoke check" | workagent notify agy://conversation/<id> --file - --detach --json
 ```
 
 - **Engine owns lifecycle notifications:** `pipeline run` (and standalone `flow run`, suppressed when `WORKAGENT_PIPELINE_ID` is set) automatically emits `source=engine` notifications on `done`, `waiting_approval`, blocking `failed`, and `timeout` (plus opt-in `wave_done`, `item_failed`).

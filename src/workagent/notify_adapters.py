@@ -7,10 +7,13 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
+from .acp_harness import OmpAcpHarness
+from .agy_harness import AgyAcpHarness
+from .gmd_harness import GmdHarness
 from .orchestrator_uri import OrchestratorUri, OrchestratorUriError
 
 _TRANSIENT_STDERR_RE = re.compile(
-    r"(timeout|timed out|connection|temporarily unavailable|locked|502|503|504|429|rate.?limit|econnreset)",
+    r"(timed out|connection refused|connection reset|temporarily unavailable|database is locked|\b(?:502|503|504|429)\b|rate.?limit|econnreset)",
     re.IGNORECASE,
 )
 _GMD_VALID_STATUSES = frozenset({"done", "failed", "blocked"})
@@ -50,7 +53,7 @@ class NotifyAdapter(Protocol):
 
 
 class OmpNotifyAdapter:
-    scheme = "omp"
+    scheme = OmpAcpHarness.name
 
     def build_command(
         self,
@@ -59,12 +62,12 @@ class OmpNotifyAdapter:
         *,
         metadata: dict[str, Any] | None = None,
     ) -> tuple[list[str], str | None]:
-        binary = shutil.which("omp") or "omp"
-        return ([binary, "-p", "--resume", uri.target, message], None)
+        binary = shutil.which(OmpAcpHarness.name) or OmpAcpHarness.name
+        return ([binary, "-p", f"--resume={uri.target}", "--", message], None)
 
 
 class AgyNotifyAdapter:
-    scheme = "agy"
+    scheme = AgyAcpHarness.name
 
     def build_command(
         self,
@@ -77,16 +80,16 @@ class AgyNotifyAdapter:
         try:
             from . import backend
 
-            h = backend.get_harness("agy")
+            h = backend.get_harness(AgyAcpHarness.name)
             candidate = getattr(h, "binary", "") or "agy-guard"
             binary = shutil.which(candidate) or candidate
         except Exception:
-            binary = shutil.which("agy-guard") or shutil.which("agy") or "agy-guard"
-        return ([binary, "-p", "--conversation", uri.target, message], None)
+            binary = shutil.which("agy-guard") or shutil.which(AgyAcpHarness.name) or "agy-guard"
+        return ([binary, "--dangerously-skip-permissions", "--conversation", uri.target, f"-p={message}"], None)
 
 
 class GmdNotifyAdapter:
-    scheme = "gmd"
+    scheme = GmdHarness.name
 
     def build_command(
         self,
@@ -95,22 +98,22 @@ class GmdNotifyAdapter:
         *,
         metadata: dict[str, Any] | None = None,
     ) -> tuple[list[str], str | None]:
-        binary = shutil.which("gmd") or shutil.which("gemdelegate") or "gmd"
-        argv = [binary, "notify", "--chat-url", uri.target, "--json"]
+        binary = shutil.which(GmdHarness.name) or shutil.which("gemdelegate") or GmdHarness.name
+        argv = [binary, "notify", f"--chat-url={uri.target}", "--json"]
         meta = metadata or {}
         raw_status = str(meta.get("status") or meta.get("event") or "").strip().lower()
         mapped_status = raw_status if raw_status in _GMD_VALID_STATUSES else _GMD_STATUS_MAP.get(raw_status, "")
         if mapped_status:
-            argv.extend(["--status", mapped_status])
+            argv.append(f"--status={mapped_status}")
         task_id = str(meta.get("task_id") or meta.get("pipeline_id") or meta.get("item_id") or "").strip()
         if task_id:
-            argv.extend(["--task-id", task_id])
+            argv.append(f"--task-id={task_id}")
         summary = str(meta.get("summary") or "").strip()
         if summary:
-            argv.extend(["--summary", summary])
+            argv.append(f"--summary={summary}")
         url = str(meta.get("url") or "").strip()
         if url:
-            argv.extend(["--url", url])
+            argv.append(f"--url={url}")
         return (argv, message)
 
 

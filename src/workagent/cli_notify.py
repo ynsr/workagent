@@ -29,10 +29,12 @@ from .orchestrator_uri import (
 )
 
 
-def _read_optional_int_env(name: str) -> int | None:
+def _read_optional_int_env(name: str, *, allow_zero: bool = False) -> int | None:
     raw = (os.environ.get(name) or "").strip()
-    if raw.isdigit() and int(raw) > 0:
-        return int(raw)
+    if raw.isdigit():
+        val = int(raw)
+        if val > 0 or (allow_zero and val == 0):
+            return val
     return None
 
 
@@ -55,6 +57,8 @@ def _resolve_message(message: str | None, file_path: str | None) -> str:
     if message is not None and message.strip():
         return message
     if file_path:
+        if file_path == "-":
+            return sys.stdin.read()
         p = Path(file_path)
         if not p.is_file():
             _fail(f"message file not found: {file_path}", EXIT_USAGE)
@@ -113,7 +117,7 @@ def notify(
     eff_event = (event or ("worker_escalation" if eff_source == "worker" else "manual")).strip()
 
     eff_pipeline_id = (pipeline_id or os.environ.get("WORKAGENT_PIPELINE_ID") or "").strip()
-    eff_wave = wave if wave is not None else _read_optional_int_env("WORKAGENT_PIPELINE_WAVE")
+    eff_wave = wave if wave is not None else _read_optional_int_env("WORKAGENT_PIPELINE_WAVE", allow_zero=True)
     eff_item_id = (item_id or os.environ.get("WORKAGENT_PIPELINE_ITEM_ID") or "").strip()
     eff_flow_id = flow_id if flow_id is not None else _read_optional_int_env("WORKAGENT_FLOW_ID")
     eff_run_id = run_id if run_id is not None else _read_optional_int_env("WORKAGENT_RUN_ID")
@@ -224,7 +228,7 @@ def notify(
 @app.command("_notify-deliver", hidden=True)
 def _notify_deliver(
     notification_id: int = typer.Argument(...),
-    timeout: int = typer.Option(120, "--timeout"),
+    timeout: float = typer.Option(120.0, "--timeout"),
 ) -> None:
     """Internal detached delivery worker for ``workagent notify --detach``."""
     row = store.get_notification(notification_id)

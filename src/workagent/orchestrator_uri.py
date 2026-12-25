@@ -7,11 +7,19 @@ from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlparse
 
-_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:-]+$")
+from .acp_harness import OmpAcpHarness
+from .agy_harness import AgyAcpHarness
+from .gmd_harness import GmdHarness
+
+_OMP = OmpAcpHarness.name
+_AGY = AgyAcpHarness.name
+_GMD = GmdHarness.name
+
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
 _VALID_SCHEME_KINDS: dict[str, frozenset[str]] = {
-    "omp": frozenset({"session", "file"}),
-    "agy": frozenset({"conversation"}),
-    "gmd": frozenset({"chat"}),
+    _OMP: frozenset({"session", "file"}),
+    _AGY: frozenset({"conversation"}),
+    _GMD: frozenset({"chat"}),
 }
 
 
@@ -42,10 +50,10 @@ def parse_orchestrator_uri(raw: str) -> OrchestratorUri:
         if parsed_url.hostname == "gemini.google.com":
             return OrchestratorUri(
                 raw=text,
-                scheme="gmd",
+                scheme=_GMD,
                 kind="chat",
                 target=text,
-                canonical=format_orchestrator_uri("gmd", "chat", text),
+                canonical=format_orchestrator_uri(_GMD, "chat", text),
             )
         raise OrchestratorUriError(f"unsupported bare URL orchestrator URI: {text!r}")
 
@@ -57,7 +65,7 @@ def parse_orchestrator_uri(raw: str) -> OrchestratorUri:
         raise OrchestratorUriError(f"unsupported orchestrator URI scheme: {scheme!r}")
     if "/" not in rest:
         raise OrchestratorUriError(f"missing kind/target in orchestrator URI: {text!r}")
-    if scheme == "omp" and rest.lower().startswith("file:///"):
+    if scheme == _OMP and rest.lower().startswith("file:///"):
         kind, target = "file", rest[len("file://"):]
     else:
         kind, target = rest.split("/", 1)
@@ -67,7 +75,7 @@ def parse_orchestrator_uri(raw: str) -> OrchestratorUri:
     if not target:
         raise OrchestratorUriError(f"empty target in orchestrator URI: {text!r}")
 
-    if scheme == "omp" and kind == "file":
+    if scheme == _OMP and kind == "file":
         norm = target
         while norm.startswith("//"):
             norm = norm[1:]
@@ -76,7 +84,7 @@ def parse_orchestrator_uri(raw: str) -> OrchestratorUri:
         if ".." in PurePosixPath(norm).parts:
             raise OrchestratorUriError(f"omp://file path must not contain '..': {text!r}")
         target = norm
-    elif scheme == "gmd" and kind == "chat":
+    elif scheme == _GMD and kind == "chat":
         u = urlparse(target)
         if u.scheme != "https" or not u.netloc:
             raise OrchestratorUriError(f"gmd://chat target must be an https:// URL: {text!r}")
@@ -107,17 +115,17 @@ def resolve_orchestrator_uri_from_run(run_id: int | None) -> str:
     meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
     harness = str(row.get("harness_name") or "").strip().lower()
     chat_url = str(meta.get("chat_url") or "").strip()
-    if (harness == "gmd" or chat_url.startswith("https://")) and chat_url.startswith("https://"):
-        return format_orchestrator_uri("gmd", "chat", chat_url)
+    if (harness == _GMD or chat_url.startswith("https://")) and chat_url.startswith("https://"):
+        return format_orchestrator_uri(_GMD, "chat", chat_url)
     cid = str(meta.get("conversation_id") or "").strip()
-    if harness == "agy" and cid:
-        return format_orchestrator_uri("agy", "conversation", cid)
+    if harness == _AGY and cid:
+        return format_orchestrator_uri(_AGY, "conversation", cid)
     acp_sid = str(meta.get("acp_session_id") or "").strip()
-    if harness == "omp" and acp_sid:
-        return format_orchestrator_uri("omp", "session", acp_sid)
+    if harness == _OMP and acp_sid:
+        return format_orchestrator_uri(_OMP, "session", acp_sid)
     fp = str(row.get("file_path") or "").strip()
-    if harness == "omp" and fp.startswith("/"):
-        return format_orchestrator_uri("omp", "file", fp)
+    if harness == _OMP and fp.startswith("/"):
+        return format_orchestrator_uri(_OMP, "file", fp)
     return ""
 
 

@@ -16,12 +16,12 @@ def test_omp_agy_gmd_commands(monkeypatch):
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
     omp_u = parse_orchestrator_uri("omp://session/s-1")
     argv, stdin = get_notify_adapter("omp").build_command(omp_u, "hello")
-    assert argv == ["/usr/bin/omp", "-p", "--resume", "s-1", "hello"]
+    assert argv == ["/usr/bin/omp", "-p", "--resume=s-1", "--", "hello"]
     assert stdin is None
 
     agy_u = parse_orchestrator_uri("agy://conversation/c-1")
     argv, stdin = get_notify_adapter("agy").build_command(agy_u, "wake")
-    assert argv[1:] == ["-p", "--conversation", "c-1", "wake"]
+    assert argv[1:] == ["--dangerously-skip-permissions", "--conversation", "c-1", "-p=wake"]
     assert stdin is None
 
     gmd_u = parse_orchestrator_uri("https://gemini.google.com/app/abc")
@@ -30,11 +30,11 @@ def test_omp_agy_gmd_commands(monkeypatch):
         "body text",
         metadata={"status": "failed", "task_id": "pipe_1", "summary": "boom", "url": "https://example.com/pr/1"},
     )
-    assert argv[:4] == ["/usr/bin/gmd", "notify", "--chat-url", "https://gemini.google.com/app/abc"]
-    assert "--status" in argv and "failed" in argv
-    assert "--task-id" in argv and "pipe_1" in argv
-    assert "--summary" in argv and "boom" in argv
-    assert "--url" in argv and "https://example.com/pr/1" in argv
+    assert argv[:4] == ["/usr/bin/gmd", "notify", "--chat-url=https://gemini.google.com/app/abc", "--json"]
+    assert "--status=failed" in argv
+    assert "--task-id=pipe_1" in argv
+    assert "--summary=boom" in argv
+    assert "--url=https://example.com/pr/1" in argv
     assert stdin == "body text"
 
 

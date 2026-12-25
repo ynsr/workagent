@@ -23,7 +23,7 @@ This design adopts a **hybrid notification architecture**:
 
 1. Support a canonical, extensible **multi-harness orchestrator URI** addressing an exact session/chat across `omp`, `agy`, and `gmd` (with raw `https://gemini.google.com/...` shorthand).
 2. Add **per-item idle-output, per-item wall-clock, and per-wave wall-clock watchdog timeouts** that cleanly terminate hung child process groups (`SIGTERM` → grace → `SIGKILL`) before notifying the orchestrator so worktree locks are freed for recovery.
-3. Deliver engine notifications **async fire-and-forget** with bounded transient retries (`2` retries, `2s`/`6s` backoff, `120s` per-attempt timeout) and a durable SQLite audit trail (`notifications` table + CDC triggers) so delivery errors never block or alter pipeline/flow state.
+3. Deliver engine notifications **async fire-and-forget** via a detached child worker subprocess (`python -m workagent notify _deliver <notification_id>`, `start_new_session=True`) so delivery survives coordinator and flow process exit, with bounded transient retries (`2` retries, `2s`/`6s` backoff, `120s` per-attempt timeout) and a durable SQLite audit trail (`notifications` table + CDC triggers) so delivery errors never block or alter pipeline/flow state.
 4. Provide a thin **`workagent notify` CLI** (synchronous by default with `--detach` opt-in, stdin/`--file`/`--message`, `--dry-run`, `--json`) sharing the same URI parser, adapters, and worker rate limiter.
 5. Track **per-item recovery budget** (`max_recovery_attempts = 3`) and a **failure-fingerprint circuit breaker** (`2` consecutive identical normalized fingerprints open the circuit) in SQLite, paired with explicit orchestrator safe-action vs. human-escalation boundaries.
 6. Auto-wire **`WORKAGENT_ORCHESTRATOR_URI`** alongside `WORKAGENT_PARENT_RUN_ID` in `workagent orchestrate`, with a dynamic DB fallback (`resolve_orchestrator_uri_from_run`) for brand-new `agy`/`gmd` sessions whose ID is minted after process spawn.
@@ -35,10 +35,10 @@ This design adopts a **hybrid notification architecture**:
 |---|---|
 | Scope | Shared between `workagent pipeline` and standalone `workagent flow run`, with strict single-owner suppression via `WORKAGENT_PIPELINE_ID`. |
 | URI syntax | Canonical `omp://session/<id>`, `omp://file/<abs-path>`, `agy://conversation/<id>`, `gmd://chat/<https-url>`; raw `https://gemini.google.com/...` accepted as shorthand and normalized to `gmd://chat/<url>`. |
-| Delivery model | Engine: async fire-and-forget background worker, `120s` timeout, `2` transient retries (`2s`, `6s`), SQLite audit row. CLI: synchronous by default returning exit code + `--json`, optional `--detach`. |
-| Watchdog mode & expiry | Both idle-output (`15m` default) and wall-clock (`60m` item, `180m` wave defaults; `0` disables). Terminate hung process group (`SIGTERM` → `5s` → `SIGKILL`), mark `failed` with `timeout_kind=idle\|wall`, then notify. |
+| Delivery model | Engine: async fire-and-forget detached subprocess (`python -m workagent notify _deliver <id>`, `start_new_session=True`), `120s` timeout, `2` transient retries (`2s`, `6s`), SQLite audit row. CLI: synchronous by default returning exit code + `--json`, optional `--detach`. |
+| Watchdog mode & expiry | Both idle-output (`15m` default) and wall-clock (`60m` item, `180m` wave defaults; `0` disables). Automatically skipped (`0`) on interactive `run_mode: terminal` items unless explicitly overridden at item level. Terminate hung process group (`SIGTERM` → `5s` → `SIGKILL`), mark `failed` with `timeout_kind=idle\|wall`, then notify. |
 | Default triggers | `done`, `waiting_approval`, and blocking `failed`/`timeout`. Opt-in via `--notify-on` / `notify_on`: `wave_done`, `item_failed`. |
-| Recovery budget & circuit breaker | Engine-persisted in SQLite: `max_recovery_attempts = 3` per item; circuit opens after `2` consecutive identical `failure_fingerprint` values. |
+| Recovery budget & circuit breaker | Engine-persisted in SQLite: `max_recovery_attempts = 3` total failed executions per item (1 initial failure + 2 retries); circuit opens after `2` consecutive identical `failure_fingerprint` values or budget exhaustion. `--fresh-retry` resets `recovery_attempts`, `consecutive_same_fingerprint`, and `circuit_open`. |
 
 ## 2. Module Architecture
 
@@ -49,7 +49,7 @@ Every new Python module has a single clear responsibility and stays `<= 500` lin
 | `src/workagent/orchestrator_uri.py` | `OrchestratorUri` frozen dataclass, `parse_orchestrator_uri()`, `format_orchestrator_uri()`, `resolve_orchestrator_uri_from_run(run_id)`, `resolve_worker_session_uri(item_or_run)`. |
 | `src/workagent/notify_adapters.py` | `NotifyAdapter` protocol, `NotifyDeliveryResult` dataclass, `NOTIFY_ADAPTERS` registry (`omp`, `agy`, `gmd`), `register_notify_adapter()`, `get_notify_adapter()`, exact CLI command builders and subprocess runner. |
 | `src/workagent/store_notifications.py` | SQLite CRUD for `notifications`, worker rate-limit query helpers, and `pipeline_items` recovery/fingerprint update helpers. Re-exported through `src/workagent/store.py`. |
-| `src/workagent/notify_service.py` | Engine notification payload builder (Markdown summary + compact JSON block), `compute_failure_fingerprint()`, worker rate limiter (`WORKAGENT_WORKER_NOTIFY_MAX=5`, `WORKAGENT_WORKER_NOTIFY_COOLDOWN_S=30`), synchronous retry delivery (`deliver_notification`), and async fire-and-forget dispatcher (`dispatch_notification_async`). |
+| `src/workagent/notify_service.py` | Engine notification payload builder (Markdown summary + compact JSON block), `compute_failure_fingerprint()`, worker rate limiter (`WORKAGENT_WORKER_NOTIFY_MAX=5`, `WORKAGENT_WORKER_NOTIFY_COOLDOWN_S=30`), synchronous retry delivery (`deliver_notification`), and detached subprocess async dispatcher (`dispatch_notification_async` spawning `python -m workagent notify _deliver <id>` with `start_new_session=True`, plus injectable `spawner`/`runner` seams for unit tests). |
 | `src/workagent/pipeline_watchdog.py` | Duration parser (`15m`, `1h`, `900s`, `0`, int seconds), precedence resolver (item > wave > pipeline > env > default), activity mtime probe (item stdout + child run transcript `.jsonl` + flow log), timeout evaluation, and process-group termination helper (`terminate_process_group`). |
 | `src/workagent/cli_notify.py` | Typer leaf command `workagent notify`, registered on `cli.app`, `cli_help_catalog.py`, and `cli_help_subcommands.py`. |
 
@@ -61,9 +61,9 @@ Every new Python module has a single clear responsibility and stays `<= 500` lin
 - `src/workagent/pipeline_spec.py` — parse and normalize optional `notify_orchestrator`, `notify_on`, `idle_timeout`, `step_timeout`, `wave_timeout`, `max_recovery_attempts` at pipeline/wave/item scope.
 - `src/workagent/pipeline_preflight.py` — validate `notify_orchestrator` URI syntax/adapter existence and timeout duration strings during pre-flight (exit `2` on invalid URI or duration).
 - `src/workagent/pipeline_engine.py` — integrate `pipeline_watchdog` into the coordinator polling loop, update recovery/fingerprint state on failure/timeout, emit `source=engine` notifications on configured triggers, and expose `WORKAGENT_ORCHESTRATOR_URI` in `_item_env` when configured.
-- `src/workagent/pipeline_controls.py` — reset `consecutive_same_fingerprint = 0` and `circuit_open = 0` inside `retry_pipeline()` when `fresh_retry=True` (covering both CLI and REST API retry paths).
+- `src/workagent/pipeline_controls.py` — reset `recovery_attempts = 0`, `consecutive_same_fingerprint = 0`, and `circuit_open = 0` inside `retry_pipeline()` when `fresh_retry=True` (covering both CLI and REST API retry paths for a clean slate on a fresh session).
 - `src/workagent/cli_pipeline.py` — add `--notify-orchestrator`, `--notify-on`, `--idle-timeout`, `--step-timeout`, `--wave-timeout`, `--max-recovery-attempts` to `pipeline run` (and `--notify-orchestrator` validation in `pipeline validate`), merging CLI flags into `raw_spec` before resolving env/defaults and defaulting `--notify-orchestrator` from `WORKAGENT_ORCHESTRATOR_URI` / `resolve_orchestrator_uri_from_run()`.
-- `src/workagent/cli_flow_run.py` — add `--notify-orchestrator`, `--notify-on`, `--idle-timeout`, `--step-timeout` to standalone `flow run`; enforce single-owner suppression when `WORKAGENT_PIPELINE_ID` is set.
+- `src/workagent/cli_flow_run.py` — add `--notify-orchestrator`, `--notify-on`, `--step-timeout` to standalone `flow run` (wiring `--step-timeout` directly to `_run_harness(..., timeout_s=...)`; `--idle-timeout` stays strictly in `pipeline_engine.py`); enforce single-owner suppression when `WORKAGENT_PIPELINE_ID` is set.
 - `src/workagent/cli_harness.py` — export `WORKAGENT_ORCHESTRATOR_URI` alongside `WORKAGENT_PARENT_RUN_ID` when the orchestrator session URI is known pre-launch (`omp://file/<session_path>`, resumed `omp://session/<resume_session_id>`, resumed `agy://conversation/<cid>`, resumed `gmd://chat/<url>`). (`cli_orchestrate.py` already sets `propagate_parent_run_id: True` and requires no code change.)
 - `src/workagent/web_pipelines_routes.py` — accept notification/watchdog fields on `POST /api/pipelines`, expose `GET /api/pipelines/{pipeline_id}/notifications`, and include recovery/timeout fields in pipeline detail responses.
 - `src/workagent/cli.py`, `src/workagent/cli_help_catalog.py`, `src/workagent/cli_help_subcommands.py` — register `workagent notify` in `_TOP_HELP_META` (`cli_help_catalog.py`) and document new `pipeline` / `flow run` flags (`cli_help_subcommands.py`) per the CLI Help Contract.
@@ -122,11 +122,12 @@ class NotifyAdapter(Protocol):
 Built-in adapters registered in `NOTIFY_ADAPTERS`:
 
 1. **`OmpNotifyAdapter` (`scheme="omp"`):**
-   - `omp://session/<id>` → `(["omp", "-p", "--resume", uri.target, message], None)`
-   - `omp://file/<abs-path>` → `(["omp", "-p", "--resume", uri.target, message], None)`
+   - `omp://session/<id>` → `([omp_bin, "-p", f"--resume={uri.target}", message], None)`
+   - `omp://file/<abs-path>` → `([omp_bin, "-p", f"--resume={uri.target}", message], None)`
    - Uses `shutil.which("omp") or "omp"` so tests and custom PATHs work cleanly.
 2. **`AgyNotifyAdapter` (`scheme="agy"`):**
-   - `agy://conversation/<id>` → `([binary, "-p", "--conversation", uri.target, message], None)`
+   - `agy://conversation/<id>` → `([binary, "--dangerously-skip-permissions", "--conversation", uri.target, f"-p={message}"], None)`
+   - Matches `agy_harness.py:command_argv` so nudged headless orchestrator sessions do not hang on their first tool permission prompt.
    - Resolves `binary` via `backend.get_harness("agy").binary` (respecting `agy-guard` default wrapper in `agy_harness.py`).
 3. **`GmdNotifyAdapter` (`scheme="gmd"`):**
    - `gmd://chat/<url>` → `(["gmd", "notify", "--chat-url", uri.target, "--json", ...optional flags...], message)`
@@ -136,6 +137,8 @@ Built-in adapters registered in `NOTIFY_ADAPTERS`:
      - `summary` → `--summary <val>`
      - `url` (PR/issue URL) → `--url <val>`
    - Sends `message` on stdin so shell argument limits never truncate rich payloads.
+
+`run_adapter_once(uri, message, *, metadata=None, timeout_s=120.0, cwd=None, runner=None)` forwards `cwd` to `subprocess.run(..., cwd=cwd)` when provided. `notify_service.py` resolves `cwd` from `metadata.get("cwd")` or the orchestrator parent run's workdir (via `WORKAGENT_PARENT_RUN_ID` / `runs` metadata) when known, falling back to `os.getcwd()`.
 
 `register_notify_adapter(adapter: NotifyAdapter) -> None` allows future harnesses to plug in without modifying `notify_service.py` or `cli_notify.py`.
 
@@ -220,16 +223,18 @@ Precedence (highest wins):
 
 To prevent eagerly materialized column defaults on `pipelines` from shadowing env vars, `pipeline_spec.normalize_and_validate_spec()` preserves omitted timeout fields as `None` (not hardcoded ints); `cli_pipeline.py` / `web_pipelines_routes.py` resolve `spec -> env -> default` once at persistence time and persist the effective integer values.
 
+Interactive `terminal` item safeguard: `resolve_timeout_settings()` automatically disables `idle_timeout_s` (`0`) and `step_timeout_s` (`0`) for items with `run_mode == "terminal"` unless explicitly overridden on that item's own spec (`items[].idle_timeout` / `items[].step_timeout`). Wave wall-clock timeout still applies if configured on the wave/pipeline, and `headless`/`acp` items keep full default watchdogs.
+
 ### 5.2 Activity Probe (Idle Detection)
 
 To avoid false-positive idle kills while a child harness is actively writing transcripts or logs, `latest_activity_epoch(paths)` inspects the maximum `st_mtime` across:
 - Item stdout capture file (`item_stdout_path(pipeline_id, item_id)`).
-- Pipeline coordinator log file (`pipeline_log_path(pipeline_id)` — only if item-specific paths do not exist yet, wait: never use shared coordinator log for item idle detection, because another item's output would mask a hung sibling! Use only item-scoped files: `item_stdout_path`, linked child run transcript `runs.file_path` if known, and `start_epoch` as floor).
-- For standalone `flow run`: the active step run's transcript `file_path` and flow log if present, floored by step `started_at`.
+- Item-scoped files only: `item_stdout_path`, linked child run transcript `runs.file_path` if known, and `start_epoch` as floor. Never use the shared coordinator log (`pipeline_log_path(pipeline_id)`) for item idle detection, because another item's output would mask a hung sibling.
+- Standalone `flow run` omits `--idle-timeout` and keeps idle-output detection strictly in `pipeline_engine.py`; it supports `--step-timeout` wired directly to `_run_harness(..., timeout_s=...)`.
 
 ### 5.3 Evaluation & Termination Order
 
-On each coordinator poll tick (and standalone flow poll tick):
+On each coordinator poll tick:
 1. **Wave wall-clock check:** If `wave_timeout_s > 0` and `(now - wave_started_at) >= wave_timeout_s`, mark the timeout trigger as `timeout_kind="wave_wall"` and terminate all active child process groups in the wave.
 2. **Per-item wall-clock check:** If `step_timeout_s > 0` and `(now - item_started_at) >= step_timeout_s`, trigger `timeout_kind="wall"`.
 3. **Per-item idle check:** If `idle_timeout_s > 0` and `(now - latest_activity) >= idle_timeout_s`, trigger `timeout_kind="idle"`.
@@ -274,13 +279,13 @@ Recovery attempts: 1/3 (remaining budget: 2, circuit_open: false)
 2. Formats `"{timeout_kind or 'error'}:{item_id}:{sha256(normalized)[:12]}"`.
 
 On every failed or timed-out item execution:
-- Increment `recovery_attempts` by `1` (unless reset manually by operator).
+- Increment `recovery_attempts` by `1` — `max_recovery_attempts = 3` counts **3 total failed executions** (1 initial failure + 2 retries).
 - If `fp == last_failure_fingerprint`: increment `consecutive_same_fingerprint`; else set `consecutive_same_fingerprint = 1` and `last_failure_fingerprint = fp`.
 - Set `circuit_open = 1` if `consecutive_same_fingerprint >= 2` **or** `recovery_attempts >= max_recovery_attempts`.
 - Compute `remaining_nudge_budget = max(0, max_recovery_attempts - recovery_attempts)`.
 
 When a user or orchestrator runs `workagent pipeline retry <id> --item <item_id> --fresh-retry`:
-- Reset `consecutive_same_fingerprint = 0`, `circuit_open = 0` (leaving `recovery_attempts` intact unless `--reset-budget` is passed in a future enhancement).
+- Reset `recovery_attempts = 0`, `consecutive_same_fingerprint = 0`, and `circuit_open = 0` to give a clean slate on the fresh session.
 
 ### 6.4 Worker Escalation Rate Limiter (`source=worker`)
 
@@ -320,7 +325,7 @@ Resolution rules:
 1. **URI precedence:** positional `URI` → `--uri` → `WORKAGENT_ORCHESTRATOR_URI` → `resolve_orchestrator_uri_from_run(WORKAGENT_PARENT_RUN_ID)`. Missing URI exits `2`.
 2. **Message precedence:** `--message/-m` → `--file/-f` → non-TTY `stdin`. Empty message exits `2`.
 3. **Source default:** `worker` if any of `WORKAGENT_PIPELINE_ID`, `WORKAGENT_PARENT_RUN_ID`, or `WORKAGENT_RUN_ID` is set; otherwise `manual`.
-4. **Execution mode:** synchronous by default (returns exit `0` on delivery, `1` on delivery failure, `2` on validation/rate-limit error). With `--detach`, spawns a background worker subprocess (`python -m workagent notify _deliver <notification_id>`) and immediately prints `{"notification_id": ..., "status": "pending", "uri": ...}` with exit `0`.
+4. **Execution mode:** synchronous by default (returns exit `0` on delivery, `1` on delivery failure, `2` on validation/rate-limit error). With `--detach`, spawns a detached background worker subprocess (`python -m workagent notify _deliver <notification_id>`, `start_new_session=True`, `stdin/stdout/stderr=DEVNULL`) and immediately prints `{"notification_id": ..., "status": "pending", "uri": ...}` with exit `0`. Engine async auto-notify (`dispatch_notification_async`) persists the `pending` row (storing rendered message/metadata in `payload_json`) and spawns this exact same detached `_deliver` worker so delivery survives coordinator and flow process exit.
 5. **Dry-run:** `--dry-run` validates URI, adapter command, and rate limit without executing the harness CLI or mutating state; with `--json`, emits `{"ok": true, "dry_run": true, "uri": ..., "harness": ..., "argv": ..., "stdin_chars": ...}`.
 
 ## 8. `workagent orchestrate` Auto-Wiring
