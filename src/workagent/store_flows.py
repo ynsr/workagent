@@ -632,42 +632,153 @@ def update_flow(db: Path, flow_id: int, **fields) -> dict:
         return _flow_row(r)
 
 
+def has_resumable_session(run_row: dict | None) -> bool:
+    """True when *run_row* carries a resumable harness transcript or session id."""
+    if not isinstance(run_row, dict):
+        return False
+    fp = str(run_row.get("file_path") or "").strip()
+    if fp:
+        p = Path(fp)
+        try:
+            if p.is_file() and p.stat().st_size > 0:
+                return True
+        except OSError:
+            pass
+    meta = run_row.get("metadata")
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except Exception:
+            meta = {}
+    if isinstance(meta, dict):
+        for key in ("conversation_id", "chat_url", "acp_session_id"):
+            if str(meta.get(key) or "").strip():
+                return True
+    return False
+
+
+def _derive_flow_recovery(flow: dict, attempts: dict[str, list[dict]]) -> dict | None:
+    """Derive the recommended recovery action for a failed or paused flow."""
+    status = str(flow.get("status") or "")
+    if status not in ("failed", "paused"):
+        return None
+    raw_results = flow.get("step_results") or []
+    if isinstance(raw_results, str):
+        try:
+            raw_results = json.loads(raw_results)
+        except Exception:
+            raw_results = []
+    if isinstance(raw_results, list) and raw_results:
+        last_res = raw_results[-1]
+        if isinstance(last_res, dict) and last_res.get("kind") in ("pre_execution", "post_execution") and last_res.get("status") == "failed":
+            phase = str(last_res["kind"])
+            hook_list = attempts.get(phase) or []
+            failed_run_id = hook_list[-1]["run_id"] if hook_list else None
+            return {
+                "mode": "retry_step",
+                "step_index": None,
+                "phase": phase,
+                "failed_run_id": failed_run_id,
+                "can_fresh_retry": False,
+            }
+    cur_step = int(flow.get("current_step") or 0)
+    step_list = attempts.get(str(cur_step)) or []
+    if not step_list:
+        return {
+            "mode": "retry_step",
+            "step_index": cur_step,
+            "phase": "",
+            "failed_run_id": None,
+            "can_fresh_retry": False,
+        }
+    last = step_list[-1]
+    phase = str(last.get("failure_phase") or "")
+    resumable = bool(last.get("resumable"))
+    can_resume = (
+        resumable
+        and (
+            (status == "failed" and phase == "harness")
+            or (status == "paused" and phase in ("", "harness"))
+        )
+    )
+    mode = "resume_session" if can_resume else "retry_step"
+    return {
+        "mode": mode,
+        "step_index": cur_step,
+        "phase": phase,
+        "failed_run_id": last["run_id"],
+        "can_fresh_retry": can_resume,
+    }
+
+
 def enrich_flows_with_runs(db: Path, flows: list[dict]) -> list[dict]:
-    """Attach ``step_run_ids``, ``latest_run_id``, and ``latest_run_at`` from ``runs``.
+    """Attach ``step_run_ids``, ``step_attempts``, ``recovery``, ``latest_run_id``, and ``latest_run_at``.
 
     Does not mutate *flows* in place; returns a shallow-copied list.
     """
     if not flows or not db.exists():
-        return [dict(f) for f in flows]
+        return [
+            {**f, "step_run_ids": {}, "step_attempts": {}, "recovery": _derive_flow_recovery(f, {}),
+             "latest_run_id": None, "latest_run_at": None}
+            for f in flows
+        ]
     flow_ids = [int(f["id"]) for f in flows if f.get("id") is not None]
     if not flow_ids:
-        return [dict(f) for f in flows]
+        return [
+            {**f, "step_run_ids": {}, "step_attempts": {}, "recovery": _derive_flow_recovery(f, {}),
+             "latest_run_id": None, "latest_run_at": None}
+            for f in flows
+        ]
     placeholders = ", ".join("?" for _ in flow_ids)
     step_map: dict[int, dict[str, str]] = {}
+    attempts_map: dict[int, dict[str, list[dict]]] = {}
     latest_map: dict[int, tuple[str, str]] = {}
     with _connect(db) as conn:
-        for fid, step_idx, rid in conn.execute(
-            f"SELECT flow_id, step_index, MAX(id) AS run_id FROM runs"
-            f" WHERE flow_id IN ({placeholders}) AND step_index IS NOT NULL"
-            f" GROUP BY flow_id, step_index",
+        for row in conn.execute(
+            f"SELECT id, flow_id, step_index, session_type, state, exit_code,"
+            f" attempt_number, retry_of_run_id, continued_from_run_id,"
+            f" failure_phase, file_path, metadata, created_at, finished_at"
+            f" FROM runs WHERE flow_id IN ({placeholders}) ORDER BY id ASC",
             flow_ids,
         ):
-            if fid is None or step_idx is None or rid is None:
-                continue
-            step_map.setdefault(int(fid), {})[str(int(step_idx))] = f"db-{int(rid)}"
-        for fid, rid, created_at in conn.execute(
-            f"SELECT flow_id, MAX(id) AS latest_run_id, MAX(created_at) AS latest_run_at"
-            f" FROM runs WHERE flow_id IN ({placeholders}) GROUP BY flow_id",
-            flow_ids,
-        ):
+            (rid, fid, step_idx, stype, state, exit_code,
+             attempt_num, retry_of, cont_from, fphase, fpath, meta,
+             created_at, finished_at) = row
             if fid is None or rid is None:
                 continue
-            latest_map[int(fid)] = (f"db-{int(rid)}", str(created_at or ""))
+            fid_i = int(fid)
+            rid_s = f"db-{int(rid)}"
+            latest_map[fid_i] = (rid_s, str(created_at or ""))
+            bucket: str | None = None
+            if step_idx is not None:
+                bucket = str(int(step_idx))
+                step_map.setdefault(fid_i, {})[bucket] = rid_s
+            elif stype == "flow_pre_execution":
+                bucket = "pre_execution"
+            elif stype == "flow_post_execution":
+                bucket = "post_execution"
+            if bucket is None:
+                continue
+            attempts_map.setdefault(fid_i, {}).setdefault(bucket, []).append({
+                "run_id": rid_s,
+                "state": str(state or ""),
+                "exit_code": exit_code,
+                "attempt_number": int(attempt_num or 1),
+                "retry_of_run_id": f"db-{int(retry_of)}" if retry_of is not None else None,
+                "continued_from_run_id": f"db-{int(cont_from)}" if cont_from is not None else None,
+                "failure_phase": str(fphase or ""),
+                "created_at": str(created_at or ""),
+                "finished_at": str(finished_at or ""),
+                "resumable": has_resumable_session({"file_path": fpath, "metadata": meta}),
+            })
     out: list[dict] = []
     for f in flows:
         copy = dict(f)
         fid = int(f["id"]) if f.get("id") is not None else None
+        f_attempts = dict(attempts_map.get(fid, {})) if fid is not None else {}
         copy["step_run_ids"] = dict(step_map.get(fid, {})) if fid is not None else {}
+        copy["step_attempts"] = f_attempts
+        copy["recovery"] = _derive_flow_recovery(copy, f_attempts)
         latest = latest_map.get(fid) if fid is not None else None
         copy["latest_run_id"] = latest[0] if latest else None
         copy["latest_run_at"] = latest[1] if (latest and latest[1]) else None
