@@ -15,8 +15,10 @@ description: Use when acting as a workagent multi-worktree orchestrator decompos
 Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, decompose `{{GOAL}}` into independent tasks/issues/branches (grouping into parallel waves and sequential dependencies), and coordinate worker runs in their own worktrees.
 
 - `WORKAGENT_PARENT_RUN_ID` is set in the environment so every worker run spawned via `workagent` is automatically linked back to this orchestrator run.
+- `WORKAGENT_ORCHESTRATOR_URI` is exported alongside `WORKAGENT_PARENT_RUN_ID` so `workagent pipeline run` and standalone `workagent flow run` automatically send zero-polling `source=engine` lifecycle notifications (`done`, `waiting_approval`, blocking `failed`, `timeout`) back to this orchestrator session.
 - Always pass `--json` when parsing CLI output (stdout = JSON/data only; logs and errors go to stderr) and `--yes` / `--no-tty` for non-interactive execution.
 - Preview destructive operations (`cleanup`, `release`, `rollback apply`) with `--dry-run --json` before executing, and never run `release` unless explicitly authorized.
+- **Autonomous recovery & circuit breaker:** When an engine notification arrives for `failed` or `timeout`, inspect `failure_fingerprint`, `attempt_count` / `max_recovery_attempts` (default `3`), and `circuit_open` (trips after `2` consecutive identical fingerprints). Safe unattended actions: diagnose root cause, nudge stalled workers, retry transient failures, or resume with `--fresh-retry` (resets circuit breaker while preserving `recovery_attempts`). Escalate to the user when the circuit is open, budget is exhausted, or the change requires human judgment (destructive ops, prod, secrets, ambiguous specs).
 
 ## Instructions
 

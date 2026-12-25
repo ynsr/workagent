@@ -759,8 +759,9 @@ Dedicated REST API for multi-wave pipeline orchestration (not `/api/runs`).
 
 ### Pipelines
 - `GET /api/pipelines?status=<status>&limit=50` → `200 {"pipelines": [...]}`
-- `POST /api/pipelines` — body: `{"spec": {...} | "template_label": "...", "name"?, "on_failure"?, "max_concurrency"?, "max_per_repo"?, "dry_run"?, "force"?, "skip_remote_check"?, "parent_run_id"?}`. Returns `200 {"ok": true, "dry_run": true, "warnings": [...], "waves": [...]}` when `dry_run: true`, `201 {"pipeline": {...}}` on launch, `400` on invalid spec / preflight failure, `404` on unknown template, `409` on active target collision (`code: "target_collision"`).
-- `GET /api/pipelines/{id}` → `200 {"pipeline": {...}}` (includes `waves`, `items`, `edges`, `summary_artifact_id`) or `404`.
+- `POST /api/pipelines` — body: `{"spec": {...} | "template_label": "...", "name"?, "on_failure"?, "max_concurrency"?, "max_per_repo"?, "notify_orchestrator"?, "notify_on"?, "idle_timeout"?, "step_timeout"?, "wave_timeout"?, "max_recovery_attempts"?, "dry_run"?, "force"?, "skip_remote_check"?, "parent_run_id"?}`. Returns `200 {"ok": true, "dry_run": true, "warnings": [...], "waves": [...]}` when `dry_run: true`, `201 {"pipeline": {...}}` on launch, `400` on invalid spec / preflight failure, `404` on unknown template, `409` on active target collision (`code: "target_collision"`).
+- `GET /api/pipelines/{id}` → `200 {"pipeline": {...}}` (includes `waves`, `items`, `edges`, `summary_artifact_id`, `notify_orchestrator_uri`, `notify_on`, timeout/recovery fields) or `404`.
+- `GET /api/pipelines/{id}/notifications?limit=50` → `200 {"notifications": [...]}` or `404`.
 - `DELETE /api/pipelines/{id}` → `200 {"deleted": "<id>"}`, `404` unknown, `409` non-terminal.
 
 ### Pipeline Controls
