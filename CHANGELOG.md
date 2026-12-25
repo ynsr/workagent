@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Add tool-bug auto-filing CLI/service, create-github-issue integration, guarded auto-fix flows, REST API, and Pipeline UI links [367]
 - Add Pipeline Web UI control plane with Pipelines list, wave/DAG detail inspector, visual builder, Pipeline Templates tab, and RunDetail links [370]
 - Add multi-harness orchestrator URIs, watchdog timeouts, auto-notify, and workagent notify CLI [366]
 - Add native multi-wave pipeline orchestration engine, CLI, templates, and REST API [365]

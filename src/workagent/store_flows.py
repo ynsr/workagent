@@ -346,6 +346,8 @@ def _flow_row(r: sqlite3.Row | tuple) -> dict:
         d["effective_steps"] = eff if isinstance(eff, list) else None
     except (json.JSONDecodeError, TypeError):
         d["effective_steps"] = None
+    d["origin"] = str(d.get("origin") or "")
+    d["source_bug_id"] = str(d.get("source_bug_id") or "")
     return d
 
 
@@ -536,7 +538,9 @@ def delete_template(db: Path, label: str) -> None:
 
 def create_flow(db: Path, *, template_label: str, worktree_ref: str = "",
                 repo_snapshot: dict | str | None = None,
-                effective_steps: list | str | None = None) -> dict:
+                effective_steps: list | str | None = None,
+                origin: str = "",
+                source_bug_id: str = "") -> dict:
     """Insert a flow run (status=pending, current_step=0)."""
     from .errors import HarnessError
     if not (template_label or "").strip():
@@ -550,9 +554,10 @@ def create_flow(db: Path, *, template_label: str, worktree_ref: str = "",
         cur = conn.execute(
             "INSERT INTO flows (template_label, worktree_ref,"
             " repo_snapshot, status, current_step, step_results,"
-            " effective_steps, created_at, modified_at)"
-            " VALUES (?, ?, ?, 'pending', 0, '[]', ?, ?, ?)",
-            (template_label, worktree_ref or "", snap, eff, now, now))
+            " effective_steps, origin, source_bug_id, created_at, modified_at)"
+            " VALUES (?, ?, ?, 'pending', 0, '[]', ?, ?, ?, ?, ?)",
+            (template_label, worktree_ref or "", snap, eff,
+             str(origin or ""), str(source_bug_id or ""), now, now))
         row_id = cur.lastrowid
         conn.row_factory = sqlite3.Row
         r = conn.execute("SELECT * FROM flows WHERE id = ?",

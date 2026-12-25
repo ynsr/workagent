@@ -61,6 +61,8 @@ export const queryKeys = {
   pipeline: (id: string) => ["pipelines", "detail", id] as const,
   pipelineLog: (id: string) => ["pipelines", "log", id] as const,
   pipelineTemplates: ["pipeline-templates"] as const,
+  toolBugs: (filters?: { pipeline_id?: string; tool_name?: string; status?: string; limit?: number }) =>
+    ["tool-bugs", filters?.pipeline_id ?? "", filters?.tool_name ?? "", filters?.status ?? "", filters?.limit ?? ""] as const,
 }
 
 /** Stale-while-revalidate: cached rows render instantly; a background
@@ -745,6 +747,30 @@ export function useDeletePipelineTemplate() {
     mutationFn: (label: string) => api.deletePipelineTemplate(label),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.pipelineTemplates })
+    },
+  })
+}
+
+export function useToolBugs(filters?: {
+  pipeline_id?: string
+  tool_name?: string
+  status?: string
+  limit?: number
+}) {
+  return useQuery({
+    queryKey: queryKeys.toolBugs(filters),
+    queryFn: () => api.toolBugs(filters),
+  })
+}
+
+export function useTriggerToolBugAutoFix() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ bugId, template }: { bugId: string; template?: string }) =>
+      api.triggerToolBugAutoFix(bugId, template ? { template } : undefined),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["tool-bugs"] })
+      void qc.invalidateQueries({ queryKey: ["pipelines"] })
     },
   })
 }

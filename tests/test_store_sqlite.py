@@ -1302,10 +1302,18 @@ def test_change_log_triggers_and_pruning(tmp_path):
         conn.execute("UPDATE notifications SET status = 'sent' WHERE id = 1")
         conn.execute("DELETE FROM notifications WHERE id = 1")
 
+        conn.execute(
+            "INSERT INTO tool_bugs (id, tool_name, title, fingerprint, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            ("bug_deadbeef", "gitsmith", "Crash", "fp1", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+        )
+        conn.execute("UPDATE tool_bugs SET status = 'filed' WHERE id = 'bug_deadbeef'")
+        conn.execute("DELETE FROM tool_bugs WHERE id = 'bug_deadbeef'")
+
         conn.execute("DELETE FROM worktrees WHERE ref_key = 'jira:IPG-1'")
 
     events = sq.read_change_log(db, after_seq=0, limit=100)
-    assert len(events) == 69
+    assert len(events) == 72
     by_table_op = {(e["table"], e["op"]) for e in events}
     for tbl, _ in sq.CDC_TABLES:
         for op in ("insert", "update", "delete"):
@@ -1314,7 +1322,7 @@ def test_change_log_triggers_and_pruning(tmp_path):
 
     # Pruning keeps at most max_rows newest entries
     deleted = sq.prune_change_log(db, max_rows=5)
-    assert deleted == 64
+    assert deleted == 67
     remaining = sq.read_change_log(db, after_seq=0, limit=100)
     assert len(remaining) == 5
     assert [e["seq"] for e in remaining] == [e["seq"] for e in events[-5:]]

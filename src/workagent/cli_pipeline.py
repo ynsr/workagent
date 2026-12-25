@@ -119,6 +119,7 @@ def _persist_from_preflight(
         idle_timeout_s=to_cfg["idle_timeout_s"],
         wave_timeout_s=to_cfg["wave_timeout_s"],
         max_recovery_attempts=int(norm.get("max_recovery_attempts", 3)),
+        auto_fix_tool_bugs=bool(norm.get("auto_fix_tool_bugs", False)),
     )
 
 
@@ -174,6 +175,7 @@ def pipeline_run(
     step_timeout: Optional[str] = typer.Option(None, "--step-timeout", help="Per-item wall-clock watchdog timeout (e.g. 60m, 0 to disable)."),
     wave_timeout: Optional[str] = typer.Option(None, "--wave-timeout", help="Per-wave wall-clock watchdog timeout (e.g. 180m, 0 to disable)."),
     max_recovery_attempts: Optional[int] = typer.Option(None, "--max-recovery-attempts", help="Max recovery attempts per failed item."),
+    auto_fix_tool_bugs: bool = typer.Option(False, "--auto-fix-tool-bugs", help="Opt in to PR-only auto-fix flows for detected tool bugs."),
     detach: bool = typer.Option(False, "--detach", help="Return immediately after spawning detached coordinator."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Run pre-flight checks and print plan without launching."),
     force: bool = typer.Option(False, "--force", help="Override intra-wave and cross-pipeline target collisions."),
@@ -208,6 +210,8 @@ def pipeline_run(
         raw["wave_timeout"] = wave_timeout
     if max_recovery_attempts is not None:
         raw["max_recovery_attempts"] = max_recovery_attempts
+    if auto_fix_tool_bugs:
+        raw["auto_fix_tool_bugs"] = True
 
     report = pf.run_preflight(raw, force=force, skip_remote_check=skip_remote_check)
     for w in report["warnings"]:

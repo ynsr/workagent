@@ -5,6 +5,7 @@ export interface BuilderState {
   on_failure: string
   max_concurrency: number
   max_per_repo: number
+  auto_fix_tool_bugs: boolean
   waves: BuilderWave[]
 }
 
@@ -25,6 +26,7 @@ export function defaultBuilderState(): BuilderState {
     on_failure: "continue-independent",
     max_concurrency: 4,
     max_per_repo: 2,
+    auto_fix_tool_bugs: false,
     waves: [
       {
         uid: "wave_init_0",
@@ -62,6 +64,7 @@ export function builderToSpec(st: BuilderState): Record<string, unknown> {
     on_failure: st.on_failure || "continue-independent",
     max_concurrency: safeNonNegInt(Number(st.max_concurrency), 4),
     max_per_repo: safeNonNegInt(Number(st.max_per_repo), 2),
+    ...(st.auto_fix_tool_bugs ? { auto_fix_tool_bugs: true } : {}),
     waves: st.waves.map((w, wi) => {
       const waveObj: Record<string, unknown> = {
         name: w.name.trim() || `wave-${wi}`,
@@ -197,6 +200,7 @@ export function specToBuilder(raw: Record<string, unknown>): BuilderState {
     on_failure: asStr(raw.on_failure, "continue-independent"),
     max_concurrency: safeNonNegInt(Number(raw.max_concurrency ?? 4), 4),
     max_per_repo: safeNonNegInt(Number(raw.max_per_repo ?? 2), 2),
+    auto_fix_tool_bugs: Boolean(raw.auto_fix_tool_bugs),
     waves: waves.length > 0 ? waves : defaultBuilderState().waves,
   }
 }

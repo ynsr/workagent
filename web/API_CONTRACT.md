@@ -780,3 +780,10 @@ Dedicated REST API for multi-wave pipeline orchestration (not `/api/runs`).
 - `GET /api/pipeline-templates/{label}` → `200 {"template": {...}}` (`404`)
 - `PUT /api/pipeline-templates/{label}` — body: `{"spec"?, "name"?, "description"?, "new_label"?}` → `200 {"template": {...}}` (`400` / `404` / `409`)
 - `DELETE /api/pipeline-templates/{label}` → `200 {"deleted": "<label>"}` (`404`)
+
+## Tool-Bug Endpoints (#367)
+
+- `GET /api/tool-bugs?pipeline_id=&tool_name=&status=&limit=50` → `200 {"tool_bugs": [...], "count": <int>}` (newest first; CDC table `tool_bugs` pushes SSE events).
+- `GET /api/tool-bugs/{bug_id}` → `200 {"tool_bug": {...}}` or `404`.
+- `POST /api/tool-bugs/{bug_id}/auto-fix` — optional body `{"template"?}` → `200 {"tool_bug": {...}, "flow_id": <int>, "status": "launched"}`, `404` unknown bug, or `409` on guardrail rejection (`blocked_recursion`, `skipped_not_allowed`, `skipped_duplicate`, `skipped_concurrency`, `failed`).
+- `POST /api/pipelines` also accepts optional `auto_fix_tool_bugs: bool` (default `false`); `GET /api/pipelines/{id}` includes `auto_fix_tool_bugs` and enriched `tool_bugs` arrays at top-level and per item.

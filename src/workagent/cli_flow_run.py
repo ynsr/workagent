@@ -523,7 +523,9 @@ def flow_run(
         _fail("flow run requires <template> <ref> (or pass --resume <flow_id>)", EXIT_USAGE)
     assert template is not None and ref is not None
     tpl = store.get_template(template)
-    if tpl is None and template == "_inline" and steps_override:
+    if tpl is None and template == "_inline" and (
+        steps_override or (flow is not None and flow.get("effective_steps"))
+    ):
         tpl = {"label": "_inline", "name": "Inline", "steps": [], "pre_execution": "", "post_execution": ""}
     if tpl is None:
         _fail(f"unknown flow template: {template!r}", EXIT_USAGE)
@@ -712,6 +714,11 @@ def flow_run(
     _last_step_is_timeout = False
     _prev_step_timeout_env = _os.environ.get("WORKAGENT_FLOW_STEP_TIMEOUT_S")
     _set_step_timeout_env = False
+    _prev_auto_fix_bug_env = _os.environ.get("WORKAGENT_AUTO_FIX_BUG_ID")
+    _set_auto_fix_bug_env = False
+    if (flow or {}).get("origin") == "auto_fix_tool_bug" and (flow or {}).get("source_bug_id"):
+        _os.environ["WORKAGENT_AUTO_FIX_BUG_ID"] = str(flow["source_bug_id"])
+        _set_auto_fix_bug_env = True
     _flow_parent_rid: int | None = None
     _standalone_top_rid: int | None = None
     _standalone_db = None
@@ -1338,6 +1345,11 @@ def flow_run(
                 _os.environ.pop("WORKAGENT_FLOW_STEP_TIMEOUT_S", None)
             else:
                 _os.environ["WORKAGENT_FLOW_STEP_TIMEOUT_S"] = _prev_step_timeout_env
+        if _set_auto_fix_bug_env:
+            if _prev_auto_fix_bug_env is None:
+                _os.environ.pop("WORKAGENT_AUTO_FIX_BUG_ID", None)
+            else:
+                _os.environ["WORKAGENT_AUTO_FIX_BUG_ID"] = _prev_auto_fix_bug_env
         if _prev_sigterm is not None:
             try:
                 _signal.signal(_signal.SIGTERM, _prev_sigterm)

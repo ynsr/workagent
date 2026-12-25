@@ -129,3 +129,19 @@ Before advancing a flow, merging a PR, or launching dependent waves, inspect eve
   - **Action:** Bundle into the same pre-merge follow-up pass when small or localized. If large or cross-cutting, file a tracked issue and mark it as a dependency before starting dependent waves.
 - **P2 — Non-Blocking Cleanup / Future Enhancements:** Refactors, optional polish, or out-of-scope improvements that do not affect current wave contracts or downstream issues.
   - **Action:** Do not block merge. Record as a tracked follow-up issue (or PR note) and proceed with the current flow and next wave.
+
+## 6. Tool-Bug Filing & Optional Auto-Fix (#367)
+
+When diagnosing a pipeline or flow failure triggered by an engine notification, distinguish defects in **`workagent` or its companion CLI tools** (`gitsmith`, `gemdelegate`/`gmd`, `lokiq`, `mm`, `agy-guard`, `jira-cli`, `envctl`, `ynsr-skills`) from target-repo build/test errors (`target_repo_error`) and transient outages (`transient_external`).
+
+1. For **high-confidence tool bugs**, call the deterministic CLI command (handles registry resolution, `create-github-issue` masking, GitHub deduplication, 24h rate limits, recursion blocks, and optional auto-fix dispatch):
+   ```bash
+   workagent tool-bug report \
+     --tool <name> --title "<summary>" --fingerprint "<tool>:<component>:<key>" \
+     --root-cause "<evidence-backed root cause>" --command "<cmd>" --exit-code <code> \
+     --pipeline-id "<pipe_id>" --item-id "<item_id>" \
+     [--auto-fix | --no-auto-fix] --json
+   ```
+   Check `auto_fix_tool_bugs` in the failure notification payload; auto-fix defaults to off and is strictly PR-only (no `release` step).
+2. On `blocked_recursion` (exit `2`), or `escalated` / `rate_limited` (exit `0`), **stop and report** the redacted diagnostic summary to the user without retrying GitHub filing or spawning nested auto-fix flows.
+3. Keep the originating blocked pipeline paused/failed until a human merges the auto-fix PR (and upgrades/reinstalls the tool if needed) and explicitly resumes it.

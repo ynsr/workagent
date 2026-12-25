@@ -86,6 +86,7 @@ def _persist_pipeline(
         idle_timeout_s=to_cfg["idle_timeout_s"],
         wave_timeout_s=to_cfg["wave_timeout_s"],
         max_recovery_attempts=int(norm.get("max_recovery_attempts", 3)),
+        auto_fix_tool_bugs=bool(norm.get("auto_fix_tool_bugs", False)),
     )
 
 
@@ -153,6 +154,7 @@ def register_pipelines_routes(app: FastAPI) -> None:
             "step_timeout",
             "wave_timeout",
             "max_recovery_attempts",
+            "auto_fix_tool_bugs",
         ):
             if body.get(field) is not None:
                 raw_spec[field] = body[field]

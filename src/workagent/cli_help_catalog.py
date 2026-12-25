@@ -71,6 +71,7 @@ GROUP_META: dict[str, GroupMeta] = {
     "flow template": GroupMeta("Manage flow templates.", "flow template list -> flow template add / clone / compose"),
     "pipeline": GroupMeta("Orchestrate multi-wave flows and actions across repos.", "pipeline validate -> pipeline run --detach -> pipeline show <id>"),
     "pipeline template": GroupMeta("Manage reusable pipeline templates.", "pipeline template list -> pipeline template add / update / delete"),
+    "tool-bug": GroupMeta("File/auto-fix tool bugs.", "tool-bug report -> list -> auto-fix"),
     "backup": GroupMeta("Backup and restore actions + flow templates.", "backup export -> backup import --yes"),
     "config": GroupMeta("Show or update workagent configuration.", "config show --json -> config set <key> <value>"),
     "completions": GroupMeta("Print or install shell completion scripts.", "completions show bash | completions install --yes"),

@@ -218,3 +218,8 @@ API passes `--yes` only when the request carries `confirm: true`
 - Standalone `workagent flow run` adds `--notify-orchestrator`, `--notify-on`, `--step-timeout` (engine auto-notify suppressed when `WORKAGENT_PIPELINE_ID` is set).
 - Web API: `GET/POST /api/pipelines`, `POST /api/pipelines/parse-spec`, `GET/DELETE /api/pipelines/{id}`, `GET /api/pipelines/{id}/notifications`, `GET /api/pipelines/{id}/log`, `POST /api/pipelines/{id}/{pause,resume,retry,skip,cancel,approve-gate}`, and CRUD under `/api/pipeline-templates`.
 - Web UI (#370): Top-level `Pipelines` sidebar nav (`/pipelines`, `/pipelines/new`, `/pipelines/:pipelineId`), collapsible wave accordion (`PipelineWaveAccordion.tsx`) with inline `FlowStepper` retry lineage (#364) and recovery controls (`PipelineRetryDialog.tsx`, `PipelineLogDrawer.tsx`), native SVG DAG overview (`PipelineDagOverview.tsx`), visual builder with synced JSON/YAML tab and `--dry-run` preview (`PipelineBuilder.tsx`), `Pipeline Templates` tab in `AutomationLibrary` (`/library?tab=pipeline-templates`), and bidirectional orchestrator run linking (`LinkedPipelinesCard.tsx` on `RunDetail.tsx`).
+
+## Tool-Bug Auto-Filing & Guarded Auto-Fix (#367)
+- CLI: `workagent tool-bug report|list|show|auto-fix` (`--json`, `--dry-run`; `pipeline run --auto-fix-tool-bugs`).
+- Web API: `GET /api/tool-bugs`, `GET /api/tool-bugs/{bug_id}`, `POST /api/tool-bugs/{bug_id}/auto-fix` (`409` on guardrail rejections); `auto_fix_tool_bugs` accepted on `POST /api/pipelines` and `tool_bugs` enriched on `GET /api/pipelines/{id}`.
+- Web UI: Opt-in `"Auto-fix detected tool bugs"` toggle in `PipelineBuilder.tsx`, compact tool-bug GitHub issue chips + auto-fix flow links/trigger button on `PipelineItemRow.tsx`, and `tool_bugs` CDC SSE invalidation.

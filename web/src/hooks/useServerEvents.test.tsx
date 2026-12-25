@@ -187,6 +187,14 @@ describe("useServerEvents", () => {
         vi.advanceTimersByTime(200)
       })
       expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.pipelineTemplates })
+
+      spy.mockClear()
+      act(() => {
+        es.emit("change", { seq: 22, table: "tool_bugs", row_key: "bug_abc", op: "insert", created_at: 22 })
+        vi.advanceTimersByTime(200)
+      })
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["tool-bugs"] })
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["pipelines"] })
     } finally {
       vi.useRealTimers()
     }
@@ -222,6 +230,7 @@ describe("useServerEvents", () => {
     expect(spy).toHaveBeenCalledWith({ queryKey: ["flows"] })
     expect(spy).toHaveBeenCalledWith({ queryKey: ["messages"] })
     expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.prodtests })
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["tool-bugs"] })
   })
 
   it("coalesces burst pr_cache events into a single status invalidation", () => {
