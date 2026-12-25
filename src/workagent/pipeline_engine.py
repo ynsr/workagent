@@ -462,9 +462,10 @@ def run_coordinator(
                 if all(i["status"] in ("done", "skipped") for i in w_items):
                     if cur_wave.get("post_wave"):
                         repos = sorted({_repo_path_for(i.get("repo_key") or "") for i in w_items if i.get("repo_key")})
+                        refreshed_outputs = {i["item_id"]: i["outputs"] for i in refreshed["items"]}
                         ok, err = pc.run_wave_hooks(
                             pipeline_id, cur_wave, "post_wave", repos, log_fh=log_fh, runner=hook_runner,
-                            outputs_by_item=outputs_by_item, item_meta=item_meta,
+                            outputs_by_item=refreshed_outputs, item_meta=item_meta,
                         )
                         if not ok:
                             store.update_pipeline_wave(pipeline_id, wi, status="failed", hook_status="failed", hook_phase="post_wave", hook_error=err)
@@ -473,6 +474,13 @@ def run_coordinator(
                             return "failed"
                     store.update_pipeline_wave(pipeline_id, wi, status="done", finished_at=_now_iso())
                     continue
+                if any(i["status"] == "paused" for i in w_items):
+                    store.update_pipeline(pipeline_id, status="paused", control_state="")
+                    return "paused"
+                store.update_pipeline_wave(pipeline_id, wi, status="failed", finished_at=_now_iso())
+                store.update_pipeline(pipeline_id, status="failed", error=f"wave {wi} has no runnable items", finished_at=_now_iso())
+                pc.emit_summary_artifact(pipeline_id)
+                return "failed"
 
             if poll_interval > 0:
                 time.sleep(poll_interval)

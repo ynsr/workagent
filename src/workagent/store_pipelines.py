@@ -17,7 +17,7 @@ PIPELINE_STATUSES = frozenset({
     "pending", "running", "pausing", "paused",
     "waiting_approval", "done", "failed", "cancelled",
 })
-PIPELINE_ACTIVE_STATUSES = frozenset({"running", "pausing", "paused", "waiting_approval"})
+PIPELINE_ACTIVE_STATUSES = frozenset({"pending", "running", "pausing", "paused", "waiting_approval"})
 PIPELINE_TERMINAL_STATUSES = frozenset({"done", "failed", "cancelled"})
 WAVE_STATUSES = frozenset({"pending", "running", "waiting_approval", "done", "failed", "cancelled"})
 ITEM_STATUSES = frozenset({"pending", "running", "done", "failed", "paused", "skipped", "cancelled"})

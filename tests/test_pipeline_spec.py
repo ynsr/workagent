@@ -155,3 +155,67 @@ def test_cross_wave_forward_depends_on_and_bad_concurrency_rejected():
     }
     with pytest.raises(ps.PipelineSpecError, match="integers"):
         ps.normalize_and_validate_spec(raw_bad_int)
+
+
+def test_wave_hook_interpolation_scopes_and_field_and_bool_validation():
+    # post_wave referencing same-wave item and pre_wave referencing prior-wave item (even with depends_on: [])
+    raw_ok = {
+        "name": "hooks-ok",
+        "waves": [
+            {
+                "name": "w0",
+                "post_wave": ["echo {{items.a.branch}}"],
+                "items": [{"id": "a", "kind": "action", "action": "sync", "ref": "r#1"}],
+            },
+            {
+                "name": "w1",
+                "pre_wave": ["echo {{items.a.pr_url}}"],
+                "items": [
+                    {
+                        "id": "b",
+                        "kind": "action",
+                        "action": "sync",
+                        "ref": "r#2",
+                        "depends_on": [],
+                    }
+                ],
+            },
+        ],
+    }
+    norm = ps.normalize_and_validate_spec(raw_ok)
+    assert norm["name"] == "hooks-ok"
+
+    # pre_wave referencing same-wave item rejected
+    raw_pre_same = {
+        "name": "pre-same",
+        "waves": [
+            {
+                "name": "w0",
+                "pre_wave": ["echo {{items.a.branch}}"],
+                "items": [{"id": "a", "kind": "action", "action": "sync", "ref": "r#1"}],
+            }
+        ],
+    }
+    with pytest.raises(ps.PipelineSpecError, match="earlier wave"):
+        ps.normalize_and_validate_spec(raw_pre_same)
+
+    # Boolean max_concurrency / max_per_repo rejected
+    for key in ("max_concurrency", "max_per_repo"):
+        raw_bool = {
+            "name": "bool-cap",
+            key: True,
+            "waves": [{"name": "w0", "items": [{"id": "a", "kind": "action", "action": "sync", "ref": "r#1"}]}],
+        }
+        with pytest.raises(ps.PipelineSpecError, match="integers"):
+            ps.normalize_and_validate_spec(raw_bool)
+
+    # Unknown output field rejected
+    raw_bad_field = {
+        "name": "bad-field",
+        "waves": [
+            {"name": "w0", "items": [{"id": "a", "kind": "action", "action": "sync", "ref": "r#1"}]},
+            {"name": "w1", "items": [{"id": "b", "kind": "action", "action": "review", "ref": "{{items.a.pr_uri}}"}]},
+        ],
+    }
+    with pytest.raises(ps.PipelineSpecError, match="unknown output field"):
+        ps.normalize_and_validate_spec(raw_bad_field)

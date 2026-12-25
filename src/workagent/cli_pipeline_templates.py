@@ -14,6 +14,7 @@ from .cli_core import (
     _fail,
     _print_result,
     _print_rows,
+    eprint,
 )
 
 template_app = typer.Typer(help="Manage reusable pipeline templates.", no_args_is_help=True)
@@ -113,6 +114,10 @@ def template_delete(
     """Delete a saved pipeline template."""
     if not yes and not sys.stdin.isatty():
         _fail("non-interactive delete requires --yes", EXIT_USAGE)
+    if not yes and sys.stdin.isatty():
+        eprint(f"delete pipeline template {label}? [y/N] ", end="")
+        if (sys.stdin.readline() or "").strip().lower() not in ("y", "yes"):
+            _fail("aborted", EXIT_USAGE)
     deleted = store.delete_pipeline_template(label)
     if not deleted:
         _fail(f"unknown pipeline template: {label!r}", EXIT_USAGE)

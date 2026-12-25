@@ -113,3 +113,43 @@ def test_delete_non_terminal_pipeline_raises():
     store.update_pipeline(p["id"], status="running")
     with pytest.raises(store.PipelineConflictError):
         store.delete_pipeline(p["id"])
+
+
+def test_pending_pipeline_triggers_active_collision():
+    p = store.create_pipeline(
+        name="pending-pipe",
+        spec={"name": "pending-pipe", "waves": []},
+        waves=[{"wave_index": 0, "name": "w0"}],
+        items=[
+            {
+                "item_id": "i1",
+                "wave_index": 0,
+                "kind": "action",
+                "ref": "org/repo#9",
+                "canonical_target": "github:org/repo#9",
+                "repo_key": "repo",
+                "spec_json": "{}",
+            }
+        ],
+        edges=[],
+    )
+    assert p["status"] == "pending"
+    hits = store.find_active_target_collisions(["github:org/repo#9"])
+    assert len(hits) == 1 and hits[0]["pipeline_id"] == p["id"]
+
+
+def test_schema_current_detects_missing_retry_columns(tmp_path):
+    old_db = tmp_path / "old_state.db"
+    sq.init_db(old_db)
+    assert sq._schema_current(old_db) is True
+    conn = sq.connect(old_db)
+    try:
+        conn.execute("ALTER TABLE pipeline_items DROP COLUMN retry_fresh")
+        conn.commit()
+    finally:
+        conn.close()
+    assert sq._schema_current(old_db) is False
+    # Simulate a fresh process opening the older DB file
+    sq._INIT_CACHE.pop(str(old_db), None)
+    sq.init_db(old_db)
+    assert sq._schema_current(old_db) is True

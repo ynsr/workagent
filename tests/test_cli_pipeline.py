@@ -120,3 +120,37 @@ def test_pipeline_controls_no_detach_waits_for_completion(monkeypatch):
         assert res.exit_code == 0, f"{cmd_name}: {res.output}"
         assert waited == [p["id"]]
     assert pc is not None
+
+
+def test_pipeline_template_delete_tty_confirmation(tmp_path, monkeypatch):
+    import io
+
+    spec_file = tmp_path / "tpl_tty.yaml"
+    spec_file.write_text(
+        "name: tty_tpl\nwaves:\n  - name: w0\n    items:\n      - id: a\n        kind: action\n        action: sync\n        ref: org/repo#1\n",
+        encoding="utf-8",
+    )
+    r_add = runner.invoke(
+        cli.app,
+        ["pipeline", "template", "add", "--name", "TTY Tpl", "--file", str(spec_file), "--json"],
+    )
+    assert r_add.exit_code == 0, r_add.output
+
+    import typer
+    from workagent import cli_pipeline_templates as cpt
+
+    class _FakeTTY(io.StringIO):
+        def isatty(self):
+            return True
+
+    monkeypatch.setattr(cpt.sys, "stdin", _FakeTTY("n\n"))
+    try:
+        cpt.template_delete("tty_tpl", yes=False, json_output=True)
+        assert False, "expected typer.Exit"
+    except typer.Exit as exc:
+        assert exc.exit_code == 2
+    assert store.get_pipeline_template("tty_tpl") is not None
+
+    monkeypatch.setattr(cpt.sys, "stdin", _FakeTTY("y\n"))
+    cpt.template_delete("tty_tpl", yes=False, json_output=True)
+    assert store.get_pipeline_template("tty_tpl") is None

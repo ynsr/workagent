@@ -395,3 +395,61 @@ def test_cancel_pipeline_escalates_sigterm_to_sigkill():
     assert (5002, signal.SIGKILL) in signals
     assert (5001, signal.SIGKILL) in signals
     assert store.get_pipeline(p["id"])["status"] == "cancelled"
+
+
+def test_coordinator_stops_on_paused_item_and_resume_retry_reset_state():
+    from workagent import pipeline_controls as pc
+
+    waves = [{"wave_index": 0, "name": "w0"}]
+    items = [
+        {"item_id": "a", "wave_index": 0, "kind": "action", "ref": "r#1", "canonical_target": "t1", "repo_key": "r1", "spec_json": '{"action":"sync"}'}
+    ]
+    p = _mk_pipeline(waves, items, [])
+    store.update_pipeline_item(p["id"], "a", status="paused")
+    # run_coordinator must exit cleanly as 'paused' instead of spinning forever
+    assert pe.run_coordinator(p["id"], poll_interval=0.0) == "paused"
+
+    # resume resets paused items to pending and clears summary_artifact_id
+    aid = pe.emit_summary_artifact(p["id"])
+    assert store.get_pipeline(p["id"])["summary_artifact_id"] == aid
+    pc.resume_pipeline(p["id"], spawn=False)
+    detail = store.get_pipeline(p["id"])
+    assert detail["summary_artifact_id"] == ""
+    assert detail["items"][0]["status"] == "pending"
+
+    # retry rejects done and waiting_approval
+    for bad_status in ("done", "waiting_approval"):
+        store.update_pipeline(p["id"], status=bad_status)
+        with pytest.raises(store.PipelineConflictError, match=bad_status):
+            pc.retry_pipeline(p["id"], spawn=False)
+
+    # retry resets failed wave hooks and clears summary_artifact_id
+    store.update_pipeline_wave(
+        p["id"], 0, status="failed", hook_status="failed", hook_phase="pre_wave", hook_error="boom"
+    )
+    store.update_pipeline(p["id"], status="failed", summary_artifact_id=aid)
+    pc.retry_pipeline(p["id"], spawn=False)
+    detail2 = store.get_pipeline(p["id"])
+    assert detail2["summary_artifact_id"] == ""
+    assert detail2["waves"][0]["hook_status"] == ""
+    assert detail2["waves"][0]["hook_phase"] == ""
+    assert detail2["waves"][0]["hook_error"] == ""
+
+
+def test_post_wave_hook_receives_refreshed_outputs():
+    waves = [
+        {"wave_index": 0, "name": "w0", "post_wave_json": '[{"cmd":"echo {{items.a.status}}","repo":""}]'},
+    ]
+    items = [
+        {"item_id": "a", "wave_index": 0, "kind": "action", "ref": "r#1", "canonical_target": "t1", "repo_key": "r1", "spec_json": '{"action":"sync"}'}
+    ]
+    p = _mk_pipeline(waves, items, [])
+    seen: list[str] = []
+    status = pe.run_coordinator(
+        p["id"],
+        spawner=lambda *a, **k: _FakeProc(0),
+        hook_runner=lambda cmd, cwd, log_fh: (seen.append(cmd) or (0, "")),
+        poll_interval=0.0,
+    )
+    assert status == "done"
+    assert seen == ["echo done"]

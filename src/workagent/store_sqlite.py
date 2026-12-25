@@ -3213,6 +3213,9 @@ def _schema_current(path: Path) -> bool:
             return False
         if not {"pipeline_templates", "pipelines", "pipeline_waves", "pipeline_items", "pipeline_edges"} <= tables:
             return False
+        pi_cols = {r[1] for r in conn.execute("PRAGMA table_info(pipeline_items)")}
+        if not {"retry_fresh", "retry_prompt"} <= pi_cols:
+            return False
         triggers = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'trigger'")}
         if not (_CDC_TRIGGER_NAMES <= triggers):

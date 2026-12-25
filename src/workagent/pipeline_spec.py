@@ -138,17 +138,12 @@ def _normalize_gate(raw_gate: Any, wave_index: int, wave_name: str) -> dict[str,
     raise PipelineSpecError(f"wave {wave_index} approval_gate must be bool or object")
 
 
-def _extract_interp_refs(item: dict[str, Any], wave_hooks: list[dict[str, str]]) -> list[str]:
-    texts: list[str] = [str(item.get("ref") or ""), str(item.get("extra_prompt") or "")]
-    for arg in item.get("args") or []:
-        texts.append(str(arg))
-    for h in wave_hooks:
-        texts.append(str(h.get("cmd") or ""))
-    refs: list[str] = []
+def _extract_interp_pairs(texts: list[str]) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
     for txt in texts:
         for m in INTERP_RE.finditer(txt):
-            refs.append(m.group(1))
-    return refs
+            pairs.append((m.group(1), m.group(2)))
+    return pairs
 
 
 def normalize_and_validate_spec(raw: dict[str, Any]) -> dict[str, Any]:
@@ -163,9 +158,13 @@ def normalize_and_validate_spec(raw: dict[str, Any]) -> dict[str, Any]:
     if on_failure not in VALID_ON_FAILURE:
         raise PipelineSpecError(f"invalid on_failure {on_failure!r}")
 
+    raw_mc = raw.get("max_concurrency", 4)
+    raw_mpr = raw.get("max_per_repo", 2)
+    if isinstance(raw_mc, bool) or isinstance(raw_mpr, bool):
+        raise PipelineSpecError("max_concurrency and max_per_repo must be integers")
     try:
-        max_concurrency = int(raw.get("max_concurrency", 4))
-        max_per_repo = int(raw.get("max_per_repo", 2))
+        max_concurrency = int(raw_mc)
+        max_per_repo = int(raw_mpr)
     except (TypeError, ValueError) as exc:
         raise PipelineSpecError("max_concurrency and max_per_repo must be integers") from exc
     if max_concurrency < 0 or max_per_repo < 0:
@@ -315,17 +314,50 @@ def normalize_and_validate_spec(raw: dict[str, Any]) -> dict[str, Any]:
             ancestors[nxt].add(node)
             ancestors[nxt].update(ancestors[node])
 
-    # Validate upstream-only {{items.<id>.<field>}} references
+    # Validate upstream-only {{items.<id>.<field>}} references and output field names
     for iid, item in items_by_id.items():
-        w = waves[item["wave_index"]]
-        for ref_id in _extract_interp_refs(item, w["pre_wave"] + w["post_wave"]):
+        item_texts = [
+            str(item.get("ref") or ""),
+            str(item.get("extra_prompt") or ""),
+            *(str(a) for a in (item.get("args") or [])),
+        ]
+        for ref_id, field in _extract_interp_pairs(item_texts):
             if ref_id not in items_by_id:
                 raise PipelineSpecError(f"item {iid!r} references unknown item {ref_id!r}")
             if ref_id not in ancestors[iid]:
                 raise PipelineSpecError(
                     f"item {iid!r} interpolation {{{{items.{ref_id}.*}}}} must reference an upstream ancestor"
                 )
+            if field not in VALID_OUTPUT_FIELDS:
+                raise PipelineSpecError(
+                    f"item {iid!r} references unknown output field {field!r}"
+                )
         item["depends_on"] = deps_by_item[iid]
+
+    for w in waves:
+        wi = w["wave_index"]
+        for ref_id, field in _extract_interp_pairs([str(h.get("cmd") or "") for h in w["pre_wave"]]):
+            if ref_id not in items_by_id:
+                raise PipelineSpecError(f"wave {wi} pre_wave hook references unknown item {ref_id!r}")
+            if items_by_id[ref_id]["wave_index"] >= wi:
+                raise PipelineSpecError(
+                    f"wave {wi} pre_wave hook interpolation {{{{items.{ref_id}.*}}}} must reference an earlier wave"
+                )
+            if field not in VALID_OUTPUT_FIELDS:
+                raise PipelineSpecError(
+                    f"wave {wi} pre_wave hook references unknown output field {field!r}"
+                )
+        for ref_id, field in _extract_interp_pairs([str(h.get("cmd") or "") for h in w["post_wave"]]):
+            if ref_id not in items_by_id:
+                raise PipelineSpecError(f"wave {wi} post_wave hook references unknown item {ref_id!r}")
+            if items_by_id[ref_id]["wave_index"] > wi:
+                raise PipelineSpecError(
+                    f"wave {wi} post_wave hook interpolation {{{{items.{ref_id}.*}}}} cannot reference a later wave"
+                )
+            if field not in VALID_OUTPUT_FIELDS:
+                raise PipelineSpecError(
+                    f"wave {wi} post_wave hook references unknown output field {field!r}"
+                )
 
     return {
         "name": name,

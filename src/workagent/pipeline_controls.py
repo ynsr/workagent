@@ -199,12 +199,20 @@ def resume_pipeline(pipeline_id: str, *, spawn: bool = True) -> dict[str, Any]:
         raise store.PipelineConflictError(
             f"cannot resume pipeline {pipeline_id} while status is {detail['status']!r}"
         )
+    done_waves = {w["wave_index"] for w in (detail.get("waves") or []) if w["status"] == "done"}
+    for it in detail.get("items") or []:
+        if it["status"] == "paused" and it["wave_index"] not in done_waves:
+            store.update_pipeline_item(
+                pipeline_id, it["item_id"], status="pending", error="", finished_at=""
+            )
     for w in detail.get("waves") or []:
         if w.get("hook_status") == "failed":
             store.update_pipeline_wave(
-                pipeline_id, w["wave_index"], status="pending", hook_status="", hook_error=""
+                pipeline_id, w["wave_index"], status="pending", hook_status="", hook_phase="", hook_error=""
             )
-    store.update_pipeline(pipeline_id, status="pending", control_state="", error="")
+    store.update_pipeline(
+        pipeline_id, status="pending", control_state="", error="", summary_artifact_id="", finished_at=""
+    )
     if spawn:
         pe.spawn_coordinator(pipeline_id)
     return store.get_pipeline(pipeline_id)  # type: ignore[return-value]
@@ -227,7 +235,7 @@ def retry_pipeline(
     detail = store.get_pipeline(pipeline_id)
     if detail is None:
         raise store.PipelineNotFoundError(f"unknown pipeline: {pipeline_id}")
-    if detail["status"] in ("running", "pausing"):
+    if detail["status"] in ("running", "pausing", "done", "waiting_approval"):
         raise store.PipelineConflictError(
             f"cannot retry pipeline {pipeline_id} while status is {detail['status']!r}"
         )
@@ -252,7 +260,14 @@ def retry_pipeline(
             finished_at="",
         )
         store.update_pipeline_wave(pipeline_id, it["wave_index"], status="pending")
-    store.update_pipeline(pipeline_id, status="pending", control_state="", error="", finished_at="")
+    for w in detail.get("waves") or []:
+        if w.get("hook_status") == "failed":
+            store.update_pipeline_wave(
+                pipeline_id, w["wave_index"], status="pending", hook_status="", hook_phase="", hook_error=""
+            )
+    store.update_pipeline(
+        pipeline_id, status="pending", control_state="", error="", summary_artifact_id="", finished_at=""
+    )
     if spawn:
         pe.spawn_coordinator(pipeline_id)
     return store.get_pipeline(pipeline_id)  # type: ignore[return-value]

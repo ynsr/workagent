@@ -95,7 +95,7 @@ def register_pipelines_routes(app: FastAPI) -> None:
         if raw_spec is not None and tpl_label:
             raise _err(400, "invalid_request", "provide only one of 'spec' or 'template_label'")
         if tpl_label:
-            tpl = store.get_pipeline_template(tpl_label)
+            tpl = await run_in_threadpool(store.get_pipeline_template, tpl_label)
             if tpl is None:
                 raise _err(404, "not_found", f"unknown pipeline template: {tpl_label!r}")
             raw_spec = dict(tpl["spec"])
@@ -237,7 +237,7 @@ def register_pipelines_routes(app: FastAPI) -> None:
 
     @app.get("/api/pipeline-templates")
     async def api_list_pipeline_templates():
-        return {"templates": store.list_pipeline_templates()}
+        return {"templates": await run_in_threadpool(store.list_pipeline_templates)}
 
     @app.post("/api/pipeline-templates")
     async def api_create_pipeline_template(request: Request):
@@ -247,7 +247,8 @@ def register_pipelines_routes(app: FastAPI) -> None:
             raise _err(400, "invalid_spec", "'spec' object is required")
         try:
             ps.normalize_and_validate_spec(spec)
-            tpl = store.create_pipeline_template(
+            tpl = await run_in_threadpool(
+                store.create_pipeline_template,
                 name=str(body.get("name") or ""),
                 spec=spec,
                 label=str(body.get("label") or ""),
@@ -261,7 +262,7 @@ def register_pipelines_routes(app: FastAPI) -> None:
 
     @app.get("/api/pipeline-templates/{label}")
     async def api_get_pipeline_template(label: str):
-        tpl = store.get_pipeline_template(label)
+        tpl = await run_in_threadpool(store.get_pipeline_template, label)
         if tpl is None:
             raise _err(404, "not_found", f"unknown pipeline template: {label!r}")
         return {"template": tpl}
@@ -278,7 +279,8 @@ def register_pipelines_routes(app: FastAPI) -> None:
             except ps.PipelineSpecError as exc:
                 raise _err(400, "validation_error", str(exc)) from exc
         try:
-            tpl = store.update_pipeline_template(
+            tpl = await run_in_threadpool(
+                store.update_pipeline_template,
                 label,
                 name=body.get("name"),
                 description=body.get("description"),
@@ -295,7 +297,7 @@ def register_pipelines_routes(app: FastAPI) -> None:
 
     @app.delete("/api/pipeline-templates/{label}")
     async def api_delete_pipeline_template(label: str):
-        deleted = store.delete_pipeline_template(label)
+        deleted = await run_in_threadpool(store.delete_pipeline_template, label)
         if not deleted:
             raise _err(404, "not_found", f"unknown pipeline template: {label!r}")
         return {"deleted": label}
