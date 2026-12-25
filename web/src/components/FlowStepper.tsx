@@ -9,6 +9,8 @@ export interface FlowStepperProps {
   compact?: boolean
   onResume?: (flow: FlowRow, fromStep?: number) => void
   onMarkStepDone?: (flow: FlowRow) => void
+  onOpenTerminal?: (ptyId: string) => void
+  activePtyId?: string | null
   resuming?: boolean
   className?: string
 }
@@ -183,6 +185,8 @@ export function FlowStepper({
   compact = false,
   onResume,
   onMarkStepDone,
+  onOpenTerminal,
+  activePtyId,
   resuming = false,
   className,
 }: FlowStepperProps) {
@@ -268,6 +272,19 @@ export function FlowStepper({
           )
         })}
       </ol>
+      {activePtyId && onOpenTerminal && !compact ? (
+        <Button
+          size="sm"
+          variant="outline"
+          className="ml-1 h-6 px-2 text-xs"
+          onClick={(e) => {
+            e.stopPropagation()
+            onOpenTerminal(activePtyId)
+          }}
+        >
+          Open terminal
+        </Button>
+      ) : null}
       {isPaused && !compact && onResume ? (
         <span className="ml-1 inline-flex items-center gap-1">
           <Button

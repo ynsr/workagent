@@ -787,3 +787,13 @@ Dedicated REST API for multi-wave pipeline orchestration (not `/api/runs`).
 - `GET /api/tool-bugs/{bug_id}` → `200 {"tool_bug": {...}}` or `404`.
 - `POST /api/tool-bugs/{bug_id}/auto-fix` — optional body `{"template"?}` → `200 {"tool_bug": {...}, "flow_id": <int>, "status": "launched"}`, `404` unknown bug, or `409` on guardrail rejection (`blocked_recursion`, `skipped_not_allowed`, `skipped_duplicate`, `skipped_concurrency`, `failed`).
 - `POST /api/pipelines` also accepts optional `auto_fix_tool_bugs: bool` (default `false`); `GET /api/pipelines/{id}` includes `auto_fix_tool_bugs` and enriched `tool_bugs` arrays at top-level and per item.
+
+## Server-Managed PTY Endpoints (#373)
+
+- `GET /api/pty/sessions` → `200 {"sessions": [...]}` (newest first; includes `pty_id`, `state`, `pid`, `exit_code`, `cols`, `rows`, `cwd`, `flow_id`, `step_index`, `run_id`, `worktree_ref`, `harness`, `created_at`, `finished_at`, `subscriber_count`).
+- `GET /api/pty/sessions/{pty_id}` → `200 {...}` or `404`.
+- `POST /api/pty/sessions` — body: `{"command": string, "cwd"?, "cols"?, "rows"?, "flow_id"?, "step_index"?, "run_id"?, "worktree_ref"?, "harness"?, "sentinel_path"?}`. Accepts `X-Workagent-Internal-Token` from local `workagent serve` child runs even when `web_auth` is enabled. Returns `200 {...}`.
+- `POST /api/pty/sessions/{pty_id}/resize` — body: `{"cols": int, "rows": int}` (clamped to `[20..500]` × `[5..200]`) → `200 {"ok": true, "pty_id", "cols", "rows"}`.
+- `POST /api/pty/sessions/{pty_id}/finish` → writes `<sentinel_path>.finish`, signals `SIGUSR1` (falling back to `SIGTERM`/`SIGKILL`) so `#372` records `state="ok", continue=true, reason="web_finish"`.
+- `POST /api/pty/sessions/{pty_id}/stop` → sends `SIGTERM` (escalating to `SIGKILL` after 3s) without `.finish` marker so `#372` records `state="paused"`.
+- `WS /api/pty/sessions/{pty_id}/ws` — enforces Host allowlist, Origin == Host, and `web_auth` token check (cookie `workagent_session`, `Authorization: Bearer`, or `?token=`). Closes with `4403` (bad Host/Origin), `4401` (unauthorized), or `4404` (unknown session). Sends JSON `{"type": "ready", ...}`, replays up to 256 KiB binary scrollback, streams binary output and JSON `{"type": "exit", "exit_code", "state": "exited"}`. Accepts binary input or JSON `{"type": "input"|"resize"|"ping"}`. Detaching never kills the PTY.

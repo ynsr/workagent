@@ -18,12 +18,14 @@ import {
 } from "@/components/ui/icon"
 import { CacheStatusDialog, CacheStatusTrigger } from "@/components/CacheStatusDialog"
 import { CommandPalette } from "@/components/CommandPalette"
+import { PtyTerminalDrawer } from "@/components/PtyTerminalDrawer"
 import { RepoScopeTrigger } from "@/components/RepoScopeTrigger"
 import { RunWatcher } from "@/components/RunWatcher"
 import { useServerEvents } from "@/hooks/useServerEvents"
 import { ActiveRepoProvider } from "@/lib/activeRepo"
 import { api } from "@/lib/api"
-import { queryKeys, useAuthStatus, useInfo } from "@/lib/queries"
+import { PtyDrawerProvider, usePtyDrawer } from "@/lib/ptyDrawer"
+import { queryKeys, useAuthStatus, useInfo, usePtySessions } from "@/lib/queries"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 
@@ -150,6 +152,7 @@ function Sidebar({
         </Button>
         <RepoScopeTrigger collapsed={collapsed} />
         <CacheStatusTrigger collapsed={collapsed} onOpen={onOpenCaches} />
+        <ActivePtySidebarTrigger collapsed={collapsed} />
       </div>
       <nav className="flex-1 space-y-3 overflow-y-auto px-3 py-2" aria-label="Primary">
         {NAV_TOP_GROUPS.map((group, index) => (
@@ -174,6 +177,35 @@ function Sidebar({
         </Button>
       </div>
     </aside>
+  )
+}
+
+function ActivePtySidebarTrigger({ collapsed }: { collapsed: boolean }) {
+  const { data } = usePtySessions()
+  const { openPty } = usePtyDrawer()
+  const running = (data?.sessions ?? []).filter((s) => s.state === "running")
+  if (running.length === 0) return null
+  const first = running[0]
+  if (!first) return null
+  return (
+    <Button
+      variant="ghost"
+      type="button"
+      onClick={() => openPty(first.pty_id)}
+      aria-label={`Open active terminal (${running.length})`}
+      title={`Open active terminal (${running.length} running)`}
+      className={cn(
+        "flex items-center gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-xs text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300",
+        collapsed ? "size-9 justify-center px-0" : "h-9 w-full px-2.5",
+      )}
+    >
+      <SquareTerminal aria-hidden className="size-3.5 shrink-0" />
+      {collapsed ? null : (
+        <span className="flex-1 truncate text-left">
+          {running.length === 1 ? "Live terminal" : `${running.length} live terminals`}
+        </span>
+      )}
+    </Button>
   )
 }
 
@@ -364,29 +396,32 @@ export function AppLayout() {
   }
   return (
     <ActiveRepoProvider>
-      <div className="min-h-svh bg-background">
-        <RunWatcher />
-        <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
-        <CacheStatusDialog open={cachesOpen} onOpenChange={setCachesOpen} />
-        <Sidebar
-          collapsed={collapsed}
-          onToggle={toggle}
-          onOpenPalette={() => setPaletteOpen(true)}
-          onOpenCaches={() => setCachesOpen(true)}
-        />
-        <div className={cn("flex min-h-svh flex-col", collapsed ? "lg:pl-16" : "lg:pl-64")}>
-          <MobileHeader
+      <PtyDrawerProvider>
+        <div className="min-h-svh bg-background">
+          <RunWatcher />
+          <PtyTerminalDrawer />
+          <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+          <CacheStatusDialog open={cachesOpen} onOpenChange={setCachesOpen} />
+          <Sidebar
+            collapsed={collapsed}
+            onToggle={toggle}
             onOpenPalette={() => setPaletteOpen(true)}
             onOpenCaches={() => setCachesOpen(true)}
           />
-          <NetworkBanner />
-          <main className="w-full max-w-none flex-1 min-w-0 overflow-x-clip px-4 pt-6 pb-28 lg:px-8 lg:pb-8">
-            <Outlet />
-          </main>
-          <Footer />
+          <div className={cn("flex min-h-svh flex-col", collapsed ? "lg:pl-16" : "lg:pl-64")}>
+            <MobileHeader
+              onOpenPalette={() => setPaletteOpen(true)}
+              onOpenCaches={() => setCachesOpen(true)}
+            />
+            <NetworkBanner />
+            <main className="w-full max-w-none flex-1 min-w-0 overflow-x-clip px-4 pt-6 pb-28 lg:px-8 lg:pb-8">
+              <Outlet />
+            </main>
+            <Footer />
+          </div>
+          <BottomNav />
         </div>
-        <BottomNav />
-      </div>
+      </PtyDrawerProvider>
     </ActiveRepoProvider>
   )
 }

@@ -35,8 +35,9 @@ import type { FlowRow } from "@/lib/api"
 import { defaultExecutionMode, effectiveExecutionMode } from "@/lib/flowExecution"
 import { exactDateTime, relativeDate, copyToClipboard } from "@/lib/format"
 import { useActiveRepo } from "@/lib/activeRepo"
+import { usePtyDrawer } from "@/lib/ptyDrawer"
 import { repoKeyForItem } from "@/lib/useRepoTabs"
-import { useCreateRun, useFlows, useRepos, useStatusDeleted } from "@/lib/queries"
+import { useCreateRun, useFlows, usePtySessions, useRepos, useStatusDeleted } from "@/lib/queries"
 
 function StatusBadge({ status }: { status: string }) {
   const tone =
@@ -71,7 +72,18 @@ export function Flows() {
   )
   const { data: allWorktrees } = useStatusDeleted()
   const { data: repos } = useRepos()
+  const { data: ptyData } = usePtySessions()
+  const { openPty } = usePtyDrawer()
   const { activeRepo, setActiveRepo } = useActiveRepo()
+  const activePtyByFlow = useMemo(() => {
+    const map = new Map<number, string>()
+    for (const s of ptyData?.sessions ?? []) {
+      if (s.state === "running" && s.flow_id != null && !map.has(s.flow_id)) {
+        map.set(s.flow_id, s.pty_id)
+      }
+    }
+    return map
+  }, [ptyData])
   const [detail, setDetail] = useState<FlowRow | null>(null)
   const [resuming, setResuming] = useState(false)
   const [resumePrompt, setResumePrompt] = useState("")
@@ -285,6 +297,8 @@ export function Flows() {
                             flow={f}
                             onResume={(flow, fromStep) => void handleResumeFor(flow, fromStep)}
                             onMarkStepDone={(flow) => void handleResumeFor(flow, undefined, { markStepDone: true })}
+                            activePtyId={activePtyByFlow.get(f.id) ?? null}
+                            onOpenTerminal={openPty}
                             resuming={resuming}
                           />
                         </TableCell>
@@ -316,6 +330,17 @@ export function Flows() {
           onClose={closeDetail}
           footer={
             <>
+              {detail && activePtyByFlow.get(detail.id) ? (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    const pid = activePtyByFlow.get(detail.id)
+                    if (pid) openPty(pid)
+                  }}
+                >
+                  Open terminal
+                </Button>
+              ) : null}
               {isResumeSession ? (
                 <>
                   <input

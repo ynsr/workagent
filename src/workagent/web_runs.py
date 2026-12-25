@@ -458,6 +458,8 @@ class Registry:
         self.runs: dict[str, Run] = {}
         self.targets: dict[str, str] = {}
         self.lock = threading.Lock()
+        self.serve_url: str = ""
+        self.pty_internal_token: str = ""
 
     def create(self, command: str, args: list[str], target: str) -> Run:
         with self.lock:
@@ -1258,9 +1260,13 @@ def _spawn(run: Run, registry: Registry) -> None:
     except Exception as exc:
         print(f"workagent: _close_stuck_rows failed: {exc}", file=sys.stderr)
     try:
-        spawn_env = None
+        spawn_env = dict(os.environ)
         if run.db_run_id:
-            spawn_env = {**os.environ, "WORKAGENT_RUN_ID": str(run.db_run_id)}
+            spawn_env["WORKAGENT_RUN_ID"] = str(run.db_run_id)
+        if getattr(registry, "serve_url", ""):
+            spawn_env["WORKAGENT_SERVE_URL"] = registry.serve_url
+        if getattr(registry, "pty_internal_token", ""):
+            spawn_env["WORKAGENT_PTY_INTERNAL_TOKEN"] = registry.pty_internal_token
         subprocess.Popen(
             supervisor_argv(d, run.argv, run_id=run.db_run_id),
             stdin=subprocess.DEVNULL,

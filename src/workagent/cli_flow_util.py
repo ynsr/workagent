@@ -372,6 +372,60 @@ def spawn_terminal_step(kind: str, args: list[str], cwd: str = "",
             spawn_cmd = full
             wrap_meta = {}
 
+    serve_url = (_os.environ.get("WORKAGENT_SERVE_URL") or "").strip()
+    term_backend = (_os.environ.get("WORKAGENT_TERMINAL_BACKEND") or "").strip().lower()
+    if serve_url and term_backend != "os":
+        try:
+            from . import flow_terminal as _ft
+            from . import store_sqlite as _sq
+
+            raw_fid = (_os.environ.get("WORKAGENT_FLOW_ID") or "").strip()
+            fid_i = int(raw_fid) if raw_fid.isdigit() else None
+            raw_step = (_os.environ.get("WORKAGENT_STEP_INDEX") or "").strip()
+            step_i = int(raw_step) if raw_step.isdigit() else None
+            raw_rid = (_os.environ.get("WORKAGENT_STEP_RUN_ID") or "").strip()
+            rid_i = int(raw_rid) if raw_rid.isdigit() else None
+            pty_info = _ft.spawn_via_web_pty(
+                serve_url,
+                _os.environ.get("WORKAGENT_PTY_INTERNAL_TOKEN", ""),
+                command=spawn_cmd,
+                cwd=cwd,
+                flow_id=fid_i,
+                step_index=step_i,
+                run_id=rid_i,
+                worktree_ref=_os.environ.get("WORKAGENT_FLOW_KEY", "") or _os.environ.get("WORKAGENT_FLOW_REF", ""),
+                harness=harness,
+                sentinel_path=str(wrap_meta.get("sentinel_path") or ""),
+            )
+            pty_id = str(pty_info.get("pty_id") or "")
+            tpid = pty_info.get("pid")
+            if rid_i and rid_i > 0:
+                try:
+                    db = _sq.db_path()
+                    if db.exists():
+                        _sq.set_run_metadata(
+                            db,
+                            rid_i,
+                            {"pty_id": pty_id, "terminal_backend": "web_pty"},
+                        )
+                except Exception:
+                    pass
+            out = {
+                **base,
+                "terminal_pid": tpid,
+                "pty_id": pty_id,
+                "terminal_backend": "web_pty",
+                **wrap_meta,
+            }
+            if cwd:
+                out["terminal_cwd"] = cwd
+            return out
+        except Exception as exc:
+            import sys as _sys
+            has_display = bool(_os.environ.get("DISPLAY") or _os.environ.get("WAYLAND_DISPLAY"))
+            if not (has_display or _sys.platform == "darwin" or _os.name == "nt"):
+                return {**base, "terminal_error": str(exc)}
+
     try:
         tpid = _h.spawn_in_terminal(spawn_cmd, cwd)
     except Exception as e:

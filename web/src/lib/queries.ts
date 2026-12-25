@@ -63,6 +63,7 @@ export const queryKeys = {
   pipelineTemplates: ["pipeline-templates"] as const,
   toolBugs: (filters?: { pipeline_id?: string; tool_name?: string; status?: string; limit?: number }) =>
     ["tool-bugs", filters?.pipeline_id ?? "", filters?.tool_name ?? "", filters?.status ?? "", filters?.limit ?? ""] as const,
+  ptyList: ["pty", "list"] as const,
 }
 
 /** Stale-while-revalidate: cached rows render instantly; a background
@@ -771,6 +772,41 @@ export function useTriggerToolBugAutoFix() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["tool-bugs"] })
       void qc.invalidateQueries({ queryKey: ["pipelines"] })
+    },
+  })
+}
+
+export function usePtySessions() {
+  return useQuery({
+    queryKey: queryKeys.ptyList,
+    queryFn: () => api.listPtySessions(),
+    refetchInterval: (query) => {
+      const sessions = query.state.data?.sessions ?? []
+      return sessions.some((s) => s.state === "running") ? 3000 : 10000
+    },
+  })
+}
+
+export function useFinishPtySession() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (ptyId: string) => api.finishPtySession(ptyId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.ptyList })
+      void qc.invalidateQueries({ queryKey: ["flows"] })
+      void qc.invalidateQueries({ queryKey: queryKeys.runs })
+    },
+  })
+}
+
+export function useStopPtySession() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (ptyId: string) => api.stopPtySession(ptyId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.ptyList })
+      void qc.invalidateQueries({ queryKey: ["flows"] })
+      void qc.invalidateQueries({ queryKey: queryKeys.runs })
     },
   })
 }

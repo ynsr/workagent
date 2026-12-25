@@ -16,11 +16,13 @@ At most 100 runs are kept; finished runs are evicted oldest-first.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import ipaddress
 import itertools
 import json
 import logging
 import os
+import secrets
 import shutil
 import signal
 import socket
@@ -70,6 +72,8 @@ from .web_args import (  # noqa: F401
 from .web_runs_routes import register_runs_routes  # noqa: E402
 from .web_artifacts_routes import register_artifacts_routes  # noqa: E402
 from .web_pipelines_routes import register_pipelines_routes  # noqa: E402
+from .web_pty import PtyManager  # noqa: E402
+from .web_pty_routes import register_pty_routes  # noqa: E402
 from .web_tool_bugs_routes import register_tool_bugs_routes  # noqa: E402
 from .web_runs import (  # noqa: F401  (test compatibility)
     CANCEL_GRACE,
@@ -278,6 +282,8 @@ def create_app(static_dir: Path, host: str, port: int,
         cache_sched_enabled = bool(enable_cache_scheduler)
     scheduler_loop = SchedulerLoop()
     cache_scheduler = build_default_scheduler()
+    pty_manager = PtyManager()
+    pty_internal_token = secrets.token_hex(24)
 
     @asynccontextmanager
     async def _lifespan(_app: FastAPI):
@@ -319,10 +325,16 @@ def create_app(static_dir: Path, host: str, port: int,
                 except (asyncio.CancelledError, Exception):
                     pass
             cdc_hub.stop()
+            pty_manager.shutdown()
 
     app = FastAPI(title="workagent", docs_url=None, redoc_url=None, lifespan=_lifespan)
     app.state.cache_scheduler = cache_scheduler
+    app.state.pty_manager = pty_manager
+    app.state.pty_internal_token = pty_internal_token
     registry = Registry()
+    _loopback_host = "127.0.0.1" if host in ("0.0.0.0", "", "::") else (f"[{host}]" if ":" in host and not host.startswith("[") else host)
+    registry.serve_url = f"http://{_loopback_host}:{port}"
+    registry.pty_internal_token = pty_internal_token
     scheduler_loop._dispatcher = _schedule_dispatcher(registry)
     try:
         from .web_runs import rehydrate as _rehydrate
@@ -369,12 +381,20 @@ def create_app(static_dir: Path, host: str, port: int,
             and path not in web_auth.AUTH_EXEMPT_PATHS
             and web_auth.is_auth_enabled()
         ):
-            token = web_auth.extract_token(request)
-            if not token or web_auth.verify_token(token) is None:
-                return JSONResponse(
-                    {"error": {"code": "unauthorized",
-                               "message": "Authentication required"}},
-                    status_code=401)
+            internal_tok = request.headers.get("x-workagent-internal-token", "")
+            internal_ok = (
+                path == "/api/pty/sessions"
+                and request.method == "POST"
+                and bool(internal_tok)
+                and hmac.compare_digest(internal_tok, pty_internal_token)
+            )
+            if not internal_ok:
+                token = web_auth.extract_token(request)
+                if not token or web_auth.verify_token(token) is None:
+                    return JSONResponse(
+                        {"error": {"code": "unauthorized",
+                                   "message": "Authentication required"}},
+                        status_code=401)
         return await call_next(request)
 
     # ── read endpoints (reuse in-process core functions) ──────────────
@@ -1397,6 +1417,12 @@ def create_app(static_dir: Path, host: str, port: int,
     register_runs_routes(app, registry)
     register_artifacts_routes(app)
     register_pipelines_routes(app)
+    register_pty_routes(
+        app,
+        pty_manager,
+        allowed_hosts=allowed,
+        network_exposed=network_exposed,
+    )
     register_tool_bugs_routes(app)
 
     @app.exception_handler(ApiError)
@@ -1451,6 +1477,12 @@ def _shutdown_leave_detached_running(server: Any) -> None:
     if hub is not None:
         try:
             hub.stop()
+        except Exception:
+            pass
+    pty_mgr = getattr(getattr(app, "state", None), "pty_manager", None)
+    if pty_mgr is not None:
+        try:
+            pty_mgr.shutdown()
         except Exception:
             pass
     server.should_exit = True
