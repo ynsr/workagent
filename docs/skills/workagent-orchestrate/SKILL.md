@@ -14,6 +14,14 @@ description: Use when acting as a workagent multi-worktree orchestrator decompos
 
 Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, decompose `{{GOAL}}` into independent tasks/issues/branches (grouping into parallel waves and sequential dependencies), and coordinate worker runs in their own worktrees.
 
+- **Delegation-only boundary (do NOT implement issues yourself):** Your role is to **plan, decompose, dispatch, monitor, triage, and coordinate** — never execute the actual implementation of an issue or task directly in the orchestrator session.
+  - **Allowed directly in the orchestrator session:**
+    - Discovery, inspection, failure triage, and wave/pipeline planning (`workagent status|candidates|flow|pipeline|tool-bug`).
+    - Interactive **brainstorming & grilling** with the user (including writing/refining design specs and implementation plans, or opening a plan-only PR).
+    - **Very small, fast, surgical edits** (e.g., a typo, config/skill tweak, or trivial single-file fix that takes seconds and needs no multi-file changes or full test/review cycle).
+  - **MUST be delegated to worker runs (`workagent pipeline run` / `workagent flow run` / `workagent start` / `workagent adhoc`):**
+    - All issue/feature implementations, multi-file refactors, non-trivial bug fixes, PR review fixes, and CI fixes.
+    - Never bypass worker delegation just because you have filesystem access to a repo or worktree — spawn a worker run so work stays isolated, audited, and linked via `WORKAGENT_PARENT_RUN_ID`.
 - `WORKAGENT_PARENT_RUN_ID` is set in the environment so every worker run spawned via `workagent` is automatically linked back to this orchestrator run.
 - `WORKAGENT_ORCHESTRATOR_URI` is exported alongside `WORKAGENT_PARENT_RUN_ID` so `workagent pipeline run` and standalone `workagent flow run` automatically send zero-polling `source=engine` lifecycle notifications (`done`, `waiting_approval`, blocking `failed`, `timeout`) back to this orchestrator session.
 - Always pass `--json` when parsing CLI output (stdout = JSON/data only; logs and errors go to stderr) and `--yes` / `--no-tty` for non-interactive execution.
@@ -124,7 +132,7 @@ workagent flow run workagent_start_to_cleanup OWNER/REPO#123 \
 Before advancing a flow, merging a PR, or launching dependent waves, inspect every `Open Risks` and `Next Steps` item reported by a worker and act by priority instead of blindly deferring them:
 
 - **P0 — Blocker / Correctness / Security / Downstream Contract:** Security issues (e.g., unescaped shell interpolation), broken acceptance criteria, silent no-op flags, missing IDs/state required by downstream waves, or failing tests on the branch or `main`.
-  - **Action:** Fix **before** merging. Dispatch a focused follow-up pass in the same worktree (`workagent adhoc <ref> --prompt "..." --yes`)—or fix pre-existing baseline failures directly on `main` if they block CI/cleanup—verify tests pass, then resume the flow (`review` → `fix_comments` → `sync --rebase` → `cleanup`).
+  - **Action:** Fix **before** merging. Dispatch a focused follow-up worker pass in the same worktree (`workagent adhoc <ref> --prompt "..." --yes`)—only touching `main` directly for a trivial, fast surgical fix—verify tests pass, then resume the flow (`review` → `fix_comments` → `sync --rebase` → `cleanup`).
 - **P1 — Reliability / Performance / Localized CLI or API Gaps:** Blocking I/O in async handlers, unhonored control flags (e.g., `--no-detach`), or partial wiring in files already touched by the PR.
   - **Action:** Bundle into the same pre-merge follow-up pass when small or localized. If large or cross-cutting, file a tracked issue and mark it as a dependency before starting dependent waves.
 - **P2 — Non-Blocking Cleanup / Future Enhancements:** Refactors, optional polish, or out-of-scope improvements that do not affect current wave contracts or downstream issues.
