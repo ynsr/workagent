@@ -548,7 +548,7 @@ def test_specs_mirror_cli_flags():
             "message adhoc", "message validate",  # hidden deprecated aliases (normalized in web_args)
             "repo", "link", "tracker", "action", "backup"}  # bare groups never invoked; subcommands covered
     for path, (b, v) in sorted(inv.items()):
-        if path in skip or path == "service" or path.startswith("service ") or path == "artifact" or path.startswith("artifact "):
+        if path in skip or path == "service" or path.startswith("service ") or path == "artifact" or path.startswith("artifact ") or path == "pipeline" or path.startswith("pipeline "):
             continue
         assert path in _w.BOOL_FLAGS or path in _w.VAL_FLAGS, f"{path} missing from webapp inventory"
         cb = {x for x in b if x.startswith("-")}

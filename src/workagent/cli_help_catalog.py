@@ -69,6 +69,8 @@ GROUP_META: dict[str, GroupMeta] = {
     "rollback": GroupMeta("Trigger and inspect branchless release rollbacks via gitsmith.", "rollback refs <repo> -> rollback apply <repo> <ref> --dry-run -> rollback status <repo>"),
     "flow": GroupMeta("Chain actions Start -> ... -> Cleanup -> Release.", "flow template list -> flow run <template> <ref> -> flow show <id>"),
     "flow template": GroupMeta("Manage flow templates.", "flow template list -> flow template add / clone / compose"),
+    "pipeline": GroupMeta("Orchestrate multi-wave flows and actions across repos.", "pipeline validate -> pipeline run --detach -> pipeline show <id>"),
+    "pipeline template": GroupMeta("Manage reusable pipeline templates.", "pipeline template list -> pipeline template add / update / delete"),
     "backup": GroupMeta("Backup and restore actions + flow templates.", "backup export -> backup import --yes"),
     "config": GroupMeta("Show or update workagent configuration.", "config show --json -> config set <key> <value>"),
     "completions": GroupMeta("Print or install shell completion scripts.", "completions show bash | completions install --yes"),
