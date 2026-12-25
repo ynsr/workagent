@@ -753,15 +753,17 @@ Read-only wrapper over `gitsmith rollback status --json` using the repo's `relea
 ### Mutations (`POST /api/runs`)
 - `command: "rollback"`, `args: ["apply", "<repo>", "<ref>", ...]`, `confirm: true` (spawns `workagent rollback apply ... --yes`; target key `rollback:<repo>`). Pass `"--dry-run"` to preview payload/actions without acquiring `.release.lock` or writing a `runs` row.
 
-## Pipeline Endpoints (#365)
+## Pipeline Endpoints (#365, #366, #370)
 
 Dedicated REST API for multi-wave pipeline orchestration (not `/api/runs`).
 
 ### Pipelines
-- `GET /api/pipelines?status=<status>&limit=50` → `200 {"pipelines": [...]}`
+- `GET /api/pipelines?status=<status>&parent_run_id=<int>&limit=50` → `200 {"pipelines": [...]}` (each summary enriched with `wave_count`, `completed_waves`, `item_count`, `done_items`, `failed_items`, `running_items`, and sorted distinct `repos`).
 - `POST /api/pipelines` — body: `{"spec": {...} | "template_label": "...", "name"?, "on_failure"?, "max_concurrency"?, "max_per_repo"?, "notify_orchestrator"?, "notify_on"?, "idle_timeout"?, "step_timeout"?, "wave_timeout"?, "max_recovery_attempts"?, "dry_run"?, "force"?, "skip_remote_check"?, "parent_run_id"?}`. Returns `200 {"ok": true, "dry_run": true, "warnings": [...], "waves": [...]}` when `dry_run: true`, `201 {"pipeline": {...}}` on launch, `400` on invalid spec / preflight failure, `404` on unknown template, `409` on active target collision (`code: "target_collision"`).
-- `GET /api/pipelines/{id}` → `200 {"pipeline": {...}}` (includes `waves`, `items`, `edges`, `summary_artifact_id`, `notify_orchestrator_uri`, `notify_on`, timeout/recovery fields) or `404`.
+- `POST /api/pipelines/parse-spec` — body: `{"text": "<json or yaml string>"}` → `200 {"spec": {...}, "normalized": {"name", "on_failure", "max_concurrency", "max_per_repo", "waves", "edges"}}` (read-only JSON/YAML parser & validator) or `400` (`code: "invalid_spec"`).
+- `GET /api/pipelines/{id}` → `200 {"pipeline": {...}}` (includes `waves`, `items` enriched with `item.flow` including #364 `step_attempts` and `item.run`, `edges`, `summary_artifact_id`, `parent_run`, `notify_orchestrator_uri`, `notify_on`, timeout/recovery fields; missing foreign rows return `null`) or `404`.
 - `GET /api/pipelines/{id}/notifications?limit=50` → `200 {"notifications": [...]}` or `404`.
+- `GET /api/pipelines/{id}/log?tail=200` → `200 {"pipeline_id", "lines": [...], "truncated": bool, "exists": bool}` (`1 <= tail <= 2000`; `404` unknown pipeline).
 - `DELETE /api/pipelines/{id}` → `200 {"deleted": "<id>"}`, `404` unknown, `409` non-terminal.
 
 ### Pipeline Controls

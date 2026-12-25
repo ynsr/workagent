@@ -9,7 +9,9 @@ from starlette.concurrency import run_in_threadpool
 
 from . import pipeline_controls as pc
 from . import pipeline_engine as pe
+from . import pipeline_outputs as po
 from . import pipeline_preflight as pf
+from . import pipeline_read as pr
 from . import pipeline_spec as ps
 from . import pipeline_watchdog as pw
 from . import store
@@ -92,9 +94,37 @@ def register_pipelines_routes(app: FastAPI) -> None:
     @app.get("/api/pipelines")
     async def api_list_pipelines(
         status: str | None = Query(None),
+        parent_run_id: int | None = Query(None),
         limit: int = Query(50, ge=1, le=500),
     ):
-        return {"pipelines": await run_in_threadpool(store.list_pipelines, status=status, limit=limit)}
+        rows = await run_in_threadpool(
+            store.list_pipelines, status=status, parent_run_id=parent_run_id, limit=limit
+        )
+        enriched = await run_in_threadpool(pr.enrich_pipeline_list, rows)
+        return {"pipelines": enriched}
+
+    @app.post("/api/pipelines/parse-spec")
+    async def api_parse_pipeline_spec(request: Request):
+        body = await _json_body(request)
+        raw_text = body.get("text")
+        if not isinstance(raw_text, str) or not raw_text.strip():
+            raise _err(400, "invalid_spec", "'text' must be a non-empty JSON or YAML string")
+        try:
+            data = ps.parse_spec_text(raw_text)
+            norm = ps.normalize_and_validate_spec(data)
+        except ps.PipelineSpecError as exc:
+            raise _err(400, "invalid_spec", str(exc)) from exc
+        return {
+            "spec": data,
+            "normalized": {
+                "name": norm["name"],
+                "on_failure": norm["on_failure"],
+                "max_concurrency": norm["max_concurrency"],
+                "max_per_repo": norm["max_per_repo"],
+                "waves": norm["waves"],
+                "edges": [{"from": a, "to": b} for a, b in norm["edges"]],
+            },
+        }
 
     @app.post("/api/pipelines")
     async def api_create_pipeline(request: Request):
@@ -171,7 +201,37 @@ def register_pipelines_routes(app: FastAPI) -> None:
         detail = await run_in_threadpool(store.get_pipeline, pipeline_id)
         if detail is None:
             raise _err(404, "not_found", f"unknown pipeline: {pipeline_id}")
-        return {"pipeline": detail}
+        enriched = await run_in_threadpool(pr.enrich_pipeline_detail, detail)
+        return {"pipeline": enriched}
+
+    @app.get("/api/pipelines/{pipeline_id}/log")
+    async def api_get_pipeline_log(
+        pipeline_id: str,
+        tail: int = Query(200, ge=1, le=2000),
+    ):
+        detail = await run_in_threadpool(store.get_pipeline, pipeline_id)
+        if detail is None:
+            raise _err(404, "not_found", f"unknown pipeline: {pipeline_id}")
+
+        def _read_tail() -> dict[str, Any]:
+            log_path = po.pipeline_log_path(pipeline_id)
+            if not log_path.is_file():
+                return {
+                    "pipeline_id": pipeline_id,
+                    "lines": [],
+                    "truncated": False,
+                    "exists": False,
+                }
+            all_lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            truncated = len(all_lines) > tail
+            return {
+                "pipeline_id": pipeline_id,
+                "lines": all_lines[-tail:] if truncated else all_lines,
+                "truncated": truncated,
+                "exists": True,
+            }
+
+        return await run_in_threadpool(_read_tail)
 
     @app.get("/api/pipelines/{pipeline_id}/notifications")
     async def api_list_pipeline_notifications(

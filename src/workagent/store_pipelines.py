@@ -338,20 +338,30 @@ def get_pipeline(pipeline_id: str, *, db: Path | None = None) -> dict[str, Any] 
         conn.close()
 
 
-def list_pipelines(*, status: str | None = None, limit: int = 50, db: Path | None = None) -> list[dict[str, Any]]:
+def list_pipelines(
+    *,
+    status: str | None = None,
+    parent_run_id: int | None = None,
+    limit: int = 50,
+    db: Path | None = None,
+) -> list[dict[str, Any]]:
     path = _ensure_db(db)
     conn = _connect_rows(path)
     try:
+        clauses: list[str] = []
+        params: list[Any] = []
         if status:
-            rows = conn.execute(
-                "SELECT * FROM pipelines WHERE status = ? ORDER BY updated_at DESC LIMIT ?",
-                (status, max(1, int(limit))),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT * FROM pipelines ORDER BY updated_at DESC LIMIT ?",
-                (max(1, int(limit)),),
-            ).fetchall()
+            clauses.append("status = ?")
+            params.append(status)
+        if parent_run_id is not None:
+            clauses.append("parent_run_id = ?")
+            params.append(int(parent_run_id))
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, int(limit)))
+        rows = conn.execute(
+            f"SELECT * FROM pipelines{where} ORDER BY updated_at DESC LIMIT ?",
+            params,
+        ).fetchall()
         return [_pipeline_summary(r) for r in rows]
     finally:
         conn.close()
