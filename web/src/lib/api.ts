@@ -1229,6 +1229,51 @@ export const api = {
         body: JSON.stringify(body ?? {}),
       },
     ),
+
+  /** GET /api/pty/sessions */
+  listPtySessions: () =>
+    request<{ sessions: PtySession[] }>("/api/pty/sessions"),
+
+  /** GET /api/pty/sessions/{ptyId} */
+  getPtySession: (ptyId: string) =>
+    request<PtySession>(`/api/pty/sessions/${encodeURIComponent(ptyId)}`),
+
+  /** POST /api/pty/sessions/{ptyId}/finish */
+  finishPtySession: (ptyId: string) =>
+    request<{ ok: boolean; pty_id: string; state: string }>(
+      `/api/pty/sessions/${encodeURIComponent(ptyId)}/finish`,
+      { method: "POST" },
+    ),
+
+  /** POST /api/pty/sessions/{ptyId}/stop */
+  stopPtySession: (ptyId: string) =>
+    request<{ ok: boolean; pty_id: string; state: string }>(
+      `/api/pty/sessions/${encodeURIComponent(ptyId)}/stop`,
+      { method: "POST" },
+    ),
+}
+
+export interface PtySession {
+  pty_id: string
+  state: "running" | "exited" | string
+  pid: number | null
+  exit_code: number | null
+  cols: number
+  rows: number
+  cwd: string
+  flow_id: number | null
+  step_index: number | null
+  run_id: number | null
+  worktree_ref: string
+  harness: string
+  created_at: string
+  finished_at: string | null
+  subscriber_count: number
+}
+
+export function ptyWebSocketUrl(ptyId: string): string {
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:"
+  return `${proto}//${window.location.host}/api/pty/sessions/${encodeURIComponent(ptyId)}/ws`
 }
 
 export type CacheStatus = "fresh" | "stale" | "refreshing" | "error" | "empty"

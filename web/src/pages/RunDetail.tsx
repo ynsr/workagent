@@ -34,7 +34,8 @@ import {
 } from "@/lib/api"
 import { formatTurnDuration, parseAcpBlocks } from "@/lib/harness"
 import { useConfirm } from "@/lib/confirm"
-import { queryKeys, useCancelRun, useCreateRun, useRun } from "@/lib/queries"
+import { usePtyDrawer } from "@/lib/ptyDrawer"
+import { queryKeys, useCancelRun, useCreateRun, usePtySessions, useRun } from "@/lib/queries"
 import {
   copyToClipboard,
   formatCostUsd,
@@ -150,6 +151,15 @@ export function RunDetail() {
   const cancel = useCancelRun()
   const createRun = useCreateRun()
   const runQ = useRun(runId)
+  const { data: ptyData } = usePtySessions()
+  const { openPty } = usePtyDrawer()
+  const numericRunId = runId.startsWith("db-") ? Number(runId.slice(3)) : Number(runId)
+  const activePty = useMemo(() => {
+    if (!Number.isFinite(numericRunId) || numericRunId <= 0) return null
+    return (ptyData?.sessions ?? []).find(
+      (s) => s.state === "running" && s.run_id === numericRunId,
+    ) ?? null
+  }, [ptyData, numericRunId])
 
   const sse = useRunEvents(runId || null, {
     initialLines: runQ.data?.lines,
@@ -450,6 +460,11 @@ export function RunDetail() {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {activePty ? (
+            <Button size="sm" onClick={() => openPty(activePty.pty_id)}>
+              <SquareTerminal aria-hidden /> Open interactive terminal
+            </Button>
+          ) : null}
           {safeChatUrl ? (
             <Button variant="outline" size="sm" asChild>
               <a href={safeChatUrl} target="_blank" rel="noopener noreferrer">

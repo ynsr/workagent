@@ -28,6 +28,7 @@ Compared `frontend/package.json` in AO (`faa1f180`, dev) with `web/package.json`
 | `@tanstack/react-router`, `@tanstack/react-virtual` | Routing, list virtualization | None | **Skip.** `react-router-dom` stays. Add `react-virtual` only if the status or runs tables grow past a few thousand rows |
 | `github-markdown-css`, `rehype-*` (slug, autolink, github-alerts, sanitize, raw), `katex`, `mermaid`, `dompurify` | Rich markdown in chat/PR bodies | Content rendering, not chrome | **Skip** unless run transcripts need GitHub-style markdown. If markdown containing raw HTML is ever rendered, add `rehype-sanitize` |
 | `@radix-ui/react-tooltip` | Tooltip (AO wraps it in `ui/tooltip.tsx`) | One-phrase tooltips for icon-only controls | **Already added** in this PR |
+| `@xterm/xterm`, `@xterm/addon-fit` | Embedded browser terminal emulator + container auto-fit | Interactive flow steps over WebSocket (`PtyTerminalDrawer`) with zero local GUI terminal requirement | **Adopted (#373)** behind `components/PtyTerminalDrawer.tsx` + `lib/ptyTheme.ts` |
 
 ## 3. Pieces AO has that are not packages
 

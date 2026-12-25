@@ -18,6 +18,55 @@ TERMINAL_WRAP_ENV = "WORKAGENT_IN_TERMINAL_WRAP"
 _FINAL_STATES = ("ok", "paused")
 
 
+def _finish_marker(sentinel: Path) -> Path:
+    return sentinel.with_name(sentinel.name + ".finish")
+
+
+def spawn_via_web_pty(
+    serve_url: str,
+    internal_token: str = "",
+    *,
+    command: str,
+    cwd: str = "",
+    flow_id: int | None = None,
+    step_index: int | None = None,
+    run_id: int | None = None,
+    worktree_ref: str = "",
+    harness: str = "",
+    sentinel_path: str = "",
+    timeout_s: float = 5.0,
+) -> dict[str, Any]:
+    """Create a server-managed PTY session via ``POST {serve_url}/api/pty/sessions``."""
+    import urllib.request
+
+    url = f"{serve_url.rstrip('/')}/api/pty/sessions"
+    payload = {
+        "command": command,
+        "cwd": cwd,
+        "flow_id": flow_id,
+        "step_index": step_index,
+        "run_id": run_id,
+        "worktree_ref": worktree_ref,
+        "harness": harness,
+        "sentinel_path": sentinel_path,
+    }
+    headers = {"Content-Type": "application/json"}
+    if internal_token:
+        headers["X-Workagent-Internal-Token"] = internal_token
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=timeout_s) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    if not isinstance(data, dict) or not data.get("pty_id"):
+        raise RuntimeError(f"invalid PTY response from {url}")
+    return data
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -398,7 +447,7 @@ def run_terminal_wrap(
                 pass
 
     prev_handlers: dict[int, Any] = {}
-    for sig_name in ("SIGHUP", "SIGINT", "SIGTERM"):
+    for sig_name in ("SIGHUP", "SIGINT", "SIGTERM", "SIGUSR1"):
         sig_obj = getattr(signal, sig_name, None)
         if sig_obj is None:
             continue
@@ -459,6 +508,37 @@ def run_terminal_wrap(
                 signal.signal(sig_obj, prev)
             except (ValueError, OSError):
                 pass
+
+    finish_marker = _finish_marker(sentinel)
+    web_finish = finish_marker.is_file()
+    if (captured_signal and captured_signal[0][1] == "SIGUSR1") or web_finish:
+        try:
+            finish_marker.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if using_tmux and detached:
+            subprocess.run(
+                ["tmux", "kill-session", "-t", tmux_session],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        base_state.update(
+            state="ok",
+            **{
+                "continue": True,
+                "exit_code": 0,
+                "reason": "web_finish",
+                "finished_at": _now_iso(),
+            },
+        )
+        write_sentinel(sentinel, base_state)
+        parent_alive = parent_pid > 0 and _store._pid_alive(parent_pid) and (
+            parent_ticks is None or _store._proc_start_ticks(parent_pid) in (None, parent_ticks)
+        )
+        if not parent_alive:
+            _fallback_continue_flow(flow_id, step_index, run_id, key, ref, total_steps)
+        return 0
 
     if detached:
         base_state.update(
