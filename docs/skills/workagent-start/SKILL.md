@@ -22,6 +22,14 @@ Work on `{{ISSUE_REF}}` inside `{{WORKTREE}}` (and any `{{RELATED_WORKTREES}}` w
   - Write the spec and plan Markdown files, commit, push to `origin/{{BRANCH}}`, open a PR/MR to the default branch, and stop.
 - Otherwise:
   - If any spec/plan files exist in the worktree or repo, read and use them before implementing.
+- Fast single-turn self-review (especially on harnesses without in-process subagents like `gmd`):
+  - Before implementing from a new spec + plan, run:
+    `workagent quick-review --type spec-plan --files <spec.md> <plan.md> --json`
+    (checks both documents together in one fresh-context turn for contradictions, missing acceptance criteria, and mismatched paths/APIs).
+  - After a focused task commit, run:
+    `workagent quick-review --type task --diff HEAD~1..HEAD [--spec <plan.md>] [--task-section "<heading>"] --json`
+    (add `--fail-on-changes` to gate scripts on exit code `1`).
+  - Pass `--dry-run --json` to preview the resolved harness, command, and bundled prompt size without invoking the harness.
 - At the end of the session:
   - If there are production-affecting code changes (prod source, docs, or config), commit, push to `origin/{{BRANCH}}`, and open a PR/MR to the default branch. Opening PR/MR to the default branch IS MANDATORY and is a **MUST HAVE** for prod-affecting changes.
   - If there are no code changes, do not commit — report that.

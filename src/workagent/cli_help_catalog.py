@@ -45,13 +45,13 @@ PANEL_ORDER: tuple[str, ...] = (
 )
 
 CONTRACT_GOTCHAS: tuple[tuple[str, str], ...] = (
-    ("Output:", "stdout = data only; logs, prompts, and errors -> stderr. Pass --json (or --csv) when parsing."),
-    ("Inputs:", "Refs accept full issue/PR URL, OWNER/REPO#NUM, Jira key (PROJ-123), branch, or worktree substring."),
-    ("Precedence:", "CLI flag > WORKAGENT_* env var > ~/.config/workagent/config.json > default."),
-    ("Harness:", "Pass raw harness args after bare `--` (e.g. workagent start PROJ-123 -- --model ...)."),
-    ("Safety:", "Preview destructive actions (cleanup, release, link destroy-deleted) with --dry-run before --yes/--force."),
-    ("Help mode:", "-h/--help prints agent-friendly full help; -hc/--help-compact prints user-friendly compact help (--help-json / WORKAGENT_HELP)."),
-    ("Exit codes:", "0=ok | 1=error (check stderr) | 2=usage / WAITING_USER_RESPONSE (answer prompt or pass --yes) | 130=interrupted."),
+    ("Output:", "stdout=data only; logs/errors->stderr. Pass --json or --csv to parse."),
+    ("Inputs:", "Refs: issue/PR URL, OWNER/REPO#NUM, Jira key, branch, or worktree."),
+    ("Precedence:", "CLI flag > WORKAGENT_* env > config.json > default."),
+    ("Harness:", "Raw harness args after `--` (e.g. start PROJ-123 -- --model ...)."),
+    ("Safety:", "Preview destructive ops (cleanup, release, link destroy-deleted) with --dry-run."),
+    ("Help mode:", "-h/--help full; -hc/--help-compact compact (--help-json / WORKAGENT_HELP)."),
+    ("Exit codes:", "0=ok | 1=error | 2=usage / WAITING_USER_RESPONSE | 130=interrupted."),
 )
 
 GROUP_META: dict[str, GroupMeta] = {
@@ -79,14 +79,14 @@ GROUP_META: dict[str, GroupMeta] = {
 
 _TOP_HELP_META: dict[str, HelpMeta] = {
     "start": HelpMeta(
-        summary="Create/reuse a gitsmith worktree from an issue and launch the harness.",
+        summary="Create/reuse a gitsmith worktree from an issue and launch harness.",
         panel="Core Lifecycle",
         safety=("mutates-local", "invokes-harness"),
-        required="<ref> (issue key, URL, OWNER/REPO#NUM, or bare number)",
-        key_flags="--repo <name|path|url>, --base <branch>, --launch/-L, --terminal, --no-tty, --dry-run, --yes, --json, --plan, --extra-prompt",
-        constraints="--launch and --terminal are mutually exclusive; non-default --base reuses that branch instead of creating one; non-TTY needs --repo/--yes if cwd is unlinked.",
+        required="<ref> (key, URL, OWNER/REPO#NUM, or number)",
+        key_flags="--repo, --base, --launch/-L, --terminal, --no-tty, --dry-run, --yes, --json, --plan",
+        constraints="--launch and --terminal are mutually exclusive; non-default --base reuses branch.",
         examples=(
-            "workagent start PROJ-123 --repo my-service --launch --no-tty --yes",
+            "workagent start PROJ-123 --repo svc --launch --no-tty --yes",
             "workagent start OWNER/REPO#22 --dry-run --json",
         ),
         env_vars="WORKAGENT_ALWAYS_JUDGE, WORKAGENT_MAX_RETRIES, WORKAGENT_GMD_TIMEOUT_S, WORKAGENT_GMD_PROFILE, WORKAGENT_GMD_RETRIES, WORKAGENT_CONFIG_DIR",
@@ -95,14 +95,27 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
         summary="Create/reuse a worktree from a PR/MR and launch review.",
         panel="Core Lifecycle",
         safety=("mutates-local", "invokes-harness"),
-        required="none (optional <ref>; interactive pick if omitted on TTY)",
+        required="none (optional <ref>; pick if omitted on TTY)",
         key_flags="--repo, --launch/-L, --terminal, --no-tty, --dry-run, --yes, --json, --harness, --acp",
-        constraints="--launch and --terminal are mutually exclusive; non-TTY requires explicit <ref>.",
+        constraints="--launch and --terminal mutually exclusive; non-TTY needs <ref>.",
         examples=(
             "workagent review https://github.com/OWNER/REPO/pull/33 --launch --no-tty",
             "workagent review PROJ-123 --dry-run --json",
         ),
         env_vars="WORKAGENT_ALWAYS_JUDGE, WORKAGENT_MAX_RETRIES, WORKAGENT_GMD_TIMEOUT_S, WORKAGENT_GMD_PROFILE, WORKAGENT_GMD_RETRIES, WORKAGENT_CONFIG_DIR",
+    ),
+    "quick-review": HelpMeta(
+        summary="Fast single-turn read-only review of spec+plan or task diff.",
+        panel="Core Lifecycle",
+        safety=("read-only", "invokes-harness"),
+        key_flags="--type, --files, --diff, --spec, --harness, --model, --mode, --fail-on-changes, --dry-run, --json",
+        constraints="Inline bundle with tool/MCP loops disabled; spec-plan needs --files, task needs --diff or --files.",
+        examples=(
+            "workagent quick-review --type spec-plan --files spec.md plan.md --json",
+            "workagent quick-review --type task --diff HEAD~1..HEAD --spec plan.md --json",
+        ),
+        output_shape="json={verdict,summary,contradictions,blockers,suggestions,harness,elapsed_ms}",
+        env_vars="WORKAGENT_QUICK_REVIEW_HARNESS, WORKAGENT_QUICK_REVIEW_MODEL, WORKAGENT_QUICK_REVIEW_EFFORT, WORKAGENT_QUICK_REVIEW_GMD_MODE",
     ),
     "sync": HelpMeta(
         summary="Bring a worktree branch up to date with its base branch.",
@@ -121,9 +134,9 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
         summary="Close issue and remove worktree, local branch, and PR/MR.",
         panel="Core Lifecycle",
         safety=("destructive", "mutates-local", "mutates-remote", "invokes-harness"),
-        required="none (optional <ref>; interactive pick on TTY)",
+        required="none (optional <ref>; pick on TTY)",
         key_flags="--force, --yes, --dry-run, --json, --merged, --released, --hard-delete, --run-tests, --auto-sync, --auto-fix-tests",
-        constraints="Irreversible once confirmed; preview with --dry-run. Recovery flags (--auto-sync/--auto-fix-tests) are single-worktree only.",
+        constraints="Irreversible; preview with --dry-run. Recovery flags are single-worktree only.",
         examples=(
             "workagent cleanup PROJ-123 --dry-run --json",
             "workagent cleanup OWNER/REPO#22 --auto-sync --auto-fix-tests --yes",
@@ -250,11 +263,11 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
         env_vars="WORKAGENT_CONFIG_DIR",
     ),
     "serve": HelpMeta(
-        summary="Start the local web UI server (feature parity with the CLI).",
+        summary="Start the local web UI server.",
         panel="Configuration & Admin",
         safety=("read-only",),
         key_flags="--host, --port, --static-dir, --allowed-host",
-        constraints="Requires web extra (fastapi, uvicorn) and built web/dist; non-loopback --host is unauthenticated.",
+        constraints="Requires web extra + built web/dist; non-loopback --host is unauthenticated.",
         examples=("workagent serve --host 127.0.0.1 --port 3344",),
     ),
 }

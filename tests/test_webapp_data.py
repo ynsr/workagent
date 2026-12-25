@@ -548,6 +548,7 @@ def test_specs_mirror_cli_flags():
             "_terminal-wrap",  # hidden interactive terminal flow shim, never web-invoked
             "_notify-deliver",  # hidden detach shim for `notify --detach`
             "notify",  # CLI-only worker/manual notification primitive
+            "quick-review",  # CLI-only stateless fast review (no Web UI in v1)
             "message adhoc", "message validate",  # hidden deprecated aliases (normalized in web_args)
             "repo", "link", "tracker", "action", "backup"}  # bare groups never invoked; subcommands covered
     for path, (b, v) in sorted(inv.items()):

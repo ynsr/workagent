@@ -102,6 +102,7 @@ from . import cli_tool_bug  # noqa: F401  (registers `tool-bug`)
 from .cli_start import _start_from_pr, start  # noqa: F401
 
 from . import cli_review  # noqa: F401  (registers `review`)
+from . import cli_quick_review  # noqa: F401  (registers `quick-review`)
 from .cli_review import (  # noqa: F401  (test compatibility: cli._is_reviewed etc.)
     _clear_reviewed,
     _ensure_branch_worktree,
