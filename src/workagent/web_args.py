@@ -187,7 +187,7 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
     "flow list": ("--json", "--csv"),
     "flow show": ("--json",),
     "flow schema": ("--json",),
-    "flow run": ("--dry-run", "--json", "--acp", "--no-auto-register"),
+    "flow run": ("--dry-run", "--json", "--acp", "--no-auto-register", "--fresh-retry"),
     "backup export": ("--json",),
     "backup import": ("--yes", "--json"),
     "backup run-scheduled": ("--json",),
@@ -261,7 +261,7 @@ VAL_FLAGS: dict[str, tuple[str, ...]] = {
     "flow template compose": ("--from", "--name"),
     "flow template suggest-icon": ("--name", "--label", "--steps", "--pre-execution", "--post-execution", "--used-icons", "--harness"),
     "flow list": ("--worktree",),
-    "flow run": ("--resume", "--from-step", "--steps", "--harness", "--run-mode", "--model", "--effort"),
+    "flow run": ("--resume", "--from-step", "--steps", "--harness", "--run-mode", "--model", "--effort", "--prompt"),
     "backup export": ("--path",),
     "backup import": (),
     "backup run-scheduled": ("--keep",),
@@ -591,7 +591,7 @@ def _build_argv(command: str, args: list[str]) -> list[str]:
         # with '-' would be read as the next flag — always use the = form.
         # Same for --overlay-buttons and --ci-ignore: hide-only values
         # (`-adhoc`) and the empty reset (`""`) must survive as one token.
-        if rest[i] in ("--extra-prompt", "--overlay-buttons", "--ci-ignore") and i + 1 < len(rest):
+        if rest[i] in ("--extra-prompt", "--overlay-buttons", "--ci-ignore", "--prompt") and i + 1 < len(rest):
             out.append(f"{rest[i]}={rest[i + 1]}")
             i += 2
         else:

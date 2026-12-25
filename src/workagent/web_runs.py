@@ -583,7 +583,12 @@ def _refresh_live_worktree_ref(run: Run) -> str:
     return ref
 
 
-def _summary(run: Run, lines: list[tuple[int, str]] | None = None) -> dict:
+def _summary(
+    run: Run,
+    lines: list[tuple[int, str]] | None = None,
+    *,
+    retried_by: dict[int, int] | None = None,
+) -> dict:
     from . import store as _store
     _refresh_live_worktree_ref(run)
     worktree = run.worktree
@@ -615,6 +620,14 @@ def _summary(run: Run, lines: list[tuple[int, str]] | None = None) -> dict:
                            "parent_run_id": (f"db-{run.parent_run_id}"
                                              if run.parent_run_id is not None else None),
                            "step_index": run.step_index,
+                           "retry_of_run_id": None,
+                           "attempt_number": 1,
+                           "failure_phase": "",
+                           "retried_by_run_id": (
+                               f"db-{retried_by[int(run.db_run_id)]}"
+                               if (retried_by and run.db_run_id is not None and int(run.db_run_id) in retried_by)
+                               else None
+                           ),
                            "finished": run.finished,
                            "duration_ms": run.duration_ms,
                            "model_id": run.model_id or _flag_arg(run.args, "--model"),
@@ -713,6 +726,7 @@ def _persisted_summary(
     *,
     max_event_ids: dict[int, int] | None = None,
     live_running_db_ids: set[int] | None = None,
+    retried_by: dict[int, int] | None = None,
 ) -> dict:
     """Map a runs-table row to the live Run summary shape (log included)."""
     import json
@@ -872,6 +886,15 @@ def _persisted_summary(
             "parent_run_id": (f"db-{row['parent_run_id']}"
                               if row.get("parent_run_id") is not None else None),
             "step_index": row.get("step_index"),
+            "retry_of_run_id": (f"db-{row['retry_of_run_id']}"
+                                if row.get("retry_of_run_id") is not None else None),
+            "attempt_number": int(row.get("attempt_number") or 1),
+            "failure_phase": str(row.get("failure_phase") or ""),
+            "retried_by_run_id": (
+                f"db-{retried_by[int(row['id'])]}"
+                if (retried_by and row.get("id") is not None and int(row["id"]) in retried_by)
+                else None
+            ),
             "duration_ms": duration_ms,
             "model_id": str(row.get("model_id") or "") or _flag_arg(argv, "--model"),
             "effort": str(row.get("effort") or "") or _flag_arg(argv, "--effort"),
@@ -967,6 +990,10 @@ def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[di
             "branch": branch,
             "step_index": step_index,
             "label": _step_label(summary),
+            "retry_of_run_id": summary.get("retry_of_run_id"),
+            "attempt_number": int(summary.get("attempt_number") or 1),
+            "failure_phase": str(summary.get("failure_phase") or ""),
+            "retried_by_run_id": summary.get("retried_by_run_id"),
         }
 
     by_db_id: dict[int, dict] = {}
@@ -992,6 +1019,7 @@ def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[di
                 if int(row["id"]) not in by_db_id
             ]
             max_event_ids = _sq.max_run_event_ids(db, [int(r["id"]) for r in db_rows])
+            retried_map = _sq.retried_by_map(db, [int(r["id"]) for r in db_rows])
             for row in db_rows:
                 rid = int(row["id"])
                 wt_ref = str(row.get("worktree_ref") or "")
@@ -1002,6 +1030,7 @@ def _spawned_runs_for(parent_db_id: int | None, registry: Any = None) -> list[di
                         row,
                         max_event_ids=max_event_ids,
                         live_running_db_ids=live_running_db_ids,
+                        retried_by=retried_map,
                     ),
                     wt_ref=wt_ref,
                     step_index=step_idx,

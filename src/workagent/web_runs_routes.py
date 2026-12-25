@@ -726,7 +726,21 @@ def register_runs_routes(app, registry) -> None:
         wt_filter = (worktree or "").strip() or None
         show_deleted = bool(include_deleted or wt_filter)
         runs = sorted(registry.runs.values(), key=lambda r: r.created)
-        live = [_summary(r) for r in runs]
+        retried_map: dict[int, int] = {}
+        try:
+            from . import store_sqlite as _sq
+            db = _sq.db_path()
+            db_rows = _sq.list_runs(
+                db,
+                include_deleted_worktrees=show_deleted,
+                worktree_ref=wt_filter,
+            )
+            all_ids = [int(r.db_run_id) for r in runs if r.db_run_id] + [int(r["id"]) for r in db_rows]
+            retried_map = _sq.retried_by_map(db, all_ids)
+        except Exception:
+            db_rows = []
+            retried_map = {}
+        live = [_summary(r, retried_by=retried_map) for r in runs]
         if wt_filter:
             live = [r for r in live if r.get("worktree_ref") == wt_filter]
         live_ids = {str(r["id"]) for r in live}
@@ -736,23 +750,18 @@ def register_runs_routes(app, registry) -> None:
         }
         live_by_db_id = {f"db-{r.db_run_id}": r.id for r in runs if r.db_run_id}
         persisted: list[dict] = []
-        try:
-            from . import store_sqlite as _sq
-            db = _sq.db_path()
-            for row in _sq.list_runs(
-                db,
-                include_deleted_worktrees=show_deleted,
-                worktree_ref=wt_filter,
-            ):
-                if int(row["id"]) in live_db_ids or f"db-{row['id']}" in live_ids:
-                    continue
-                summary = _persisted_summary(row, live_running_db_ids=live_running_db_ids)
-                pid = summary.get("parent_run_id")
-                if pid and pid in live_by_db_id:
-                    summary["parent_run_id"] = live_by_db_id[pid]
-                persisted.append(summary)
-        except Exception:
-            persisted = []
+        for row in db_rows:
+            if int(row["id"]) in live_db_ids or f"db-{row['id']}" in live_ids:
+                continue
+            summary = _persisted_summary(
+                row,
+                live_running_db_ids=live_running_db_ids,
+                retried_by=retried_map,
+            )
+            pid = summary.get("parent_run_id")
+            if pid and pid in live_by_db_id:
+                summary["parent_run_id"] = live_by_db_id[pid]
+            persisted.append(summary)
         return live + persisted
     def _is_gmd_harness(name: object) -> bool:
         from .gmd_harness import GmdHarness
@@ -781,7 +790,17 @@ def register_runs_routes(app, registry) -> None:
                     for r in registry.runs.values()
                     if r.db_run_id and r.state == "running"
                 }
-            out = _persisted_summary(row, live_running_db_ids=live_running_db_ids)
+            retried_map: dict[int, int] = {}
+            try:
+                from . import store_sqlite as _sq
+                retried_map = _sq.retried_by_map(_sq.db_path(), [int(row["id"])])
+            except Exception:
+                retried_map = {}
+            out = _persisted_summary(
+                row,
+                live_running_db_ids=live_running_db_ids,
+                retried_by=retried_map,
+            )
             out["lines"] = _persisted_lines(row)
             if out["state"] == "running":
                 out["pending_question"] = _pending_question_from_texts(
@@ -790,8 +809,15 @@ def register_runs_routes(app, registry) -> None:
             out["spawned_runs"] = _spawned_runs_for(int(row["id"]), registry)
             _attach_gmd_details(out, row.get("metadata") if isinstance(row.get("metadata"), dict) else None)
             return out
+        live_retried_map: dict[int, int] = {}
+        if db_id:
+            try:
+                from . import store_sqlite as _sq
+                live_retried_map = _sq.retried_by_map(_sq.db_path(), [int(db_id)])
+            except Exception:
+                live_retried_map = {}
         with run.lock:
-            out = _summary(run, lines=list(run.lines))
+            out = _summary(run, lines=list(run.lines), retried_by=live_retried_map)
             db_id = run.db_run_id
         live_meta: dict | None = None
         if db_id:
