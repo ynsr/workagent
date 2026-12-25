@@ -555,6 +555,10 @@ CDC_TABLES: tuple[tuple[str, str], ...] = (
     ("release_caps", "cache_key"),
     ("harness_options", "harness"),
     ("artifacts", "id"),
+    ("pipeline_templates", "id"),
+    ("pipelines", "id"),
+    ("pipeline_waves", "id"),
+    ("pipeline_items", "id"),
 )
 
 _CDC_TRIGGER_NAMES: frozenset[str] = frozenset(
@@ -642,6 +646,111 @@ def _migrate_artifacts(conn) -> None:
         "note TEXT NOT NULL DEFAULT '', "
         "created_at TEXT NOT NULL, "
         "PRIMARY KEY (artifact_id, version))"
+    )
+
+
+def _migrate_pipelines(conn) -> None:
+    """Create pipeline_templates, pipelines, pipeline_waves, pipeline_items, pipeline_edges."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS pipeline_templates ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "label TEXT UNIQUE NOT NULL, "
+        "name TEXT NOT NULL, "
+        "description TEXT NOT NULL DEFAULT '', "
+        "spec_json TEXT NOT NULL, "
+        "created_at TEXT NOT NULL, "
+        "modified_at TEXT NOT NULL)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS pipelines ("
+        "id TEXT PRIMARY KEY NOT NULL, "
+        "name TEXT NOT NULL, "
+        "template_label TEXT NOT NULL DEFAULT '', "
+        "spec_json TEXT NOT NULL, "
+        "status TEXT NOT NULL DEFAULT 'pending', "
+        "control_state TEXT NOT NULL DEFAULT '', "
+        "on_failure TEXT NOT NULL DEFAULT 'continue-independent', "
+        "max_concurrency INTEGER NOT NULL DEFAULT 4, "
+        "max_per_repo INTEGER NOT NULL DEFAULT 2, "
+        "coordinator_pid INTEGER, "
+        "heartbeat_at TEXT NOT NULL DEFAULT '', "
+        "parent_run_id INTEGER, "
+        "waiting_gate_wave INTEGER, "
+        "summary_artifact_id TEXT NOT NULL DEFAULT '', "
+        "error TEXT NOT NULL DEFAULT '', "
+        "created_at TEXT NOT NULL, "
+        "started_at TEXT NOT NULL DEFAULT '', "
+        "finished_at TEXT NOT NULL DEFAULT '', "
+        "updated_at TEXT NOT NULL)"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pipelines_status ON pipelines(status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pipelines_updated ON pipelines(updated_at DESC)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS pipeline_waves ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "pipeline_id TEXT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE, "
+        "wave_index INTEGER NOT NULL, "
+        "name TEXT NOT NULL DEFAULT '', "
+        "status TEXT NOT NULL DEFAULT 'pending', "
+        "on_failure TEXT NOT NULL DEFAULT '', "
+        "approval_gate_json TEXT NOT NULL DEFAULT '', "
+        "approved_at TEXT NOT NULL DEFAULT '', "
+        "pre_wave_json TEXT NOT NULL DEFAULT '[]', "
+        "post_wave_json TEXT NOT NULL DEFAULT '[]', "
+        "hook_status TEXT NOT NULL DEFAULT '', "
+        "hook_phase TEXT NOT NULL DEFAULT '', "
+        "hook_error TEXT NOT NULL DEFAULT '', "
+        "started_at TEXT NOT NULL DEFAULT '', "
+        "finished_at TEXT NOT NULL DEFAULT '', "
+        "updated_at TEXT NOT NULL, "
+        "UNIQUE (pipeline_id, wave_index))"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_pipeline_waves_pipeline "
+        "ON pipeline_waves(pipeline_id, wave_index)"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS pipeline_items ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "pipeline_id TEXT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE, "
+        "item_id TEXT NOT NULL, "
+        "wave_index INTEGER NOT NULL, "
+        "kind TEXT NOT NULL, "
+        "ref TEXT NOT NULL, "
+        "canonical_target TEXT NOT NULL DEFAULT '', "
+        "repo_key TEXT NOT NULL DEFAULT '', "
+        "spec_json TEXT NOT NULL, "
+        "status TEXT NOT NULL DEFAULT 'pending', "
+        "attempt_number INTEGER NOT NULL DEFAULT 0, "
+        "child_pid INTEGER, "
+        "flow_id INTEGER, "
+        "run_id INTEGER, "
+        "outputs_json TEXT NOT NULL DEFAULT '{}', "
+        "error TEXT NOT NULL DEFAULT '', "
+        "skip_reason TEXT NOT NULL DEFAULT '', "
+        "started_at TEXT NOT NULL DEFAULT '', "
+        "finished_at TEXT NOT NULL DEFAULT '', "
+        "updated_at TEXT NOT NULL, "
+        "UNIQUE (pipeline_id, item_id))"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_pipeline_items_pipeline "
+        "ON pipeline_items(pipeline_id, wave_index)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_pipeline_items_target "
+        "ON pipeline_items(canonical_target) WHERE canonical_target != ''"
+    )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS pipeline_edges ("
+        "pipeline_id TEXT NOT NULL REFERENCES pipelines(id) ON DELETE CASCADE, "
+        "from_item_id TEXT NOT NULL, "
+        "to_item_id TEXT NOT NULL, "
+        "PRIMARY KEY (pipeline_id, from_item_id, to_item_id))"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_pipeline_edges_to "
+        "ON pipeline_edges(pipeline_id, to_item_id)"
     )
 
 
@@ -3089,6 +3198,8 @@ def _schema_current(path: Path) -> bool:
             return False
         if "run_events" not in tables:
             return False
+        if not {"pipeline_templates", "pipelines", "pipeline_waves", "pipeline_items", "pipeline_edges"} <= tables:
+            return False
         triggers = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'trigger'")}
         if not (_CDC_TRIGGER_NAMES <= triggers):
@@ -3208,6 +3319,7 @@ def init_db(path: Path, defer_backfill: bool = False) -> Path:
                 _migrate_release_diff_cache(conn)
                 _migrate_persistent_caches(conn)
                 _migrate_artifacts(conn)
+                _migrate_pipelines(conn)
                 _migrate_change_log(conn)
                 _migrate_run_events(conn)
                 _migrate_backfill_parent_worktree_ref(conn)

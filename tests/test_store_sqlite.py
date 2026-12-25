@@ -1264,10 +1264,40 @@ def test_change_log_triggers_and_pruning(tmp_path):
         conn.execute("UPDATE artifacts SET filename = 'spec-v2.md' WHERE id = 'art_deadbeef'")
         conn.execute("DELETE FROM artifacts WHERE id = 'art_deadbeef'")
 
+        conn.execute(
+            "INSERT INTO pipeline_templates (label, name, spec_json, created_at, modified_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            ("tpl_a", "Tpl A", "{}", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+        )
+        conn.execute("UPDATE pipeline_templates SET name = 'Tpl B' WHERE label = 'tpl_a'")
+        conn.execute("DELETE FROM pipeline_templates WHERE label = 'tpl_a'")
+
+        conn.execute(
+            "INSERT INTO pipelines (id, name, spec_json, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            ("pipe_deadbeef", "Demo", "{}", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+        )
+        conn.execute("UPDATE pipelines SET status = 'running' WHERE id = 'pipe_deadbeef'")
+        conn.execute(
+            "INSERT INTO pipeline_waves (pipeline_id, wave_index, name, updated_at) "
+            "VALUES (?, ?, ?, ?)",
+            ("pipe_deadbeef", 0, "w0", "2026-01-01T00:00:00Z"),
+        )
+        conn.execute("UPDATE pipeline_waves SET status = 'running' WHERE pipeline_id = 'pipe_deadbeef'")
+        conn.execute(
+            "INSERT INTO pipeline_items (pipeline_id, item_id, wave_index, kind, ref, spec_json, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("pipe_deadbeef", "i0", 0, "action", "r#1", "{}", "2026-01-01T00:00:00Z"),
+        )
+        conn.execute("UPDATE pipeline_items SET status = 'running' WHERE pipeline_id = 'pipe_deadbeef'")
+        conn.execute("DELETE FROM pipeline_items WHERE pipeline_id = 'pipe_deadbeef'")
+        conn.execute("DELETE FROM pipeline_waves WHERE pipeline_id = 'pipe_deadbeef'")
+        conn.execute("DELETE FROM pipelines WHERE id = 'pipe_deadbeef'")
+
         conn.execute("DELETE FROM worktrees WHERE ref_key = 'jira:IPG-1'")
 
     events = sq.read_change_log(db, after_seq=0, limit=100)
-    assert len(events) == 54
+    assert len(events) == 66
     by_table_op = {(e["table"], e["op"]) for e in events}
     for tbl, _ in sq.CDC_TABLES:
         for op in ("insert", "update", "delete"):
@@ -1276,7 +1306,7 @@ def test_change_log_triggers_and_pruning(tmp_path):
 
     # Pruning keeps at most max_rows newest entries
     deleted = sq.prune_change_log(db, max_rows=5)
-    assert deleted == 49
+    assert deleted == 61
     remaining = sq.read_change_log(db, after_seq=0, limit=100)
     assert len(remaining) == 5
     assert [e["seq"] for e in remaining] == [e["seq"] for e in events[-5:]]
