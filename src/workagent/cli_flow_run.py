@@ -751,6 +751,7 @@ def flow_run(
     from .cli_harness import _ADOPT_RUN_ID
     from .run_events_writer import STEP_MARKER_PREFIX as _STEP_MARKER, tee_stdio_to_db as _tee_stdio
     _flow_terminal = False
+    _flow_paused = False
     _notify_emitted = False
     _flow_started = False
     _last_step_error = ""
@@ -1392,6 +1393,7 @@ def flow_run(
                     store.update_flow(fid, status="paused", current_step=idx,
                                       step_results=results)
                     _flow_terminal = True
+                    _flow_paused = True
                     cmd = outcome.get("command") or f"flow run {tpl['label']} {ref}"
                     try:
                         _futil.persist_terminal_pause(
@@ -1460,8 +1462,8 @@ def flow_run(
                        "steps": len(merged_steps)}, json_output)
     except typer.Exit as _te:
         _top_exit_code = int(getattr(_te, "exit_code", 1) or 0)
-        _top_state = "finished" if _top_exit_code in (0, 2) else "failed"
-        if _flow_started and _top_exit_code not in (0, 2):
+        _top_state = "finished" if (_top_exit_code == 0 or _flow_paused) else "failed"
+        if _flow_started and _top_exit_code != 0 and not _flow_paused:
             if not _flow_terminal:
                 try:
                     store.update_flow(fid, status="failed")
@@ -1481,8 +1483,8 @@ def flow_run(
         raise
     except HarnessError as _he:
         _top_exit_code = int(getattr(_he, "exit_code", 1) or 1)
-        _top_state = "finished" if _top_exit_code in (0, 2) else "failed"
-        if _flow_started and _top_exit_code not in (0, 2):
+        _top_state = "finished" if (_top_exit_code == 0 or _flow_paused) else "failed"
+        if _flow_started and _top_exit_code != 0 and not _flow_paused:
             if not _flow_terminal:
                 try:
                     store.update_flow(fid, status="failed")
@@ -1504,8 +1506,8 @@ def flow_run(
     except BaseException as _be:
         _raw = getattr(_be, "code", 1)
         _top_exit_code = int(_raw) if isinstance(_raw, int) else 1
-        _top_state = "finished" if _top_exit_code == 0 else "failed"
-        if _flow_started and _top_exit_code not in (0, 2):
+        _top_state = "finished" if (_top_exit_code == 0 or _flow_paused) else "failed"
+        if _flow_started and _top_exit_code != 0 and not _flow_paused:
             if not _flow_terminal:
                 try:
                     store.update_flow(fid, status="failed")
