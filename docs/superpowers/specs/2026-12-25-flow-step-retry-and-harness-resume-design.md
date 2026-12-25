@@ -58,7 +58,8 @@ Flow-level `pre_execution` and `post_execution` hooks create child `runs` rows w
 
 - `insert_run(...)`: accept optional `retry_of_run_id: int | None = None`, `attempt_number: int = 1`, `failure_phase: str = ""`.
 - `finish_run(path, run_id, state, *, exit_code=..., failure_phase: str | None = None)`: persist `failure_phase` when provided.
-- `_run_dict(...)` / `get_run(...)` / `runs_by_parent(...)`: include `retry_of_run_id`, `attempt_number`, `failure_phase`.
+- `set_run_failure_phase(path, run_id, failure_phase: str) -> None`: backfill `failure_phase` on an already-failed row when not yet set (since `_run_harness()` already finalizes its run row before raising `HarnessError`).
+- `_run_dict(...)` / `get_run(...)` / `list_runs(...)` / `runs_by_parent(...)`: include `retry_of_run_id`, `attempt_number`, `failure_phase` (and add all three columns to `_schema_current()` so `init_db` never skips the migration).
 - `latest_step_run(path, flow_id, *, step_index: int | None = None, session_type: str | None = None) -> dict | None`: returns the latest `runs` row matching `(flow_id, step_index)` for regular steps, or `(flow_id, session_type)` with `step_index IS NULL` for flow-level hooks.
 - `retried_by_map(path, run_ids: list[int]) -> dict[int, int]`: maps `retry_of_run_id -> latest child runs.id` for computing `retried_by_run_id` in run API responses without N+1 queries.
 
@@ -99,8 +100,10 @@ Add `_has_resumable_session(run_row: dict | None) -> bool`:
 ### 4.2 Recovery Mode Decision
 
 For a failed or paused step run `prev_run` (without `--fresh-retry`):
-- If `prev_run["failure_phase"] == "harness"` **and** `_has_resumable_session(prev_run)` **and** `not fresh_retry`:
+- If `status == "failed"` and `prev_run["failure_phase"] == "harness"` and `_has_resumable_session(prev_run)` and `not fresh_retry`:
   → **`resume_session`** (interactive harness-session resume).
+- If `status == "paused"` and `prev_run["failure_phase"] in ("", "harness")` and `_has_resumable_session(prev_run)` and `not fresh_retry`:
+  → **`resume_session`** (interactive harness-session resume; paused `WAITING_USER_RESPONSE` runs have `failure_phase == ""`).
 - Otherwise:
   → **`retry_step`** (GitLab-style fresh retried step run).
 
@@ -108,13 +111,14 @@ For a failed or paused step run `prev_run` (without `--fresh-retry`):
 
 When `flow run --resume <id>` resolves to `resume_session` for step `idx` (with `prev_run`):
 1. Build the prompt: use `--prompt` if supplied; otherwise build a concise default diagnostic prompt referencing the failed step kind, flow id, and the previous run's error summary/tail.
-2. Execute the continuation turn via `cli_adhoc` (`continue_run=int(prev_run["id"])`, `follow_up=True`, `prompt=prompt`, inheriting the step's `harness`/`model`/`effort`/`run_mode`/`acp` config) with environment/adoption targeting:
+2. Execute the continuation turn via `cli_flow_steps._call(cli_adhoc.adhoc.__wrapped__, [key], ...)` (`continue_run=int(prev_run["id"])`, `follow_up=True`, `prompt=prompt`, inheriting the step's `harness`/`model`/`effort`/`run_mode`/`acp` config) adopting a pre-created continuation row (`_begin_step_run` + `_ADOPT_RUN_ID`) with:
    - `flow_id = fid`
    - `parent_run_id = _flow_parent_rid`
    - `step_index = idx`
    - `continued_from_run_id = int(prev_run["id"])`
    - `retry_of_run_id = None`
    - `attempt_number = int(prev_run.get("attempt_number") or 1)`
+   Also propagate `metadata.conversation_id` inside `cli_adhoc.py` when continuing an `agy` run so `agy` session resume reuses the conversation ID.
 3. Handle the continuation turn's exit code:
    - **Exit `0`:** If `kind == "action"` and the custom action defines a non-empty `post_execution` script, run that `post_execution` hook in the worktree (if it fails, record `failure_phase="post_execution"`, mark the flow `failed` at `idx`, and exit `1` so the next `--resume` creates a fresh retried step run). Otherwise record step `ok`, increment `current_step` to `idx + 1`, and **auto-advance** the flow loop to remaining steps.
    - **Exit `2` (`WAITING_USER_RESPONSE`):** Mark the flow `paused` at `idx` and exit `2` so the user or orchestrator can send another interactive turn.
@@ -124,7 +128,7 @@ Note: If a user manually opens an external OS terminal via `POST /api/runs/{id}/
 
 ### 4.4 Post-Execution-Only Retry
 
-When `flow run --resume <id>` is called **without** `--from-step`:
+When `flow run --resume <id>` is called **without** `--from-step` (detected *before* `start_idx` / `step_results` truncation so all `N` completed step results stay preserved):
 - If all steps `0..N-1` already succeeded (`ok`/`done`/`skipped`) and the flow failed in flow-level `post_execution`:
   - Skip the `0..N-1` step loop entirely.
   - Look up the latest `flow_post_execution` run via `latest_step_run(db, fid, session_type="flow_post_execution")`.
@@ -183,7 +187,8 @@ Keep existing fields unchanged (`step_run_ids`, `latest_run_id`, `latest_run_at`
   - For flow-level hook failures, `step_index` is `null` and `phase` is `"pre_execution"` or `"post_execution"`.
   - `can_fresh_retry` is `true` when `mode == "resume_session"`.
 
-Include `step_attempts`, `step_run_ids`, and `recovery` in both `workagent flow show <id> --json` and `GET /api/flows`.
+- `flow_show` includes structured JSON `step_attempts`, `step_run_ids`, and `recovery` (loading with `include_deleted_worktrees=True` so deleted-worktree flows remain inspectable).
+- Flow-level `pre_execution` wraps **both** immediate (`current == 0`) and deferred (inside `kind == "start"`) hook executions in `flow_pre_execution` child runs with `failure_phase="pre_execution"`.
 
 ### 5.3 Run Projections (`web_runs.py`, `web_runs_routes.py`)
 

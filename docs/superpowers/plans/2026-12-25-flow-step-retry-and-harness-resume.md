@@ -145,7 +145,9 @@ git commit -m "[364] Add FAILURE_PHASES and HarnessError.failure_phase"
   - `finish_run(path, run_id, state, *, exit_code=None, ..., failure_phase: str | None = None) -> None`
   - `latest_step_run(path: Path, flow_id: int, *, step_index: int | None = None, session_type: str | None = None) -> dict | None`
   - `retried_by_map(path: Path, run_ids: list[int]) -> dict[int, int]`
-  - `runs_by_parent(...)` returns `retry_of_run_id`, `attempt_number`, `failure_phase`.
+  - `runs_by_parent(...)` and `list_runs(...)` return `retry_of_run_id`, `attempt_number`, `failure_phase`.
+  - `_schema_current()` checks `retry_of_run_id`, `attempt_number`, `failure_phase`.
+  - `set_run_failure_phase(path: Path, run_id: int, failure_phase: str) -> None` backfills `failure_phase` on already-failed rows.
 
 - [ ] **Step 1: Write failing tests in `tests/test_store_sqlite.py`**
 
@@ -449,7 +451,7 @@ In `enrich_flows_with_runs`:
   - Check if `step_results` last entry has `kind in ("pre_execution", "post_execution")` and `status == "failed"` → `phase = kind`, `step_index = None`, `mode = "retry_step"`, `failed_run_id = latest attempt's run_id or None`, `can_fresh_retry = False`.
   - Else look up `step_attempts.get(str(current_step))` latest attempt `last`:
     - `phase = last["failure_phase"] or ""`
-    - `mode = "resume_session" if (phase == "harness" and last["resumable"]) else "retry_step"`
+  - `mode = "resume_session"` when `status == "failed"` and `phase == "harness"` and `last["resumable"]`, OR when `status == "paused"` and `phase in ("", "harness")` and `last["resumable"]`; else `"retry_step"`.
     - `recovery = {"mode": mode, "step_index": current_step, "phase": phase, "failed_run_id": last["run_id"], "can_fresh_retry": mode == "resume_session"}`.
 - For non-failed/non-paused flows, set `recovery = None`.
 
@@ -473,7 +475,7 @@ git commit -m "[364] Project step_attempts and recovery mode in enrich_flows_wit
 - Modify: `src/workagent/cli_action.py`
 - Modify: `src/workagent/cli_sync.py`
 - Modify: `src/workagent/cleanup_recovery.py`
-- Modify: `src/workagent/cli_flow_steps.py`
+- Modify: `src/workagent/cli_adhoc.py`
 - Create: `tests/test_cli_flow_retry.py`
 
 **Interfaces:**
@@ -664,6 +666,7 @@ git commit -m "[364] Implement two-mode flow recovery, hook runs, and --prompt/-
 **Files:**
 - Modify: `src/workagent/web_args.py`
 - Modify: `src/workagent/web_runs.py`
+- Modify: `src/workagent/web_runs_routes.py`
 - Modify: `src/workagent/cli_help_subcommands.py`
 - Modify: `web/API_CONTRACT.md`
 - Modify: `web/FEATURE_INVENTORY.md`
