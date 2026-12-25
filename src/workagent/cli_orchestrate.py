@@ -189,6 +189,16 @@ def orchestrate(
                 if prev_sid:
                     run_result["resume_session_id"] = prev_sid
                 prev_path = str(prev.get("file_path") or "")
+                prev_chat = str(prev_meta.get("chat_url") or prev_meta.get("conversation_id") or "")
+                from .gmd_harness import GmdHarness as _GmdH
+                if (harness_name or "").strip().lower() == _GmdH.name:
+                    if not prev_chat.startswith(("http://", "https://")) and prev_path:
+                        from .gmd_harness import resolve_chat_url as _resolve_chat_url
+                        prev_chat = _resolve_chat_url(prev_path, prev_meta)
+                    if prev_chat.startswith(("http://", "https://")):
+                        run_meta["chat_url"] = prev_chat
+                elif prev_chat:
+                    run_meta["conversation_id"] = prev_chat
                 if prev_path:
                     h = _backend.get_harness(harness_name)
                     summary = h.extract_last_assistant_text(prev_path, max_chars=2000)

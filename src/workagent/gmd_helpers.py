@@ -141,7 +141,7 @@ def resolve_chat_url(path: str | None = None, metadata: dict | None = None) -> s
                     data = json.loads(raw)
                 except (ValueError, TypeError):
                     continue
-                if isinstance(data, dict) and data.get("type") in ("done", "session"):
+                if isinstance(data, dict):
                     url = data.get("chat_url")
                     if is_http_url(url):
                         return str(url).strip()

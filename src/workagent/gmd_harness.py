@@ -286,6 +286,19 @@ class GmdHarness(Harness):
                 timer.daemon = True
                 timer.start()
 
+            def _emit_chat_url(raw_url: object) -> str:
+                nonlocal last_session_url
+                url = str(raw_url or "").strip()
+                if _is_http_url(url) and url != last_session_url:
+                    last_session_url = url
+                    print(f"[gmd] chat_url={url}", file=sys.stderr, flush=True)
+                    if on_conversation_id is not None:
+                        try:
+                            on_conversation_id(url)
+                        except Exception:
+                            pass
+                return url
+
             try:
                 _reset_watchdog(force=True)
 
@@ -313,6 +326,8 @@ class GmdHarness(Harness):
                                     ev = None
                                 if isinstance(ev, dict):
                                     ev_type = ev.get("type")
+                                    if ev.get("chat_url"):
+                                        _emit_chat_url(ev.get("chat_url"))
                                     if ev_type == "start":
                                         tid = ev.get("task_id")
                                         if isinstance(tid, str) and tid.strip():
@@ -326,15 +341,6 @@ class GmdHarness(Harness):
                                             task_id = tid.strip()
                                     elif ev_type == "session":
                                         _reset_watchdog()
-                                        chat_url = str(ev.get("chat_url") or "").strip()
-                                        if _is_http_url(chat_url) and chat_url != last_session_url:
-                                            last_session_url = chat_url
-                                            print(f"[gmd] chat_url={chat_url}", file=sys.stderr, flush=True)
-                                            if on_conversation_id is not None:
-                                                try:
-                                                    on_conversation_id(chat_url)
-                                                except Exception:
-                                                    pass
                                     elif ev_type == "delta":
                                         _reset_watchdog()
                                         chunk = ev.get("text")
@@ -355,11 +361,6 @@ class GmdHarness(Harness):
                                         )
                                     elif ev_type == "done":
                                         chat_url = str(ev.get("chat_url") or "").strip()
-                                        if chat_url and on_conversation_id is not None:
-                                            try:
-                                                on_conversation_id(chat_url)
-                                            except Exception:
-                                                pass
                                         st = ev.get("status") or ""
                                         out = ev.get("outcome") or ""
                                         print(

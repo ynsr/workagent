@@ -60,3 +60,40 @@ def test_config_set_default_model_and_effort(isolated_config):
     r4 = _invoke("config", "set", "default-model", "", "--json")
     assert r4.exit_code == 0
     assert json.loads(r4.stdout)["default_model"] == ""
+
+
+def test_config_auto_orchestrator_harness_and_env_override(isolated_config, monkeypatch):
+    from workagent import store
+
+    monkeypatch.delenv("WORKAGENT_AUTO_ORCHESTRATOR_HARNESS", raising=False)
+    r0 = _invoke("config", "show", "--json")
+    assert r0.exit_code == 0
+    assert json.loads(r0.stdout)["auto_orchestrator_harness"] == ""
+    assert store.auto_orchestrator_harness() == ""
+
+    r1 = _invoke("config", "set", "auto-orchestrator-harness", "omp", "--json")
+    assert r1.exit_code == 0
+    assert json.loads(r1.stdout)["auto_orchestrator_harness"] == "omp"
+    assert store.auto_orchestrator_harness() == "omp"
+
+    r2 = _invoke("config", "set", "auto_orchestrator_harness", "gmd", "--json")
+    assert r2.exit_code == 0
+    assert json.loads(r2.stdout)["auto_orchestrator_harness"] == "gmd"
+    assert store.auto_orchestrator_harness() == "gmd"
+
+    # Env override wins and supports disabling
+    monkeypatch.setenv("WORKAGENT_AUTO_ORCHESTRATOR_HARNESS", "agy")
+    assert store.auto_orchestrator_harness() == "agy"
+    monkeypatch.setenv("WORKAGENT_AUTO_ORCHESTRATOR_HARNESS", "none")
+    assert store.auto_orchestrator_harness() == ""
+    monkeypatch.delenv("WORKAGENT_AUTO_ORCHESTRATOR_HARNESS", raising=False)
+
+    # Invalid harness rejected with exit 2
+    r_bad = _invoke("config", "set", "auto-orchestrator-harness", "invalid-h")
+    assert r_bad.exit_code == 2
+
+    # Clearing back to empty string disables
+    r_clear = _invoke("config", "set", "auto-orchestrator-harness", "", "--json")
+    assert r_clear.exit_code == 0
+    assert json.loads(r_clear.stdout)["auto_orchestrator_harness"] == ""
+    assert store.auto_orchestrator_harness() == ""

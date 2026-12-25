@@ -184,3 +184,168 @@ def test_cli_harness_honors_flow_step_timeout_env(monkeypatch, tmp_path):
         )
 
     assert seen_timeout == [45]
+
+
+def test_flow_notify_auto_mints_only_on_failure_and_persists(isolated_config, monkeypatch):
+    from workagent import store
+
+    events = []
+    monkeypatch.delenv("WORKAGENT_PIPELINE_ID", raising=False)
+    monkeypatch.setenv("WORKAGENT_AUTO_ORCHESTRATOR_HARNESS", "omp")
+    monkeypatch.setattr(
+        "workagent.notify_service.dispatch_notification_async",
+        lambda **kw: events.append(kw) or {"id": 1, "status": "pending"},
+    )
+    monkeypatch.setattr(
+        "workagent.notify_service.mint_orchestrator_uri",
+        lambda harness, *, scope: f"omp://session/auto-{scope}",
+    )
+
+    flow = store.create_flow(template_label="tpl", worktree_ref="", repo_snapshot={"repo": "o/r"})
+    fid = flow["id"]
+
+    # Does not mint on done
+    assert cfr._maybe_emit_flow_notification(fid, event="done") is None
+    assert events == []
+
+    # Mints lazily on failure and persists into repo_snapshot
+    res = cfr._maybe_emit_flow_notification(fid, event="failed", error="boom")
+    assert res is not None
+    assert len(events) == 1
+    assert events[0]["uri"] == f"omp://session/auto-flow-{fid}"
+    updated = store.get_flow(fid, include_deleted_worktrees=True)
+    assert updated["repo_snapshot"]["notify_orchestrator_uri"] == f"omp://session/auto-flow-{fid}"
+
+    # Subsequent event reuses persisted URI without re-minting
+    monkeypatch.setattr(
+        "workagent.notify_service.mint_orchestrator_uri",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("should reuse persisted URI")),
+    )
+    res2 = cfr._maybe_emit_flow_notification(fid, event="done")
+    assert res2 is not None
+    assert events[-1]["uri"] == f"omp://session/auto-flow-{fid}"
+
+
+def test_cli_harness_gmd_propagates_parent_run_id_and_updates_orch_uri(isolated_config, monkeypatch, tmp_path):
+    from workagent import cli_harness as ch, store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    outer_run_id = sq.insert_run(db, "orchestrate", [], None, harness_name="gmd", state="running")
+    session_file = tmp_path / "gmd-orch.jsonl"
+    session_file.write_text("", encoding="utf-8")
+    chat_url = "https://gemini.google.com/app/gmd-live-1"
+    seen: dict[str, str | None] = {}
+
+    monkeypatch.setenv("WORKAGENT_RUN_ID", str(outer_run_id))
+    monkeypatch.delenv("WORKAGENT_ORCHESTRATOR_URI", raising=False)
+
+    class FakeGmd:
+        name = "gmd"
+
+        def session_file_flag(self, path, metadata=None):
+            return []
+
+        def command_argv(self, prompt, no_tty, extra=None, model=None, effort=None):
+            return ["gmd", "ask", prompt]
+
+        def need_judgment(self):
+            return False
+
+        def extract_last_assistant_text(self, path, max_chars=None):
+            return "JOB_DONE"
+
+    def fake_launch(harness_name, prompt, *args, on_conversation_id=None, **kwargs):
+        seen["prompt"] = prompt
+        seen["parent"] = os.environ.get("WORKAGENT_PARENT_RUN_ID")
+        assert on_conversation_id is not None
+        on_conversation_id(chat_url)
+        seen["live_orch_uri"] = os.environ.get("WORKAGENT_ORCHESTRATOR_URI")
+        return 0
+
+    monkeypatch.setattr("workagent.cli_harness._rescope_session_path", lambda p, *a, **k: p)
+    monkeypatch.setattr(
+        "workagent.cli_validate.validate_headless",
+        lambda **kw: (kw["run_once"](kw["prompt"]), {"verdict": "JOB_DONE", "attempts": 1, "exit_code": 0, "output": "JOB_DONE", "runs": []})[1],
+    )
+    monkeypatch.setattr("workagent.backend.get_harness", lambda name: FakeGmd())
+    monkeypatch.setattr("workagent.backend.launch", fake_launch)
+    monkeypatch.setattr("workagent.store_sqlite.newest_transcript", lambda d: None)
+    monkeypatch.setattr("workagent.env.ensure_env_file", lambda p=None: None)
+    monkeypatch.setattr("workagent.prompts.ensure_prompt_context", lambda p, **kw: p)
+
+    result = {
+        "command": "orchestrate",
+        "propagate_parent_run_id": True,
+        "harness": "gmd",
+        "session_file": str(session_file),
+        "worktree": str(tmp_path),
+    }
+
+    with patch("workagent.cli_harness._print_result"):
+        ch._run_harness(
+            "gmd",
+            "Coordinate wave",
+            str(tmp_path),
+            str(tmp_path),
+            True,
+            True,
+            result,
+            True,
+            run_key="orch-gmd-key",
+            session_file=str(session_file),
+            run_mode="headless",
+        )
+
+    assert seen["parent"] is not None
+    assert f"WORKAGENT_PARENT_RUN_ID={seen['parent']}" in (seen["prompt"] or "")
+    assert seen["live_orch_uri"] == f"gmd://chat/{chat_url}"
+    assert "WORKAGENT_ORCHESTRATOR_URI" not in os.environ
+    outer_row = sq.get_run(db, outer_run_id, include_deleted_worktrees=True)
+    assert outer_row["metadata"]["chat_url"] == chat_url
+
+
+def test_orchestrate_continue_run_carries_chat_url_and_pipeline_reads_run_id(isolated_config, monkeypatch, tmp_path):
+    from workagent import cli_orchestrate, cli_pipeline, store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    chat_url = "https://gemini.google.com/app/cont-77"
+    prev_sf = tmp_path / "prev.jsonl"
+    prev_sf.write_text('{"type":"start","chat_url":"' + chat_url + '"}\n', encoding="utf-8")
+    prev_rid = sq.insert_run(
+        db, "orchestrate", [], None, harness_name="gmd", file_path=str(prev_sf), metadata={}, state="finished"
+    )
+
+    from workagent.orchestrator_uri import resolve_orchestrator_uri_from_run
+    assert resolve_orchestrator_uri_from_run(prev_rid) == f"gmd://chat/{chat_url}"
+
+    captured: dict = {}
+
+    def _fake_run_harness(hname, body, wt, fb, no_tty, launch, run_result, *a, **k):
+        captured["run_result"] = run_result
+
+    monkeypatch.setattr(cli_orchestrate, "_run_harness", _fake_run_harness)
+    cli_orchestrate.orchestrate(
+        repo=None,
+        prompt="continue",
+        harness="gmd",
+        acp=False,
+        launch=True,
+        terminal=False,
+        run_mode="headless",
+        model=None,
+        effort=None,
+        extra_prompt=None,
+        env_file=None,
+        session_file=None,
+        dry_run=False,
+        continue_run=prev_rid,
+        yes=True,
+        json_output=True,
+    )
+    assert captured["run_result"]["session_metadata"]["chat_url"] == chat_url
+
+    monkeypatch.delenv("WORKAGENT_PARENT_RUN_ID", raising=False)
+    monkeypatch.setenv("WORKAGENT_RUN_ID", "456")
+    assert cli_pipeline._read_parent_run_id() == 456

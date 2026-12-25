@@ -9,14 +9,24 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable
 
 from . import notify_adapters as adapters
 from . import store
-from .orchestrator_uri import OrchestratorUriError, parse_orchestrator_uri
+from .acp_harness import OmpAcpHarness
+from .agy_harness import AgyAcpHarness
+from .gmd_harness import GmdHarness, resolve_gmd_binary
+from .orchestrator_uri import (
+    OrchestratorUriError,
+    format_orchestrator_uri,
+    parse_orchestrator_uri,
+    resolve_orchestrator_uri_from_run,
+)
 
 DEFAULT_NOTIFY_ON: tuple[str, ...] = ("done", "waiting_approval", "failed", "timeout")
+AUTO_MINT_EVENTS: frozenset[str] = frozenset({"failed", "timeout", "item_failed", "waiting_approval"})
 VALID_NOTIFY_EVENTS: frozenset[str] = frozenset({
     "done",
     "wave_done",
@@ -387,6 +397,116 @@ def _resolve_worker_session_uri(item: dict[str, Any]) -> str:
         return ""
 
 
+def mint_orchestrator_uri(
+    harness_name: str,
+    *,
+    scope: str,
+    bootstrap_prompt: str = "",
+    runner: Callable[..., Any] | None = None,
+) -> str:
+    """Mint a dedicated orchestrator session URI for *harness_name* and *scope*."""
+    harness = (harness_name or "").strip().lower()
+    safe_scope = re.sub(r"[^A-Za-z0-9._-]+", "-", (scope or "orchestrator").strip()).strip("-") or "orchestrator"
+    if harness == OmpAcpHarness.name:
+        from . import store_sqlite as sq
+
+        path = sq.runs_dir() / OmpAcpHarness.name / "orchestrator" / f"{safe_scope}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return format_orchestrator_uri(OmpAcpHarness.name, "file", str(path.resolve()))
+    if harness == AgyAcpHarness.name:
+        return format_orchestrator_uri(AgyAcpHarness.name, "conversation", f"orch-{safe_scope}-{uuid.uuid4().hex[:8]}")
+    if harness == GmdHarness.name:
+        binary = resolve_gmd_binary()
+        prompt = bootstrap_prompt or (
+            f"Initialize an orchestrator thread for {safe_scope}. Reply READY and wait for notifications."
+        )
+        run_fn = runner or subprocess.run
+        try:
+            proc = run_fn(
+                [binary, "ask", "--stream", "--json", "--headless", "--no-prefix", prompt],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+        except Exception as exc:
+            print(f"warning: failed to auto-mint {GmdHarness.name} orchestrator URI for {safe_scope}: {exc}", file=sys.stderr, flush=True)
+            return ""
+        stdout = str(getattr(proc, "stdout", "") or "")
+        for line in stdout.splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            try:
+                ev = json.loads(s)
+            except (ValueError, TypeError):
+                continue
+            if isinstance(ev, dict):
+                chat_url = str(ev.get("chat_url") or "").strip()
+                if chat_url.startswith("https://"):
+                    return format_orchestrator_uri(GmdHarness.name, "chat", chat_url)
+        print(
+            f"warning: auto-mint {GmdHarness.name} orchestrator URI for {safe_scope} returned no https chat_url "
+            f"(exit={getattr(proc, 'returncode', None)})",
+            file=sys.stderr,
+            flush=True,
+        )
+        return ""
+    return ""
+
+
+def resolve_or_auto_mint_orchestrator_uri(
+    *,
+    existing_uri: str = "",
+    parent_run_id: int | None = None,
+    event: str,
+    enabled_events: set[str] | frozenset[str],
+    scope: str,
+    auto_harness: str | None = None,
+    persist_fn: Callable[[str], None] | None = None,
+    mint_fn: Callable[..., str] | None = None,
+) -> str:
+    """Resolve an existing/parent orchestrator URI or lazily mint one on failure/gate."""
+    if event not in enabled_events:
+        return ""
+    cur = (existing_uri or "").strip()
+    if cur:
+        return cur
+    if parent_run_id:
+        try:
+            resolved = resolve_orchestrator_uri_from_run(int(parent_run_id)) or ""
+        except Exception:
+            resolved = ""
+        if resolved:
+            if persist_fn is not None:
+                try:
+                    persist_fn(resolved)
+                except Exception:
+                    pass
+            return resolved
+    if event not in AUTO_MINT_EVENTS:
+        return ""
+    harness = (auto_harness if auto_harness is not None else store.auto_orchestrator_harness()).strip().lower()
+    if not harness:
+        return ""
+    try:
+        raw = (mint_fn or mint_orchestrator_uri)(harness, scope=scope)
+    except Exception:
+        return ""
+    if not raw:
+        return ""
+    try:
+        canonical = parse_orchestrator_uri(raw).canonical
+    except OrchestratorUriError:
+        return ""
+    if persist_fn is not None:
+        try:
+            persist_fn(canonical)
+        except Exception:
+            pass
+    return canonical
+
+
 def emit_pipeline_notification(
     detail: dict[str, Any],
     *,
@@ -399,15 +519,32 @@ def emit_pipeline_notification(
     summary: str = "",
 ) -> dict[str, Any] | None:
     """Emit an async engine notification if the pipeline has a URI and enables *event*."""
-    uri = str(detail.get("notify_orchestrator_uri") or "").strip()
-    if not uri:
-        return None
     raw_on = detail.get("notify_on")
     if isinstance(raw_on, list) and raw_on:
         enabled = {str(x).strip() for x in raw_on if str(x).strip()}
     else:
         enabled = set(DEFAULT_NOTIFY_ON)
     if event not in enabled:
+        return None
+
+    pipeline_id = str(detail.get("id") or "")
+
+    def _persist(new_uri: str) -> None:
+        detail["notify_orchestrator_uri"] = new_uri
+        if pipeline_id:
+            store.update_pipeline(pipeline_id, notify_orchestrator_uri=new_uri)
+
+    raw_parent = detail.get("parent_run_id")
+    parent_rid = int(raw_parent) if raw_parent else None
+    uri = resolve_or_auto_mint_orchestrator_uri(
+        existing_uri=str(detail.get("notify_orchestrator_uri") or ""),
+        parent_run_id=parent_rid,
+        event=event,
+        enabled_events=enabled,
+        scope=f"pipeline-{pipeline_id or 'unknown'}",
+        persist_fn=_persist,
+    )
+    if not uri:
         return None
 
     item = item or {}
@@ -422,7 +559,7 @@ def emit_pipeline_notification(
 
     msg, payload = build_engine_notification_payload(
         event=event,
-        pipeline_id=str(detail.get("id") or ""),
+        pipeline_id=pipeline_id,
         wave_index=wave_index,
         wave_name=wave_name,
         item_id=str(item.get("item_id") or ""),
@@ -445,7 +582,7 @@ def emit_pipeline_notification(
         message=msg,
         metadata=payload,
         source="engine",
-        pipeline_id=str(detail.get("id") or ""),
+        pipeline_id=pipeline_id,
         wave_index=wave_index,
         item_id=str(item.get("item_id") or ""),
         flow_id=int(flow_id) if flow_id else None,

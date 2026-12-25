@@ -21,6 +21,7 @@ from pathlib import Path
 DEFAULT_HARNESS = "agy"
 DEFAULT_MODEL = ""
 DEFAULT_EFFORT = ""
+DEFAULT_AUTO_ORCHESTRATOR_HARNESS = ""
 SUPPORTED_HARNESSES = ("agy", "omp", "gmd")
 
 
@@ -34,6 +35,15 @@ def default_model() -> str:
 
 def default_effort() -> str:
     return str(load_config().get("default_effort") or DEFAULT_EFFORT)
+
+
+def auto_orchestrator_harness() -> str:
+    """Return configured harness for lazy auto-minted orchestrators, or '' if disabled."""
+    if "WORKAGENT_AUTO_ORCHESTRATOR_HARNESS" in os.environ:
+        raw = os.environ["WORKAGENT_AUTO_ORCHESTRATOR_HARNESS"].strip().lower()
+        return "" if raw in ("", "none", "off", "false", "0") else raw
+    raw = str(load_config().get("auto_orchestrator_harness") or DEFAULT_AUTO_ORCHESTRATOR_HARNESS).strip().lower()
+    return "" if raw in ("", "none", "off", "false", "0") else raw
 
 
 
@@ -98,6 +108,7 @@ def load_config() -> dict:
     cfg.setdefault("default_harness", DEFAULT_HARNESS)
     cfg.setdefault("default_model", DEFAULT_MODEL)
     cfg.setdefault("default_effort", DEFAULT_EFFORT)
+    cfg.setdefault("auto_orchestrator_harness", DEFAULT_AUTO_ORCHESTRATOR_HARNESS)
     cfg.setdefault("repos", {})
     cfg.setdefault("trackers", {})
     return cfg

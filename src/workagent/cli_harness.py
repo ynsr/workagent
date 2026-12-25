@@ -688,6 +688,18 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
         if _orch_uri:
             os.environ["WORKAGENT_ORCHESTRATOR_URI"] = _orch_uri
             _set_orch_env = True
+        if _parent_rid:
+            from .gmd_harness import GmdHarness as _GmdH_ctx
+            if (harness_name or "").strip().lower() == _GmdH_ctx.name:
+                _marker = f"WORKAGENT_PARENT_RUN_ID={_parent_rid}"
+                if _marker not in (prompt or ""):
+                    _ctx_lines = [
+                        "Orchestrator run context (export when running workagent commands via MCP shell):",
+                        f"- export {_marker}",
+                    ]
+                    if _orch_uri:
+                        _ctx_lines.append(f"- export WORKAGENT_ORCHESTRATOR_URI={_orch_uri}")
+                    prompt = append_extra_prompt(prompt or "", "\n".join(_ctx_lines))
     _prev_wt_env = os.environ.get("WORKAGENT_WORKTREE_REF")
     _set_wt_env = False
     _wt_ref = (
@@ -748,13 +760,37 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                 flags = _sflag(current_path or "")
 
                 def on_cid(cid: str) -> None:
+                    nonlocal _set_orch_env
                     meta_update = {"conversation_id": cid}
                     if isinstance(cid, str) and cid.startswith(("http://", "https://")):
                         meta_update["chat_url"] = cid
                     result.setdefault("session_metadata", {}).update(meta_update)
-                    if run_id:
+                    if db.exists():
+                        targets: list[int] = []
+                        if run_id:
+                            targets.append(int(run_id))
+                        if result.get("propagate_parent_run_id") or not run_id:
+                            _env_rid = (os.environ.get("WORKAGENT_RUN_ID") or "").strip()
+                            if _env_rid.isdigit() and int(_env_rid) > 0 and int(_env_rid) not in targets:
+                                targets.append(int(_env_rid))
+                        for _tid in targets:
+                            try:
+                                _sq.set_run_metadata(db, _tid, meta_update)
+                            except Exception:
+                                pass
+                    if result.get("propagate_parent_run_id") and isinstance(cid, str) and cid:
                         try:
-                            _sq.set_run_metadata(db, run_id, meta_update)
+                            from .agy_harness import AgyAcpHarness as _AgyH_live
+                            from .gmd_harness import GmdHarness as _GmdH_live
+                            from .orchestrator_uri import format_orchestrator_uri as _fmt_live_uri
+                            _live_uri = ""
+                            if cid.startswith("https://"):
+                                _live_uri = _fmt_live_uri(_GmdH_live.name, "chat", cid)
+                            elif (harness_name or "").strip().lower() == _AgyH_live.name:
+                                _live_uri = _fmt_live_uri(_AgyH_live.name, "conversation", cid)
+                            if _live_uri:
+                                os.environ["WORKAGENT_ORCHESTRATOR_URI"] = _live_uri
+                                _set_orch_env = True
                         except Exception:
                             pass
                     result["session_file"] = current_path

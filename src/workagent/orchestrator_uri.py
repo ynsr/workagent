@@ -115,6 +115,18 @@ def resolve_orchestrator_uri_from_run(run_id: int | None) -> str:
     meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
     harness = str(row.get("harness_name") or "").strip().lower()
     chat_url = str(meta.get("chat_url") or "").strip()
+    if not chat_url.startswith("https://"):
+        alt_cid = str(meta.get("conversation_id") or "").strip()
+        if alt_cid.startswith("https://"):
+            chat_url = alt_cid
+    if not chat_url.startswith("https://") and harness == _GMD:
+        fp_gmd = str(row.get("file_path") or "").strip()
+        if fp_gmd:
+            from .gmd_helpers import resolve_chat_url
+
+            resolved_url = resolve_chat_url(fp_gmd, meta)
+            if resolved_url.startswith("https://"):
+                chat_url = resolved_url
     if (harness == _GMD or chat_url.startswith("https://")) and chat_url.startswith("https://"):
         return format_orchestrator_uri(_GMD, "chat", chat_url)
     cid = str(meta.get("conversation_id") or "").strip()

@@ -690,6 +690,42 @@ def test_resolve_unfinished_task_id_prefers_later_task_event(tmp_path):
     assert resolve_unfinished_task_id(str(sf)) == "t-2"
 
 
+def test_gmd_launch_emits_chat_url_from_start_task_progress_with_dedup(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gmd" if name == "gmd" else None)
+    chat_url = "https://gemini.google.com/app/eager-99"
+
+    class _Events:
+        def __iter__(self):
+            yield json.dumps({"type": "start", "task_id": "t1", "chat_url": chat_url}) + "\n"
+            yield json.dumps({"type": "task", "task_id": "t1", "chat_url": chat_url}) + "\n"
+            yield json.dumps({"type": "progress", "progress_percent": 50, "chat_url": chat_url}) + "\n"
+            yield json.dumps({"type": "done", "status": "ok", "outcome": "completed", "chat_url": chat_url}) + "\n"
+
+    class _FakeProc:
+        pid = 33333
+        stdout = _Events()
+        stderr = io.StringIO("")
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: _FakeProc())
+    sf = tmp_path / "run.jsonl"
+    observed: list[str] = []
+    rc = GmdHarness().launch(
+        "hi", workdir=str(tmp_path), no_tty=True, session_file=str(sf), on_conversation_id=observed.append
+    )
+    assert rc == 0
+    assert observed == [chat_url]
+    err = capsys.readouterr().err
+    assert err.count(f"[gmd] chat_url={chat_url}") == 1
+
+    # resolve_chat_url accepts chat_url from any event type (e.g. start-only crash)
+    sf_start_only = tmp_path / "start-only.jsonl"
+    sf_start_only.write_text(json.dumps({"type": "start", "chat_url": chat_url}) + "\n", encoding="utf-8")
+    assert resolve_chat_url(str(sf_start_only)) == chat_url
+
+
 def test_command_argv_deduplicates_chat_url_and_resume_task_id(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gmd" if name == "gmd" else None)
     h = GmdHarness()
