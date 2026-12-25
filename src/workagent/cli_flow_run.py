@@ -460,6 +460,7 @@ def flow_run(
     no_auto_register: bool = typer.Option(False, "--no-auto-register", help="Do not auto-register a worktree when ref is an unlinked PR/MR."),
     prompt: Optional[str] = typer.Option(None, "--prompt", help="Follow-up prompt for interactive harness-session resume (requires --resume; conflicts with --fresh-retry)."),
     fresh_retry: bool = typer.Option(False, "--fresh-retry", help="Force a fresh retry attempt instead of resuming the previous harness session (requires --resume)."),
+    mark_step_done: bool = typer.Option(False, "--mark-step-done", help="Mark the current paused step done and continue from the next step (requires --resume)."),
     notify_orchestrator: Optional[str] = typer.Option(None, "--notify-orchestrator", help="Orchestrator URI for standalone flow notifications (suppressed inside pipelines)."),
     notify_on: Optional[str] = typer.Option(None, "--notify-on", help="Comma-separated events for standalone flow notifications."),
     step_timeout: Optional[str] = typer.Option(None, "--step-timeout", help="Optional step wall-clock watchdog timeout (e.g. 60m, 0 to disable)."),
@@ -469,6 +470,7 @@ def flow_run(
     notify_orchestrator = notify_orchestrator if isinstance(notify_orchestrator, str) else None
     notify_on = notify_on if isinstance(notify_on, str) else None
     step_timeout = step_timeout if isinstance(step_timeout, str) else None
+    mark_step_done = bool(mark_step_done) if isinstance(mark_step_done, bool) else False
     if notify_orchestrator and notify_orchestrator.strip():
         from .orchestrator_uri import OrchestratorUriError as _UriErr, parse_orchestrator_uri as _parse_uri
 
@@ -504,6 +506,14 @@ def flow_run(
         _fail("--fresh-retry requires --resume <flow_id>", EXIT_USAGE)
     if prompt is not None and fresh_retry:
         _fail("--prompt cannot be combined with --fresh-retry", EXIT_USAGE)
+    if mark_step_done and resume_id is None:
+        _fail("--mark-step-done requires --resume <flow_id>", EXIT_USAGE)
+    if mark_step_done and from_step is not None:
+        _fail("--mark-step-done cannot be combined with --from-step", EXIT_USAGE)
+    if mark_step_done and fresh_retry:
+        _fail("--mark-step-done cannot be combined with --fresh-retry", EXIT_USAGE)
+    if mark_step_done and prompt is not None:
+        _fail("--mark-step-done cannot be combined with --prompt", EXIT_USAGE)
     flow: dict | None = None
     flow_is_resumed = False
     if resume_id is not None:
@@ -610,7 +620,16 @@ def flow_run(
         ):
             if _all_steps_done:
                 post_exec_only_resume = True
-    if from_step is not None:
+    mark_done_idx: int | None = None
+    if mark_step_done and flow is not None:
+        if orig_flow_status != "paused":
+            _fail(
+                f"--mark-step-done requires a paused flow (flow {resume_id} is {orig_flow_status!r})",
+                EXIT_USAGE,
+            )
+        mark_done_idx = _resume_start_step(flow, len(merged_steps))
+        start_idx = mark_done_idx + 1
+    elif from_step is not None:
         if from_step < 0 or from_step >= len(merged_steps):
             _fail(f"--from-step {from_step} out of range (0..{len(merged_steps) - 1})", EXIT_USAGE)
         start_idx = from_step
@@ -747,6 +766,33 @@ def flow_run(
         {**r, "status": "skipped"} if r.get("status") in ("failed", "paused") else r
         for r in non_hook[:current]
     ]
+    if mark_done_idx is not None and mark_done_idx < len(merged_steps):
+        if mark_done_idx < len(results):
+            _prev_r = dict(results[mark_done_idx])
+            _prev_r["status"] = "ok"
+            _prev_r["detail"] = "marked done (--mark-step-done)"
+            results[mark_done_idx] = _prev_r
+        else:
+            while len(results) < mark_done_idx:
+                results.append({
+                    "kind": merged_steps[len(results)]["kind"],
+                    "status": "skipped",
+                    "detail": "skipped (--mark-step-done)",
+                })
+            results.append({
+                "kind": merged_steps[mark_done_idx]["kind"],
+                "status": "ok",
+                "detail": "marked done (--mark-step-done)",
+            })
+        try:
+            _prev_md = _latest_step_run_safe(fid, step_index=mark_done_idx)
+            if _prev_md and _prev_md.get("id"):
+                from . import store_sqlite as _sq_md
+                _db_md = _sq_md.db_path()
+                if _db_md.exists():
+                    _sq_md.finish_run(_db_md, int(_prev_md["id"]), "finished", exit_code=0)
+        except Exception:
+            pass
     for i in range(len(results), current):
         results.append({
             "kind": merged_steps[i]["kind"],
@@ -941,6 +987,12 @@ def flow_run(
                 _prev_parent_env = _os.environ.get("WORKAGENT_PARENT_RUN_ID")
                 _prev_step_env = _os.environ.get("WORKAGENT_STEP_INDEX")
                 _prev_step_rid_env = _os.environ.get("WORKAGENT_STEP_RUN_ID")
+                _prev_auto_cont_env = _os.environ.get("WORKAGENT_STEP_AUTO_CONTINUE")
+                _prev_tmux_env = _os.environ.get("WORKAGENT_STEP_TMUX")
+                _prev_next_kind_env = _os.environ.get("WORKAGENT_STEP_NEXT_KIND")
+                _prev_total_steps_env = _os.environ.get("WORKAGENT_FLOW_TOTAL_STEPS")
+                _prev_flow_key_env = _os.environ.get("WORKAGENT_FLOW_KEY")
+                _prev_flow_ref_env = _os.environ.get("WORKAGENT_FLOW_REF")
                 _step_parent_id = _flow_parent_rid or child_rid
                 _os.environ["WORKAGENT_FLOW_ID"] = str(fid)
                 if _step_parent_id:
@@ -948,6 +1000,15 @@ def flow_run(
                 _os.environ["WORKAGENT_STEP_INDEX"] = str(idx)
                 if child_rid:
                     _os.environ["WORKAGENT_STEP_RUN_ID"] = str(child_rid)
+                _os.environ["WORKAGENT_STEP_AUTO_CONTINUE"] = "1" if config.get("auto_continue") else "0"
+                _os.environ["WORKAGENT_STEP_TMUX"] = "1" if config.get("tmux") else "0"
+                _os.environ["WORKAGENT_STEP_NEXT_KIND"] = (
+                    str(merged_steps[idx + 1].get("kind") or "")
+                    if idx + 1 < len(merged_steps) else ""
+                )
+                _os.environ["WORKAGENT_FLOW_TOTAL_STEPS"] = str(len(merged_steps))
+                _os.environ["WORKAGENT_FLOW_KEY"] = str(key or "")
+                _os.environ["WORKAGENT_FLOW_REF"] = str(ref or "")
                 _adopt_token = _ADOPT_RUN_ID.set(child_rid or None)
                 _step_finished = False
                 _deferred_pre_wt = ""
@@ -1194,6 +1255,18 @@ def flow_run(
                         _os.environ.pop("WORKAGENT_STEP_RUN_ID", None)
                     else:
                         _os.environ["WORKAGENT_STEP_RUN_ID"] = _prev_step_rid_env
+                    for _ek, _ev in (
+                        ("WORKAGENT_STEP_AUTO_CONTINUE", _prev_auto_cont_env),
+                        ("WORKAGENT_STEP_TMUX", _prev_tmux_env),
+                        ("WORKAGENT_STEP_NEXT_KIND", _prev_next_kind_env),
+                        ("WORKAGENT_FLOW_TOTAL_STEPS", _prev_total_steps_env),
+                        ("WORKAGENT_FLOW_KEY", _prev_flow_key_env),
+                        ("WORKAGENT_FLOW_REF", _prev_flow_ref_env),
+                    ):
+                        if _ev is None:
+                            _os.environ.pop(_ek, None)
+                        else:
+                            _os.environ[_ek] = _ev
                 if outcome.get("status") == "skipped":
                     _finish_step_run(child_rid, 0,
                                      [f"{kind} step skipped: {outcome.get('detail', '')}"])
@@ -1210,12 +1283,71 @@ def flow_run(
                     store.update_flow(fid, current_step=idx + 1,
                                       step_results=results)
                     continue
+                if outcome.get("terminal_wrapped") and outcome.get("sentinel_path"):
+                    from . import flow_terminal as _ft
+                    eprint(
+                        f"terminal opened for step {idx} ({kind}) — "
+                        "waiting for interactive session to finish…"
+                    )
+                    term_res = _ft.wait_for_terminal_step(Path(str(outcome["sentinel_path"])))
+                    if term_res.get("state") == "ok" and term_res.get("continue"):
+                        if kind == "start":
+                            _had_wt_before = bool(wt_path)
+                            new_key, adopted = _futil.adopt_skipped_start_key(_resolve_ref, ref, key)
+                            if adopted:
+                                entry = adopted
+                            if new_key and new_key != key:
+                                key = new_key
+                                store.update_flow(fid, worktree_ref=key)
+                                if _flow_parent_rid:
+                                    try:
+                                        from . import store_sqlite as _sq
+                                        _sq.adopt_run(_sq.db_path(), _flow_parent_rid,
+                                                      worktree_ref=key)
+                                    except Exception:
+                                        pass
+                                wt_path = str((entry or {}).get("worktree", "") or wt_path)
+                            if key and not (flow.get("repo_snapshot") or {}).get("repo"):
+                                repo = str((entry or {}).get("repo", "") or "")
+                                info = store.load_repos().get(repo, {})
+                                snap = {
+                                    "repo": repo,
+                                    "launch_ref": ref,
+                                    "default_branch": str(info.get("default_branch", "") or ""),
+                                    "release_branch": str(info.get("release_branch", "") or ""),
+                                }
+                                store.update_flow(fid, repo_snapshot=snap)
+                                flow = store.get_flow(fid) or flow
+                            if pre and not _had_wt_before:
+                                wt = wt_path or str(
+                                    (store.load_links().get(key, {}) or {}).get("worktree", "") or ""
+                                )
+                                if wt:
+                                    wt_path = wt
+                                    _deferred_pre_wt = wt
+                        try:
+                            _futil.backfill_terminal_transcripts(fid, key, ref)
+                        except Exception:
+                            pass
+                        outcome = {"status": "ok"}
+                    else:
+                        outcome = {
+                            **outcome,
+                            "preview": True,
+                            "exit_code": 2,
+                            "pause_reason": str(term_res.get("reason") or ""),
+                            "tmux_session": str(term_res.get("tmux_session") or ""),
+                        }
                 if outcome.get("preview"):
                     detail = str(outcome.get("command", ""))
                     if outcome.get("terminal_pid") is not None:
                         detail = f"{detail} [terminal pid {outcome.get('terminal_pid')}]"
                     elif outcome.get("terminal_error"):
                         detail = f"{detail} [terminal spawn failed: {outcome.get('terminal_error')}]"
+                    if outcome.get("pause_reason"):
+                        detail = f"{detail} [{outcome.get('pause_reason')}]"
+                    if outcome.get("tmux_session"):
+                        detail = f"{detail} [tmux attach -t {outcome.get('tmux_session')}]"
                     # A pause is resumable, not a failure: keep the step's run row
                     # 'finished' with exit 2 (the pause signal) so the Runs page
                     # does not render a hand-off as a failed step.
@@ -1237,13 +1369,27 @@ def flow_run(
                             harness_name=step_harness)
                     except Exception:
                         pass
-                    if outcome.get("terminal_pid") is not None:
-                        eprint(f"paused after step {idx} ({kind}) — terminal opened "
-                               f"(pid {outcome.get('terminal_pid')}): finish there, then re-run "
-                               f"'workagent flow run --resume {fid}' to resume:\n{cmd}")
+                    if outcome.get("tmux_session"):
+                        eprint(
+                            f"paused after step {idx} ({kind}) — tmux session still running; "
+                            f"re-attach with 'tmux attach -t {outcome.get('tmux_session')}', "
+                            f"or resume with 'workagent flow run --resume {fid}' "
+                            f"(or 'workagent flow run --resume {fid} --mark-step-done' to advance)."
+                        )
+                    elif outcome.get("terminal_pid") is not None:
+                        eprint(
+                            f"paused after step {idx} ({kind}) — terminal opened "
+                            f"(pid {outcome.get('terminal_pid')}): finish there, then re-run "
+                            f"'workagent flow run --resume {fid}' to resume "
+                            f"(or '--mark-step-done' to advance):\n{cmd}"
+                        )
                     else:
-                        eprint(f"paused after step {idx} ({kind}) — preview/terminal "
-                               f"needs a human:\n{cmd}\nre-run with 'workagent flow run --resume {fid}' to resume.")
+                        eprint(
+                            f"paused after step {idx} ({kind}) — preview/terminal "
+                            f"needs a human:\n{cmd}\n"
+                            f"re-run with 'workagent flow run --resume {fid}' to resume "
+                            f"(or '--mark-step-done' to advance)."
+                        )
                     _print_result({"flow": fid, "status": "paused",
                                    "step": idx, "kind": kind}, json_output)
                     _top_exit_code = 2

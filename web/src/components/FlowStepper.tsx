@@ -8,6 +8,7 @@ export interface FlowStepperProps {
   flow: FlowRow
   compact?: boolean
   onResume?: (flow: FlowRow, fromStep?: number) => void
+  onMarkStepDone?: (flow: FlowRow) => void
   resuming?: boolean
   className?: string
 }
@@ -181,6 +182,7 @@ export function FlowStepper({
   flow,
   compact = false,
   onResume,
+  onMarkStepDone,
   resuming = false,
   className,
 }: FlowStepperProps) {
@@ -280,7 +282,20 @@ export function FlowStepper({
           >
             {resuming ? "Resuming…" : "Resume"}
           </Button>
-          {flow.current_step + 1 < steps.length ? (
+          {onMarkStepDone ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 px-2 text-xs"
+              disabled={resuming}
+              onClick={(e) => {
+                e.stopPropagation()
+                onMarkStepDone(flow)
+              }}
+            >
+              Mark done
+            </Button>
+          ) : flow.current_step + 1 < steps.length ? (
             <Button
               size="sm"
               variant="outline"

@@ -90,13 +90,14 @@ export function Flows() {
   async function handleResumeFor(
     flow: FlowRow,
     fromStep?: number,
-    opts?: { prompt?: string; freshRetry?: boolean },
+    opts?: { prompt?: string; freshRetry?: boolean; markStepDone?: boolean },
   ) {
     if (resuming) return
     setResuming(true)
     try {
       const args = ["run", "--resume", String(flow.id)]
-      if (fromStep !== undefined) args.push("--from-step", String(fromStep))
+      if (opts?.markStepDone) args.push("--mark-step-done")
+      else if (fromStep !== undefined) args.push("--from-step", String(fromStep))
       if (opts?.freshRetry) args.push("--fresh-retry")
       else if (opts?.prompt?.trim()) args.push("--prompt", opts.prompt.trim())
       const { run_id } = await createRun.mutateAsync({
@@ -105,11 +106,13 @@ export function Flows() {
         confirm: true,
       })
       toast.success(
-        opts?.freshRetry
-          ? `Flow ${flow.template_label} retrying fresh`
-          : fromStep !== undefined
-            ? `Flow ${flow.template_label} resumed from step ${fromStep}`
-            : `Flow ${flow.template_label} resumed`,
+        opts?.markStepDone
+          ? `Flow ${flow.template_label} marked step done & continuing`
+          : opts?.freshRetry
+            ? `Flow ${flow.template_label} retrying fresh`
+            : fromStep !== undefined
+              ? `Flow ${flow.template_label} resumed from step ${fromStep}`
+              : `Flow ${flow.template_label} resumed`,
         {
           action: { label: "View run", onClick: () => navigate(`/runs/${run_id}`) },
         },
@@ -125,7 +128,7 @@ export function Flows() {
 
   async function handleResume(
     fromStep?: number,
-    opts?: { prompt?: string; freshRetry?: boolean },
+    opts?: { prompt?: string; freshRetry?: boolean; markStepDone?: boolean },
   ) {
     if (!detail) return
     await handleResumeFor(detail, fromStep, opts)
@@ -281,6 +284,7 @@ export function Flows() {
                           <FlowStepper
                             flow={f}
                             onResume={(flow, fromStep) => void handleResumeFor(flow, fromStep)}
+                            onMarkStepDone={(flow) => void handleResumeFor(flow, undefined, { markStepDone: true })}
                             resuming={resuming}
                           />
                         </TableCell>
@@ -346,6 +350,17 @@ export function Flows() {
                   title={pausedCmd ? `Resume from step ${detail.current_step}: ${pausedCmd}` : "Resume from the failed/paused step"}
                 >
                   {resuming ? "Resuming…" : detail.status === "failed" ? "Retry step" : "Resume"}
+                </Button>
+              ) : null}
+              {detail.status === "paused" ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleResume(undefined, { markStepDone: true })}
+                  disabled={resuming}
+                  title={`Mark step ${detail.current_step} done and continue`}
+                >
+                  Mark step done &amp; continue
                 </Button>
               ) : null}
               {detail.status === "paused" && detail.current_step + 1 < Math.max(detail.effective_steps?.length ?? 0, stepResults.length) ? (

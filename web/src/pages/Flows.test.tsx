@@ -121,4 +121,34 @@ describe("Flows recovery dialog (#364)", () => {
       })
     })
   })
+
+  it("shows Mark step done & continue on a paused flow and sends --mark-step-done (#372)", async () => {
+    mockFlowsData.current = [
+      {
+        id: 77,
+        template_label: "plan_ship",
+        worktree_ref: "k1",
+        repo_snapshot: { repo: "r" },
+        status: "paused",
+        current_step: 0,
+        effective_steps: [{ kind: "start" }, { kind: "review" }],
+        step_results: [
+          { kind: "start", status: "paused", detail: "workagent start k1 --terminal" },
+        ],
+        created_at: "2026-01-01T00:00:00Z",
+        modified_at: "2026-01-01T00:01:00Z",
+      },
+    ]
+
+    renderFlows()
+    fireEvent.click(screen.getByRole("button", { name: "#77" }))
+    fireEvent.click(screen.getByRole("button", { name: "Mark step done & continue" }))
+    await waitFor(() => {
+      expect(mockCreateRun).toHaveBeenCalledWith({
+        command: "flow",
+        args: ["run", "--resume", "77", "--mark-step-done"],
+        confirm: true,
+      })
+    })
+  })
 })

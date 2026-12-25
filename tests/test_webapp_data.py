@@ -545,6 +545,7 @@ def test_specs_mirror_cli_flags():
             "serve", "doctor", "migrate", "candidates", "status", "cd",
             "watch-and-exec",  # hidden interactive shim, never web-invoked
             "_run-supervised",  # hidden detach shim, never web-invoked
+            "_terminal-wrap",  # hidden interactive terminal flow shim, never web-invoked
             "_notify-deliver",  # hidden detach shim for `notify --detach`
             "notify",  # CLI-only worker/manual notification primitive
             "message adhoc", "message validate",  # hidden deprecated aliases (normalized in web_args)
