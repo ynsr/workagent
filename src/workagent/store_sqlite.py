@@ -3693,9 +3693,9 @@ def backfill_trackers_repos(path: Path, cfg: dict,
 
 from .store_links import (  # noqa: F401,E402
     SOFT_DELETE_RETENTION_DAYS,
-    delete_worktree_row, gc_soft_deleted, load_links_rows, purge_orphans,
-    save_links_rows, set_worktree_active, soft_delete_worktree,
-    undelete_worktree)
+    delete_worktree_row, drop_link_fields_row, gc_soft_deleted, load_links_rows,
+    purge_orphans, save_links_rows, set_worktree_active, soft_delete_worktree,
+    undelete_worktree, upsert_link_row)
 
 def migrate_json(config_dir: Path, db_path: Path) -> dict:
     """One-shot migration: links/pr_cache/harnesses JSON → state.db.

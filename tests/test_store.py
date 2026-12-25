@@ -286,3 +286,203 @@ def test_issue283_cancelled_checks_are_not_failing():
     ]
     assert store_timeline.failing_check_names(checks) == ["unit"]
     assert not store_timeline.is_failing_check(checks[0])
+
+
+def test_record_link_parallel_does_not_delete_sibling_worktrees_or_runs(sqlite_store, tmp_path):
+    """Concurrent record_link() calls must never wipe sibling worktrees or cascade-delete runs (#379)."""
+    import threading
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    # Pre-seed a live worktree with a run, a deactivated worktree, and a soft-deleted worktree.
+    store.record_link("seed:live", _wt(tmp_path, "seed-live", "feat/seed-live"))
+    seed_run_id = sq.insert_run(db, "start", [], 0, worktree_ref="seed:live",
+                                file_path="/f/seed-live.jsonl")
+    store.record_link("seed:inactive", _wt(tmp_path, "seed-inactive", "feat/seed-inactive"))
+    store.set_worktree_active("seed:inactive", False)
+    store.record_link("seed:deleted", _wt(tmp_path, "seed-deleted", "feat/seed-deleted"))
+    store.soft_delete_worktree("seed:deleted")
+
+    n_workers = 12
+    barrier = threading.Barrier(n_workers)
+    errors: list[BaseException] = []
+    run_ids: list[int] = []
+    run_lock = threading.Lock()
+
+    def worker(idx: int) -> None:
+        key = f"github:o/r#{100 + idx}"
+        branch = f"feat/worker-{idx}"
+        wt_path = str(tmp_path / f"wt-{idx}")
+        repo = str(tmp_path / "repo")
+        try:
+            barrier.wait()
+            store.record_link(key, {"worktree": wt_path, "branch": branch, "repo": repo})
+            rid = sq.insert_run(db, "start", [], 0, worktree_ref=key,
+                                file_path=f"/f/worker-{idx}.jsonl")
+            with run_lock:
+                run_ids.append(rid)
+            store.record_link(key, {"pr_url": f"https://github.com/o/r/pull/{100 + idx}"})
+        except BaseException as exc:  # pragma: no cover - captured for assertion
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(n_workers)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert not errors, f"concurrent record_link raised: {errors!r}"
+    assert len(run_ids) == n_workers
+
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    assert {"seed:live", "seed:inactive", "seed:deleted"}.issubset(links.keys())
+    for i in range(n_workers):
+        key = f"github:o/r#{100 + i}"
+        assert key in links
+        assert links[key]["branch"] == f"feat/worker-{i}"
+        assert links[key]["worktree"] == str(tmp_path / f"wt-{i}")
+        assert links[key]["pr_url"] == f"https://github.com/o/r/pull/{100 + i}"
+
+    with sq.connect(db) as conn:
+        wt_count = conn.execute("SELECT COUNT(*) FROM worktrees").fetchone()[0]
+        live_run_ids = {r[0] for r in conn.execute("SELECT id FROM runs").fetchall()}
+    assert wt_count == n_workers + 3
+    assert {seed_run_id, *run_ids}.issubset(live_run_ids)
+
+
+def test_record_link_sqlite_preserves_inactive_revives_soft_deleted_and_keeps_added_at(
+    sqlite_store, tmp_path, monkeypatch
+):
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    stamps = iter([
+        "2026-10-01T09:00:00+00:00",
+        "2026-10-01T10:00:00+00:00",
+        "2026-10-01T11:00:00+00:00",
+        "2026-10-01T12:00:00+00:00",
+    ])
+    monkeypatch.setattr(store, "_now_iso", lambda: next(stamps))
+
+    store.record_link("sib:1", _wt(tmp_path, "sib", "feat/sib"))
+    sib_run = sq.insert_run(db, "start", [], 0, worktree_ref="sib:1", file_path="/f/sib.jsonl")
+
+    store.record_link("target:1", _wt(tmp_path, "t1", "feat/t1"))
+    store.set_worktree_active("target:1", False)
+    store.record_link("target:1", {"pr_url": "https://example.com/pr/1"})
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    assert links["target:1"]["active"] == 0
+    assert links["target:1"]["pr_url"] == "https://example.com/pr/1"
+    assert links["target:1"]["added_at"] == "2026-10-01T10:00:00+00:00"
+
+    store.soft_delete_worktree("target:1")
+    store.record_link("target:1", {"pr_title": "Revived"})
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    assert links["target:1"]["deleted_at"] == ""
+    assert links["target:1"]["pr_title"] == "Revived"
+    assert links["target:1"]["added_at"] == "2026-10-01T10:00:00+00:00"
+    assert "sib:1" in links
+    with sq.connect(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runs WHERE id = ?", (sib_run,)).fetchone()[0] == 1
+
+
+def test_clear_reviewed_single_row_preserves_soft_deleted_and_concurrent_siblings(sqlite_store, tmp_path):
+    import threading
+    from workagent import cli_review, store_sqlite as sq
+
+    db = sq.db_path()
+    store.record_link("rev:target", {**_wt(tmp_path, "rev-t", "feat/rev-t"),
+                                     "reviewed": True, "reviewed_at": "abc123"})
+    store.set_worktree_active("rev:target", False)
+    store.record_link("rev:deleted", _wt(tmp_path, "rev-d", "feat/rev-d"))
+    store.soft_delete_worktree("rev:deleted")
+    store.record_link("rev:sib", _wt(tmp_path, "rev-s", "feat/rev-s"))
+    sib_run = sq.insert_run(db, "start", [], 0, worktree_ref="rev:sib", file_path="/f/rev-s.jsonl")
+
+    barrier = threading.Barrier(7)
+    errors: list[BaseException] = []
+
+    def clear_worker() -> None:
+        try:
+            barrier.wait()
+            cli_review._clear_reviewed("rev:target")
+        except BaseException as exc:  # pragma: no cover - captured for assertion
+            errors.append(exc)
+
+    def add_worker(idx: int) -> None:
+        try:
+            barrier.wait()
+            store.record_link(f"rev:new-{idx}", _wt(tmp_path, f"rev-n-{idx}", f"feat/rev-n-{idx}"))
+        except BaseException as exc:  # pragma: no cover - captured for assertion
+            errors.append(exc)
+
+    threads = [threading.Thread(target=clear_worker)] + [
+        threading.Thread(target=add_worker, args=(i,)) for i in range(6)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert not errors, f"concurrent clear_reviewed raised: {errors!r}"
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    target = links["rev:target"]
+    assert "reviewed" not in target and "reviewed_at" not in target
+    assert target["active"] == 0
+    assert "rev:deleted" in links and links["rev:deleted"]["deleted_at"]
+    assert "rev:sib" in links
+    for i in range(6):
+        assert f"rev:new-{i}" in links
+    with sq.connect(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runs WHERE id = ?", (sib_run,)).fetchone()[0] == 1
+
+
+def test_json_fallback_record_link_revives_soft_deleted_backfills_added_at_and_drops_fields(
+    isolated_config, tmp_path, monkeypatch
+):
+    stamps = iter([
+        "2026-10-01T08:00:00+00:00",
+        "2026-10-01T09:00:00+00:00",
+        "2026-10-01T10:00:00+00:00",
+    ])
+    monkeypatch.setattr(store, "_now_iso", lambda: next(stamps))
+
+    store.record_link("json:sib", {**_wt(tmp_path, "jsib", "feat/jsib"), "reviewed": True})
+    store.record_link("json:t", {**_wt(tmp_path, "jt", "feat/jt"), "added_at": "",
+                                 "reviewed": True, "reviewed_at": "deadbeef"})
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    assert links["json:t"]["added_at"] == "2026-10-01T09:00:00+00:00"
+
+    store.soft_delete_worktree("json:t")
+    store.record_link("json:t", {"pr_title": "Revived JSON"})
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    assert links["json:t"]["deleted_at"] == ""
+    assert links["json:t"]["pr_title"] == "Revived JSON"
+    assert links["json:t"]["added_at"] == "2026-10-01T09:00:00+00:00"
+
+    assert store.drop_link_fields("json:t", ("reviewed", "reviewed_at")) is True
+    assert store.drop_link_fields("json:t", ("reviewed", "reviewed_at")) is False
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    assert "reviewed" not in links["json:t"] and "reviewed_at" not in links["json:t"]
+    assert links["json:sib"]["reviewed"] is True
+
+
+def test_row_to_entry_handles_corrupt_and_non_dict_payload(sqlite_store, tmp_path):
+    from workagent import store_sqlite as sq
+
+    db = sq.db_path()
+    store.record_link("bad:json", _wt(tmp_path, "bj", "feat/bj"))
+    store.record_link("bad:list", _wt(tmp_path, "bl", "feat/bl"))
+    with sq.connect(db) as conn:
+        conn.execute("UPDATE worktrees SET payload = ? WHERE ref_key = ?", ("{not json", "bad:json"))
+        conn.execute("UPDATE worktrees SET payload = ? WHERE ref_key = ?", ('["a", "b"]', "bad:list"))
+
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    assert links["bad:json"]["branch"] == "feat/bj"
+    assert links["bad:list"]["branch"] == "feat/bl"
+
+    store.record_link("bad:json", {"pr_title": "Recovered"})
+    store.record_link("bad:list", {"pr_title": "Recovered List"})
+    links = store.load_links(include_inactive=True, include_deleted=True)
+    assert links["bad:json"]["pr_title"] == "Recovered"
+    assert links["bad:list"]["pr_title"] == "Recovered List"

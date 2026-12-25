@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Fix parallel start and pipeline runs deleting each other's worktree and run records during concurrent link updates [379]
 - Add server-managed PTY and embedded xterm.js Web UI terminal drawer for interactive flow steps [373]
 - Add workagent quick-review for fast single-turn spec+plan and task diff reviews across harnesses [378]
 - Support automatic flow continuation after interactive terminal steps with wrapper shim, sentinel, tmux option, and --mark-step-done [372]

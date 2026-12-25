@@ -586,17 +586,10 @@ def _mark_reviewed(key: str, worktree: str) -> None:
 def _clear_reviewed(key: str) -> None:
     """Revert reviewed/reviewed_at after a failed (non-exec) harness launch.
 
-    record_link merges, which cannot drop keys — rewrite the entry without
-    them instead (other fields preserved), same as `link remove`.
+    Uses a single-row payload drop so concurrent sibling link mutations and
+    deactivated/soft-deleted rows are never touched.
     """
-    links = store.load_links(include_inactive=True)
-    entry = links.get(key)
-    if not entry:
-        return
-    entry.pop("reviewed", None)
-    entry.pop("reviewed_at", None)
-    links[key] = entry
-    store.save_links(links)
+    store.drop_link_fields(key, ("reviewed", "reviewed_at"))
 
 
 @app.command("review")

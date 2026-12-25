@@ -13,7 +13,7 @@ import math
 import os
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -336,6 +336,19 @@ def load_links(include_inactive: bool = False, include_deleted: bool = False) ->
     return links
 
 
+def _mutate_links_json(fn: Callable[[dict], tuple[object, bool]]):
+    path = config_dir() / "links.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.parent / (path.name + ".lock"), "w") as lock:
+        def _run():
+            links = _read_json(path, {})
+            result, dirty = fn(links)
+            if dirty:
+                _atomic_replace(path, links)
+            return result
+        return _locked(lock, _run)
+
+
 def set_worktree_active(key: str, active: bool) -> None:
     """Flip a worktree's active flag (pure DB; no git/host side effects)."""
     from .errors import HarnessError
@@ -344,12 +357,14 @@ def set_worktree_active(key: str, active: bool) -> None:
         from . import store_sqlite as sq
         sq.set_worktree_active(db, key, active)
         return
-    path = config_dir() / "links.json"
-    links = _read_json(path, {})
-    if key not in links:
-        raise HarnessError(f"no worktree link for {key}", exit_code=2)
-    links[key]["active"] = 1 if active else 0
-    save_links(links)
+
+    def _op(links: dict) -> tuple[None, bool]:
+        if key not in links:
+            raise HarnessError(f"no worktree link for {key}", exit_code=2)
+        links[key]["active"] = 1 if active else 0
+        return None, True
+
+    _mutate_links_json(_op)
 
 
 def delete_worktree_row(key: str) -> dict:
@@ -359,12 +374,14 @@ def delete_worktree_row(key: str) -> dict:
     if db is not None:
         from . import store_sqlite as sq
         return sq.delete_worktree_row(db, key)
-    links = load_links(include_inactive=True, include_deleted=True)
-    if key not in links:
-        raise HarnessError(f"no worktree link for {key}", exit_code=2)
-    del links[key]
-    save_links(links)
-    return {"runs": 0, "flows": 0, "messages": 0, "parent_links": 0}
+
+    def _op(links: dict) -> tuple[dict, bool]:
+        if key not in links:
+            raise HarnessError(f"no worktree link for {key}", exit_code=2)
+        del links[key]
+        return {"runs": 0, "flows": 0, "messages": 0, "parent_links": 0}, True
+
+    return _mutate_links_json(_op)
 
 
 def soft_delete_worktree(key: str) -> str:
@@ -374,13 +391,15 @@ def soft_delete_worktree(key: str) -> str:
     if db is not None:
         from . import store_sqlite as sq
         return sq.soft_delete_worktree(db, key)
-    path = config_dir() / "links.json"
-    links = _read_json(path, {})
-    if key not in links:
-        raise HarnessError(f"no worktree link for {key}", exit_code=2)
-    links[key]["deleted_at"] = _now_iso()
-    save_links(links)
-    return links[key]["deleted_at"]
+
+    def _op(links: dict) -> tuple[str, bool]:
+        if key not in links:
+            raise HarnessError(f"no worktree link for {key}", exit_code=2)
+        ts = _now_iso()
+        links[key]["deleted_at"] = ts
+        return ts, True
+
+    return _mutate_links_json(_op)
 
 
 def undelete_worktree(key: str) -> None:
@@ -391,12 +410,14 @@ def undelete_worktree(key: str) -> None:
         from . import store_sqlite as sq
         sq.undelete_worktree(db, key)
         return
-    path = config_dir() / "links.json"
-    links = _read_json(path, {})
-    if key not in links:
-        raise HarnessError(f"no worktree link for {key}", exit_code=2)
-    links[key]["deleted_at"] = ""
-    save_links(links)
+
+    def _op(links: dict) -> tuple[None, bool]:
+        if key not in links:
+            raise HarnessError(f"no worktree link for {key}", exit_code=2)
+        links[key]["deleted_at"] = ""
+        return None, True
+
+    _mutate_links_json(_op)
 
 
 def gc_soft_deleted(retention_days: int = 7) -> list[dict]:
@@ -410,19 +431,19 @@ def gc_soft_deleted(retention_days: int = 7) -> list[dict]:
         from . import store_sqlite as sq
         return sq.gc_soft_deleted(db, retention_days=retention_days)
     from datetime import timedelta
-    path = config_dir() / "links.json"
-    links = _read_json(path, {})
     cutoff = (datetime.now(timezone.utc) - timedelta(days=retention_days)).isoformat()
-    expired = [k for k, v in links.items()
-               if isinstance(v, dict) and v.get("deleted_at") and v["deleted_at"] < cutoff]
-    rows = [{"ref_key": k, "path": links[k].get("worktree", ""),
-             "branch": links[k].get("branch", ""),
-             "repo": links[k].get("repo", "")} for k in expired]
-    for k in expired:
-        del links[k]
-    if expired:
-        save_links(links)
-    return rows
+
+    def _op(links: dict) -> tuple[list[dict], bool]:
+        expired = [k for k, v in links.items()
+                   if isinstance(v, dict) and v.get("deleted_at") and v["deleted_at"] < cutoff]
+        rows = [{"ref_key": k, "path": links[k].get("worktree", ""),
+                 "branch": links[k].get("branch", ""),
+                 "repo": links[k].get("repo", "")} for k in expired]
+        for k in expired:
+            del links[k]
+        return rows, bool(expired)
+
+    return _mutate_links_json(_op)
 
 def purge_orphans(dry_run: bool = False) -> dict:
     """Delete records whose worktree row no longer exists (issue #108).
@@ -447,59 +468,58 @@ def save_links(links: dict) -> None:
         return
     _write_json(config_dir() / "links.json", links)
 
-def _evict_soft_deleted_collisions(links: dict, issue_key: str, merged: dict) -> None:
-    """Drop soft-deleted rows holding *merged*'s worktree path or (repo, branch).
-
-    Live rows are never evicted: a collision with one makes save_links_rows
-    raise an actionable error (callers reuse the key via worktrees.recorded_key).
-    Dropped keys are purged with their dependents on save (issue #108).
-    """
-    from .store_sqlite import _norm
-    wt_path = _norm(str(merged.get("worktree") or ""))
-    repo = _norm(str(merged.get("repo") or ""))
-    branch = str(merged.get("branch") or "")
-    for k, v in list(links.items()):
-        if k == issue_key or not isinstance(v, dict) or not v.get("deleted_at"):
-            continue
-        same_path = bool(wt_path) and _norm(str(v.get("worktree") or "")) == wt_path
-        same_branch = bool(repo and branch
-                           and _norm(str(v.get("repo") or "")) == repo
-                           and str(v.get("branch") or "") == branch)
-        if same_path or same_branch:
-            links.pop(k, None)
-
-
 def record_link(issue_key: str, entry: dict) -> None:
-    if _sqlite_path() is not None:
-        # include_inactive + include_deleted: save_links_rows deletes
-        # absent rows, so a filtered snapshot would purge deactivated
-        # and soft-deleted worktrees.
-        links = load_links(include_inactive=True, include_deleted=True)
-        merged = {**links.get(issue_key, {}), **entry}
-        merged.setdefault("added_at", _now_iso())
-        if merged.get("deleted_at"):
-            merged["deleted_at"] = None  # re-recording revives a soft-deleted row
-        _evict_soft_deleted_collisions(links, issue_key, merged)
-        links[issue_key] = merged
-        save_links(links)
+    db = _sqlite_path()
+    if db is not None:
+        from . import store_sqlite as sq
+        sq.upsert_link_row(db, issue_key, entry, now_iso=_now_iso())
         return
-    path = config_dir() / "links.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path.parent / (path.name + ".lock"), "w") as lock:
-        _locked(lock, lambda: _record_link_locked(path, issue_key, entry))
+
+    def _op(links: dict) -> tuple[None, bool]:
+        existing = links.get(issue_key, {})
+        merged = {**existing, **entry}
+        # First-seen stamp; never bumped by later updates (Task 7 sorts by it).
+        if not merged.get("added_at"):
+            merged["added_at"] = _now_iso()
+        if existing.get("deleted_at") and "deleted_at" not in entry:
+            merged["deleted_at"] = ""
+        links[issue_key] = merged
+        return None, True
+
+    _mutate_links_json(_op)
+
+
+def drop_link_fields(key: str, fields: Iterable[str]) -> bool:
+    """Remove *fields* from a single link entry without rewriting siblings.
+
+    In SQLite mode only non-promoted JSON ``payload`` fields (e.g.
+    ``reviewed``, ``reviewed_at``) are removed; promoted columns are left
+    untouched.
+    """
+    db = _sqlite_path()
+    if db is not None:
+        from . import store_sqlite as sq
+        return sq.drop_link_fields_row(db, key, fields)
+    drop = {str(f) for f in fields if f}
+    if not drop:
+        return False
+
+    def _op(links: dict) -> tuple[bool, bool]:
+        entry = links.get(key)
+        if not isinstance(entry, dict):
+            return False, False
+        changed = False
+        for field in drop:
+            if field in entry:
+                entry.pop(field, None)
+                changed = True
+        return changed, changed
+
+    return _mutate_links_json(_op)
 
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _record_link_locked(path: Path, issue_key: str, entry: dict) -> None:
-    links = _read_json(path, {})
-    merged = {**links.get(issue_key, {}), **entry}
-    # First-seen stamp; never bumped by later updates (Task 7 sorts by it).
-    merged.setdefault("added_at", _now_iso())
-    links[issue_key] = merged
-    _atomic_replace(path, links)
 
 def load_trackers() -> dict:
     """{tracker_id: {"repos", "vendor", "remote_url}} — SQLite post-migration, else config.json."""
