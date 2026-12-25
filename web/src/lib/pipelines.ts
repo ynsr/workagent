@@ -46,8 +46,16 @@ export function pipelineStatusMeta(status: string | null | undefined): {
     case "cancelled":
       return { tone: "cancelled", label: "Cancelled" }
     default:
-      return { tone: "unknown", label: status || "Unknown" }
+      return { tone: "unknown", label: status ?? "Unknown" }
   }
+}
+
+export function parseParentRunDbId(runId: string): number | null {
+  const trimmed = runId.trim()
+  const match = /^(?:db-)?(\d+)$/.exec(trimmed)
+  if (!match) return null
+  const n = Number(match[1])
+  return Number.isSafeInteger(n) && n > 0 ? n : null
 }
 
 export function formatPipelineElapsed(

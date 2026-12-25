@@ -1,0 +1,147 @@
+import type { BuilderWave } from "@/components/PipelineWaveEditor"
+
+export interface BuilderState {
+  name: string
+  on_failure: string
+  max_concurrency: number
+  max_per_repo: number
+  waves: BuilderWave[]
+}
+
+export function defaultBuilderState(): BuilderState {
+  return {
+    name: "New pipeline",
+    on_failure: "continue-independent",
+    max_concurrency: 4,
+    max_per_repo: 2,
+    waves: [
+      {
+        uid: "wave_init_0",
+        name: "wave-0",
+        on_failure: "",
+        approval_gate: false,
+        approval_message: "",
+        pre_wave: "",
+        post_wave: "",
+        items: [
+          {
+            uid: "item_init_0",
+            id: "w0_i0",
+            kind: "action",
+            template: "",
+            action: "review",
+            ref: "",
+            depends_on: "",
+            run_mode: "",
+            extra_prompt: "",
+          },
+        ],
+      },
+    ],
+  }
+}
+
+export function builderToSpec(st: BuilderState): Record<string, unknown> {
+  return {
+    name: st.name.trim() || "pipeline",
+    on_failure: st.on_failure || "continue-independent",
+    max_concurrency: Number(st.max_concurrency) || 4,
+    max_per_repo: Number(st.max_per_repo) || 2,
+    waves: st.waves.map((w, wi) => {
+      const waveObj: Record<string, unknown> = {
+        name: w.name.trim() || `wave-${wi}`,
+        items: w.items.map((it) => {
+          const itemObj: Record<string, unknown> = {
+            id: it.id.trim(),
+            kind: it.kind,
+            ref: it.ref.trim(),
+          }
+          if (it.kind === "flow") itemObj.template = it.template.trim()
+          else itemObj.action = it.action.trim()
+          const deps = it.depends_on
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean)
+          if (deps.length > 0) itemObj.depends_on = deps
+          if (it.run_mode) itemObj.run_mode = it.run_mode
+          if (it.extra_prompt.trim()) itemObj.extra_prompt = it.extra_prompt.trim()
+          return itemObj
+        }),
+      }
+      if (w.on_failure) waveObj.on_failure = w.on_failure
+      if (w.approval_gate) {
+        waveObj.approval_gate = w.approval_message.trim()
+          ? { message: w.approval_message.trim() }
+          : true
+      }
+      const pre = w.pre_wave
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean)
+      if (pre.length > 0) waveObj.pre_wave = pre
+      const post = w.post_wave
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean)
+      if (post.length > 0) waveObj.post_wave = post
+      return waveObj
+    }),
+  }
+}
+
+function asStr(v: unknown, fallback = ""): string {
+  return typeof v === "string" && v ? v : fallback
+}
+
+export function specToBuilder(raw: Record<string, unknown>): BuilderState {
+  const rawWaves = Array.isArray(raw.waves) ? raw.waves : []
+  const waves: BuilderWave[] = rawWaves.map((w, wi) => {
+    const obj = (w && typeof w === "object" ? w : {}) as Record<string, unknown>
+    const rawItems = Array.isArray(obj.items) ? obj.items : []
+    const gate = obj.approval_gate
+    const gateBool = Boolean(gate)
+    const gateMsg =
+      gate && typeof gate === "object"
+        ? asStr((gate as Record<string, unknown>).message)
+        : ""
+    const hooksToStr = (h: unknown): string => {
+      if (typeof h === "string") return h
+      if (!Array.isArray(h)) return ""
+      return h
+        .map((e) => (typeof e === "string" ? e : e && typeof e === "object" ? asStr((e as Record<string, unknown>).cmd) : ""))
+        .filter(Boolean)
+        .join("\n")
+    }
+    return {
+      uid: `wave_${wi}_${Math.random().toString(36).slice(2, 6)}`,
+      name: asStr(obj.name, `wave-${wi}`),
+      on_failure: asStr(obj.on_failure),
+      approval_gate: gateBool,
+      approval_message: gateMsg,
+      pre_wave: hooksToStr(obj.pre_wave),
+      post_wave: hooksToStr(obj.post_wave),
+      items: rawItems.map((ri, ii) => {
+        const it = (ri && typeof ri === "object" ? ri : {}) as Record<string, unknown>
+        const deps = Array.isArray(it.depends_on) ? it.depends_on.map(String).join(", ") : ""
+        return {
+          uid: `item_${wi}_${ii}_${Math.random().toString(36).slice(2, 6)}`,
+          id: asStr(it.id, `w${wi}_i${ii}`),
+          kind: it.kind === "flow" ? "flow" : "action",
+          template: asStr(it.template),
+          action: asStr(it.action, "review"),
+          ref: asStr(it.ref),
+          depends_on: deps,
+          run_mode: asStr(it.run_mode),
+          extra_prompt: asStr(it.extra_prompt),
+        }
+      }),
+    }
+  })
+  return {
+    name: asStr(raw.name, "Pipeline"),
+    on_failure: asStr(raw.on_failure, "continue-independent"),
+    max_concurrency: Number(raw.max_concurrency ?? 4),
+    max_per_repo: Number(raw.max_per_repo ?? 2),
+    waves: waves.length > 0 ? waves : defaultBuilderState().waves,
+  }
+}

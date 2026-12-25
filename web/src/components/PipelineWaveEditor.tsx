@@ -53,8 +53,8 @@ const BUILTIN_ACTIONS = [
 
 export interface PipelineWaveEditorProps {
   waves: BuilderWave[]
-  flowTemplates: Array<{ label: string; name: string }>
-  customActions: Array<{ label: string; name: string }>
+  flowTemplates: { label: string; name: string }[]
+  customActions: { label: string; name: string }[]
   onChange: (next: BuilderWave[]) => void
 }
 

@@ -41,7 +41,7 @@ import {
 
 type FilterTab = "all" | "active" | "paused" | "waiting_approval" | "done" | "failed" | "cancelled"
 
-const FILTER_TABS: Array<{ id: FilterTab; label: string }> = [
+const FILTER_TABS: { id: FilterTab; label: string }[] = [
   { id: "all", label: "All" },
   { id: "active", label: "Active" },
   { id: "paused", label: "Paused" },
@@ -83,7 +83,7 @@ export function Pipelines() {
   const deleteMut = useDeletePipeline()
 
   const [nowMs, setNowMs] = useState(() => Date.now())
-  const allRows = pipelinesQ.data?.pipelines ?? []
+  const allRows = useMemo(() => pipelinesQ.data?.pipelines ?? [], [pipelinesQ.data?.pipelines])
   const hasActive = useMemo(() => allRows.some((p) => isPipelineActive(p.status)), [allRows])
 
   useEffect(() => {
@@ -208,7 +208,7 @@ export function Pipelines() {
             <Button
               size="xs"
               variant="quiet"
-              onClick={() => setActiveRepo(null)}
+              onClick={() => setActiveRepo("")}
             >
               Clear repo filter
             </Button>
@@ -235,15 +235,14 @@ export function Pipelines() {
                   ? `No pipelines touch ${activeRepo} in this view.`
                   : "Create a multi-wave pipeline to coordinate flows and actions across worktrees."
               }
-              action={
-                <Button asChild size="sm">
-                  <Link to="/pipelines/new">
-                    <Plus className="size-3.5" />
-                    New pipeline
-                  </Link>
-                </Button>
-              }
-            />
+            >
+              <Button asChild size="sm">
+                <Link to="/pipelines/new">
+                  <Plus className="size-3.5" />
+                  New pipeline
+                </Link>
+              </Button>
+            </EmptyState>
           ) : (
             <div className="divide-y divide-border/70 rounded-md border border-border/70 bg-card">
               {filtered.map((p) => {

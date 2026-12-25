@@ -12,7 +12,7 @@ const mockDeleteMut = vi.fn()
 const mockConfirm = vi.fn()
 
 vi.mock("@/lib/queries", () => ({
-  usePipelineTemplates: () => mockUsePipelineTemplates(),
+  usePipelineTemplates: (): unknown => mockUsePipelineTemplates(),
   useCreatePipelineTemplate: () => ({ mutateAsync: mockCreateMut, isPending: false }),
   useUpdatePipelineTemplate: () => ({ mutateAsync: mockUpdateMut, isPending: false }),
   useDeletePipelineTemplate: () => ({ mutateAsync: mockDeleteMut, isPending: false }),
@@ -114,9 +114,10 @@ describe("PipelineTemplates tab", () => {
         expect.objectContaining({
           force: true,
           destructive: true,
-          description: expect.stringContaining("release_train"),
         }),
       )
+      const confirmArg = mockConfirm.mock.calls[0]?.[0] as { description?: string } | undefined
+      expect(confirmArg?.description).toContain("release_train")
       expect(mockDeleteMut).toHaveBeenCalledWith("release_train")
     })
   })

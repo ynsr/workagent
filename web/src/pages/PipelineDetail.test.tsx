@@ -17,9 +17,9 @@ const mockResumeMut = vi.fn()
 const mockConfirm = vi.fn()
 
 vi.mock("@/lib/queries", () => ({
-  usePipeline: (...args: unknown[]) => mockUsePipeline(...args),
+  usePipeline: (...args: unknown[]): unknown => mockUsePipeline(...args),
   usePipelineLog: () => ({ isPending: false, isFetching: false, data: { lines: [], exists: false, truncated: false }, refetch: vi.fn() }),
-  useArtifactDetail: (...args: unknown[]) => mockUseArtifactDetail(...args),
+  useArtifactDetail: (...args: unknown[]): unknown => mockUseArtifactDetail(...args),
   usePausePipeline: () => ({ mutateAsync: mockPauseMut, isPending: false }),
   useResumePipeline: () => ({ mutateAsync: mockResumeMut, isPending: false }),
   useRetryPipeline: () => ({ mutateAsync: mockRetryMut, isPending: false }),
@@ -246,7 +246,7 @@ describe("PipelineDetail page", () => {
     const retryBtns = screen.getAllByRole("button", { name: /Retry failed/i })
     fireEvent.click(retryBtns[0]!)
 
-    const promptInput = screen.getByLabelText(/Steer prompt/i) as HTMLTextAreaElement
+    const promptInput = screen.getByLabelText<HTMLTextAreaElement>(/Steer prompt/i)
     fireEvent.change(promptInput, { target: { value: "fix tests" } })
     expect(promptInput.value).toBe("fix tests")
 

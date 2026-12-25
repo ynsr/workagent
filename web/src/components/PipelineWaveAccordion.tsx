@@ -118,7 +118,7 @@ export function PipelineWaveAccordion({
                     <div className="flex items-center gap-2 text-foreground">
                       <CircleAlert className="size-4 shrink-0 text-status-needs-you" />
                       <span>
-                        {wave.approval_gate?.message ||
+                        {wave.approval_gate?.message ??
                           `Approval gate required before continuing wave ${wave.wave_index} (${wave.name}).`}
                       </span>
                     </div>

@@ -115,7 +115,7 @@ describe("App sessions routes", () => {
 })
 
 describe("App consolidated navigation and backward-compatible routes", () => {
-  it("renders 7 sidebar destinations", () => {
+  it("renders 8 sidebar destinations", () => {
     renderAt("/")
     const aside = document.querySelector("aside")
     expect(aside).not.toBeNull()
@@ -123,6 +123,7 @@ describe("App consolidated navigation and backward-compatible routes", () => {
     expect(links).toEqual([
       "Dashboard",
       "Messages",
+      "Pipelines",
       "Runs & Flows",
       "Prodtests",
       "Automation Library",

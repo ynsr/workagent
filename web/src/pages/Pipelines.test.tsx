@@ -13,7 +13,7 @@ const mockResumeMut = vi.fn()
 const mockConfirm = vi.fn()
 
 vi.mock("@/lib/queries", () => ({
-  usePipelines: (...args: unknown[]) => mockUsePipelines(...args),
+  usePipelines: (...args: unknown[]): unknown => mockUsePipelines(...args),
   usePausePipeline: () => ({ mutateAsync: mockPauseMut, isPending: false }),
   useResumePipeline: () => ({ mutateAsync: mockResumeMut, isPending: false }),
   useApprovePipelineGate: () => ({ mutateAsync: mockApproveMut, isPending: false }),
@@ -127,10 +127,11 @@ describe("Pipelines page", () => {
         expect.objectContaining({
           force: true,
           destructive: true,
-          title: expect.stringContaining("Finished Pipe"),
-          description: expect.stringContaining("pipe_done"),
         }),
       )
+      const confirmArg = mockConfirm.mock.calls[0]?.[0] as { title?: string; description?: string } | undefined
+      expect(confirmArg?.title).toContain("Finished Pipe")
+      expect(confirmArg?.description).toContain("pipe_done")
       expect(mockDeleteMut).toHaveBeenCalledWith("pipe_done")
     })
   })

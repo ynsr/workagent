@@ -175,13 +175,12 @@ export function PipelineTemplates() {
               icon={<Layers className="size-5" />}
               title="No pipeline templates yet"
               description="Save a reusable multi-wave pipeline spec to launch coordinated work faster."
-              action={
-                <Button size="sm" onClick={openCreate}>
-                  <Plus className="size-3.5" />
-                  New template
-                </Button>
-              }
-            />
+            >
+              <Button size="sm" onClick={openCreate}>
+                <Plus className="size-3.5" />
+                New template
+              </Button>
+            </EmptyState>
           ) : (
             <div className="divide-y divide-border/70 rounded-md border border-border/70 bg-card">
               {templates.map((tpl) => {

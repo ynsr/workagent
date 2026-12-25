@@ -15,7 +15,7 @@ vi.mock("@/lib/queries", () => ({
   useCandidatesIssues: () => ({ data: { issues: [] } }),
   useFlowTemplates: () => ({ data: { templates: [{ label: "impl", name: "Implement" }] } }),
   useActions: () => ({ data: { actions: [] } }),
-  usePipelineTemplates: () => mockUsePipelineTemplates(),
+  usePipelineTemplates: (): unknown => mockUsePipelineTemplates(),
   usePipeline: () => ({ data: undefined }),
   useCreatePipeline: () => ({ mutateAsync: mockCreateMut, isPending: false }),
   useCreatePipelineTemplate: () => ({ mutateAsync: mockSaveTplMut, isPending: false }),
@@ -140,7 +140,7 @@ describe("PipelineBuilder page", () => {
   it("preloads template from ?template=demo query param", async () => {
     renderBuilder("/pipelines/new?template=demo")
     await waitFor(() => {
-      expect((screen.getByLabelText(/Pipeline name/i) as HTMLInputElement).value).toBe(
+      expect(screen.getByLabelText<HTMLInputElement>(/Pipeline name/i).value).toBe(
         "Demo From Template",
       )
     })

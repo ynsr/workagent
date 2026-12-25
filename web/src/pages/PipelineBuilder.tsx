@@ -2,10 +2,14 @@ import { useEffect, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { toast } from "sonner"
 import { PageHeader } from "@/components/PageHeader"
+import { PipelinePreflightCard } from "@/components/PipelinePreflightCard"
+import { PipelineWaveEditor } from "@/components/PipelineWaveEditor"
 import {
-  PipelineWaveEditor,
-  type BuilderWave,
-} from "@/components/PipelineWaveEditor"
+  builderToSpec,
+  defaultBuilderState,
+  specToBuilder,
+  type BuilderState,
+} from "@/lib/pipelineBuilderSpec"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -46,153 +50,11 @@ import {
   usePipelineTemplates,
 } from "@/lib/queries"
 
-interface BuilderState {
-  name: string
-  on_failure: string
-  max_concurrency: number
-  max_per_repo: number
-  waves: BuilderWave[]
-}
-
-function defaultState(): BuilderState {
-  return {
-    name: "New pipeline",
-    on_failure: "continue-independent",
-    max_concurrency: 4,
-    max_per_repo: 2,
-    waves: [
-      {
-        uid: "wave_init_0",
-        name: "wave-0",
-        on_failure: "",
-        approval_gate: false,
-        approval_message: "",
-        pre_wave: "",
-        post_wave: "",
-        items: [
-          {
-            uid: "item_init_0",
-            id: "w0_i0",
-            kind: "action",
-            template: "",
-            action: "review",
-            ref: "",
-            depends_on: "",
-            run_mode: "",
-            extra_prompt: "",
-          },
-        ],
-      },
-    ],
-  }
-}
-
-function builderToSpec(st: BuilderState): Record<string, unknown> {
-  return {
-    name: st.name.trim() || "pipeline",
-    on_failure: st.on_failure || "continue-independent",
-    max_concurrency: Number(st.max_concurrency) || 4,
-    max_per_repo: Number(st.max_per_repo) || 2,
-    waves: st.waves.map((w, wi) => {
-      const waveObj: Record<string, unknown> = {
-        name: w.name.trim() || `wave-${wi}`,
-        items: w.items.map((it) => {
-          const itemObj: Record<string, unknown> = {
-            id: it.id.trim(),
-            kind: it.kind,
-            ref: it.ref.trim(),
-          }
-          if (it.kind === "flow") itemObj.template = it.template.trim()
-          else itemObj.action = it.action.trim()
-          const deps = it.depends_on
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean)
-          if (deps.length > 0) itemObj.depends_on = deps
-          if (it.run_mode) itemObj.run_mode = it.run_mode
-          if (it.extra_prompt.trim()) itemObj.extra_prompt = it.extra_prompt.trim()
-          return itemObj
-        }),
-      }
-      if (w.on_failure) waveObj.on_failure = w.on_failure
-      if (w.approval_gate) {
-        waveObj.approval_gate = w.approval_message.trim()
-          ? { message: w.approval_message.trim() }
-          : true
-      }
-      const pre = w.pre_wave
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean)
-      if (pre.length > 0) waveObj.pre_wave = pre
-      const post = w.post_wave
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean)
-      if (post.length > 0) waveObj.post_wave = post
-      return waveObj
-    }),
-  }
-}
-
-function specToBuilder(raw: Record<string, unknown>): BuilderState {
-  const rawWaves = Array.isArray(raw.waves) ? raw.waves : []
-  const waves: BuilderWave[] = rawWaves.map((w, wi) => {
-    const obj = (w && typeof w === "object" ? w : {}) as Record<string, unknown>
-    const rawItems = Array.isArray(obj.items) ? obj.items : []
-    const gate = obj.approval_gate
-    const gateBool = Boolean(gate)
-    const gateMsg =
-      gate && typeof gate === "object" && typeof (gate as Record<string, unknown>).message === "string"
-        ? String((gate as Record<string, unknown>).message)
-        : ""
-    const hooksToStr = (h: unknown): string => {
-      if (typeof h === "string") return h
-      if (!Array.isArray(h)) return ""
-      return h
-        .map((e) => (typeof e === "string" ? e : e && typeof e === "object" ? String((e as Record<string, unknown>).cmd ?? "") : ""))
-        .filter(Boolean)
-        .join("\n")
-    }
-    return {
-      uid: `wave_${wi}_${Math.random().toString(36).slice(2, 6)}`,
-      name: String(obj.name || `wave-${wi}`),
-      on_failure: String(obj.on_failure || ""),
-      approval_gate: gateBool,
-      approval_message: gateMsg,
-      pre_wave: hooksToStr(obj.pre_wave),
-      post_wave: hooksToStr(obj.post_wave),
-      items: rawItems.map((ri, ii) => {
-        const it = (ri && typeof ri === "object" ? ri : {}) as Record<string, unknown>
-        const deps = Array.isArray(it.depends_on) ? it.depends_on.map(String).join(", ") : ""
-        return {
-          uid: `item_${wi}_${ii}_${Math.random().toString(36).slice(2, 6)}`,
-          id: String(it.id || `w${wi}_i${ii}`),
-          kind: it.kind === "flow" ? "flow" : "action",
-          template: String(it.template || ""),
-          action: String(it.action || "review"),
-          ref: String(it.ref || ""),
-          depends_on: deps,
-          run_mode: String(it.run_mode || ""),
-          extra_prompt: String(it.extra_prompt || ""),
-        }
-      }),
-    }
-  })
-  return {
-    name: String(raw.name || "Pipeline"),
-    on_failure: String(raw.on_failure || "continue-independent"),
-    max_concurrency: Number(raw.max_concurrency ?? 4),
-    max_per_repo: Number(raw.max_per_repo ?? 2),
-    waves: waves.length > 0 ? waves : defaultState().waves,
-  }
-}
-
 export function PipelineBuilder() {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
-  const tplParam = searchParams.get("template") || ""
-  const fromParam = searchParams.get("from") || ""
+  const tplParam = searchParams.get("template") ?? ""
+  const fromParam = searchParams.get("from") ?? ""
 
   const flowTemplatesQ = useFlowTemplates()
   const actionsQ = useActions()
@@ -202,7 +64,7 @@ export function PipelineBuilder() {
   const createMut = useCreatePipeline()
   const saveTemplateMut = useCreatePipelineTemplate()
 
-  const [state, setState] = useState<BuilderState>(() => defaultState())
+  const [state, setState] = useState<BuilderState>(() => defaultBuilderState())
   const [loadedSource, setLoadedSource] = useState("")
   const [activeTab, setActiveTab] = useState<"visual" | "raw">("visual")
   const [rawText, setRawText] = useState("")
@@ -538,37 +400,7 @@ export function PipelineBuilder() {
         </div>
       ) : null}
 
-      {preview ? (
-        <div className="space-y-2 rounded-md border border-border/70 bg-card p-3.5 text-xs">
-          <div className="font-medium text-foreground">
-            Preflight preview ({preview.waves.length} waves)
-          </div>
-          {preview.warnings.length > 0 ? (
-            <ul className="list-disc space-y-0.5 pl-4 text-status-needs-you">
-              {preview.warnings.map((w, i) => (
-                <li key={i}>{w}</li>
-              ))}
-            </ul>
-          ) : null}
-          <div className="divide-y divide-border/70 rounded border border-border/70">
-            {preview.waves.map((w) => (
-              <div key={w.wave_index} className="px-2.5 py-2">
-                <div className="font-medium text-foreground">
-                  Wave {w.wave_index}: {w.name}
-                </div>
-                <div className="mt-1 space-y-0.5 text-muted-foreground">
-                  {w.items.map((it) => (
-                    <div key={it.id} className="font-mono">
-                      {it.id} · {it.kind} · {it.canonical_target || it.ref}
-                      {it.repo_key ? ` (${it.repo_key})` : ""}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
+      {preview ? <PipelinePreflightCard preview={preview} /> : null}
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <Button

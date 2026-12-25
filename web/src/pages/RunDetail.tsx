@@ -60,6 +60,7 @@ import { RunResumeActions } from "@/components/RunActions"
 import { RunRerunMenu } from "@/components/RunRerunMenu"
 import { AcpTranscript } from "@/components/AcpTranscript"
 import { SpawnedWorkersCard } from "@/components/SpawnedWorkersCard"
+import { LinkedPipelinesCard } from "@/components/LinkedPipelinesCard"
 import { GmdSummaryCard } from "@/components/GmdSummaryCard"
 import { QuestionCard } from "@/components/QuestionCard"
 
@@ -632,6 +633,8 @@ export function RunDetail() {
           </Button>
         </div>
       ) : null}
+
+      <LinkedPipelinesCard runId={run.id} />
 
       {hasAcp && viewMode === "structured" ? (
         <AcpTranscript

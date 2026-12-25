@@ -7,6 +7,9 @@ import { Dashboard } from "@/pages/Dashboard"
 import { Login } from "@/pages/Login"
 import { Messages } from "@/pages/Messages"
 import { NotFound } from "@/pages/NotFound"
+import { PipelineBuilder } from "@/pages/PipelineBuilder"
+import { PipelineDetail } from "@/pages/PipelineDetail"
+import { Pipelines } from "@/pages/Pipelines"
 import { Prodtests } from "@/pages/Prodtests"
 import { ReposAndTrackers } from "@/pages/ReposAndTrackers"
 import { RunDetail } from "@/pages/RunDetail"
@@ -61,6 +64,10 @@ export default function App() {
         <Route path="message-launch" element={<Messages initialLaunchOpen />} />
         <Route path="prodtests" element={<Prodtests />} />
         <Route path="prodtest-launch" element={<Prodtests initialLaunchOpen />} />
+        <Route path="pipelines" element={<Pipelines />} />
+        <Route path="pipelines/new" element={<PipelineBuilder />} />
+        <Route path="pipelines/:pipelineId" element={<PipelineDetail />} />
+        <Route path="pipeline-templates" element={<LegacyTabRedirect to="/library" tab="pipeline-templates" />} />
         <Route path="runs" element={<RunsAndFlows />} />
         <Route path="runs/:runId" element={<RunDetail />} />
         <Route path="worktrees/:ref" element={<WorktreeWorkspace />} />

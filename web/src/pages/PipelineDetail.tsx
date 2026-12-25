@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { ArtifactReaderDialog } from "@/components/ArtifactReaderDialog"
 import { PipelineDagOverview } from "@/components/PipelineDagOverview"
+import { PipelineDetailBanners } from "@/components/PipelineDetailBanners"
 import { PipelineLogDrawer } from "@/components/PipelineLogDrawer"
 import { PipelineRetryDialog } from "@/components/PipelineRetryDialog"
 import { PipelineWaveAccordion } from "@/components/PipelineWaveAccordion"
@@ -11,14 +12,13 @@ import {
   RefreshOverlay,
   TableSkeleton,
 } from "@/components/StatusFeedback"
-import { StatusGlyph, StatusLabel } from "@/components/StatusGlyph"
+import { StatusLabel } from "@/components/StatusGlyph"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   ArrowLeft,
   Ban,
   Check,
-  CircleAlert,
   Copy,
   FileText,
   Network,
@@ -26,7 +26,6 @@ import {
   Play,
   RotateCcw,
   ScrollText,
-  SquareTerminal,
   Trash2,
 } from "@/components/ui/icon"
 import { Tooltip } from "@/components/ui/tooltip"
@@ -59,7 +58,7 @@ export function PipelineDetail() {
   const pipelineQ = usePipeline(pipelineId)
   const pipeline = pipelineQ.data?.pipeline
 
-  const summaryArtifactQ = useArtifactDetail(pipeline?.summary_artifact_id || null)
+  const summaryArtifactQ = useArtifactDetail(pipeline?.summary_artifact_id ?? null)
 
   const pauseMut = usePausePipeline()
   const resumeMut = useResumePipeline()
@@ -410,63 +409,12 @@ export function PipelineDetail() {
         </div>
       </div>
 
-      {pipeline.status === "waiting_approval" ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-needs-you/40 bg-status-needs-you/5 px-3.5 py-2.5 text-sm">
-          <div className="flex items-center gap-2">
-            <CircleAlert className="size-4 shrink-0 text-status-needs-you" />
-            <span>
-              Waiting for approval gate on{" "}
-              <span className="font-medium">
-                {waitingWaveObj
-                  ? `Wave ${waitingWaveObj.wave_index} (${waitingWaveObj.name})`
-                  : `wave ${pipeline.waiting_gate_wave ?? 0}`}
-              </span>
-              .
-            </span>
-          </div>
-          <Button size="xs" disabled={approveMut.isPending} onClick={() => void handleApproveGate()}>
-            <Check className="size-3" />
-            Approve gate
-          </Button>
-        </div>
-      ) : null}
-
-      {pipeline.parent_run_id !== null ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/30 px-3.5 py-2 text-xs">
-          <div className="flex items-center gap-2">
-            <SquareTerminal className="size-3.5 text-muted-foreground" />
-            <span className="text-muted-foreground">Supervising orchestrator</span>
-            {pipeline.parent_run ? (
-              <>
-                <StatusGlyph
-                  tone={
-                    pipeline.parent_run.state === "running"
-                      ? "working"
-                      : pipeline.parent_run.state === "failed"
-                        ? "failed"
-                        : "done"
-                  }
-                />
-                <span className="font-medium text-foreground">
-                  {pipeline.parent_run.command}
-                </span>
-              </>
-            ) : null}
-            <span className="font-mono text-muted-foreground">
-              db-{pipeline.parent_run_id}
-            </span>
-          </div>
-          <Button asChild size="xs" variant="quiet">
-            <Link to={`/runs/db-${pipeline.parent_run_id}`}>Open orchestrator run</Link>
-          </Button>
-        </div>
-      ) : null}
-
-      {pipeline.error ? (
-        <div className="rounded-md border border-destructive/40 bg-destructive/5 px-3.5 py-2 text-xs text-destructive">
-          {pipeline.error}
-        </div>
-      ) : null}
+      <PipelineDetailBanners
+        pipeline={pipeline}
+        waitingWaveObj={waitingWaveObj}
+        approvingGate={approveMut.isPending}
+        onApproveGate={() => void handleApproveGate()}
+      />
 
       {showDag && pipeline.edges.length > 0 ? (
         <PipelineDagOverview

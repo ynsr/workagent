@@ -54,9 +54,7 @@ export function PipelineItemRow({
 
   const outWorktree =
     (typeof item.outputs?.worktree_ref === "string" && item.outputs.worktree_ref) ||
-    item.flow?.worktree_ref ||
-    item.canonical_target ||
-    ""
+    (item.flow?.worktree_ref ?? item.canonical_target ?? "")
   const outPrUrl =
     typeof item.outputs?.pr_url === "string" && item.outputs.pr_url.startsWith("http")
       ? item.outputs.pr_url
@@ -64,8 +62,12 @@ export function PipelineItemRow({
   const runId = item.run_id ?? item.run?.id ?? null
   const specLabel =
     item.kind === "flow"
-      ? String(item.spec?.template || "inline flow")
-      : String(item.spec?.action || "action")
+      ? typeof item.spec?.template === "string" && item.spec.template
+        ? item.spec.template
+        : "inline flow"
+      : typeof item.spec?.action === "string" && item.spec.action
+        ? item.spec.action
+        : "action"
   const elapsed = formatPipelineElapsed(item.started_at, item.finished_at, nowMs)
 
   const handleConfirmSkip = async () => {
