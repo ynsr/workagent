@@ -191,6 +191,25 @@ def test_mint_orchestrator_uri_omp_agy_gmd_and_unknown(isolated_config):
     assert mint_orchestrator_uri("unknown", scope="pipeline-pipe_4") == ""
 
 
+def test_mint_orchestrator_uri_agy_falls_back_to_agy_binary(isolated_config, monkeypatch):
+    from workagent.notify_service import mint_orchestrator_uri
+
+    monkeypatch.setattr(
+        "workagent.notify_service.shutil.which",
+        lambda name: "/usr/bin/agy" if name == "agy" else None,
+    )
+    seen: list[list[str]] = []
+
+    def _runner(argv, **kwargs):
+        seen.append(list(argv))
+        out = json.dumps({"event": "init", "conversation_id": "fallback-conv-789"}) + "\n"
+        return subprocess.CompletedProcess(argv, returncode=0, stdout=out, stderr="")
+
+    assert mint_orchestrator_uri("agy", scope="pipeline-pipe_fb", runner=_runner) == "agy://conversation/fallback-conv-789"
+    assert len(seen) == 1
+    assert seen[0][0] == "/usr/bin/agy"
+
+
 def test_resolve_or_auto_mint_orchestrator_uri_policy(isolated_config):
     from workagent import store_sqlite as sq
     from workagent.notify_service import resolve_or_auto_mint_orchestrator_uri

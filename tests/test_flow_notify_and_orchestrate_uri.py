@@ -544,3 +544,94 @@ def test_standalone_flow_paused_exit_2_does_not_notify_failed(isolated_config, m
     assert top_runs[0]["exit_code"] == 2
 
     assert events == []
+
+
+def test_standalone_flow_exit_2_system_exit_notifies_failed(isolated_config, monkeypatch):
+    from typer.testing import CliRunner
+    from workagent import store, store_sqlite as sq
+
+    events = []
+    monkeypatch.setattr(
+        "workagent.notify_service.dispatch_notification_async",
+        lambda **kw: events.append(kw) or {"id": 1, "status": "pending"},
+    )
+
+    def _sys_exit2(*a, **k):
+        raise SystemExit(2)
+
+    cli_mod, db = _setup_standalone_flow(monkeypatch, step_fn=_sys_exit2)
+    res = CliRunner().invoke(
+        cli_mod.app,
+        ["flow", "run", "t388", "wt-388", "--notify-orchestrator", "omp://session/orch-388"],
+    )
+    assert res.exit_code == 2
+
+    flows = store.list_flows(include_deleted_worktrees=True)
+    assert len(flows) == 1
+    assert flows[0]["status"] == "failed"
+
+    runs = sq.list_runs(db, limit=10, include_deleted_worktrees=True)
+    top_runs = [r for r in runs if r["command"] == "flow"]
+    assert len(top_runs) == 1
+    assert top_runs[0]["state"] == "failed"
+    assert top_runs[0]["exit_code"] == 2
+
+    assert len(events) == 1
+    assert events[0]["event"] == "failed"
+    assert events[0]["flow_id"] == flows[0]["id"]
+
+
+def test_standalone_flow_exit_2_outer_harness_error_notifies_failed(isolated_config, monkeypatch):
+    from typer.testing import CliRunner
+    from workagent import store, store_sqlite as sq
+    from workagent.errors import HarnessError
+
+    events = []
+    monkeypatch.setattr(
+        "workagent.notify_service.dispatch_notification_async",
+        lambda **kw: events.append(kw) or {"id": 1, "status": "pending"},
+    )
+
+    step_done = False
+
+    def _ok_step(*a, **k):
+        nonlocal step_done
+        step_done = True
+        return {"status": "ok"}
+
+    cli_mod, db = _setup_standalone_flow(monkeypatch, step_fn=_ok_step)
+    tpl_with_post = {
+        "label": "t388",
+        "name": "T388",
+        "steps": [{"kind": "sync", "config": {}}],
+        "post_execution": "echo post",
+    }
+    monkeypatch.setattr("workagent.store.get_template", lambda l: tpl_with_post)
+
+    def _post_load_links(**k):
+        if step_done:
+            raise HarnessError("post check needs user action", exit_code=2)
+        return {}
+
+    monkeypatch.setattr("workagent.store.load_links", _post_load_links)
+
+    res = CliRunner().invoke(
+        cli_mod.app,
+        ["flow", "run", "t388", "wt-388", "--notify-orchestrator", "omp://session/orch-388"],
+    )
+    assert res.exit_code == 2
+
+    flows = store.list_flows(include_deleted_worktrees=True)
+    assert len(flows) == 1
+    assert flows[0]["status"] == "failed"
+
+    runs = sq.list_runs(db, limit=10, include_deleted_worktrees=True)
+    top_runs = [r for r in runs if r["command"] == "flow"]
+    assert len(top_runs) == 1
+    assert top_runs[0]["state"] == "failed"
+    assert top_runs[0]["exit_code"] == 2
+
+    assert len(events) == 1
+    assert events[0]["event"] == "failed"
+    assert events[0]["flow_id"] == flows[0]["id"]
+    assert "post check needs user action" in events[0]["message"]

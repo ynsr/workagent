@@ -420,7 +420,7 @@ def mint_orchestrator_uri(
 
             h = backend.get_harness(AgyAcpHarness.name)
             candidate = getattr(h, "binary", "") or AgyAcpHarness.binary
-            binary = shutil.which(candidate) or candidate
+            binary = shutil.which(candidate) or shutil.which(AgyAcpHarness.name) or candidate
         except Exception:
             binary = shutil.which(AgyAcpHarness.binary) or shutil.which(AgyAcpHarness.name) or AgyAcpHarness.binary
         prompt = bootstrap_prompt or (
