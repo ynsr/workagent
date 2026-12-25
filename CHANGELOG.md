@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Add native multi-wave pipeline orchestration engine, CLI, templates, and REST API [365]
 - Add GitLab-style retried flow step runs and interactive harness-session resume with attempt history and recovery UI [364]
 - Move active repo selector into sidebar and scope non-admin pages [363]
 - Add rollback action and flow step for release-able repos via gitsmith [362]

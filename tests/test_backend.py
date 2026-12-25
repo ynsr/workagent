@@ -131,6 +131,16 @@ def test_prompt_non_plan_mode_points_at_spec_files():
     assert "Plan mode: true" not in p
 
 
+def test_prompt_for_issue_includes_opening_pull_requests_skill():
+    """Issue #365: prompt_for_issue always references opening-pull-requests."""
+    normal = backend.prompt_for_issue("T", "B", "o/r#22", worktree="/wt", branch="feat/x")
+    assert "When opening or updating a PR/MR, use the opening-pull-requests skill." in normal
+    plan = backend.prompt_for_issue("T", "B", "o/r#22", worktree="/wt", branch="feat/x", plan_mode=True)
+    assert "When opening or updating a PR/MR, use the opening-pull-requests skill." in plan
+    gmd = backend.prompt_for_issue("T", "B", "o/r#22", worktree="/wt", branch="feat/x", harness="gmd")
+    assert "When opening or updating a PR/MR, use the @opening-pull-requests skill." in gmd
+
+
 def test_omp_session_file_routes_via_resume(tmp_path):
     from workagent.acp_harness import OmpAcpHarness
     real = tmp_path / "x.jsonl"
