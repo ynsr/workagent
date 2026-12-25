@@ -171,6 +171,22 @@ describe("useServerEvents", () => {
       expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.trackers })
       expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.trackerDomains })
       expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.worktreeTimeline("jira:IPG-1") })
+
+      for (const table of ["pipelines", "pipeline_waves", "pipeline_items"]) {
+        spy.mockClear()
+        act(() => {
+          es.emit("change", { seq: 20, table, row_key: "pipe_abc", op: "update", created_at: 20 })
+          vi.advanceTimersByTime(200)
+        })
+        expect(spy).toHaveBeenCalledWith({ queryKey: ["pipelines"] })
+      }
+
+      spy.mockClear()
+      act(() => {
+        es.emit("change", { seq: 21, table: "pipeline_templates", row_key: "tpl", op: "update", created_at: 21 })
+        vi.advanceTimersByTime(200)
+      })
+      expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.pipelineTemplates })
     } finally {
       vi.useRealTimers()
     }
