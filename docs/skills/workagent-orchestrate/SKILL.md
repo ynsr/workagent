@@ -10,7 +10,7 @@ description: Use when acting as a workagent multi-worktree orchestrator decompos
 - `GOAL` (required): High-level goal to decompose and coordinate.
 - `TARGET_REPOS` (optional): List of target repository names and paths.
 
-## Role & Environment
+## Instructions
 
 Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, decompose `{{GOAL}}` into independent tasks/issues/branches (grouping into parallel waves and sequential dependencies), and coordinate worker runs in their own worktrees.
 
@@ -114,3 +114,14 @@ workagent flow run workagent_start_to_cleanup OWNER/REPO#123 \
 - Avoid passing `--effort` to models that do not support effort levels (check ACP/config capabilities first).
 - Use `plan: true` + `run_mode: "terminal"` on `start` for architectural issues that require interactive brainstorming/grilling so the spec & plan PR is approved and merged before launching the implementation wave.
 - Group independent issues into parallel waves, and fast-forward `main` (`git pull --ff-only` / `workagent repo pull`) before launching dependent downstream waves.
+
+## 5. Triaging Worker Open Risks & Next Steps
+
+Before advancing a flow, merging a PR, or launching dependent waves, inspect every `Open Risks` and `Next Steps` item reported by a worker and act by priority instead of blindly deferring them:
+
+- **P0 — Blocker / Correctness / Security / Downstream Contract:** Security issues (e.g., unescaped shell interpolation), broken acceptance criteria, silent no-op flags, missing IDs/state required by downstream waves, or failing tests on the branch or `main`.
+  - **Action:** Fix **before** merging. Dispatch a focused follow-up pass in the same worktree (`workagent adhoc <ref> --prompt "..." --yes`)—or fix pre-existing baseline failures directly on `main` if they block CI/cleanup—verify tests pass, then resume the flow (`review` → `fix_comments` → `sync --rebase` → `cleanup`).
+- **P1 — Reliability / Performance / Localized CLI or API Gaps:** Blocking I/O in async handlers, unhonored control flags (e.g., `--no-detach`), or partial wiring in files already touched by the PR.
+  - **Action:** Bundle into the same pre-merge follow-up pass when small or localized. If large or cross-cutting, file a tracked issue and mark it as a dependency before starting dependent waves.
+- **P2 — Non-Blocking Cleanup / Future Enhancements:** Refactors, optional polish, or out-of-scope improvements that do not affect current wave contracts or downstream issues.
+  - **Action:** Do not block merge. Record as a tracked follow-up issue (or PR note) and proceed with the current flow and next wave.
