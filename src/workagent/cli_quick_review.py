@@ -30,7 +30,7 @@ def _expand_file_args(raw_values: list[str] | None) -> list[Path]:
 
 def _print_human(result: dict) -> None:
     if result.get("dry_run"):
-        print(f"dry_run: true")
+        print("dry_run: true")
         print(f"review_type: {result['review_type']}")
         print(f"harness: {result['harness']}")
         if result.get("model"):
@@ -74,7 +74,7 @@ def quick_review_cmd(
     harness: Optional[str] = typer.Option(None, "--harness", help="Harness override (agy, omp, gmd)."),
     model: Optional[str] = typer.Option(None, "--model", help="Model override."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort/thinking level override."),
-    gmd_mode: Optional[str] = typer.Option(None, "--mode", help="gmd ask --mode override (default: fast)."),
+    gmd_mode: Optional[str] = typer.Option(None, "--mode", help="gmd ask --mode override (default: chat; 'fast' aliases 'chat')."),
     timeout_s: Optional[int] = typer.Option(None, "--timeout", help="Timeout in seconds (default: 120)."),
     max_bytes: Optional[int] = typer.Option(None, "--max-bytes", help="Max bundled prompt bytes (default: 100000)."),
     fail_on_changes: bool = typer.Option(False, "--fail-on-changes", help="Exit 1 when verdict is changes_requested."),

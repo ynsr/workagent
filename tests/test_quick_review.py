@@ -41,7 +41,36 @@ def test_build_bundle_truncates_oversized_files(tmp_path: Path):
     bundle, meta = qr.build_bundle("spec-plan", files=[big], max_bytes=3_000)
     assert meta["truncated"] is True
     assert "[TRUNCATED:" in bundle
-    assert meta["bundle_bytes"] <= 3_500
+    assert meta["bundle_bytes"] <= 3_000
+
+
+def test_build_bundle_multisection_budget_and_dynamic_fence(tmp_path: Path):
+    small = tmp_path / "small.md"
+    big = tmp_path / "big.md"
+    small.write_text("tiny\n", encoding="utf-8")
+    big.write_text("```python\nprint('hi')\n```\n" + ("B" * 8_000), encoding="utf-8")
+
+    bundle, meta = qr.build_bundle("spec-plan", files=[small, big], max_bytes=3_000)
+    assert meta["truncated"] is True
+    assert meta["bundle_bytes"] <= 3_000
+    assert "````" in bundle
+
+    # Small section with fenced code block stays intact and gets a 4-backtick outer fence
+    bundle_ok, meta_ok = qr.build_bundle("spec-plan", files=[small, tmp_path / "big.md"], max_bytes=20_000)
+    assert meta_ok["truncated"] is False
+    assert "````\n```python" in bundle_ok
+
+
+def test_truncate_utf8_reports_actual_kept_bytes():
+    text = "X" * 5_000
+    clipped, did_clip = qr._truncate_utf8(text, 200)
+    assert did_clip is True
+    assert len(clipped.encode("utf-8")) <= 200
+    assert "[TRUNCATED: showing " in clipped
+    # Tiny budget smaller than marker still respects budget
+    tiny, did_tiny = qr._truncate_utf8(text, 10)
+    assert did_tiny is True
+    assert len(tiny.encode("utf-8")) <= 10
 
 
 def test_build_bundle_missing_file_raises_usage(tmp_path: Path):
@@ -97,7 +126,7 @@ def test_quick_review_config_defaults_and_normalization(isolated_config: Path):
         "harness": "",
         "model": "",
         "effort": "",
-        "gmd_mode": "fast",
+        "gmd_mode": "chat",
         "timeout_s": 120,
         "max_bytes": 100_000,
     }
@@ -113,6 +142,7 @@ def test_quick_review_config_defaults_and_normalization(isolated_config: Path):
     loaded = store.quick_review_config()
     assert loaded["harness"] == "gmd"
     assert loaded["model"] == "Hydrogen"
+    assert loaded["gmd_mode"] == "chat"
     assert loaded["timeout_s"] == 120
     assert loaded["max_bytes"] == 50_000
 
@@ -170,11 +200,24 @@ def test_build_quick_argv_all_harnesses(monkeypatch):
         "gmd", prompt_text="hello", bundle_path="/tmp/b.md", model="Hydrogen", effort="low",
         gmd_mode="fast", timeout_s=90, dry_run=False,
     )
-    assert gmd_argv[:8] == ["gmd", "ask", "--headless", "--no-prefix", "--mode", "fast", "--file", "/tmp/b.md"]
+    assert gmd_argv[:8] == ["gmd", "ask", "--headless", "--no-prefix", "--mode", "chat", "--file", "/tmp/b.md"]
     assert "--json" in gmd_argv
     assert "--timeout" in gmd_argv and "90" in gmd_argv
     assert "--model" in gmd_argv and "Hydrogen" in gmd_argv
     assert "--thinking-level" in gmd_argv and "low" in gmd_argv
+
+    gmd_task_argv = qr.build_quick_argv(
+        "gmd", prompt_text="hello", bundle_path="/tmp/b.md", model="Hydrogen", effort="low",
+        gmd_mode="task", timeout_s=90, dry_run=False,
+    )
+    assert "--mode" in gmd_task_argv and "task" in gmd_task_argv
+    assert "--thinking-level" not in gmd_task_argv
+
+    with pytest.raises(HarnessError) as bad_mode:
+        qr.build_quick_argv(
+            "gmd", prompt_text="hello", bundle_path="/tmp/b.md", gmd_mode="bogus"
+        )
+    assert bad_mode.value.exit_code == 2
 
 
 def test_extract_response_text_formats():
@@ -234,12 +277,21 @@ def test_parse_verdict_variants():
         qr.parse_verdict('{"verdict": "maybe"}')
     assert exc2.value.exit_code == 1
 
-    # Blank strings in list fields should normalize to empty lists
-    blank = qr.parse_verdict('{"contradictions": "", "blockers": ["   "], "suggestions": false}')
+    # Blank strings, None, and False in list fields should normalize out
+    blank = qr.parse_verdict('{"contradictions": "", "blockers": ["   ", null, false], "suggestions": false}')
     assert blank["verdict"] == "approved"
     assert blank["contradictions"] == []
     assert blank["blockers"] == []
     assert blank["suggestions"] == []
+
+    # Earlier non-verdict JSON fenced block must be skipped in favor of the verdict object
+    prefixed = (
+        "Example payload:\n```json\n{\"foo\": \"bar\"}\n```\n"
+        "Actual review:\n```json\n"
+        "{\"verdict\": \"approved\", \"summary\": \"Clean.\", \"contradictions\": [], \"blockers\": [], \"suggestions\": []}\n"
+        "```\n"
+    )
+    assert qr.parse_verdict(prefixed)["verdict"] == "approved"
 
 
 def test_run_quick_review_timeout_and_nonzero_exit(tmp_path: Path, monkeypatch):
@@ -274,3 +326,40 @@ def test_run_quick_review_timeout_and_nonzero_exit(tmp_path: Path, monkeypatch):
         qr.run_quick_review("spec-plan", files=[spec], harness="omp")
     assert exc2.value.exit_code == 1
     assert "boom" in str(exc2.value)
+
+
+def test_run_quick_review_keyboard_interrupt_kills_pg_and_closes_pipes(tmp_path: Path, monkeypatch):
+    spec = tmp_path / "spec.md"
+    spec.write_text("# Spec\n", encoding="utf-8")
+    monkeypatch.setattr("workagent.backend.check_binary", lambda _b: None)
+
+    killed: list[int] = []
+    closed: list[str] = []
+
+    class _Pipe:
+        def __init__(self, name: str):
+            self._name = name
+
+        def close(self) -> None:
+            closed.append(self._name)
+
+    class _InterruptProc:
+        def __init__(self):
+            self.pid = 424242
+            self.returncode = None
+            self.stdout = _Pipe("stdout")
+            self.stderr = _Pipe("stderr")
+
+        def communicate(self, timeout=None):
+            raise KeyboardInterrupt()
+
+        def wait(self, timeout=None):
+            return -15
+
+    monkeypatch.setattr(qr.os, "killpg", lambda pid, _sig: killed.append(pid))
+    monkeypatch.setattr(qr.subprocess, "Popen", lambda *_a, **_kw: _InterruptProc())
+
+    with pytest.raises(KeyboardInterrupt):
+        qr.run_quick_review("spec-plan", files=[spec], harness="omp", timeout_s=5)
+    assert killed == [424242]
+    assert set(closed) == {"stdout", "stderr"}

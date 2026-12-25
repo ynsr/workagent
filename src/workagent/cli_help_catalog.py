@@ -115,7 +115,7 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
             "workagent quick-review --type task --diff HEAD~1..HEAD --spec plan.md --json",
         ),
         output_shape="json={verdict,summary,contradictions,blockers,suggestions,harness,elapsed_ms}",
-        env_vars="WORKAGENT_QUICK_REVIEW_HARNESS, WORKAGENT_QUICK_REVIEW_MODEL, WORKAGENT_QUICK_REVIEW_EFFORT, WORKAGENT_QUICK_REVIEW_GMD_MODE",
+        env_vars="WORKAGENT_QUICK_REVIEW_HARNESS, WORKAGENT_QUICK_REVIEW_MODEL, WORKAGENT_QUICK_REVIEW_EFFORT, WORKAGENT_QUICK_REVIEW_GMD_MODE, WORKAGENT_QUICK_REVIEW_TIMEOUT_S, WORKAGENT_QUICK_REVIEW_MAX_BYTES",
     ),
     "sync": HelpMeta(
         summary="Bring a worktree branch up to date with its base branch.",

@@ -155,7 +155,7 @@ def quick_review_config() -> dict:
         "harness": "",
         "model": "",
         "effort": "",
-        "gmd_mode": "fast",
+        "gmd_mode": "chat",
         "timeout_s": 120,
         "max_bytes": 100_000,
     }
@@ -166,7 +166,12 @@ def quick_review_config() -> dict:
     for key in ("harness", "model", "effort", "gmd_mode"):
         if raw.get(key) is not None:
             merged[key] = str(raw[key]).strip()
-    if not merged["gmd_mode"]:
+    mode = merged["gmd_mode"].lower()
+    if mode == "fast":
+        merged["gmd_mode"] = "chat"
+    elif mode:
+        merged["gmd_mode"] = mode
+    else:
         merged["gmd_mode"] = defaults["gmd_mode"]
     for key in ("timeout_s", "max_bytes"):
         if raw.get(key) is not None:

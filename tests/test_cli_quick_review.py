@@ -155,11 +155,35 @@ def test_cli_quick_review_dry_run_skips_subprocess(tmp_path: Path, monkeypatch):
     data = json.loads(res.output)
     assert data["dry_run"] is True
     assert data["harness"] == "gmd"
-    assert data["gmd_mode"] == "fast"
+    assert data["gmd_mode"] == "chat"
     assert "--headless" in data["command"]
-    assert "--mode" in data["command"] and "fast" in data["command"]
+    assert "--mode" in data["command"] and "chat" in data["command"]
     assert "--file" in data["command"]
     assert data["bundle_bytes"] > 0
+
+
+def test_cli_quick_review_resolves_relative_paths_against_workdir(tmp_path: Path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "spec.md").write_text("# Spec\nRelative path from workdir.\n" + ("W" * 100), encoding="utf-8")
+    caller = tmp_path / "caller"
+    caller.mkdir()
+    (caller / "spec.md").write_text("# Spec\nWrong file from cwd.\n", encoding="utf-8")
+    monkeypatch.chdir(caller)
+
+    def _fail_if_called(*_a, **_kw):
+        raise AssertionError("subprocess.Popen must not be called in --dry-run")
+
+    monkeypatch.setattr(qr.subprocess, "Popen", _fail_if_called)
+
+    res = runner.invoke(
+        cli.app,
+        ["quick-review", "--type", "spec-plan", "--files", "spec.md", "--workdir", str(repo), "--harness", "omp", "--dry-run", "--json"],
+    )
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.output)
+    assert data["dry_run"] is True
+    assert data["bundle_bytes"] > 1_100
 
 
 def test_cli_quick_review_human_output_and_usage_errors(tmp_path: Path, monkeypatch):
