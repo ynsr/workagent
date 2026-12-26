@@ -226,6 +226,57 @@ def test_flow_notify_auto_mints_only_on_failure_and_persists(isolated_config, mo
     assert events[-1]["uri"] == f"omp://session/auto-flow-{fid}"
 
 
+def test_flow_notify_threads_repo_and_worktree_context_to_mint(isolated_config, monkeypatch, tmp_path):
+    from workagent import store
+
+    repo_dir = tmp_path / "repo-a"
+    wt_dir = tmp_path / "wt-a"
+    repo_dir.mkdir()
+    wt_dir.mkdir()
+    monkeypatch.setattr(store, "load_repos", lambda: {"repo-a": {"path": str(repo_dir), "tool": "gh"}})
+    monkeypatch.setattr(
+        store,
+        "load_links",
+        lambda include_inactive=False, include_deleted=False: {
+            "github:o/r#5": {"repo": "repo-a", "branch": "feat/5", "worktree": str(wt_dir)}
+        },
+    )
+
+    seen_mint: list[dict] = []
+    monkeypatch.delenv("WORKAGENT_PIPELINE_ID", raising=False)
+    monkeypatch.setenv("WORKAGENT_AUTO_ORCHESTRATOR_HARNESS", "gmd")
+    monkeypatch.setattr(
+        "workagent.notify_service.dispatch_notification_async",
+        lambda **kw: {"id": 1, "status": "pending"},
+    )
+    monkeypatch.setattr(
+        "workagent.notify_service.mint_orchestrator_uri",
+        lambda harness, *, scope, repo_entries=None, workspace="": (
+            seen_mint.append({
+                "harness": harness,
+                "scope": scope,
+                "repo_entries": repo_entries,
+                "workspace": workspace,
+            })
+            or "gmd://chat/https://gemini.google.com/app/ctx-flow"
+        ),
+    )
+
+    flow = store.create_flow(
+        template_label="tpl",
+        worktree_ref="github:o/r#5",
+        repo_snapshot={"repo": "repo-a"},
+    )
+    res = cfr._maybe_emit_flow_notification(flow["id"], event="failed", error="boom")
+    assert res is not None
+    assert seen_mint == [{
+        "harness": "gmd",
+        "scope": f"flow-{flow['id']}",
+        "repo_entries": [("repo-a", str(repo_dir))],
+        "workspace": str(wt_dir),
+    }]
+
+
 def test_cli_harness_gmd_propagates_parent_run_id_and_updates_orch_uri(isolated_config, monkeypatch, tmp_path):
     from workagent import cli_harness as ch, store_sqlite as sq
 

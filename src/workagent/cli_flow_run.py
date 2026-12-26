@@ -395,6 +395,44 @@ def _resolve_flow_notify_uri(notify_orchestrator: str | None, parent_run_id: int
     return ""
 
 
+def _flow_notify_context(
+    flow_row: dict | None,
+    *,
+    repo_entries: list[tuple[str, str]] | None = None,
+    workspace: str = "",
+) -> tuple[list[tuple[str, str]], str]:
+    snap = (flow_row or {}).get("repo_snapshot")
+    repo_name = str(snap.get("repo") or "").strip() if isinstance(snap, dict) else ""
+    wt_ref = str((flow_row or {}).get("worktree_ref") or "").strip()
+    ws = (workspace or "").strip()
+    if wt_ref:
+        try:
+            link = store.load_links(include_deleted=True).get(wt_ref, {})
+            if isinstance(link, dict):
+                if not ws:
+                    ws = str(link.get("worktree") or "").strip()
+                if not repo_name:
+                    repo_name = str(link.get("repo") or "").strip()
+        except Exception:
+            pass
+    entries = repo_entries
+    if entries is None:
+        if repo_name:
+            path = ""
+            try:
+                info = store.load_repos().get(repo_name, {})
+                if isinstance(info, dict):
+                    path = str(info.get("path") or "").strip()
+            except Exception:
+                path = ""
+            entries = [(repo_name, path)]
+            if not ws and path:
+                ws = path
+        else:
+            entries = []
+    return entries, ws
+
+
 def _maybe_emit_flow_notification(
     flow_id: int,
     *,
@@ -404,6 +442,8 @@ def _maybe_emit_flow_notification(
     error: str = "",
     timeout_kind: str = "",
     run_id: int | None = None,
+    repo_entries: list[tuple[str, str]] | None = None,
+    workspace: str = "",
 ) -> dict | None:
     """Emit a standalone flow lifecycle notification unless suppressed by a parent pipeline."""
     import os as _os
@@ -420,19 +460,27 @@ def _maybe_emit_flow_notification(
         if event not in enabled:
             return None
 
+        _flow_row = None
+        try:
+            _flow_row = store.get_flow(int(flow_id), include_deleted_worktrees=True)
+        except Exception:
+            _flow_row = None
+
         existing_uri = (notify_uri or "").strip()
-        if not existing_uri:
-            try:
-                _flow_row = store.get_flow(int(flow_id), include_deleted_worktrees=True)
-                _snap = (_flow_row or {}).get("repo_snapshot")
-                if isinstance(_snap, dict):
-                    existing_uri = str(_snap.get("notify_orchestrator_uri") or "").strip()
-            except Exception:
-                existing_uri = ""
+        if not existing_uri and isinstance(_flow_row, dict):
+            _snap = _flow_row.get("repo_snapshot")
+            if isinstance(_snap, dict):
+                existing_uri = str(_snap.get("notify_orchestrator_uri") or "").strip()
+
+        resolved_repos, resolved_workspace = _flow_notify_context(
+            _flow_row,
+            repo_entries=repo_entries,
+            workspace=workspace,
+        )
 
         def _persist(new_uri: str) -> None:
-            _flow_row = store.get_flow(int(flow_id), include_deleted_worktrees=True)
-            _snap = dict((_flow_row or {}).get("repo_snapshot") or {})
+            _cur_row = store.get_flow(int(flow_id), include_deleted_worktrees=True)
+            _snap = dict((_cur_row or {}).get("repo_snapshot") or {})
             _snap["notify_orchestrator_uri"] = new_uri
             store.update_flow(int(flow_id), repo_snapshot=_snap)
 
@@ -442,6 +490,8 @@ def _maybe_emit_flow_notification(
             event=event,
             enabled_events=enabled,
             scope=f"flow-{int(flow_id)}",
+            repo_entries=resolved_repos,
+            workspace=resolved_workspace,
             persist_fn=_persist,
         )
         if not uri:
@@ -754,6 +804,7 @@ def flow_run(
     _flow_paused = False
     _notify_emitted = False
     _flow_started = False
+    wt_path = ""
     _last_step_error = ""
     _last_step_is_timeout = False
     _prev_step_timeout_env = _os.environ.get("WORKAGENT_FLOW_STEP_TIMEOUT_S")
@@ -1457,6 +1508,7 @@ def flow_run(
             notify_uri=_resolve_flow_notify_uri(notify_orchestrator, _flow_parent_rid),
             notify_on=notify_on,
             run_id=_flow_parent_rid,
+            workspace=wt_path,
         )
         _print_result({"flow": fid, "status": "done",
                        "steps": len(merged_steps)}, json_output)
@@ -1479,6 +1531,7 @@ def flow_run(
                     error=_last_step_error or f"flow exited with code {_top_exit_code}",
                     timeout_kind="wall" if _last_step_is_timeout else "",
                     run_id=_flow_parent_rid,
+                    workspace=wt_path,
                 )
         raise
     except HarnessError as _he:
@@ -1501,6 +1554,7 @@ def flow_run(
                     notify_on=notify_on, error=str(_he),
                     timeout_kind="wall" if _is_to else "",
                     run_id=_flow_parent_rid,
+                    workspace=wt_path,
                 )
         raise
     except BaseException as _be:
@@ -1520,6 +1574,7 @@ def flow_run(
                     notify_uri=_resolve_flow_notify_uri(notify_orchestrator, _flow_parent_rid),
                     notify_on=notify_on, error=f"{type(_be).__name__}: {_be}",
                     run_id=_flow_parent_rid,
+                    workspace=wt_path,
                 )
         raise
     finally:
