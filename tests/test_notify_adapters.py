@@ -117,8 +117,12 @@ def test_gmd_adapter_gembridge_mention_dedup_and_edge_cases(monkeypatch):
         assert argv_ex[-1] == "-"
         assert stdin_ex == existing
 
-    # Non-mention lookalikes (email or longer token) still get @Gembridge prepended
-    for lookalike in ("contact user@gembridge.dev", "see @gembridge_bot for info"):
+    # Non-mention lookalikes (email or longer/hyphenated token) still get @Gembridge prepended
+    for lookalike in (
+        "contact user@gembridge.dev",
+        "see @gembridge_bot for info",
+        "ping @gembridge-bot for status",
+    ):
         argv_lk, stdin_lk = adapter.build_command(gmd_u, lookalike)
         assert argv_lk[-1] == "-"
         assert stdin_lk == f"@Gembridge\n\n{lookalike}"

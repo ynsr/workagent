@@ -17,7 +17,7 @@ _TRANSIENT_STDERR_RE = re.compile(
     re.IGNORECASE,
 )
 _GMD_GEMBRIDGE_MENTION = "@Gembridge"
-_GMD_GEMBRIDGE_RE = re.compile(r"(?<!\w)@gembridge\b", re.IGNORECASE)
+_GMD_GEMBRIDGE_RE = re.compile(r"(?<!\w)@gembridge(?![\w-])", re.IGNORECASE)
 _GMD_VALID_STATUSES = frozenset({"done", "failed", "blocked"})
 _GMD_STATUS_MAP = {
     "done": "done",
