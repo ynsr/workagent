@@ -89,4 +89,54 @@ def test_cli_notify_gmd_dry_run_includes_stdin_dash_and_flow_task_id():
     assert "--task-id=flow-42" in data["argv"]
     assert "--status=failed" in data["argv"]
     assert data["argv"][-1] == "-"
-    assert data["stdin_chars"] == len("worker failed with details")
+    assert data["stdin_chars"] == len("@Gembridge\n\nworker failed with details")
+
+
+def test_cli_notify_gmd_end_to_end_delivers_gembridge_mention(monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+    captured: list[tuple[list[str], str | None]] = []
+
+    def fake_run(argv, *, input=None, **kwargs):
+        captured.append((list(argv), input))
+        return type("P", (), {"returncode": 0, "stdout": '{"ok": true}', "stderr": ""})()
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+
+    res = runner.invoke(
+        app,
+        [
+            "notify",
+            "gmd://chat/https://gemini.google.com/app/e2e-test",
+            "--flow-id",
+            "12",
+            "--status",
+            "done",
+            "--message",
+            "all waves finished",
+            "--json",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert len(captured) == 1
+    argv, stdin_text = captured[0]
+    assert argv[:4] == ["/usr/bin/gmd", "notify", "--chat-url=https://gemini.google.com/app/e2e-test", "--json"]
+    assert "--status=done" in argv
+    assert "--task-id=flow-12" in argv
+    assert argv[-1] == "-"
+    assert stdin_text == "@Gembridge\n\nall waves finished"
+
+    # Existing @gembridge mention is not duplicated
+    captured.clear()
+    res2 = runner.invoke(
+        app,
+        [
+            "notify",
+            "gmd://chat/https://gemini.google.com/app/e2e-test",
+            "--message",
+            "Hey @gembridge check status",
+            "--json",
+        ],
+    )
+    assert res2.exit_code == 0, res2.output
+    assert len(captured) == 1
+    assert captured[0][1] == "Hey @gembridge check status"

@@ -36,7 +36,7 @@ def test_omp_agy_gmd_commands(monkeypatch):
     assert "--summary=boom" in argv
     assert "--url=https://example.com/pr/1" in argv
     assert argv[-1] == "-"
-    assert stdin == "body text"
+    assert stdin == "@Gembridge\n\nbody text"
 
 
 def test_gmd_adapter_passes_stdin_dash_and_standalone_flow_metadata(monkeypatch):
@@ -61,7 +61,7 @@ def test_gmd_adapter_passes_stdin_dash_and_standalone_flow_metadata(monkeypatch)
     assert "--summary=review step failed" in argv
     assert "--url=https://github.com/o/r/pull/7" in argv
     assert argv[-1] == "-"
-    assert stdin == "full notification body"
+    assert stdin == "@Gembridge\n\nfull notification body"
 
     # Run-only fallback + mr_url + explicit summary wins over error
     argv_run, stdin_run = adapter.build_command(
@@ -80,16 +80,63 @@ def test_gmd_adapter_passes_stdin_dash_and_standalone_flow_metadata(monkeypatch)
     assert "--summary=flow done cleanly" in argv_run
     assert "--url=https://gitlab.example/g/r/-/merge_requests/12" in argv_run
     assert argv_run[-1] == "-"
-    assert stdin_run == "done body"
+    assert stdin_run == "@Gembridge\n\ndone body"
 
-    # Empty/whitespace message omits '-' and passes stdin=None
+    # Empty/whitespace message still passes '-' with @Gembridge on stdin
     argv_empty, stdin_empty = adapter.build_command(
         gmd_u,
         "   ",
         metadata={"event": "done", "flow_id": 5},
     )
-    assert "-" not in argv_empty
-    assert stdin_empty is None
+    assert argv_empty[-1] == "-"
+    assert stdin_empty == "@Gembridge"
+
+
+def test_gmd_adapter_gembridge_mention_dedup_and_edge_cases(monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+    gmd_u = parse_orchestrator_uri("gmd://chat/https://gemini.google.com/app/mention-test")
+    adapter = get_notify_adapter("gmd")
+
+    # Plain message -> prepends @Gembridge
+    argv, stdin = adapter.build_command(gmd_u, "pipeline finished")
+    assert argv[-1] == "-"
+    assert stdin == "@Gembridge\n\npipeline finished"
+
+    # Empty string -> sends @Gembridge on stdin with '-'
+    argv_empty, stdin_empty = adapter.build_command(gmd_u, "")
+    assert argv_empty[-1] == "-"
+    assert stdin_empty == "@Gembridge"
+
+    # Existing @Gembridge mention (any casing) -> not duplicated
+    for existing in (
+        "@Gembridge check this",
+        "please @gembridge inspect the repo",
+        "Done (@GEMBRIDGE).",
+    ):
+        argv_ex, stdin_ex = adapter.build_command(gmd_u, existing)
+        assert argv_ex[-1] == "-"
+        assert stdin_ex == existing
+
+    # Non-mention lookalikes (email or longer/hyphenated token) still get @Gembridge prepended
+    for lookalike in (
+        "contact user@gembridge.dev",
+        "see @gembridge_bot for info",
+        "ping @gembridge-bot for status",
+    ):
+        argv_lk, stdin_lk = adapter.build_command(gmd_u, lookalike)
+        assert argv_lk[-1] == "-"
+        assert stdin_lk == f"@Gembridge\n\n{lookalike}"
+
+    # Non-gmd adapters remain untouched
+    omp_u = parse_orchestrator_uri("omp://session/s-2")
+    omp_argv, omp_stdin = get_notify_adapter("omp").build_command(omp_u, "plain msg")
+    assert "@Gembridge" not in " ".join(omp_argv)
+    assert omp_stdin is None
+
+    agy_u = parse_orchestrator_uri("agy://conversation/c-2")
+    agy_argv, agy_stdin = get_notify_adapter("agy").build_command(agy_u, "plain msg")
+    assert "@Gembridge" not in " ".join(agy_argv)
+    assert agy_stdin is None
 
 
 def test_transient_vs_permanent_classification():
