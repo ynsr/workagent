@@ -35,6 +35,7 @@ export const queryKeys = {
   doctor: ["doctor"] as const,
   messages: (thread?: string) => ["messages", thread ?? ""] as const,
   messageDetail: (ref: string) => ["messages", "detail", ref] as const,
+  messageRuns: (ref: string) => ["messages", "runs", ref] as const,
   prodtests: ["prodtests"] as const,
   prodtestDetail: (ref: string) => ["prodtests", "detail", ref] as const,
   prodtestPlan: (issueKey: string) => ["prodtests", "plan", issueKey] as const,
@@ -225,6 +226,14 @@ export function useMessage(ref: string | null) {
   })
 }
 
+export function useMessageRuns(ref: string | null) {
+  return useQuery({
+    queryKey: queryKeys.messageRuns(ref ?? ""),
+    queryFn: () => api.messageRuns(ref ?? ""),
+    enabled: !!ref,
+  })
+}
+
 export function useProdtests() {
   return useQuery({ queryKey: queryKeys.prodtests, queryFn: api.prodtests })
 }
@@ -404,17 +413,18 @@ export function useRollbackStatus(repo: string, enabled = true) {
   })
 }
 
-export function useRuns(opts?: { worktree?: string; includeDeleted?: boolean }) {
+export function useRuns(opts?: { worktree?: string; message?: string; includeDeleted?: boolean }) {
   const sseConnected = useServerEventsConnected()
   const worktree = opts?.worktree?.trim() || undefined
+  const message = opts?.message?.trim() || undefined
   const includeDeleted = Boolean(opts?.includeDeleted)
   return useQuery({
     queryKey:
-      worktree || includeDeleted
-        ? ([...queryKeys.runs, worktree ?? "", includeDeleted] as const)
+      worktree || message || includeDeleted
+        ? ([...queryKeys.runs, worktree ?? "", message ?? "", includeDeleted] as const)
         : queryKeys.runs,
     queryFn: () =>
-      api.runs(worktree || includeDeleted ? { worktree, includeDeleted } : undefined),
+      api.runs(worktree || message || includeDeleted ? { worktree, message, includeDeleted } : undefined),
     refetchInterval: sseConnected ? SSE_FALLBACK_POLL_MS : 10_000,
     refetchIntervalInBackground: false,
   })

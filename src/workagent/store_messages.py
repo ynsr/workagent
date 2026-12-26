@@ -232,3 +232,286 @@ def delete_message(db: Path, ref: str) -> None:
     with _connect(db) as conn:
         base = resolve_message(db, ref)
         conn.execute("DELETE FROM messages WHERE id = ?", (base["id"],))
+
+
+_CRUD_MESSAGE_SUBS = frozenset({"add", "list", "show", "update", "remove"})
+
+
+def _is_crud_message_run(row: dict) -> bool:
+    """True for non-session message CRUD commands (add/list/show/update/remove)."""
+    if str(row.get("command") or "") != "message":
+        return False
+    args = row.get("args") or []
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except Exception:
+            args = []
+    return bool(args) and str(args[0]) in _CRUD_MESSAGE_SUBS
+
+
+def _resolve_run_message_id(row: dict) -> str:
+    """Resolve the exact message_id attributed to *row* (or ``""``)."""
+    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    direct = str(meta.get("message_id") or "").strip()
+    if direct:
+        return direct
+    from .web_runs import _message_id_for_run
+    args = row.get("args") if isinstance(row.get("args"), list) else []
+    return _message_id_for_run(
+        str(row.get("command") or ""),
+        list(args),
+        str(meta.get("target") or ""),
+        meta,
+    )
+
+
+def _run_matches_message(row: dict, mid: str) -> bool:
+    """True when *row* is attributed to exact message_id *mid* (no substring false positives)."""
+    return _resolve_run_message_id(row) == mid
+
+
+def _collapse_and_sort_runs(by_id: dict[int, dict], *, collapse_wrappers: bool = True) -> list[dict]:
+    """Optionally hide ``origin='web-run'`` wrappers when a child row is present; sort newest first."""
+    if not by_id:
+        return []
+    if collapse_wrappers:
+        parents_with_children = {
+            int(d["parent_run_id"])
+            for d in by_id.values()
+            if d.get("parent_run_id") is not None and int(d["parent_run_id"]) in by_id
+        }
+        filtered = [
+            d for rid, d in by_id.items()
+            if not (
+                rid in parents_with_children
+                and isinstance(d.get("metadata"), dict)
+                and d["metadata"].get("origin") == "web-run"
+            )
+        ]
+    else:
+        filtered = list(by_id.values())
+    filtered.sort(key=lambda d: int(d["id"]), reverse=True)
+    return filtered
+
+
+def _latest_run_summary(rows: list[dict]) -> dict | None:
+    """Return the newest resumable run summary, or the newest summary if none are resumable."""
+    if not rows:
+        return None
+    first: dict | None = None
+    for r in rows:
+        s = message_run_summary(r)
+        if first is None:
+            first = s
+        if _is_resumable_summary(s):
+            return s
+    return first
+
+
+def repo_name_for_workdir(workdir: str, candidate_repos: list[str] | None = None) -> str:
+    """Resolve registered repo name matching *workdir* (preferring *candidate_repos*)."""
+    wd = (workdir or "").strip()
+    if not wd:
+        return ""
+    try:
+        from . import store as _store
+        reg = _store.load_repos() or {}
+        cands = list(candidate_repos) if candidate_repos else list(reg.keys())
+        for name in cands:
+            info = reg.get(name) or {}
+            if str(info.get("path") or "").strip() == wd:
+                return name
+    except Exception:
+        pass
+    return ""
+
+
+def runs_for_message(
+    db: Path,
+    message_id: str,
+    limit: int | None = 50,
+    *,
+    collapse_wrappers: bool = True,
+) -> list[dict]:
+    """Persisted runs attributed to *message_id*, newest first.
+
+    Matches canonical ``metadata.message_id`` as well as legacy rows whose
+    ``metadata.target`` or ``args`` reference *message_id* (exact match after
+    SQL pre-filter to prevent substring/wildcard collisions), plus child runs
+    spawned under any matched web-run wrapper. Pure CRUD commands
+    (add/list/show/update/remove) are excluded. When *collapse_wrappers* is
+    True, an outer ``origin='web-run'`` row is hidden if one of its child
+    harness rows is already in the matched set so each invocation counts once.
+    Pass ``limit=None`` to return all matched rows without truncation.
+    """
+    mid = extract_message_id(message_id or "").strip()
+    if not mid or not db.exists():
+        return []
+    from . import store_sqlite as _sq
+    like_mid = f"%{mid}%"
+    like_target = f"message:%{mid}%"
+    like_msg_arg = f"%msg:{mid}%"
+    with _connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        direct_rows = conn.execute(
+            "SELECT r.* FROM runs r"
+            " WHERE json_extract(r.metadata, '$.message_id') = ?"
+            "    OR json_extract(r.metadata, '$.target') = ?"
+            "    OR json_extract(r.metadata, '$.target') LIKE ?"
+            "    OR (r.command = 'message' AND r.args LIKE ?)"
+            "    OR r.args LIKE ?"
+            " ORDER BY r.id DESC",
+            (mid, f"message:{mid}", like_target, like_mid, like_msg_arg),
+        ).fetchall()
+        by_id: dict[int, dict] = {}
+        for r in direct_rows:
+            d = _sq._run_dict(r)
+            if _is_crud_message_run(d):
+                continue
+            if not _run_matches_message(d, mid):
+                continue
+            by_id[int(d["id"])] = d
+        if by_id:
+            placeholders = ", ".join("?" * len(by_id))
+            child_rows = conn.execute(
+                f"SELECT r.* FROM runs r WHERE r.parent_run_id IN ({placeholders})"
+                " ORDER BY r.id DESC",
+                tuple(by_id.keys()),
+            ).fetchall()
+            for r in child_rows:
+                d = _sq._run_dict(r)
+                if _is_crud_message_run(d):
+                    continue
+                by_id[int(d["id"])] = d
+    filtered = _collapse_and_sort_runs(by_id, collapse_wrappers=collapse_wrappers)
+    if limit is None:
+        return filtered
+    return filtered[:max(1, int(limit))]
+
+
+def _safe_http_url(raw: object) -> str | None:
+    s = str(raw or "").strip()
+    return s if s.startswith(("http://", "https://")) else None
+
+
+def extract_run_chat_url(harness_name: str, session_file: str, metadata: dict | None) -> str | None:
+    """Return a validated http(s) chat_url for a run, or None."""
+    from .gmd_harness import GmdHarness
+    meta = metadata if isinstance(metadata, dict) else {}
+    if harness_name == GmdHarness.name:
+        try:
+            from .gmd_helpers import extract_gmd_run_details
+            _cu, _ = extract_gmd_run_details(session_file, meta)
+            return _safe_http_url(_cu)
+        except Exception:
+            return _safe_http_url(meta.get("chat_url"))
+    if meta.get("chat_url"):
+        return _safe_http_url(meta.get("chat_url"))
+    return None
+
+
+def message_run_summary(row: dict) -> dict:
+    """Compact session/run summary for message list/detail API & CLI."""
+    from .web_runs import _persisted_summary
+    s = _persisted_summary(row)
+    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    action = str(meta.get("subcommand") or meta.get("action") or s.get("command") or "")
+    hname = s.get("harness_name") or ""
+    session_file = s.get("session_file") or ""
+    chat_url = extract_run_chat_url(hname, session_file, meta)
+    return {
+        "id": s["id"],
+        "db_id": int(row["id"]),
+        "command": s["command"],
+        "action": action,
+        "harness_name": hname,
+        "model_id": s.get("model_id") or "",
+        "state": s.get("state") or "",
+        "session_file": session_file,
+        "transcript_ready": bool(s.get("transcript_ready")),
+        "resume_command": s.get("resume_command") or "",
+        "chat_url": chat_url,
+        "workdir": s.get("workdir") or s.get("worktree") or "",
+        "worktree_ref": s.get("worktree_ref"),
+        "created_at": str(row.get("created_at") or ""),
+        "created": s.get("created") or 0.0,
+    }
+
+
+def _is_resumable_summary(s: dict) -> bool:
+    from .gmd_harness import GmdHarness
+    if s.get("harness_name") == GmdHarness.name:
+        return bool(s.get("chat_url") or s.get("transcript_ready"))
+    return bool(s.get("transcript_ready") and s.get("workdir") and s.get("session_file"))
+
+
+def enrich_message_with_runs(db: Path, msg: dict) -> dict:
+    """Return a copy of *msg* augmented with exact ``run_count`` and ``latest_run``."""
+    out = dict(msg)
+    rows = runs_for_message(db, str(msg.get("message_id") or ""), limit=None)
+    out["run_count"] = len(rows)
+    out["latest_run"] = _latest_run_summary(rows)
+    return out
+
+
+def enrich_messages_with_runs(db: Path, messages: list[dict]) -> list[dict]:
+    """Batch-load message runs in O(1) queries and attach ``run_count`` and ``latest_run``."""
+    if not messages:
+        return []
+    wanted = {
+        extract_message_id(str(m.get("message_id") or "")).strip()
+        for m in messages
+    }
+    wanted.discard("")
+    if not wanted or not db.exists():
+        return [{**m, "run_count": 0, "latest_run": None} for m in messages]
+    from . import store_sqlite as _sq
+    grouped: dict[str, dict[int, dict]] = {}
+    parent_to_mid: dict[int, str] = {}
+    with _connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        direct_rows = conn.execute(
+            "SELECT r.* FROM runs r"
+            " WHERE (json_extract(r.metadata, '$.message_id') IS NOT NULL"
+            "        AND json_extract(r.metadata, '$.message_id') != '')"
+            "    OR json_extract(r.metadata, '$.target') LIKE 'message:%'"
+            "    OR r.command = 'message'"
+            "    OR r.args LIKE '%msg:%'"
+            " ORDER BY r.id DESC"
+        ).fetchall()
+        for r in direct_rows:
+            d = _sq._run_dict(r)
+            if _is_crud_message_run(d):
+                continue
+            mid = _resolve_run_message_id(d)
+            if mid not in wanted:
+                continue
+            rid = int(d["id"])
+            grouped.setdefault(mid, {})[rid] = d
+            parent_to_mid[rid] = mid
+        parent_ids = list(parent_to_mid.keys())
+        for i in range(0, len(parent_ids), 500):
+            chunk = parent_ids[i:i + 500]
+            placeholders = ", ".join("?" * len(chunk))
+            child_rows = conn.execute(
+                f"SELECT r.* FROM runs r WHERE r.parent_run_id IN ({placeholders})"
+                " ORDER BY r.id DESC",
+                tuple(chunk),
+            ).fetchall()
+            for r in child_rows:
+                d = _sq._run_dict(r)
+                if _is_crud_message_run(d):
+                    continue
+                pmid = parent_to_mid.get(int(d["parent_run_id"]))
+                if pmid:
+                    grouped.setdefault(pmid, {})[int(d["id"])] = d
+    result: list[dict] = []
+    for m in messages:
+        out = dict(m)
+        mid = extract_message_id(str(m.get("message_id") or "")).strip()
+        rows = _collapse_and_sort_runs(grouped.get(mid, {}), collapse_wrappers=True)
+        out["run_count"] = len(rows)
+        out["latest_run"] = _latest_run_summary(rows)
+        result.append(out)
+    return result

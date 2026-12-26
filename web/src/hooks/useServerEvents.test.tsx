@@ -124,6 +124,11 @@ describe("useServerEvents", () => {
       expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.statusAll })
       expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.run("42") })
       expect(spy).toHaveBeenCalledWith({ queryKey: queryKeys.run("db-42") })
+      expect(spy).not.toHaveBeenCalledWith({ queryKey: ["messages"] })
+      act(() => {
+        vi.advanceTimersByTime(1400)
+      })
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["messages"] })
 
       spy.mockClear()
       act(() => {

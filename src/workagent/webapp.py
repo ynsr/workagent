@@ -858,8 +858,8 @@ def create_app(static_dir: Path, host: str, port: int,
 
     @app.get("/api/messages")
     def messages_list(thread: str = "") -> dict:
-        """Registered chat messages (Messages page source). Always 200."""
-        return {"messages": store.list_messages(thread)}
+        """Registered chat messages with run_count + latest_run. Always 200."""
+        return {"messages": store.enrich_messages_with_runs(store.list_messages(thread))}
 
 
     @app.get("/api/prodtests")
@@ -916,12 +916,66 @@ def create_app(static_dir: Path, host: str, port: int,
         return item
 
 
+    @app.get("/api/messages/{ref}/runs")
+    def message_runs_list(ref: str, limit: int = 50) -> dict:
+        """Runs linked to one registered message, newest first; 404 when unknown."""
+        from .errors import HarnessError
+        from .store_messages import extract_run_chat_url
+        from .web_runs import _persisted_summary, _summary
+        try:
+            msg = store.resolve_message(ref)
+        except HarnessError:
+            raise HTTPException(status_code=404,
+                                detail=f"unknown message: {ref!r}")
+        mid = str(msg["message_id"])
+        db_rows = store.runs_for_message(mid, limit=limit)
+        with registry.lock:
+            live_runs = list(registry.runs.values())
+        live_running_db_ids = {
+            int(r.db_run_id) for r in live_runs if r.db_run_id and r.state == "running"
+        }
+        live_by_db_id = {int(r.db_run_id): r for r in live_runs if r.db_run_id}
+        out: list[dict] = []
+        seen_ids: set[str] = set()
+        for row in db_rows:
+            rid = int(row["id"])
+            live_r = live_by_db_id.get(rid)
+            ps = _persisted_summary(row, live_running_db_ids=live_running_db_ids)
+            chat_url = extract_run_chat_url(
+                str(ps.get("harness_name") or ""),
+                str(ps.get("session_file") or ""),
+                row.get("metadata") if isinstance(row.get("metadata"), dict) else None,
+            )
+            if live_r is not None:
+                s = _summary(live_r)
+                # Preserve DB-resolved workdir/chat_url/resume_command if live summary lacks them.
+                if not s.get("worktree") and ps.get("worktree"):
+                    s["worktree"] = ps["worktree"]
+                s.setdefault("workdir", s.get("worktree") or ps.get("workdir") or "")
+                s["chat_url"] = s.get("chat_url") or chat_url
+                if not s.get("resume_command") and ps.get("resume_command"):
+                    s["resume_command"] = ps["resume_command"]
+            else:
+                s = ps
+                s["chat_url"] = chat_url
+            out.append(s)
+            seen_ids.add(str(s["id"]))
+        live_extra: list[dict] = []
+        for r in sorted(live_runs, key=lambda x: x.created, reverse=True):
+            s = _summary(r)
+            if str(s["id"]) in seen_ids:
+                continue
+            if s.get("message_id") == mid:
+                live_extra.append(s)
+                seen_ids.add(str(s["id"]))
+        return {"message_id": mid, "runs": live_extra + out}
+
     @app.get("/api/messages/{ref}")
     def message_detail(ref: str) -> dict:
-        """One registered message by id/message_id/thread; 404 when unknown."""
+        """One registered message by id/message_id/thread with run summary; 404 when unknown."""
         from .errors import HarnessError
         try:
-            return store.resolve_message(ref)
+            return store.enrich_message_with_runs(store.resolve_message(ref))
         except HarnessError:
             from fastapi import HTTPException
             raise HTTPException(status_code=404,

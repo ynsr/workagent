@@ -47,9 +47,9 @@ def _message_needs_yes(args: list[str]) -> bool:
     """True when a `message` child accepts --yes (agent-spawning subcommands).
 
     remove prompts only on TTY with --yes, so only custom-prompt/verify-jira/
-    draft-reply/action run/flow run forward the web confirm.
+    draft-reply/resume/action run/flow run forward the web confirm.
     """
-    return bool(args) and args[0] in ("custom-prompt", "verify-jira", "draft-reply", "action", "flow")
+    return bool(args) and args[0] in ("custom-prompt", "verify-jira", "draft-reply", "resume", "action", "flow")
 
 
 def _needs_no_tty(command: str, args: list[str]) -> bool:
@@ -721,20 +721,32 @@ def register_runs_routes(app, registry) -> None:
     @app.get("/api/runs")
     def list_runs(
         worktree: str | None = None,
+        message: str | None = None,
         include_deleted: bool = False,
     ) -> list[dict]:
         wt_filter = (worktree or "").strip() or None
+        msg_filter = (message or "").strip() or None
+        if wt_filter and wt_filter.startswith("msg:") and not msg_filter:
+            msg_filter = wt_filter[4:].strip() or None
+            wt_filter = None
+        if msg_filter:
+            from .store_messages import extract_message_id
+            msg_filter = extract_message_id(msg_filter)
         show_deleted = bool(include_deleted or wt_filter)
         runs = sorted(registry.runs.values(), key=lambda r: r.created)
         retried_map: dict[int, int] = {}
         try:
             from . import store_sqlite as _sq
+            from . import store_messages as _sm
             db = _sq.db_path()
-            db_rows = _sq.list_runs(
-                db,
-                include_deleted_worktrees=show_deleted,
-                worktree_ref=wt_filter,
-            )
+            if msg_filter:
+                db_rows = _sm.runs_for_message(db, msg_filter, limit=200)
+            else:
+                db_rows = _sq.list_runs(
+                    db,
+                    include_deleted_worktrees=show_deleted,
+                    worktree_ref=wt_filter,
+                )
             all_ids = [int(r.db_run_id) for r in runs if r.db_run_id] + [int(r["id"]) for r in db_rows]
             retried_map = _sq.retried_by_map(db, all_ids)
         except Exception:
@@ -743,6 +755,8 @@ def register_runs_routes(app, registry) -> None:
         live = [_summary(r, retried_by=retried_map) for r in runs]
         if wt_filter:
             live = [r for r in live if r.get("worktree_ref") == wt_filter]
+        if msg_filter:
+            live = [r for r in live if r.get("message_id") == msg_filter]
         live_ids = {str(r["id"]) for r in live}
         live_db_ids = {r.db_run_id for r in runs if r.db_run_id}
         live_running_db_ids = {
@@ -1053,6 +1067,10 @@ def register_runs_routes(app, registry) -> None:
         worktree = run.worktree or _worktree_for_target(run.target)
         if not worktree and run.command in ("start", "review"):
             worktree = _worktree_for_target(f"{run.command}:{_first_positional(run.args, VAL_FLAGS[run.command])}")
+        if not worktree and run.db_run_id:
+            _row = _persisted_row(f"db-{run.db_run_id}")
+            if _row is not None:
+                worktree = _persisted_summary(_row).get("worktree") or ""
         if not worktree:
             raise ApiError("no_worktree",
                            f"no worktree for target {run.target!r}", 404)
@@ -1375,11 +1393,16 @@ def register_runs_routes(app, registry) -> None:
             raise ApiError("bad_arg", "prompt is required", 422)
         db_run_id: int | None = None
         worktree_ref = ""
+        message_id = ""
+        message_workdir = ""
         default_harness = ""
         try:
             live = registry.get(run_id)
             db_run_id = live.db_run_id
             worktree_ref = _target_ref_key(live) or _ref_key_for_worktree(live.worktree)
+            live_s = _summary(live)
+            message_id = str(live_s.get("message_id") or "")
+            message_workdir = str(live_s.get("worktree") or "")
             default_harness = live.harness_name or _harness_arg(list(live.args or []))
         except ApiError:
             row = _persisted_row(run_id)
@@ -1387,8 +1410,11 @@ def register_runs_routes(app, registry) -> None:
                 raise
             db_run_id = row.get("id")
             worktree_ref = str(row.get("worktree_ref") or "")
+            ps = _persisted_summary(row)
+            message_id = str(ps.get("message_id") or "")
+            message_workdir = str(ps.get("workdir") or ps.get("worktree") or "")
             if not worktree_ref:
-                wt = _persisted_summary(row).get("worktree") or ""
+                wt = ps.get("worktree") or ""
                 if wt:
                     worktree_ref = _ref_key_for_worktree(wt)
             if not worktree_ref:
@@ -1401,7 +1427,7 @@ def register_runs_routes(app, registry) -> None:
                 if isinstance(raw_args, list):
                     worktree_ref = _db_row_target(str(row.get("command") or ""), raw_args)
             default_harness = str(row.get("harness_name") or "")
-        if not worktree_ref:
+        if not worktree_ref and not message_id:
             raise ApiError("no_worktree", f"no worktree associated with run {run_id!r}", 404)
 
         from . import backend as _backend, store as _store
@@ -1421,7 +1447,20 @@ def register_runs_routes(app, registry) -> None:
         model = str(raw_body.get("model") or "").strip()
         effort = str(raw_body.get("effort") or "").strip()
 
-        args: list[str] = [worktree_ref, "--prompt", prompt, "--follow-up", "--run-mode", run_mode, "--yes"]
+        if message_id and not worktree_ref:
+            cmd_name = "message"
+            args = ["custom-prompt", message_id, "--prompt", prompt, "--run-mode", run_mode, "--yes"]
+            from .store_messages import repo_name_for_workdir
+            msg_row = _store.get_message(message_id)
+            pinned_repo = repo_name_for_workdir(
+                message_workdir,
+                (msg_row or {}).get("repos") if isinstance(msg_row, dict) else None,
+            )
+            if pinned_repo:
+                args += ["--repo", pinned_repo]
+        else:
+            cmd_name = "adhoc"
+            args = [worktree_ref, "--prompt", prompt, "--follow-up", "--run-mode", run_mode, "--yes"]
         if db_run_id is not None:
             args += ["--continue-run", str(db_run_id)]
         if harness:
@@ -1431,15 +1470,16 @@ def register_runs_routes(app, registry) -> None:
         if effort:
             args += ["--effort", effort]
 
-        _validate_args("adhoc", args)
-        target = _target_for("adhoc", args)
-        new_run = registry.create("adhoc", args, target)
+        _validate_args(cmd_name, args)
+        target = _target_for(cmd_name, args)
+        new_run = registry.create(cmd_name, args, target)
         new_run.worktree = _worktree_for_target(target) or ""
-        new_run.argv = _build_argv("adhoc", args)
+        new_run.argv = _build_argv(cmd_name, args)
         _spawn(new_run, registry)
         return {
             "run_id": new_run.id,
             "continued_from_run_id": db_run_id,
             "worktree_ref": worktree_ref,
+            **({"message_id": message_id} if message_id else {}),
         }
 

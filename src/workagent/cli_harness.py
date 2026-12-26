@@ -26,6 +26,9 @@ import typer
 _ADOPT_RUN_ID: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "workagent_adopt_run_id", default=None,
 )
+_MESSAGE_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "workagent_message_id", default=None,
+)
 
 
 def append_extra_prompt(prompt: str, extra_prompt: str | None) -> str:
@@ -365,6 +368,20 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
     # shows the exact same command the user (or terminal) will run.
     full_cmd = _env.wrap_command(
         f"cd {shlex.quote(worktree or fallback_dir)} && {preview_cmd}", env_path)
+    # Propagate message_id from _MESSAGE_ID contextvar or WORKAGENT_MESSAGE_ID
+    # env fallback (e.g. message action/flow child runs) and record workdir
+    # for repo-scoped message runs so resume works without a worktree link.
+    _smeta_in = result.get("session_metadata")
+    _ctx_msg_id = (_MESSAGE_ID.get() or os.environ.get("WORKAGENT_MESSAGE_ID") or "").strip()
+    if _ctx_msg_id:
+        if not isinstance(_smeta_in, dict):
+            _smeta_in = {}
+            result["session_metadata"] = _smeta_in
+        _smeta_in.setdefault("message_id", _ctx_msg_id)
+    _msg_id = str(_smeta_in.get("message_id") or "").strip() if isinstance(_smeta_in, dict) else ""
+    if _msg_id and isinstance(_smeta_in, dict) and (worktree or fallback_dir):
+        _smeta_in.setdefault("workdir", worktree or fallback_dir)
+
     if terminal:
         # Terminal spawns detach: the harness mints its .jsonl seconds after
         # we return, so no post-launch detection is possible here. Record the
@@ -387,11 +404,14 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             session_dir = str(d)
         except Exception:
             session_dir = ""
+        _term_meta = dict(_smeta_in) if isinstance(_smeta_in, dict) else {}
+        if session_dir:
+            _term_meta.update({"session_dir": session_dir, "branch_path": bpath})
         rid = record_preview_run(
-            run_key or str(result.get("key", "")) or fallback_dir,
+            run_key or str(result.get("key", "")) or (f"msg:{_msg_id}" if _msg_id else fallback_dir),
             str(result.get("command", harness_name)),
             prompt, harness_name, f"harness command: {full_cmd}",
-            metadata={"session_dir": session_dir, "branch_path": bpath} if session_dir else None,
+            metadata=_term_meta or None,
             session_file=session_file if isinstance(session_file, str) else None,
             fix_comments=bool(result.get("fix_comments")))
         if rid:
@@ -481,10 +501,12 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
     if not is_exec:
         eprint(f"harness command: {full_cmd}")
         result["harness_command"] = full_cmd
+        _prev_meta = dict(_smeta_in) if isinstance(_smeta_in, dict) else None
         rid = record_preview_run(
-            run_key or str(result.get("key", "")) or fallback_dir,
+            run_key or str(result.get("key", "")) or (f"msg:{_msg_id}" if _msg_id else fallback_dir),
             str(result.get("command", harness_name)),
             prompt, harness_name, f"harness command: {full_cmd}",
+            metadata=_prev_meta,
             session_file=session_file if isinstance(session_file, str) else None,
             fix_comments=bool(result.get("fix_comments")))
         if rid:
@@ -603,10 +625,11 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
         except Exception as e:
             eprint(f"warning: adopt_run failed: {e}")
             run_id = None
-    elif run_key and db.exists():
+    elif (run_key or _msg_id) and db.exists():
         try:
+            _run_args = [run_key] if run_key else [f"msg:{_msg_id}"]
             run_id = _sq.insert_run(
-                db, str(result.get("command", harness_name)), [run_key],
+                db, str(result.get("command", harness_name)), _run_args,
                 None,
                 worktree_ref=wt_ref,
                 harness_name=harness_name,
@@ -624,6 +647,20 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             eprint(f"warning: run record failed: {e}")
             run_id = None
             session_path = session_file or ""
+    if _msg_id and db.exists():
+        _web_rid_s = (os.environ.get("WORKAGENT_RUN_ID") or "").strip()
+        if _web_rid_s.isdigit() and int(_web_rid_s) > 0 and int(_web_rid_s) != (run_id or 0):
+            try:
+                _parent_meta: dict = {"message_id": _msg_id}
+                if worktree or fallback_dir:
+                    _parent_meta["workdir"] = worktree or fallback_dir
+                _sq.set_run_metadata(db, int(_web_rid_s), _parent_meta)
+                if session_path:
+                    _p_row = _sq.get_run(db, int(_web_rid_s), include_deleted_worktrees=True)
+                    if _p_row and not str(_p_row.get("file_path") or ""):
+                        _sq.set_run_file_path(db, int(_web_rid_s), session_path)
+            except Exception:
+                pass
     if run_id and not (os.environ.get("WORKAGENT_FLOW_ID") or "").strip():
         store.link_active_pipeline_item(run_id=int(run_id), only_if_unset=True)
     if run_id and not result.get("session_file") and session_path:
@@ -769,7 +806,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                         targets: list[int] = []
                         if run_id:
                             targets.append(int(run_id))
-                        if result.get("propagate_parent_run_id") or not run_id:
+                        if result.get("propagate_parent_run_id") or not run_id or _msg_id:
                             _env_rid = (os.environ.get("WORKAGENT_RUN_ID") or "").strip()
                             if _env_rid.isdigit() and int(_env_rid) > 0 and int(_env_rid) not in targets:
                                 targets.append(int(_env_rid))
@@ -811,6 +848,13 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                     result["session_file"] = current_path
                     if run_id:
                         _sq.set_run_file_path(db, run_id, current_path)
+                    if _msg_id:
+                        _w_rid = (os.environ.get("WORKAGENT_RUN_ID") or "").strip()
+                        if _w_rid.isdigit() and int(_w_rid) > 0 and int(_w_rid) != (run_id or 0):
+                            try:
+                                _sq.set_run_file_path(db, int(_w_rid), current_path)
+                            except Exception:
+                                pass
                 text = harness.extract_last_assistant_text(current_path, max_chars=None) if current_path else ""
                 return {"exit_code": code, "transcript": text,
                         "transcript_path": current_path}

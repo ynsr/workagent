@@ -237,7 +237,7 @@ def test_message_validate_default_prompt_mentions_jira(tmp_path, monkeypatch):
     seen = {}
     def _fake(msg, prompt, ref_opt, repo_opt, launch, terminal, harness,
               extra_prompt, env_file, session_file, dry_run, yes, json_output,
-              acp=False, run_mode=None, model=None, effort=None):
+              acp=False, run_mode=None, model=None, effort=None, **kw):
         seen["prompt"] = prompt
     monkeypatch.setattr("workagent.cli_message._run_prompt", _fake)
     from typer.testing import CliRunner
@@ -533,3 +533,167 @@ def test_message_header_includes_surrounding_context_rule():
     assert MESSAGE_CONTEXT_RULE in hdr
     assert "surrounding messages" in hdr
     assert "ignore unrelated messages" in hdr
+
+
+def test_message_show_includes_linked_runs(tmp_path, monkeypatch):
+    import json
+    from typer.testing import CliRunner
+    from workagent import cli as cli_mod, store_messages as sm, store_sqlite as sq
+
+    db = _seed(tmp_path, monkeypatch)
+    mid = "abcdefghij1234567890klmnop"
+    sm.create_message(db, message_id=mid, content="check prod", repos=["r1"])
+    transcript = tmp_path / "sess.jsonl"
+    transcript.write_text('{"type":"session"}\n')
+    rid = sq.insert_run(
+        db, "message", [f"msg:{mid}"], 0,
+        harness_name="omp", file_path=str(transcript),
+        metadata={"message_id": mid, "workdir": "/tmp/r1", "subcommand": "custom-prompt"},
+        state="finished",
+    )
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, ["message", "show", mid, "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.output)
+    assert data["run_count"] == 1
+    assert data["latest_run"]["id"] == f"db-{rid}"
+    assert data["latest_run"]["transcript_ready"] is True
+    assert data["latest_run"]["workdir"] == "/tmp/r1"
+    assert len(data["runs"]) == 1
+
+
+def test_message_repo_scoped_preview_records_message_metadata(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from workagent import cli as cli_mod, store_messages as sm
+
+    db = _seed(tmp_path, monkeypatch)
+    mid = "abcdefghij1234567890klmnop"
+    sm.create_message(db, message_id=mid, content="investigate", repos=["r1"])
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, [
+        "message", "custom-prompt", mid, "--prompt", "check logs", "--yes", "--json",
+    ])
+    assert res.exit_code == 0, res.output
+    runs = sm.runs_for_message(db, mid)
+    assert len(runs) == 1
+    assert runs[0]["worktree_ref"] == ""
+    assert runs[0]["metadata"]["message_id"] == mid
+    assert runs[0]["metadata"]["workdir"] == "/tmp/r1"
+
+
+def test_message_resume_preview_terminal_and_missing(tmp_path, monkeypatch):
+    import json
+    from typer.testing import CliRunner
+    from workagent import cli as cli_mod, store_messages as sm, store_sqlite as sq
+
+    db = _seed(tmp_path, monkeypatch)
+    mid = "abcdefghij1234567890klmnop"
+    sm.create_message(db, message_id=mid, content="check prod", repos=["r1"])
+    runner = CliRunner()
+
+    # No sessions yet → exit 2
+    empty = runner.invoke(cli_mod.app, ["message", "resume", mid, "--json"])
+    assert empty.exit_code == 2
+
+    transcript = tmp_path / "sess.jsonl"
+    transcript.write_text('{"type":"session"}\n')
+    rid = sq.insert_run(
+        db, "message", [f"msg:{mid}"], 0,
+        harness_name="omp", file_path=str(transcript),
+        metadata={"message_id": mid, "workdir": "/tmp/r1", "subcommand": "custom-prompt"},
+        state="finished",
+    )
+
+    prev = runner.invoke(cli_mod.app, ["message", "resume", mid, "--json"])
+    assert prev.exit_code == 0, prev.output
+    pdata = json.loads(prev.output)
+    assert pdata["run_id"] == f"db-{rid}"
+    assert pdata["workdir"] == "/tmp/r1"
+    assert str(transcript) in pdata["resume_command"]
+
+    spawned = {}
+    monkeypatch.setattr("workagent.cli_harness.spawn_in_terminal",
+                        lambda cmd, cwd="": spawned.update({"cmd": cmd, "cwd": cwd}) or 4321)
+    term = runner.invoke(cli_mod.app, ["message", "resume", mid, "--run", str(rid), "--terminal", "--json"])
+    assert term.exit_code == 0, term.output
+    tdata = json.loads(term.output)
+    assert tdata["terminal_pid"] == 4321
+    assert spawned["cwd"] == "/tmp/r1"
+    assert str(transcript) in spawned["cmd"]
+
+
+def test_message_custom_prompt_continue_run_propagates_context(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from workagent import cli as cli_mod, store_messages as sm, store_sqlite as sq
+
+    db = _seed(tmp_path, monkeypatch)
+    mid = "abcdefghij1234567890klmnop"
+    sm.create_message(db, message_id=mid, content="check prod", repos=["r1"])
+    prev_id = sq.insert_run(
+        db, "message", [f"msg:{mid}"], 0,
+        harness_name="gmd",
+        metadata={"message_id": mid, "workdir": "/tmp/r1", "chat_url": "https://gemini.google.com/app/abc123",
+                  "acp_session_id": "acp-99"},
+        state="finished",
+    )
+    captured = {}
+    def _fake_run_harness(harness_name, prompt, worktree, fallback_dir, no_tty, launch,
+                          result, json_output, **kw):
+        captured["result"] = result
+    monkeypatch.setattr("workagent.cli_harness._run_harness", _fake_run_harness)
+    monkeypatch.setattr("workagent.cli_harness._guard_harness", lambda *a, **k: None)
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, [
+        "message", "custom-prompt", mid, "--prompt", "follow up",
+        "--continue-run", str(prev_id), "--launch", "--yes", "--json",
+    ])
+    assert res.exit_code == 0, res.output
+    assert captured["result"]["continued_from_run_id"] == prev_id
+    assert captured["result"]["resume_session_id"] == "acp-99"
+    assert captured["result"]["session_metadata"]["chat_url"] == "https://gemini.google.com/app/abc123"
+    assert captured["result"]["session_metadata"]["message_id"] == mid
+
+
+def test_message_resume_and_continue_run_reject_unlinked_and_other_message_runs(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from workagent import cli as cli_mod, store_messages as sm, store_sqlite as sq
+
+    db = _seed(tmp_path, monkeypatch)
+    mid1 = "abcdefghij1234567890klmnop"
+    mid2 = "zzzzzzzzzz1234567890klmnop"
+    sm.create_message(db, message_id=mid1, content="first", repos=["r1"])
+    sm.create_message(db, message_id=mid2, content="second", repos=["r1"])
+    other_msg_run = sq.insert_run(
+        db, "message", [f"msg:{mid2}"], 0,
+        harness_name="omp", metadata={"message_id": mid2, "workdir": "/tmp/r1"},
+        state="finished",
+    )
+    non_msg_run = sq.insert_run(
+        db, "start", ["jira:IPG-99"], 0,
+        harness_name="omp", metadata={}, state="finished",
+    )
+    runner = CliRunner()
+
+    # message resume rejects non-message run
+    r1 = runner.invoke(cli_mod.app, ["message", "resume", mid1, "--run", str(non_msg_run), "--json"])
+    assert r1.exit_code == 2
+    assert "not linked to any message" in (r1.output + r1.stderr)
+
+    # message resume rejects run belonging to another message
+    r2 = runner.invoke(cli_mod.app, ["message", "resume", mid1, "--run", str(other_msg_run), "--json"])
+    assert r2.exit_code == 2
+    assert mid2 in (r2.output + r2.stderr)
+
+    # --continue-run rejects unknown, non-message, and other-message run ids
+    monkeypatch.setattr("workagent.cli_harness._run_harness", lambda *a, **k: (_ for _ in ()).throw(AssertionError("should fail before harness")))
+    for bad_id, needle in [
+        (99999, "unknown --continue-run"),
+        (non_msg_run, "not linked to any message"),
+        (other_msg_run, mid2),
+    ]:
+        res = runner.invoke(cli_mod.app, [
+            "message", "custom-prompt", mid1, "--prompt", "hi",
+            "--continue-run", str(bad_id), "--launch", "--yes", "--json",
+        ])
+        assert res.exit_code == 2, f"expected exit 2 for {bad_id}, got {res.exit_code}: {res.output}{res.stderr}"
+        assert needle in (res.output + res.stderr)
