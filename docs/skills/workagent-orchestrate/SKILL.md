@@ -27,6 +27,7 @@ Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, deco
 - Always pass `--json` when parsing CLI output (stdout = JSON/data only; logs and errors go to stderr) and `--yes` / `--no-tty` for non-interactive execution.
 - Preview destructive operations (`cleanup`, `release`, `rollback apply`) with `--dry-run --json` before executing, and never run `release` unless explicitly authorized.
 - **Autonomous recovery & circuit breaker:** When an engine notification arrives for `failed` or `timeout`, inspect `failure_fingerprint`, `attempt_count` / `max_recovery_attempts` (default `3`), and `circuit_open` (trips after `2` consecutive identical fingerprints or budget exhaustion). Safe unattended actions: diagnose root cause, nudge stalled workers, retry transient failures, or resume with `--fresh-retry` (resets `recovery_attempts`, `consecutive_same_fingerprint`, and `circuit_open`). Escalate to the user when the circuit is open, budget is exhausted, or the change requires human judgment (destructive ops, prod, secrets, ambiguous specs).
+- **Post-merge `workagent` skill sync check:** After any `workagent` issue/PR is merged, verify whether its CLI, flow, or workflow changes require updating `docs/skills/workagent-orchestrate/SKILL.md` (local) and the Gemini web `workagent-orchestrate` skill, and sync both whenever they drift.
 
 ## 1. Discovery & Inspection Commands
 
