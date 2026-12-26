@@ -235,7 +235,7 @@ export function Repos() {
       description: "Runs in the repo root after pulling the default branch via `workagent install` (empty clears).",
       confirmLabel: "Update install command",
       details: [
-        { label: "Install", value: repo.commands?.install ? repo.commands.install : "—", mono: true },
+        { label: "Install", value: (repo.commands?.install ?? "").trim() || "—", mono: true },
       ],
       extras: (
         <div className="grid gap-2">

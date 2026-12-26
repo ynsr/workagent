@@ -926,6 +926,7 @@ def flow_run(
     _flow_paused = False
     _notify_emitted = False
     _flow_started = False
+    _deferred_service_restart = False
     wt_path = ""
     _last_step_error = ""
     _last_step_is_timeout = False
@@ -1353,6 +1354,8 @@ def flow_run(
                     elif kind == "install":
                         snap = (store.get_flow(fid, include_deleted_worktrees=True) or {}).get("repo_snapshot") or {}
                         outcome = _run_install_step(snap, config, json_output)
+                        if isinstance(outcome, dict) and outcome.get("deferred_service_restart"):
+                            _deferred_service_restart = True
                     else:  # pragma: no cover — validate_template guards kinds
                         raise HarnessError(f"unknown step kind {kind!r}",
                                            exit_code=2)
@@ -1735,6 +1738,9 @@ def flow_run(
                                    exit_code=_top_exit_code)
             except Exception:
                 pass
+        if _deferred_service_restart:
+            from . import cli_install as _cli_install
+            _cli_install._schedule_deferred_service_restart()
 
 
 @flow_app.command("list")

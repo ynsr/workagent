@@ -291,3 +291,64 @@ def test_flow_run_standalone_install_and_skip_if_unconfigured(tmp_path: Path):
     flows = store.list_flows()
     opt_flow = next(f for f in flows if f["template_label"] == "opt_install")
     assert opt_flow["step_results"][-1]["status"] == "skipped"
+
+
+def test_install_cli_args_records_env_file(tmp_path: Path):
+    repo, _ = _init_repo_with_origin(tmp_path, "tool-env", executable_install=True)
+    env_script = tmp_path / "custom-env.sh"
+    env_script.write_text("export TEST_INSTALL_FLAG=1\n", encoding="utf-8")
+    repos.register_repo("tool-env", repo, tracker_key="github:ynsr/tool-env")
+
+    res = runner.invoke(
+        cli.app,
+        ["install", "tool-env", "--no-pull", "--env-file", str(env_script), "--yes", "--json"],
+    )
+    assert res.exit_code == 0, res.output
+    rows = store_sqlite.list_runs(store_sqlite.db_path(), limit=10)
+    rec = next(r for r in rows if r.get("command") == "install")
+    assert "--env-file" in rec["args"]
+    assert str(env_script) in rec["args"]
+
+
+def test_flow_install_empty_timeout_and_deferred_restart_after_finalization(tmp_path: Path, monkeypatch):
+    repo, _ = _init_repo_with_origin(tmp_path, "flow-defer", executable_install=True)
+    script = repo / "install.sh"
+    script.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "${WORKAGENT_DEFER_SERVICE_RESTART:-}" = "1" ] && [ -n "${WORKAGENT_DEFER_RESTART_FILE:-}" ]; then\n'
+        '  echo "restart" > "$WORKAGENT_DEFER_RESTART_FILE"\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    _git(repo, "add", "install.sh")
+    _git(repo, "commit", "-m", "flow defer test")
+    _git(repo, "push", "origin", "main")
+
+    repos.register_repo("flow-defer", repo, tracker_key="github:ynsr/flow-defer")
+    db = store_sqlite.db_path()
+    store_flows.create_template(
+        db,
+        name="Flow Defer Install",
+        label="flow_defer_install",
+        steps=[{"kind": "install", "config": {"no_pull": True, "timeout": "", "env_file": ""}}],
+    )
+
+    observed: list[tuple[str, dict[str, str]]] = []
+
+    def _fake_schedule(delay_s: int = 2) -> bool:
+        flows = store.list_flows()
+        fl = next(f for f in flows if f["template_label"] == "flow_defer_install")
+        runs = store_sqlite.list_runs(db, limit=10)
+        states = {
+            str(r.get("session_type")): str(r.get("state"))
+            for r in runs
+            if r.get("flow_id") == fl["id"]
+        }
+        observed.append((str(fl["status"]), states))
+        return True
+
+    monkeypatch.setattr(cli_install, "_schedule_deferred_service_restart", _fake_schedule)
+    res = runner.invoke(cli.app, ["flow", "run", "flow_defer_install", "flow-defer", "--json"])
+    assert res.exit_code == 0, res.output
+    assert observed == [("done", {"flow": "finished", "install": "finished"})]

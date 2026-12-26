@@ -656,6 +656,11 @@ def run_install_step(repo_snapshot: dict, config: dict, json_output: bool,
             and not any(config.get(k) for k in ("preview", "dry_run", "terminal"))):
         return manual("install", [repo, *extra])
     from . import cli_install as _mod
+    install_kwargs = pick(config, "no_pull", "timeout", "env_file")
+    if "timeout" in install_kwargs and not str(install_kwargs["timeout"] or "").strip():
+        install_kwargs.pop("timeout", None)
+    if "env_file" in install_kwargs and not str(install_kwargs["env_file"] or "").strip():
+        install_kwargs.pop("env_file", None)
     out = _mod.run_install(
         repo,
         yes=True,
@@ -664,7 +669,8 @@ def run_install_step(repo_snapshot: dict, config: dict, json_output: bool,
         allow_prompt=False,
         skip_run_insert=True,
         acquire_lock=False,
-        **pick(config, "no_pull", "timeout", "env_file"),
+        schedule_deferred_restart=False,
+        **install_kwargs,
     )
     return {
         "repo": repo,

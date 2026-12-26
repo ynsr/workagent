@@ -142,6 +142,7 @@ def run_install(
     allow_prompt: bool = True,
     skip_run_insert: bool = False,
     acquire_lock: bool = True,
+    schedule_deferred_restart: bool = True,
 ) -> dict:
     """Core install runner shared by `workagent install` and `flow` install steps."""
     repo_name, info = _resolve_registered_repo(repo)
@@ -189,6 +190,8 @@ def run_install(
         cli_args.append("--no-pull")
     if timeout != DEFAULT_INSTALL_TIMEOUT:
         cli_args += ["--timeout", timeout]
+    if env_file:
+        cli_args += ["--env-file", env_file]
     initial_meta = {
         "repo": repo_name,
         "path": str(repo_path),
@@ -276,7 +279,7 @@ def run_install(
                 pass
             if owns_run:
                 _sq.finish_run(db, rid, "finished", exit_code=0)
-        if deferred_restart:
+        if deferred_restart and schedule_deferred_restart:
             _schedule_deferred_service_restart()
         return result
     except BaseException as exc:

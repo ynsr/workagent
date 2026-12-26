@@ -769,7 +769,16 @@ function StepConfigForm({
               id={`${idPrefix}-install-timeout`}
               value={typeof config.timeout === "string" ? config.timeout : ""}
               placeholder={typeof hints?.timeout === "string" && hints.timeout ? hints.timeout : "10m"}
-              onChange={(e) => patch("timeout", e.target.value.trim())}
+              onChange={(e) => patch("timeout", e.target.value.trim() || undefined)}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${idPrefix}-install-env-file`}>Env file</Label>
+            <Input
+              id={`${idPrefix}-install-env-file`}
+              value={typeof config.env_file === "string" ? config.env_file : ""}
+              placeholder="Optional shell script (--env-file)"
+              onChange={(e) => patch("env_file", e.target.value.trim() || undefined)}
             />
           </div>
           <label className="flex items-center gap-2 text-sm sm:col-span-2">
