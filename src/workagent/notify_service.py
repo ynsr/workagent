@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
 
 from . import notify_adapters as adapters
@@ -415,17 +416,20 @@ def _normalize_repo_entries(repo_entries: list[tuple[str, str]] | None) -> list[
     return out
 
 
-def _repo_path_from_registry(repo_key: str) -> str:
+def _repo_path_from_registry(repo_key: str, *, reg: dict[str, Any] | None = None) -> str:
     if not repo_key:
         return ""
-    try:
-        reg = store.load_repos()
-        info = reg.get(repo_key)
-        if isinstance(info, dict) and info.get("path"):
-            return str(info["path"])
-    except Exception:
-        pass
-    return repo_key
+    if reg is None:
+        try:
+            loaded = store.load_repos()
+            reg = loaded if isinstance(loaded, dict) else {}
+        except Exception:
+            reg = {}
+    info = reg.get(repo_key)
+    if isinstance(info, dict) and info.get("path"):
+        return str(info["path"]).strip()
+    p = Path(repo_key).expanduser()
+    return str(p.resolve()) if p.is_dir() else ""
 
 
 def _pipeline_repo_context(
@@ -442,7 +446,12 @@ def _pipeline_repo_context(
         rk = str(item.get("repo_key") or "").strip()
         if rk:
             keys.add(rk)
-    entries = [(rk, _repo_path_from_registry(rk)) for rk in sorted(keys)]
+    try:
+        loaded = store.load_repos()
+        reg = loaded if isinstance(loaded, dict) else {}
+    except Exception:
+        reg = {}
+    entries = [(rk, _repo_path_from_registry(rk, reg=reg)) for rk in sorted(keys)]
     ws = ""
     if isinstance(item, dict):
         wt_ref = str(item.get("worktree_ref") or "").strip()
@@ -456,9 +465,9 @@ def _pipeline_repo_context(
         if not ws:
             item_rk = str(item.get("repo_key") or "").strip()
             if item_rk:
-                ws = _repo_path_from_registry(item_rk)
-    if not ws and entries:
-        ws = entries[0][1]
+                ws = _repo_path_from_registry(item_rk, reg=reg)
+    if not ws:
+        ws = next((p for _, p in entries if p), "")
     return entries, ws
 
 
@@ -536,7 +545,11 @@ def _mint_call_kwargs(
     for key, val in extras.items():
         if val is None or val == "":
             continue
-        if accepts_varkw or key in params:
+        param = params.get(key)
+        if accepts_varkw or (
+            param is not None
+            and param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        ):
             kwargs[key] = val
     return kwargs
 
