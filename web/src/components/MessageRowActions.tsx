@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
+import { safeHttpUrl } from "@/lib/format"
 import { toast } from "sonner"
 import { ClipboardList, ExternalLink, FlaskConical, History, Play, Rocket, Trash2, Zap } from "@/components/ui/icon"
 import { Badge } from "@/components/ui/badge"
@@ -137,9 +138,9 @@ export function MessageRowActions({ row, onDone }: { row: MessageRow; onDone?: (
           </Badge>
         ) : null}
       </Button>
-      {row.latest_run?.harness_name === "gmd" && row.latest_run.chat_url ? (
-        <Button variant="outline" size="sm" asChild title={`Continue Gemini chat (${row.latest_run.chat_url})`}>
-          <a href={row.latest_run.chat_url} target="_blank" rel="noreferrer">
+      {row.latest_run?.harness_name === "gmd" && safeHttpUrl(row.latest_run.chat_url) ? (
+        <Button variant="outline" size="sm" asChild title={`Continue Gemini chat (${safeHttpUrl(row.latest_run.chat_url)})`}>
+          <a href={safeHttpUrl(row.latest_run.chat_url)!} target="_blank" rel="noreferrer">
             <ExternalLink aria-hidden /> Open chat
           </a>
         </Button>

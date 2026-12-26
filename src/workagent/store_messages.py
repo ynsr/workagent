@@ -250,20 +250,63 @@ def _is_crud_message_run(row: dict) -> bool:
     return bool(args) and str(args[0]) in _CRUD_MESSAGE_SUBS
 
 
-def _run_matches_message(row: dict, mid: str) -> bool:
-    """True when *row* is attributed to exact message_id *mid* (no substring false positives)."""
+def _resolve_run_message_id(row: dict) -> str:
+    """Resolve the exact message_id attributed to *row* (or ``""``)."""
     meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-    if str(meta.get("message_id") or "").strip() == mid:
-        return True
+    direct = str(meta.get("message_id") or "").strip()
+    if direct:
+        return direct
     from .web_runs import _message_id_for_run
     args = row.get("args") if isinstance(row.get("args"), list) else []
-    resolved = _message_id_for_run(
+    return _message_id_for_run(
         str(row.get("command") or ""),
         list(args),
         str(meta.get("target") or ""),
         meta,
     )
-    return resolved == mid
+
+
+def _run_matches_message(row: dict, mid: str) -> bool:
+    """True when *row* is attributed to exact message_id *mid* (no substring false positives)."""
+    return _resolve_run_message_id(row) == mid
+
+
+def _collapse_and_sort_runs(by_id: dict[int, dict], *, collapse_wrappers: bool = True) -> list[dict]:
+    """Optionally hide ``origin='web-run'`` wrappers when a child row is present; sort newest first."""
+    if not by_id:
+        return []
+    if collapse_wrappers:
+        parents_with_children = {
+            int(d["parent_run_id"])
+            for d in by_id.values()
+            if d.get("parent_run_id") is not None and int(d["parent_run_id"]) in by_id
+        }
+        filtered = [
+            d for rid, d in by_id.items()
+            if not (
+                rid in parents_with_children
+                and isinstance(d.get("metadata"), dict)
+                and d["metadata"].get("origin") == "web-run"
+            )
+        ]
+    else:
+        filtered = list(by_id.values())
+    filtered.sort(key=lambda d: int(d["id"]), reverse=True)
+    return filtered
+
+
+def _latest_run_summary(rows: list[dict]) -> dict | None:
+    """Return the newest resumable run summary, or the newest summary if none are resumable."""
+    if not rows:
+        return None
+    first: dict | None = None
+    for r in rows:
+        s = message_run_summary(r)
+        if first is None:
+            first = s
+        if _is_resumable_summary(s):
+            return s
+    return first
 
 
 def repo_name_for_workdir(workdir: str, candidate_repos: list[str] | None = None) -> str:
@@ -287,7 +330,7 @@ def repo_name_for_workdir(workdir: str, candidate_repos: list[str] | None = None
 def runs_for_message(
     db: Path,
     message_id: str,
-    limit: int = 50,
+    limit: int | None = 50,
     *,
     collapse_wrappers: bool = True,
 ) -> list[dict]:
@@ -300,6 +343,7 @@ def runs_for_message(
     (add/list/show/update/remove) are excluded. When *collapse_wrappers* is
     True, an outer ``origin='web-run'`` row is hidden if one of its child
     harness rows is already in the matched set so each invocation counts once.
+    Pass ``limit=None`` to return all matched rows without truncation.
     """
     mid = extract_message_id(message_id or "").strip()
     if not mid or not db.exists():
@@ -340,25 +384,9 @@ def runs_for_message(
                 if _is_crud_message_run(d):
                     continue
                 by_id[int(d["id"])] = d
-    if not by_id:
-        return []
-    if collapse_wrappers:
-        parents_with_children = {
-            int(d["parent_run_id"])
-            for d in by_id.values()
-            if d.get("parent_run_id") is not None and int(d["parent_run_id"]) in by_id
-        }
-        filtered = [
-            d for rid, d in by_id.items()
-            if not (
-                rid in parents_with_children
-                and isinstance(d.get("metadata"), dict)
-                and d["metadata"].get("origin") == "web-run"
-            )
-        ]
-    else:
-        filtered = list(by_id.values())
-    filtered.sort(key=lambda d: int(d["id"]), reverse=True)
+    filtered = _collapse_and_sort_runs(by_id, collapse_wrappers=collapse_wrappers)
+    if limit is None:
+        return filtered
     return filtered[:max(1, int(limit))]
 
 
@@ -394,19 +422,71 @@ def _is_resumable_summary(s: dict) -> bool:
 
 
 def enrich_message_with_runs(db: Path, msg: dict) -> dict:
-    """Return a copy of *msg* augmented with ``run_count`` and ``latest_run``."""
+    """Return a copy of *msg* augmented with exact ``run_count`` and ``latest_run``."""
     out = dict(msg)
-    rows = runs_for_message(db, str(msg.get("message_id") or ""))
+    rows = runs_for_message(db, str(msg.get("message_id") or ""), limit=None)
     out["run_count"] = len(rows)
-    if not rows:
-        out["latest_run"] = None
-        return out
-    summaries = [message_run_summary(r) for r in rows]
-    resumable = next((s for s in summaries if _is_resumable_summary(s)), None)
-    out["latest_run"] = resumable or summaries[0]
+    out["latest_run"] = _latest_run_summary(rows)
     return out
 
 
 def enrich_messages_with_runs(db: Path, messages: list[dict]) -> list[dict]:
-    """Attach ``run_count`` and ``latest_run`` to each message dict."""
-    return [enrich_message_with_runs(db, m) for m in messages]
+    """Batch-load message runs in O(1) queries and attach ``run_count`` and ``latest_run``."""
+    if not messages:
+        return []
+    wanted = {
+        extract_message_id(str(m.get("message_id") or "")).strip()
+        for m in messages
+    }
+    wanted.discard("")
+    if not wanted or not db.exists():
+        return [{**m, "run_count": 0, "latest_run": None} for m in messages]
+    from . import store_sqlite as _sq
+    grouped: dict[str, dict[int, dict]] = {}
+    parent_to_mid: dict[int, str] = {}
+    with _connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        direct_rows = conn.execute(
+            "SELECT r.* FROM runs r"
+            " WHERE (json_extract(r.metadata, '$.message_id') IS NOT NULL"
+            "        AND json_extract(r.metadata, '$.message_id') != '')"
+            "    OR json_extract(r.metadata, '$.target') LIKE 'message:%'"
+            "    OR r.command = 'message'"
+            "    OR r.args LIKE '%msg:%'"
+            " ORDER BY r.id DESC"
+        ).fetchall()
+        for r in direct_rows:
+            d = _sq._run_dict(r)
+            if _is_crud_message_run(d):
+                continue
+            mid = _resolve_run_message_id(d)
+            if mid not in wanted:
+                continue
+            rid = int(d["id"])
+            grouped.setdefault(mid, {})[rid] = d
+            parent_to_mid[rid] = mid
+        parent_ids = list(parent_to_mid.keys())
+        for i in range(0, len(parent_ids), 500):
+            chunk = parent_ids[i:i + 500]
+            placeholders = ", ".join("?" * len(chunk))
+            child_rows = conn.execute(
+                f"SELECT r.* FROM runs r WHERE r.parent_run_id IN ({placeholders})"
+                " ORDER BY r.id DESC",
+                tuple(chunk),
+            ).fetchall()
+            for r in child_rows:
+                d = _sq._run_dict(r)
+                if _is_crud_message_run(d):
+                    continue
+                pmid = parent_to_mid.get(int(d["parent_run_id"]))
+                if pmid:
+                    grouped.setdefault(pmid, {})[int(d["id"])] = d
+    result: list[dict] = []
+    for m in messages:
+        out = dict(m)
+        mid = extract_message_id(str(m.get("message_id") or "")).strip()
+        rows = _collapse_and_sort_runs(grouped.get(mid, {}), collapse_wrappers=True)
+        out["run_count"] = len(rows)
+        out["latest_run"] = _latest_run_summary(rows)
+        result.append(out)
+    return result

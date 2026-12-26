@@ -339,40 +339,53 @@ def _run_prompt(msg: dict, prompt: str, ref_opt: str, repo_opt: str, launch: boo
     }
     run_result: dict = {"command": "message", "session_metadata": run_meta}
     if isinstance(continue_run, int) and continue_run > 0:
+        from . import backend as _backend, store_sqlite as _sq
+        from .web_runs import _message_id_for_run
+        mid = str(msg.get("message_id") or "")
+        db = _sq.db_path()
+        prev = _sq.get_run(db, continue_run, include_deleted_worktrees=True) if db.exists() else None
+        if prev is None:
+            _fail(f"unknown --continue-run id: {continue_run}", EXIT_USAGE)
+        prev_meta = prev.get("metadata") if isinstance(prev.get("metadata"), dict) else {}
+        prev_args = prev.get("args") if isinstance(prev.get("args"), list) else []
+        prev_mid = _message_id_for_run(
+            str(prev.get("command") or ""), list(prev_args),
+            str(prev_meta.get("target") or ""), prev_meta,
+        )
+        if not prev_mid:
+            _fail(f"run {continue_run} is not linked to any message", EXIT_USAGE)
+        if prev_mid != mid:
+            _fail(f"run {continue_run} belongs to message {prev_mid!r}, not {mid!r}", EXIT_USAGE)
         run_result["continued_from_run_id"] = continue_run
         run_meta["continued_from_run_id"] = continue_run
         run_meta["follow_up"] = True
-        try:
-            from . import backend as _backend, store_sqlite as _sq
-            db = _sq.db_path()
-            prev = _sq.get_run(db, continue_run, include_deleted_worktrees=True) if db.exists() else None
-            if prev:
-                prev_meta = prev.get("metadata") if isinstance(prev.get("metadata"), dict) else {}
-                prev_sid = str(prev_meta.get("acp_session_id") or "")
-                if prev_sid:
-                    run_result["resume_session_id"] = prev_sid
-                prev_path = str(prev.get("file_path") or "")
-                prev_conv_id = str(prev_meta.get("conversation_id") or "").strip()
-                if prev_conv_id:
-                    run_meta["conversation_id"] = prev_conv_id
-                prev_chat = str(prev_meta.get("chat_url") or prev_conv_id or "")
-                if not prev_chat and prev_path:
-                    try:
-                        from .gmd_harness import resolve_chat_url as _resolve_chat_url
-                        prev_chat = _resolve_chat_url(prev_path, prev_meta)
-                    except Exception:
-                        prev_chat = ""
-                if prev_chat.startswith(("http://", "https://")):
-                    run_meta["chat_url"] = prev_chat
-                if prev_path:
-                    h = _backend.get_harness(harness_name)
-                    summary = h.extract_last_assistant_text(prev_path, max_chars=2000)
-                    if summary:
-                        run_result["resume_context"] = (
-                            f"[Continuing from run #{continue_run} — previous assistant summary]\n{summary}"
-                        )
-        except Exception:
-            pass
+        prev_sid = str(prev_meta.get("acp_session_id") or "")
+        if prev_sid:
+            run_result["resume_session_id"] = prev_sid
+        prev_path = str(prev.get("file_path") or "")
+        prev_conv_id = str(prev_meta.get("conversation_id") or "").strip()
+        if prev_conv_id:
+            run_meta["conversation_id"] = prev_conv_id
+        prev_chat = str(prev_meta.get("chat_url") or prev_conv_id or "")
+        if not prev_chat and prev_path:
+            try:
+                from .gmd_helpers import resolve_chat_url as _resolve_chat_url
+                prev_chat = _resolve_chat_url(prev_path, prev_meta)
+            except Exception as exc:
+                eprint(f"warning: failed to resolve chat_url from run #{continue_run}: {exc}")
+                prev_chat = ""
+        if prev_chat.startswith(("http://", "https://")):
+            run_meta["chat_url"] = prev_chat
+        if prev_path:
+            try:
+                h = _backend.get_harness(harness_name)
+                summary = h.extract_last_assistant_text(prev_path, max_chars=2000)
+                if summary:
+                    run_result["resume_context"] = (
+                        f"[Continuing from run #{continue_run} — previous assistant summary]\n{summary}"
+                    )
+            except Exception as exc:
+                eprint(f"warning: failed to extract resume context from run #{continue_run}: {exc}")
     _run_harness(harness_name,
                  body, workdir, workdir, no_tty_flag, use_launch,
                  run_result,
@@ -521,7 +534,9 @@ def message_resume(
             str(target_row.get("command") or ""), list(t_args),
             str(t_meta.get("target") or ""), t_meta,
         )
-        if t_mid and t_mid != mid:
+        if not t_mid:
+            _fail(f"run {run_id!r} is not linked to any message", EXIT_USAGE)
+        if t_mid != mid:
             _fail(f"run {run_id!r} belongs to message {t_mid!r}, not {mid!r}", EXIT_USAGE)
     else:
         candidates = store.runs_for_message(mid, limit=50)
@@ -642,9 +657,8 @@ def message_action_run(
               f" {workdir} with no linked worktree — re-run with"
               " --ref <worktree>", EXIT_USAGE)
     header_extra = f"{_message_header(row)}\n\n{(extra_prompt or '').strip()}".strip()
-    import os as _os
-    _prev_mid = _os.environ.get("WORKAGENT_MESSAGE_ID")
-    _os.environ["WORKAGENT_MESSAGE_ID"] = str(row.get("message_id") or "")
+    from .cli_harness import _MESSAGE_ID
+    _mid_token = _MESSAGE_ID.set(str(row.get("message_id") or ""))
     try:
         _action_run(label, found, launch=launch, terminal=terminal, harness=harness,
                     acp=acp, run_mode=run_mode, model=model, effort=effort,
@@ -652,10 +666,7 @@ def message_action_run(
                     env_file=env_file, session_file=session_file, dry_run=dry_run,
                     yes=yes, json_output=json_output)
     finally:
-        if _prev_mid is None:
-            _os.environ.pop("WORKAGENT_MESSAGE_ID", None)
-        else:
-            _os.environ["WORKAGENT_MESSAGE_ID"] = _prev_mid
+        _MESSAGE_ID.reset(_mid_token)
 
 flow_app = typer.Typer(help="Run message-scoped flow templates.", no_args_is_help=True)
 message_app.add_typer(flow_app, name="flow")
@@ -718,13 +729,9 @@ def message_flow_run(
             merged["extra_prompt"] = f"{header}\n\n{prev}".strip() if prev else header
             s["config"] = merged
     from . import cli_flow_run as _cfr
-    import os as _os
-    _prev_mid = _os.environ.get("WORKAGENT_MESSAGE_ID")
-    _os.environ["WORKAGENT_MESSAGE_ID"] = str(row.get("message_id") or "")
+    from .cli_harness import _MESSAGE_ID
+    _mid_token = _MESSAGE_ID.set(str(row.get("message_id") or ""))
     try:
         _cfr.flow_run(label, ref_opt, resume_id=None, from_step=None, steps_override=None, dry_run=dry_run, json_output=json_output, harness=harness, acp=acp, run_mode=run_mode, model=model, effort=effort, no_auto_register=False, prompt=None, fresh_retry=False)
     finally:
-        if _prev_mid is None:
-            _os.environ.pop("WORKAGENT_MESSAGE_ID", None)
-        else:
-            _os.environ["WORKAGENT_MESSAGE_ID"] = _prev_mid
+        _MESSAGE_ID.reset(_mid_token)

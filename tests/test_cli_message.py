@@ -652,3 +652,48 @@ def test_message_custom_prompt_continue_run_propagates_context(tmp_path, monkeyp
     assert captured["result"]["resume_session_id"] == "acp-99"
     assert captured["result"]["session_metadata"]["chat_url"] == "https://gemini.google.com/app/abc123"
     assert captured["result"]["session_metadata"]["message_id"] == mid
+
+
+def test_message_resume_and_continue_run_reject_unlinked_and_other_message_runs(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from workagent import cli as cli_mod, store_messages as sm, store_sqlite as sq
+
+    db = _seed(tmp_path, monkeypatch)
+    mid1 = "abcdefghij1234567890klmnop"
+    mid2 = "zzzzzzzzzz1234567890klmnop"
+    sm.create_message(db, message_id=mid1, content="first", repos=["r1"])
+    sm.create_message(db, message_id=mid2, content="second", repos=["r1"])
+    other_msg_run = sq.insert_run(
+        db, "message", [f"msg:{mid2}"], 0,
+        harness_name="omp", metadata={"message_id": mid2, "workdir": "/tmp/r1"},
+        state="finished",
+    )
+    non_msg_run = sq.insert_run(
+        db, "start", ["jira:IPG-99"], 0,
+        harness_name="omp", metadata={}, state="finished",
+    )
+    runner = CliRunner()
+
+    # message resume rejects non-message run
+    r1 = runner.invoke(cli_mod.app, ["message", "resume", mid1, "--run", str(non_msg_run), "--json"])
+    assert r1.exit_code == 2
+    assert "not linked to any message" in (r1.output + r1.stderr)
+
+    # message resume rejects run belonging to another message
+    r2 = runner.invoke(cli_mod.app, ["message", "resume", mid1, "--run", str(other_msg_run), "--json"])
+    assert r2.exit_code == 2
+    assert mid2 in (r2.output + r2.stderr)
+
+    # --continue-run rejects unknown, non-message, and other-message run ids
+    monkeypatch.setattr("workagent.cli_harness._run_harness", lambda *a, **k: (_ for _ in ()).throw(AssertionError("should fail before harness")))
+    for bad_id, needle in [
+        (99999, "unknown --continue-run"),
+        (non_msg_run, "not linked to any message"),
+        (other_msg_run, mid2),
+    ]:
+        res = runner.invoke(cli_mod.app, [
+            "message", "custom-prompt", mid1, "--prompt", "hi",
+            "--continue-run", str(bad_id), "--launch", "--yes", "--json",
+        ])
+        assert res.exit_code == 2, f"expected exit 2 for {bad_id}, got {res.exit_code}: {res.output}{res.stderr}"
+        assert needle in (res.output + res.stderr)

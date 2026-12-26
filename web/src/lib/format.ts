@@ -153,6 +153,11 @@ export function toCsv(headers: string[], rows: string[][]): string {
   return [head, ...body].join("\n")
 }
 
+export function safeHttpUrl(raw?: string | null): string | null {
+  const s = (raw ?? "").trim()
+  return s.startsWith("http://") || s.startsWith("https://") ? s : null
+}
+
 export function downloadText(filename: string, text: string, mime = "text/plain"): void {
   const blob = new Blob([text], { type: `${mime};charset=utf-8` })
   const url = URL.createObjectURL(blob)

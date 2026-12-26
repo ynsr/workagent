@@ -129,6 +129,30 @@ describe("MessageRowActions sessions & resume", () => {
     const link = screen.getByRole("link", { name: /Open chat/i })
     expect(link).toHaveAttribute("href", "https://gemini.google.com/app/abc")
   })
+
+  it("does not render Open chat link for non-http chat_url schemes", () => {
+    wrap(
+      <MessageRowActions
+        row={{
+          ...BASE_ROW,
+          run_count: 1,
+          latest_run: {
+            id: "db-56",
+            harness_name: "gmd",
+            model_id: "",
+            state: "succeeded",
+            session_file: "",
+            transcript_ready: false,
+            resume_command: "",
+            chat_url: "javascript:alert(1)",
+            workdir: "/tmp/r1",
+            created_at: "2026-12-26T10:05:00Z",
+          },
+        }}
+      />,
+    )
+    expect(screen.queryByRole("link", { name: /Open chat/i })).not.toBeInTheDocument()
+  })
 })
 
 describe("MessageDetail Sessions / Runs list", () => {

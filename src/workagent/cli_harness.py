@@ -26,6 +26,9 @@ import typer
 _ADOPT_RUN_ID: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "workagent_adopt_run_id", default=None,
 )
+_MESSAGE_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "workagent_message_id", default=None,
+)
 
 
 def append_extra_prompt(prompt: str, extra_prompt: str | None) -> str:
@@ -365,16 +368,16 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
     # shows the exact same command the user (or terminal) will run.
     full_cmd = _env.wrap_command(
         f"cd {shlex.quote(worktree or fallback_dir)} && {preview_cmd}", env_path)
-    # Propagate message_id from WORKAGENT_MESSAGE_ID (e.g. message action/flow
-    # child runs) and record workdir for repo-scoped message runs so resume
-    # works without a worktree link.
+    # Propagate message_id from _MESSAGE_ID contextvar or WORKAGENT_MESSAGE_ID
+    # env fallback (e.g. message action/flow child runs) and record workdir
+    # for repo-scoped message runs so resume works without a worktree link.
     _smeta_in = result.get("session_metadata")
-    _env_msg_id = (os.environ.get("WORKAGENT_MESSAGE_ID") or "").strip()
-    if _env_msg_id:
+    _ctx_msg_id = (_MESSAGE_ID.get() or os.environ.get("WORKAGENT_MESSAGE_ID") or "").strip()
+    if _ctx_msg_id:
         if not isinstance(_smeta_in, dict):
             _smeta_in = {}
             result["session_metadata"] = _smeta_in
-        _smeta_in.setdefault("message_id", _env_msg_id)
+        _smeta_in.setdefault("message_id", _ctx_msg_id)
     _msg_id = str(_smeta_in.get("message_id") or "").strip() if isinstance(_smeta_in, dict) else ""
     if _msg_id and isinstance(_smeta_in, dict) and (worktree or fallback_dir):
         _smeta_in.setdefault("workdir", worktree or fallback_dir)

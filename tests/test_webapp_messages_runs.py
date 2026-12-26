@@ -124,3 +124,24 @@ def test_message_run_resume_and_follow_up_endpoints(tmp_path, monkeypatch):
     assert spawned["args"][:2] == ["custom-prompt", mid]
     assert "--continue-run" in spawned["args"]
     assert str(rid) in spawned["args"]
+
+
+def test_unsafe_chat_url_scheme_is_stripped_in_api(tmp_path, monkeypatch):
+    db = _seed(tmp_path, monkeypatch)
+    mid = "abcdefghij1234567890klmnop"
+    sm.create_message(db, message_id=mid, content="xss test", repos=["r1"])
+    sq.insert_run(
+        db, "message", [f"msg:{mid}"], 0,
+        harness_name="gmd",
+        metadata={
+            "message_id": mid,
+            "workdir": str(tmp_path / "repo1"),
+            "chat_url": "javascript:alert(1)",
+        },
+        state="finished",
+    )
+    client = _make_client(tmp_path)
+    msgs = client.get("/api/messages").json()["messages"]
+    assert msgs[0]["latest_run"]["chat_url"] is None
+    runs = client.get(f"/api/messages/{mid}/runs").json()["runs"]
+    assert runs[0]["chat_url"] is None

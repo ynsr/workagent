@@ -47,6 +47,7 @@ export function _resetServerEventsConnectedForTest(): void {
 }
 
 const DEBOUNCE_MS = 150
+const MESSAGES_FROM_RUNS_DEBOUNCE_MS = 1500
 
 /**
  * Subscribe to the global GET /api/events CDC SSE stream and invalidate
@@ -66,13 +67,13 @@ export function useServerEvents(): void {
     let hadError = false
     const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
-    const scheduleInvalidate = (queryKey: readonly unknown[]) => {
+    const scheduleInvalidate = (queryKey: readonly unknown[], delayMs = DEBOUNCE_MS) => {
       const k = JSON.stringify(queryKey)
       if (pendingTimers.has(k)) return
       const timer = setTimeout(() => {
         pendingTimers.delete(k)
         void qc.invalidateQueries({ queryKey })
-      }, DEBOUNCE_MS)
+      }, delayMs)
       pendingTimers.set(k, timer)
     }
 
@@ -170,7 +171,7 @@ export function useServerEvents(): void {
         case "runs":
           scheduleInvalidate(queryKeys.runs)
           scheduleInvalidate(queryKeys.statusAll)
-          scheduleInvalidate(["messages"])
+          scheduleInvalidate(["messages"], MESSAGES_FROM_RUNS_DEBOUNCE_MS)
           if (payload.row_key) {
             scheduleInvalidate(queryKeys.run(payload.row_key))
             scheduleInvalidate(queryKeys.run(`db-${payload.row_key}`))

@@ -947,16 +947,20 @@ def _persisted_summary(
     duration_ms = row.get("duration_ms")
     if duration_ms is None and finished is not None and created > 0:
         duration_ms = max(0, int((finished - created) * 1000))
+    def _safe_http_url(raw: object) -> str | None:
+        s = str(raw or "").strip()
+        return s if s.startswith(("http://", "https://")) else None
+
     chat_url: str | None = None
     if hname == "gmd":
         try:
             from .gmd_helpers import extract_gmd_run_details
             _cu, _ = extract_gmd_run_details(session_file, meta_dict)
-            chat_url = _cu or None
+            chat_url = _safe_http_url(_cu)
         except Exception:
-            chat_url = str(meta_dict.get("chat_url") or "") or None
+            chat_url = _safe_http_url(meta_dict.get("chat_url"))
     elif meta_dict.get("chat_url"):
-        chat_url = str(meta_dict.get("chat_url") or "") or None
+        chat_url = _safe_http_url(meta_dict.get("chat_url"))
     return {"id": f"db-{row.get('id')}", "command": cmd,
             "args": argv, "state": state,
             "exit_code": exit_code, "truncated": bool(row.get("truncated")),

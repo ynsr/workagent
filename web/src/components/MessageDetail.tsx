@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { RunResumeActions } from "@/components/RunActions"
 import { errorText } from "@/components/StatusFeedback"
-import { exactDateTime, relativeDate } from "@/lib/format"
+import { exactDateTime, relativeDate, safeHttpUrl } from "@/lib/format"
 import { useMessageRuns } from "@/lib/queries"
 import { api, type MessageRow, type Run } from "@/lib/api"
 
@@ -152,9 +152,9 @@ export function MessageDetail({ row }: { row: MessageRow }) {
                           <FileText aria-hidden /> View transcript
                         </Link>
                       </Button>
-                      {run.harness_name === "gmd" && run.chat_url ? (
-                        <Button variant="ghost" size="sm" asChild title={run.chat_url}>
-                          <a href={run.chat_url} target="_blank" rel="noreferrer">
+                      {run.harness_name === "gmd" && safeHttpUrl(run.chat_url) ? (
+                        <Button variant="ghost" size="sm" asChild title={safeHttpUrl(run.chat_url)!}>
+                          <a href={safeHttpUrl(run.chat_url)!} target="_blank" rel="noreferrer">
                             <ExternalLink aria-hidden /> Open chat
                           </a>
                         </Button>
