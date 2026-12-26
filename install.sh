@@ -82,7 +82,7 @@ fi
 if [ -d "$DIR/web" ]; then
   if command -v npm &>/dev/null; then
     echo "==> Building web UI..."
-    if (cd "$DIR/web" && npm ci --no-fund --no-audit && npm run build); then
+    if (cd "$DIR/web" && npm ci --include=dev --no-fund --no-audit && npm run build); then
       echo "  -> web UI built."
     else
       # Build failed: refuse to install when the bundle is stale or missing
