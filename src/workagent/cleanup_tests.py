@@ -27,6 +27,22 @@ def _repo_for(entry: dict) -> tuple[str, str]:
     return "", ""
 
 
+def can_run_default_tests(key: str, entry: dict) -> bool:
+    """Return True if default-on pre-release tests can run; log skip reason and return False otherwise."""
+    name, cmd = _repo_for(entry)
+    if not cmd:
+        eprint(
+            "cleanup: skipping pre-release tests "
+            f"(no pre-release command configured for {name or entry.get('repo', '')})."
+        )
+        return False
+    wt = str(entry.get("worktree", "") or "")
+    if not wt or not Path(wt).is_dir():
+        eprint(f"cleanup: skipping pre-release tests (worktree for {key} is missing).")
+        return False
+    return True
+
+
 def validate_run_tests(entry: dict, test_timeout: str) -> tuple[str, str, int]:
     """Fail closed (exit 2) on missing pre-release command/bad timeout; return (name, cmd, secs)."""
     from . import cleanup_ecosystems as _ce

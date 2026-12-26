@@ -77,6 +77,9 @@ describe("ReleaseButton", () => {
         confirm: true,
       }),
     )
+    const firstCall = mockMutateAsync.mock.calls[0]?.[0] as { command: string; args: string[] }
+    expect(firstCall.args).toContain("--checks")
+    expect(firstCall.args[firstCall.args.indexOf("--checks") + 1]).toBe("local")
     expect(mockToastSuccess).toHaveBeenCalledTimes(1)
     const toastMsg = String(mockToastSuccess.mock.calls[0]?.[0] ?? "")
     expect(toastMsg).toBe("Release main → release started")

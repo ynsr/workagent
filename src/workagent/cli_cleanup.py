@@ -100,6 +100,7 @@ def _print_cleanup_report(result: dict, json_output: bool) -> None:
 @app.command("cleanup")
 @_catch_harness_errors
 def cleanup(
+    ctx: typer.Context,
     ref: Optional[str] = typer.Argument(None, autocompletion=_complete_refs, help="Issue ID/URL, PR/MR URL, or worktree ref (key/branch/worktree); omit with --merged."),
     force: bool = typer.Option(False, "--force", help="Skip state validation."),
     yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompts."),
@@ -111,10 +112,10 @@ def cleanup(
     merge_only: bool = typer.Option(False, "--merge-only", help="Merge the open PR/MR (squash) without deleting anything: worktree, branch, and link all survive."),
     hard_delete: bool = typer.Option(False, "--hard-delete", help="Delete the row, worktree, and branch immediately (skip the 7-day soft-delete recovery window)."),
     create_prodtest: bool = typer.Option(False, "--create-prodtest", help="Ensure a prodtest_items row exists for the issue key (preserving plan/release fields) before teardown; teardown proceeds normally."),
-    run_tests: bool = typer.Option(False, "--run-tests", help="Run the repo's pre-release command in the worktree first; abort cleanup/merge on failure (exit 2 if none configured)."),
+    run_tests: bool = typer.Option(True, "--run-tests/--no-run-tests", help="Run the repo's pre-release command in the worktree first; abort cleanup/merge on failure (opt-out with --no-run-tests)."),
     test_timeout: str = typer.Option("10m", "--test-timeout", help="Timeout for --run-tests (e.g. 90s, 10m, 1h)."),
-    auto_sync: bool = typer.Option(False, "--auto-sync", help="Reactively sync and retry merge on sync-fixable PR blockers."),
-    auto_fix_tests: bool = typer.Option(False, "--auto-fix-tests", help="Auto-fix failing pre-release tests via AI harness and retry (implies --run-tests)."),
+    auto_sync: bool = typer.Option(True, "--auto-sync/--no-auto-sync", help="Reactively sync and retry merge on sync-fixable PR blockers (opt-out with --no-auto-sync)."),
+    auto_fix_tests: bool = typer.Option(True, "--auto-fix-tests/--no-auto-fix-tests", help="Auto-fix failing pre-release tests via AI harness and retry (implies --run-tests; opt-out with --no-auto-fix-tests)."),
     max_sync_retries: int = typer.Option(2, "--max-sync-retries", help="Max auto-sync retries (>=1)."),
     max_fix_retries: int = typer.Option(2, "--max-fix-retries", help="Max auto-fix-tests retries (>=1)."),
     ci_timeout: str = typer.Option("15m", "--ci-timeout", help="CI settle timeout after recovery push (e.g. 15m)."),
@@ -140,12 +141,28 @@ def cleanup(
         _fail("--merged and --released cannot be combined.", EXIT_USAGE)
     if merge_only and (merged or released):
         _fail("--merge-only cannot be combined with --merged/--released.", EXIT_USAGE)
-    if auto_fix_tests:
-        run_tests = True
-    if run_tests and (merged or released):
-        _fail("--run-tests cannot be combined with --merged/--released.", EXIT_USAGE)
-    if (auto_sync or auto_fix_tests) and (merged or released):
-        _fail("--auto-sync/--auto-fix-tests cannot be combined with --merged/--released.", EXIT_USAGE)
+    def _is_cli_arg(name: str) -> bool:
+        src = ctx.get_parameter_source(name)
+        return getattr(src, "name", None) == "COMMANDLINE"
+
+    run_tests_explicit = _is_cli_arg("run_tests")
+    auto_sync_explicit = _is_cli_arg("auto_sync")
+    auto_fix_explicit = _is_cli_arg("auto_fix_tests")
+    if merged or released:
+        if run_tests and run_tests_explicit:
+            _fail("--run-tests cannot be combined with --merged/--released.", EXIT_USAGE)
+        if (auto_sync and auto_sync_explicit) or (auto_fix_tests and auto_fix_explicit):
+            _fail("--auto-sync/--auto-fix-tests cannot be combined with --merged/--released.", EXIT_USAGE)
+        run_tests = False
+        auto_sync = False
+        auto_fix_tests = False
+    else:
+        if not run_tests and not auto_fix_explicit:
+            auto_fix_tests = False
+        elif not run_tests and run_tests_explicit and auto_fix_tests and auto_fix_explicit:
+            _fail("--no-run-tests cannot be combined with --auto-fix-tests.", EXIT_USAGE)
+        elif auto_fix_tests:
+            run_tests = True
     if max_sync_retries < 1:
         _fail("--max-sync-retries must be >= 1.", EXIT_USAGE)
     if max_fix_retries < 1:
@@ -374,6 +391,15 @@ def cleanup(
         if answer not in ("y", "yes"):
             _fail("aborted", EXIT_USAGE)
 
+    test_cmd = ""
+    if run_tests:
+        from . import cleanup_tests as _ct
+        if (run_tests_explicit or (auto_fix_tests and auto_fix_explicit)
+                or _ct.can_run_default_tests(key, dict(entry))):
+            _, test_cmd, _ = _ct.validate_run_tests(dict(entry), test_timeout)
+        else:
+            run_tests = False
+            auto_fix_tests = False
     from . import cleanup_recovery as _cr
     recovery_cfg = _cr.RecoveryConfig(
         auto_sync=auto_sync,
@@ -391,10 +417,6 @@ def cleanup(
         extra_prompt=extra_prompt,
         json_output=json_output,
     ) if (auto_sync or auto_fix_tests) else None
-    test_cmd = ""
-    if run_tests:
-        from . import cleanup_tests as _ct
-        _, test_cmd, _ = _ct.validate_run_tests(dict(entry), test_timeout)
     if dry_run:
         mode = ("merge-only" if merge_only
                 else ("hard-delete" if hard_delete else "soft-delete"))

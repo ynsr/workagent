@@ -135,11 +135,11 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
         panel="Core Lifecycle",
         safety=("destructive", "mutates-local", "mutates-remote", "invokes-harness"),
         required="none (optional <ref>; pick on TTY)",
-        key_flags="--force, --yes, --dry-run, --json, --merged, --released, --hard-delete, --run-tests, --auto-sync, --auto-fix-tests",
-        constraints="Irreversible; preview with --dry-run. Recovery flags are single-worktree only.",
+        key_flags="--force, --yes, --dry-run, --json, --merged, --released, --hard-delete, --no-run-tests, --no-auto-sync, --no-auto-fix-tests",
+        constraints="Irreversible; preview with --dry-run. Recovery options default on for single-worktree runs (opt-out with --no-*).",
         examples=(
             "workagent cleanup PROJ-123 --dry-run --json",
-            "workagent cleanup OWNER/REPO#22 --auto-sync --auto-fix-tests --yes",
+            "workagent cleanup OWNER/REPO#22 --no-run-tests --yes",
         ),
     ),
     "release": HelpMeta(

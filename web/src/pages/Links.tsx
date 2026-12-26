@@ -93,7 +93,7 @@ export function Links() {
       confirmLabel: invalid ? "Delete worktree" : "Remove worktree",
       force: invalid || undefined,
       command: "cleanup",
-      args: invalid ? [key, "--force"] : [key],
+      args: invalid ? [key, "--force", "--no-run-tests", "--no-auto-fix-tests", "--no-auto-sync"] : [key],
       successMessage: `Cleanup ${key} started`,
     })
   }

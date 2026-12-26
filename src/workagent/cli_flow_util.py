@@ -109,11 +109,11 @@ FIX_CI_FLAGS = (("ci_timeout", "--ci-timeout", "str"),
 #: cleanup step config keys forwarded to the terminal/manual handoff.
 #: Keep `merge_only` at index 0 (`cli_flow_steps.py` slices `CLEANUP_FLAGS[1:]`).
 CLEANUP_FLAGS = (("merge_only", "--merge-only", "bool"),
-                 ("run_tests", "--run-tests", "bool"),
+                 ("run_tests", "--run-tests/--no-run-tests", "bool_pair"),
                  ("test_timeout", "--test-timeout", "str"),
                  ("force", "--force", "bool"),
-                 ("auto_sync", "--auto-sync", "bool"),
-                 ("auto_fix_tests", "--auto-fix-tests", "bool"),
+                 ("auto_sync", "--auto-sync/--no-auto-sync", "bool_pair"),
+                 ("auto_fix_tests", "--auto-fix-tests/--no-auto-fix-tests", "bool_pair"),
                  ("max_sync_retries", "--max-sync-retries", "str"),
                  ("max_fix_retries", "--max-fix-retries", "str"),
                  ("ci_timeout", "--ci-timeout", "str"),
@@ -158,6 +158,12 @@ def flag_argv(config: dict, *specs: tuple[str, str, str]) -> list[str]:
         if kind == "bool":
             if val:
                 argv.append(flag)
+        elif kind == "bool_pair":
+            pos, neg = flag.split("/", 1)
+            if val is True:
+                argv.append(pos)
+            elif val is False:
+                argv.append(neg)
         elif kind == "list":
             items = val if isinstance(val, list) else ([val] if val else [])
             for item in items:

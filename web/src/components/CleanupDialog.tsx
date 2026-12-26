@@ -70,9 +70,9 @@ export function CleanupDialog({
   const [force, setForce] = useState(invalid)
   const [hardDelete, setHardDelete] = useState(false)
   const [createProdtest, setCreateProdtest] = useState(false)
-  const [runTests, setRunTests] = useState(false)
-  const [autoFixTests, setAutoFixTests] = useState(false)
-  const [autoSync, setAutoSync] = useState(false)
+  const [runTests, setRunTests] = useState(true)
+  const [autoFixTests, setAutoFixTests] = useState(true)
+  const [autoSync, setAutoSync] = useState(true)
   const [harness, setHarness] = useState("")
   const [model, setModel] = useState("")
   const [effort, setEffort] = useState("")
@@ -102,9 +102,9 @@ export function CleanupDialog({
   }
 
   const recoveryPayload: CleanupRecoveryOptions = {
-    runTests: runTests || undefined,
-    autoFixTests: autoFixTests || undefined,
-    autoSync: autoSync || undefined,
+    runTests,
+    autoFixTests,
+    autoSync,
     ...(recoveryEnabled
       ? {
           maxSyncRetries,
@@ -121,7 +121,14 @@ export function CleanupDialog({
 
   function handleSubmit() {
     if (invalid) {
-      onClose({ force: true, hardDelete, createProdtest: false })
+      onClose({
+        force: true,
+        hardDelete,
+        createProdtest: false,
+        runTests: false,
+        autoFixTests: false,
+        autoSync: false,
+      })
       return
     }
     if (mode === "mergeOnly") {

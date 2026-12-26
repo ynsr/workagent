@@ -403,28 +403,49 @@ def run_cleanup_step(key: str, config: dict, json_output: bool,
     from .errors import HarnessError as _HE
     cfg = dict(config or {})
     merge_only = bool(cfg.pop("merge_only", False))
-    auto_sync = bool(cfg.get("auto_sync", False))
-    auto_fix_tests = bool(cfg.get("auto_fix_tests", False))
-    run_tests = bool(cfg.get("run_tests", False)) or auto_fix_tests
+    run_tests_explicit = cfg.get("run_tests") is True
+    auto_fix_explicit = cfg.get("auto_fix_tests") is True
+    auto_sync = True if cfg.get("auto_sync") is None else bool(cfg.get("auto_sync"))
+    auto_fix_tests = True if cfg.get("auto_fix_tests") is None else bool(cfg.get("auto_fix_tests"))
+    run_tests = True if cfg.get("run_tests") is None else bool(cfg.get("run_tests"))
+    if cfg.get("run_tests") is False and auto_fix_explicit:
+        raise _HE("--no-run-tests cannot be combined with --auto-fix-tests.", exit_code=2)
+    if not run_tests and not auto_fix_explicit:
+        auto_fix_tests = False
+    elif auto_fix_tests:
+        run_tests = True
     test_timeout = str(cfg.get("test_timeout") or "10m")
     from . import cleanup_recovery as _cr
     from .release_util import parse_duration as _parse_dur
-    recovery_cfg = _cr.RecoveryConfig(
-        auto_sync=auto_sync,
-        auto_fix_tests=auto_fix_tests,
-        run_tests=run_tests,
-        max_sync_retries=max(1, int(cfg.get("max_sync_retries") or 2)),
-        max_fix_retries=max(1, int(cfg.get("max_fix_retries") or 2)),
-        ci_timeout_s=_parse_dur(str(cfg.get("ci_timeout") or "15m")),
-        test_timeout=test_timeout,
-        harness=cfg.get("harness") or None,
-        model=cfg.get("model") or None,
-        effort=cfg.get("effort") or None,
-        run_mode="acp" if (cfg.get("acp") or cfg.get("run_mode") == "acp") else "headless",
-        env_file=cfg.get("env_file") or None,
-        extra_prompt=cfg.get("extra_prompt") or None,
-        json_output=json_output,
-    ) if (auto_sync or auto_fix_tests) else None
+
+    def _build_recovery(rt: bool, af: bool, asy: bool):
+        if not (asy or af):
+            return None
+        return _cr.RecoveryConfig(
+            auto_sync=asy,
+            auto_fix_tests=af,
+            run_tests=rt,
+            max_sync_retries=max(1, int(cfg.get("max_sync_retries") or 2)),
+            max_fix_retries=max(1, int(cfg.get("max_fix_retries") or 2)),
+            ci_timeout_s=_parse_dur(str(cfg.get("ci_timeout") or "15m")),
+            test_timeout=test_timeout,
+            harness=cfg.get("harness") or None,
+            model=cfg.get("model") or None,
+            effort=cfg.get("effort") or None,
+            run_mode="acp" if (cfg.get("acp") or cfg.get("run_mode") == "acp") else "headless",
+            env_file=cfg.get("env_file") or None,
+            extra_prompt=cfg.get("extra_prompt") or None,
+            json_output=json_output,
+        )
+
+    def _resolve_tests_for_entry(ent: dict) -> tuple[bool, bool]:
+        rt, af = run_tests, auto_fix_tests
+        if rt and not (run_tests_explicit or auto_fix_explicit):
+            from . import cleanup_tests as _ct
+            if not _ct.can_run_default_tests(key, dict(ent)):
+                return False, False
+        return rt, af
+
     cleanup_extra = flag_argv(config, *CLEANUP_FLAGS)
     if has_banned(cfg, _sfx._BANNED_CLEANUP_FLAGS):
         raise _HE("cleanup is fixed to squash + soft-delete — "
@@ -441,7 +462,9 @@ def run_cleanup_step(key: str, config: dict, json_output: bool,
         entry = _store.load_links().get(key) or {}
         if not key or not entry:
             raise _HE(f"no linked state for {key}", exit_code=2)
-        if run_tests:
+        eff_rt, eff_af = _resolve_tests_for_entry(entry)
+        recovery_cfg = _build_recovery(eff_rt, eff_af, auto_sync)
+        if eff_rt:
             if recovery_cfg and recovery_cfg.auto_fix_tests:
                 _cr.run_tests_with_autofix(key=key, entry=dict(entry), cfg=recovery_cfg)
             else:
@@ -462,7 +485,9 @@ def run_cleanup_step(key: str, config: dict, json_output: bool,
     entry = _store.load_links().get(key) or {}
     if not key or not entry:
         raise _HE(f"no linked state for {key}", exit_code=2)
-    if run_tests:
+    eff_rt, eff_af = _resolve_tests_for_entry(entry)
+    recovery_cfg = _build_recovery(eff_rt, eff_af, auto_sync)
+    if eff_rt:
         if recovery_cfg and recovery_cfg.auto_fix_tests:
             _cr.run_tests_with_autofix(key=key, entry=dict(entry), cfg=recovery_cfg)
         else:

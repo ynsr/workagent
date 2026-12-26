@@ -328,6 +328,10 @@ describe("Dashboard page-wide repo filter", () => {
     await user.click(screen.getByRole("button", { name: "Cleanup 1" }))
 
     expect(mutateAsync).toHaveBeenCalledTimes(1)
-    expect(mutateAsync).toHaveBeenCalledWith({ command: "cleanup", args: ["a-merged"], confirm: true })
+    expect(mutateAsync).toHaveBeenCalledWith({
+      command: "cleanup",
+      args: ["a-merged", "--no-run-tests", "--no-auto-fix-tests", "--no-auto-sync"],
+      confirm: true,
+    })
   })
 })

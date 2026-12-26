@@ -127,7 +127,7 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
               "--yes", "--json", "--no-status", "--no-review", "--plan", "--register-only"),
     "review": ("-L", "--no-tty", "--launch", "--terminal", "--acp", "--dry-run",
                "--yes", "--json", "--fix-comments", "--then-fix-comments", "--use-review-session", "--no-status"),
-    "cleanup": ("--force", "--yes", "--dry-run", "--json", "--merged", "--released", "--no-squash", "--hard-delete", "--merge-only", "--create-prodtest", "--run-tests", "--auto-sync", "--auto-fix-tests", "--acp"),
+    "cleanup": ("--force", "--yes", "--dry-run", "--json", "--merged", "--released", "--no-squash", "--hard-delete", "--merge-only", "--create-prodtest", "--run-tests", "--no-run-tests", "--auto-sync", "--no-auto-sync", "--auto-fix-tests", "--no-auto-fix-tests", "--acp"),
     "release": ("--yes", "--dry-run", "--json", "--no-status", "--acp", "--run-prodtest", "--no-run-prodtest", "--skip-version-gate"),
     "rollback": (),
     "rollback apply": ("--raw", "--wait", "--no-wait", "--dry-run", "--yes", "-y", "--json"),

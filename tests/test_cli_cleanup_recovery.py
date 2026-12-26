@@ -5,9 +5,10 @@ import json
 import shlex
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
-from workagent import cleanup_recovery as cr, cli, store
+from workagent import cleanup_recovery as cr, cli, cli_cleanup, store
 
 runner = CliRunner()
 
@@ -168,4 +169,107 @@ def test_cleanup_integration_autofix_env_fix_without_head_change(isolated_config
     assert out["status"] == "cleaned"
     assert merged_called["n"] == 1
     assert settle_called["n"] == 0
+
+
+def test_cleanup_defaults_enabled_and_opt_out_flags(isolated_config, monkeypatch, tmp_path: Path) -> None:
+    """Cleanup enables run-tests, auto-fix-tests, and auto-sync by default and supports opt-out."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    store.record_link("DEF-1", {"repo": str(repo), "worktree": str(repo), "branch": "feat/def-1"})
+    monkeypatch.setattr(store, "load_repos", lambda: {"repo": {"path": str(repo), "commands": {"pre-release": "pytest"}}})
+
+    # Default dry-run enables all three
+    res = runner.invoke(cli.app, ["cleanup", "DEF-1", "--dry-run", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["run_tests"] is True
+    assert data["auto_fix_tests"] is True
+    assert data["auto_sync"] is True
+    assert data["test_command"] == "pytest"
+
+    # --no-run-tests implicitly disables auto_fix_tests while keeping auto_sync
+    res2 = runner.invoke(cli.app, ["cleanup", "DEF-1", "--no-run-tests", "--dry-run", "--json"])
+    assert res2.exit_code == 0, res2.output
+    data2 = json.loads(res2.stdout)
+    assert data2.get("run_tests") is None
+    assert data2["auto_fix_tests"] is False
+    assert data2["auto_sync"] is True
+
+    # Opting out of all three leaves no recovery block
+    res3 = runner.invoke(cli.app, ["cleanup", "DEF-1", "--no-run-tests", "--no-auto-sync", "--dry-run", "--json"])
+    assert res3.exit_code == 0, res3.output
+    data3 = json.loads(res3.stdout)
+    assert "run_tests" not in data3
+    assert "auto_sync" not in data3
+    assert "auto_fix_tests" not in data3
+
+    # Explicit contradiction rejected
+    res4 = runner.invoke(cli.app, ["cleanup", "DEF-1", "--no-run-tests", "--auto-fix-tests", "--dry-run"])
+    assert res4.exit_code == 2
+
+
+def test_cleanup_default_run_tests_skips_when_no_prerelease_configured(isolated_config, monkeypatch, tmp_path: Path) -> None:
+    """Default-on run_tests skips gracefully when repo has no pre-release command; explicit --run-tests still exits 2."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    store.record_link("DEF-2", {"repo": str(repo), "worktree": str(repo), "branch": "feat/def-2"})
+    monkeypatch.setattr(store, "load_repos", lambda: {"repo": {"path": str(repo), "commands": {}}})
+
+    res = runner.invoke(cli.app, ["cleanup", "DEF-2", "--dry-run", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert "run_tests" not in data
+    assert data["auto_sync"] is True
+    assert data["auto_fix_tests"] is False
+
+    res_explicit = runner.invoke(cli.app, ["cleanup", "DEF-2", "--run-tests", "--dry-run"])
+    assert res_explicit.exit_code == 2
+
+    # --no-auto-fix-tests alone should still skip gracefully when repo has no pre-release
+    res_no_af = runner.invoke(cli.app, ["cleanup", "DEF-2", "--no-auto-fix-tests", "--dry-run", "--json"])
+    assert res_no_af.exit_code == 0, res_no_af.output
+    data_no_af = json.loads(res_no_af.stdout)
+    assert "run_tests" not in data_no_af
+    assert data_no_af["auto_fix_tests"] is False
+    assert data_no_af["auto_sync"] is True
+
+
+def test_cleanup_default_run_tests_skips_when_worktree_missing(isolated_config, monkeypatch, tmp_path: Path) -> None:
+    """Default-on run_tests skips pre-release tests when the worktree directory is missing (dry-run and real run)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    missing_wt = tmp_path / "missing-wt"
+    store.record_link("DEF-3", {"repo": str(repo), "worktree": str(missing_wt), "branch": "feat/def-3"})
+    monkeypatch.setattr(store, "load_repos", lambda: {"repo": {"path": str(repo), "commands": {"pre-release": "pytest"}}})
+
+    # --dry-run must mirror the real skip decision
+    res_dry = runner.invoke(cli.app, ["cleanup", "DEF-3", "--dry-run", "--json"])
+    assert res_dry.exit_code == 0, res_dry.output
+    data_dry = json.loads(res_dry.stdout)
+    assert "run_tests" not in data_dry
+    assert "test_command" not in data_dry
+    assert data_dry["auto_fix_tests"] is False
+    assert data_dry["auto_sync"] is True
+
+    # Non-dry-run also skips tests and proceeds to cleanup
+    seen: list[dict] = []
+    monkeypatch.setattr(cli_cleanup, "_cleanup_one", lambda *a, **k: seen.append(k) or {"status": "cleaned", "key": "DEF-3"})
+    monkeypatch.setattr(cli_cleanup, "_run_cleanup_tests", lambda *a, **k: pytest.fail("tests must be skipped"))
+    res_real = runner.invoke(cli.app, ["cleanup", "DEF-3", "--yes"])
+    assert res_real.exit_code == 0, res_real.output
+    assert len(seen) == 1
+    assert seen[0]["recovery"].run_tests is False
+    assert seen[0]["recovery"].auto_fix_tests is False
+    assert seen[0]["recovery"].auto_sync is True
+
+
+def test_flow_cleanup_step_rejects_no_run_tests_with_auto_fix(isolated_config, tmp_path: Path) -> None:
+    """run_cleanup_step rejects {run_tests: false, auto_fix_tests: true} with exit_code=2."""
+    from workagent.cli_flow_steps import run_cleanup_step
+    from workagent.errors import HarnessError
+
+    with pytest.raises(HarnessError) as exc_info:
+        run_cleanup_step("DEF-4", {"run_tests": False, "auto_fix_tests": True}, False, None, None)
+    assert exc_info.value.exit_code == 2
+
 
