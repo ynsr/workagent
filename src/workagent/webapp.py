@@ -920,6 +920,7 @@ def create_app(static_dir: Path, host: str, port: int,
     def message_runs_list(ref: str, limit: int = 50) -> dict:
         """Runs linked to one registered message, newest first; 404 when unknown."""
         from .errors import HarnessError
+        from .store_messages import extract_run_chat_url
         from .web_runs import _persisted_summary, _summary
         try:
             msg = store.resolve_message(ref)
@@ -939,19 +940,24 @@ def create_app(static_dir: Path, host: str, port: int,
         for row in db_rows:
             rid = int(row["id"])
             live_r = live_by_db_id.get(rid)
+            ps = _persisted_summary(row, live_running_db_ids=live_running_db_ids)
+            chat_url = extract_run_chat_url(
+                str(ps.get("harness_name") or ""),
+                str(ps.get("session_file") or ""),
+                row.get("metadata") if isinstance(row.get("metadata"), dict) else None,
+            )
             if live_r is not None:
                 s = _summary(live_r)
                 # Preserve DB-resolved workdir/chat_url/resume_command if live summary lacks them.
-                ps = _persisted_summary(row, live_running_db_ids=live_running_db_ids)
                 if not s.get("worktree") and ps.get("worktree"):
                     s["worktree"] = ps["worktree"]
                 s.setdefault("workdir", s.get("worktree") or ps.get("workdir") or "")
-                if not s.get("chat_url") and ps.get("chat_url"):
-                    s["chat_url"] = ps["chat_url"]
+                s["chat_url"] = s.get("chat_url") or chat_url
                 if not s.get("resume_command") and ps.get("resume_command"):
                     s["resume_command"] = ps["resume_command"]
             else:
-                s = _persisted_summary(row, live_running_db_ids=live_running_db_ids)
+                s = ps
+                s["chat_url"] = chat_url
             out.append(s)
             seen_ids.add(str(s["id"]))
         live_extra: list[dict] = []

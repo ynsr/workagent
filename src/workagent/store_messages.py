@@ -390,24 +390,48 @@ def runs_for_message(
     return filtered[:max(1, int(limit))]
 
 
+def _safe_http_url(raw: object) -> str | None:
+    s = str(raw or "").strip()
+    return s if s.startswith(("http://", "https://")) else None
+
+
+def extract_run_chat_url(harness_name: str, session_file: str, metadata: dict | None) -> str | None:
+    """Return a validated http(s) chat_url for a run, or None."""
+    from .gmd_harness import GmdHarness
+    meta = metadata if isinstance(metadata, dict) else {}
+    if harness_name == GmdHarness.name:
+        try:
+            from .gmd_helpers import extract_gmd_run_details
+            _cu, _ = extract_gmd_run_details(session_file, meta)
+            return _safe_http_url(_cu)
+        except Exception:
+            return _safe_http_url(meta.get("chat_url"))
+    if meta.get("chat_url"):
+        return _safe_http_url(meta.get("chat_url"))
+    return None
+
+
 def message_run_summary(row: dict) -> dict:
     """Compact session/run summary for message list/detail API & CLI."""
     from .web_runs import _persisted_summary
     s = _persisted_summary(row)
     meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
     action = str(meta.get("subcommand") or meta.get("action") or s.get("command") or "")
+    hname = s.get("harness_name") or ""
+    session_file = s.get("session_file") or ""
+    chat_url = extract_run_chat_url(hname, session_file, meta)
     return {
         "id": s["id"],
         "db_id": int(row["id"]),
         "command": s["command"],
         "action": action,
-        "harness_name": s.get("harness_name") or "",
+        "harness_name": hname,
         "model_id": s.get("model_id") or "",
         "state": s.get("state") or "",
-        "session_file": s.get("session_file") or "",
+        "session_file": session_file,
         "transcript_ready": bool(s.get("transcript_ready")),
         "resume_command": s.get("resume_command") or "",
-        "chat_url": s.get("chat_url") or None,
+        "chat_url": chat_url,
         "workdir": s.get("workdir") or s.get("worktree") or "",
         "worktree_ref": s.get("worktree_ref"),
         "created_at": str(row.get("created_at") or ""),
@@ -416,7 +440,8 @@ def message_run_summary(row: dict) -> dict:
 
 
 def _is_resumable_summary(s: dict) -> bool:
-    if s.get("harness_name") == "gmd":
+    from .gmd_harness import GmdHarness
+    if s.get("harness_name") == GmdHarness.name:
         return bool(s.get("chat_url") or s.get("transcript_ready"))
     return bool(s.get("transcript_ready") and s.get("workdir") and s.get("session_file"))
 
