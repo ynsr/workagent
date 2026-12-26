@@ -32,7 +32,7 @@ Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, deco
 
 - `workagent status [<ref>] [--refresh-pr] --json` — inspect active worktrees, branches, PRs/MRs, CI, and display status.
 - `workagent candidates [--issues-days 30] [--issues-scope mine|all] [--reset-cache] --json` — inspect unlinked open PRs/MRs and recent issues.
-- `workagent repo list --json` / `workagent repo pull <repo>` — list registered repos (local `path`, `trackers`, `default_branch`, `release_branch`, `pre-release` command) or fast-forward local default branches.
+- `workagent repo list --json` / `workagent repo pull <repo>` — list registered repos (local `path`, `trackers`, `default_branch`, `release_branch`, `pre-release` / `install` commands) or fast-forward local default branches.
 - **Direct SQLite lookup (read-only) for local repo paths:** If `TARGET_REPOS` is omitted or you need to resolve a repository's local path directly from the installed `workagent` SQLite DB (`${WORKAGENT_CONFIG_DIR:-$HOME/.config/workagent}/state.db`, `repos` table: `key_ref`, `name`, `path`, `remote`, `default_branch`, `release_branch`), query it read-only via Python's stdlib `sqlite3` (never mutate `state.db` directly):
   ```bash
   python3 -c 'import contextlib, json, os, pathlib, sqlite3; db = pathlib.Path(os.environ.get("WORKAGENT_CONFIG_DIR") or "~/.config/workagent").expanduser().resolve() / "state.db"; uri = db.as_uri() + "?mode=ro"
@@ -62,6 +62,7 @@ Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, deco
 - `workagent action run <label> <ref> --yes` — run a registered custom action.
 - `workagent prodtest plan <ref> --launch` / `workagent prodtest run <ref> --launch` — generate or execute post-release production tests.
 - `workagent cleanup <ref> [--no-run-tests] [--no-auto-fix-tests] [--no-auto-sync] --yes --json` — run tests, merge, close issue, and clean up worktree/branch (`--run-tests`, `--auto-fix-tests`, and `--auto-sync` are enabled by default; preview with `--dry-run --json` first).
+- `workagent install <repo> [--no-pull] [--timeout 10m] [--env-file <path>] [--dry-run] --yes --json` — fast-forward pull the default branch and run the repo's configured local `install` command (configure via `workagent repo update <repo> --install-cmd "./install.sh"`).
 - `workagent release <repo> [--checks local|ci|both|none] [--diff remote|local] [--dry-run] --yes --json` — FF-only release merge (`--checks` defaults to `local`; only when explicitly requested).
 - `workagent rollback refs <repo>` / `workagent rollback apply <repo> <ref> --dry-run` — inspect or trigger release rollback.
 - `workagent register <path> --issue <ref> --yes --json` — adopt an existing unregistered git worktree.
@@ -85,17 +86,18 @@ workagent flow run --resume <flow_id> [--from-step <N>] [--steps '<json>'] [--ma
 **Launching & resuming flows safely:**
 - `workagent flow run` runs in the **foreground** until the chain finishes. For multi-wave orchestration, prefer `workagent pipeline run --detach --yes --json` (detached coordinator); when launching a standalone `workagent flow run` from a timeout-capped shell (e.g., GemBridge `shell_exec`), start it via a persistent process manager (`proc_manage(action="start")`) rather than `nohup ... &` inside a short-lived shell call.
 - **Default flow template selection by repo:**
-  - **Personal repos and `workagent` repo issues:** dispatch via `workagent_start_to_cleanup` (`start` → `review` → `cleanup`), unless the user requests another flow.
+  - **Personal repos and `workagent` repo issues:** dispatch via `workagent_start_to_cleanup` (`start` → `review` → `cleanup` → `install` with `skip_if_unconfigured: true`), unless the user requests another flow.
   - **All other repos (e.g., work/team repos):** dispatch via `issue_start_review_fix` (`start` → `review` → `fix_comments`), unless the user requests another flow.
 - **Check templates for hardcoded `repo` / `default_harness`:** Always inspect `workagent flow template show <name> --json` first. For host-scoped `github:`/`gitlab:` refs, `workagent` auto-detects the registered repo and overrides a mismatched step-0 `repo` (via `_resolve_start_step_repo`), so `workagent_start_to_cleanup` works across registered personal GitHub repos without failing on its default `repo: "workagent"`. For non-host-scoped trackers (e.g., `jira:` refs) or when overriding `default_harness` / per-step `model` & `effort`, pass explicit `--steps` with the target `"repo"` and `"harness"` (plus `--harness <name>`) and verify with `--dry-run --json`.
 - **Never `--resume` over a live harness:** Before running `workagent flow run --resume <flow_id>` (even if `flow show` reports `failed` or `exit_code: -1`), check `ps` / `workagent status --json` to confirm no harness PID is still holding the worktree. Resuming while a worker is live fails with `already has a live harness` and emits spurious `status=failed` notifications.
 
 **Flow ordering rules (enforced by `workagent flow schema`):**
-- Valid `kind` values: `start`, `review`, `fix_comments`, `sync`, `action`, `prodtest_plan`, `fix_ci`, `cleanup`, `release`, `prodtest_run`, `rollback`.
+- Valid `kind` values: `start`, `review`, `fix_comments`, `sync`, `action`, `prodtest_plan`, `fix_ci`, `cleanup`, `release`, `prodtest_run`, `rollback`, `install`.
 - `start`, `action`, `prodtest_plan`, and `fix_ci` must come before `cleanup`.
 - `review` followed later by `cleanup` requires `fix_comments` between them (or `then_fix_comments: true` on `review`).
 - `release` requires a prior `cleanup` step and may only be followed by at most one `prodtest_run` and/or trailing on-failure `rollback`.
-- `cleanup`, `release`, `prodtest_run`, and `rollback` are `sequential`-only (`execution_mode: "sequential"` holds the per-repo `SequentialStepLock` so parallel flows never interleave merges).
+- `install` may appear at most once as the final step (after `cleanup` or standalone on a repo) without requiring `release_branch`, and accepts `no_pull`, `timeout`, `env_file`, and `skip_if_unconfigured`.
+- `cleanup`, `release`, `prodtest_run`, `rollback`, and `install` are `sequential`-only (`execution_mode: "sequential"` holds the per-repo `SequentialStepLock` so parallel flows never interleave merges).
 
 ## 4. Choosing AI Harnesses, Run Modes, Models & Effort (Per Flow & Per Step)
 
