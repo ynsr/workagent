@@ -16,6 +16,8 @@ _TRANSIENT_STDERR_RE = re.compile(
     r"(timed out|connection refused|connection reset|temporarily unavailable|database is locked|\b(?:502|503|504|429)\b|rate.?limit|econnreset)",
     re.IGNORECASE,
 )
+_GMD_GEMBRIDGE_MENTION = "@Gembridge"
+_GMD_GEMBRIDGE_RE = re.compile(r"(?<!\w)@gembridge\b", re.IGNORECASE)
 _GMD_VALID_STATUSES = frozenset({"done", "failed", "blocked"})
 _GMD_STATUS_MAP = {
     "done": "done",
@@ -120,6 +122,14 @@ def _resolve_gmd_summary(meta: dict[str, Any]) -> str:
     return ""
 
 
+def _ensure_gmd_gembridge_mention(message: str) -> str:
+    if not message or not message.strip():
+        return _GMD_GEMBRIDGE_MENTION
+    if _GMD_GEMBRIDGE_RE.search(message):
+        return message
+    return f"{_GMD_GEMBRIDGE_MENTION}\n\n{message}"
+
+
 class GmdNotifyAdapter:
     scheme = GmdHarness.name
 
@@ -146,10 +156,8 @@ class GmdNotifyAdapter:
         url = str(meta.get("url") or meta.get("pr_url") or meta.get("mr_url") or "").strip()
         if url:
             argv.append(f"--url={url}")
-        if message and message.strip():
-            argv.append("-")
-            return (argv, message)
-        return (argv, None)
+        argv.append("-")
+        return (argv, _ensure_gmd_gembridge_mention(message))
 
 
 NOTIFY_ADAPTERS: dict[str, NotifyAdapter] = {}
