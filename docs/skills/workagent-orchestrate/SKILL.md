@@ -23,18 +23,23 @@ Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, deco
     - All issue/feature implementations, multi-file refactors, non-trivial bug fixes, PR review fixes, and CI fixes.
     - Never bypass worker delegation just because you have filesystem access to a repo or worktree — spawn a worker run so work stays isolated, audited, and linked via `WORKAGENT_PARENT_RUN_ID`.
 - `WORKAGENT_PARENT_RUN_ID` is set in the environment so every worker run spawned via `workagent` is automatically linked back to this orchestrator run.
-- `WORKAGENT_ORCHESTRATOR_URI` is exported alongside `WORKAGENT_PARENT_RUN_ID` so `workagent pipeline run` and standalone `workagent flow run` automatically send zero-polling `source=engine` lifecycle notifications (`done`, `waiting_approval`, blocking `failed`, `timeout`) back to this orchestrator session.
+- `WORKAGENT_ORCHESTRATOR_URI` is exported alongside `WORKAGENT_PARENT_RUN_ID` so `workagent pipeline run` and standalone `workagent flow run` automatically send zero-polling `source=engine` lifecycle notifications (`done`, `waiting_approval`, blocking `failed`, `timeout`) back to this orchestrator session (when no orchestrator URI already exists, lazy auto-minting only triggers on actionable events `failed`, `timeout`, `item_failed`, `waiting_approval` — clean `done` completions never spawn a new orchestrator thread).
 - Always pass `--json` when parsing CLI output (stdout = JSON/data only; logs and errors go to stderr) and `--yes` / `--no-tty` for non-interactive execution.
 - Preview destructive operations (`cleanup`, `release`, `rollback apply`) with `--dry-run --json` before executing, and never run `release` unless explicitly authorized.
 - **Autonomous recovery & circuit breaker:** When an engine notification arrives for `failed` or `timeout`, inspect `failure_fingerprint`, `attempt_count` / `max_recovery_attempts` (default `3`), and `circuit_open` (trips after `2` consecutive identical fingerprints or budget exhaustion). Safe unattended actions: diagnose root cause, nudge stalled workers, retry transient failures, or resume with `--fresh-retry` (resets `recovery_attempts`, `consecutive_same_fingerprint`, and `circuit_open`). Escalate to the user when the circuit is open, budget is exhausted, or the change requires human judgment (destructive ops, prod, secrets, ambiguous specs).
 
-## Instructions
-
-### 1. Discovery & Inspection Commands
+## 1. Discovery & Inspection Commands
 
 - `workagent status [<ref>] [--refresh-pr] --json` — inspect active worktrees, branches, PRs/MRs, CI, and display status.
 - `workagent candidates [--repo <repo>] [--issues-days 30] --json` — inspect unlinked open PRs/MRs and recent issues.
-- `workagent repo list --json` / `workagent repo pull <repo>` — list registered repos or fast-forward local default branches.
+- `workagent repo list --json` / `workagent repo pull <repo>` — list registered repos (local `path`, `trackers`, `default_branch`, `release_branch`, `pre-release` command) or fast-forward local default branches.
+- **Direct SQLite lookup (read-only) for local repo paths:** If `TARGET_REPOS` is omitted or you need to resolve a repository's local path directly from the installed `workagent` SQLite DB (`${WORKAGENT_CONFIG_DIR:-$HOME/.config/workagent}/state.db`, `repos` table: `key_ref`, `name`, `path`, `remote`, `default_branch`, `release_branch`), query it read-only via Python's stdlib `sqlite3` (never mutate `state.db` directly):
+  ```bash
+  python3 -c 'import contextlib, json, os, pathlib, sqlite3; db = pathlib.Path(os.environ.get("WORKAGENT_CONFIG_DIR") or "~/.config/workagent").expanduser().resolve() / "state.db"; uri = db.as_uri() + "?mode=ro"
+  with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=5.0)) as c:
+      c.row_factory = sqlite3.Row
+      print(json.dumps([dict(r) for r in c.execute("SELECT key_ref, name, path, default_branch, release_branch FROM repos ORDER BY name")], indent=2))'
+  ```
 - `workagent config show --json` — inspect configured default harness, model, effort, and flow defaults.
 - `workagent flow template list --json` / `workagent flow template show <name> --json` — inspect available flow templates.
 - `workagent flow schema --json` — inspect valid step `kinds`, `harness_kinds`, `config_by_kind`, and `ordering_rules`.
