@@ -1282,6 +1282,26 @@ def delete_message(ref: str) -> None:
     return _msg.delete_message(_sq.db_path(), ref)
 
 
+def runs_for_message(message_id: str, limit: int = 50, *,
+                     collapse_wrappers: bool = True) -> list[dict]:
+    """Persisted runs attributed to *message_id*, newest first."""
+    from . import store_sqlite as _sq
+    return _msg.runs_for_message(_sq.db_path(), message_id, limit=limit,
+                                 collapse_wrappers=collapse_wrappers)
+
+
+def enrich_message_with_runs(msg: dict) -> dict:
+    """Attach run_count and latest_run to one message dict."""
+    from . import store_sqlite as _sq
+    return _msg.enrich_message_with_runs(_sq.db_path(), msg)
+
+
+def enrich_messages_with_runs(messages: list[dict]) -> list[dict]:
+    """Attach run_count and latest_run to a list of message dicts."""
+    from . import store_sqlite as _sq
+    return _msg.enrich_messages_with_runs(_sq.db_path(), messages)
+
+
 
 def create_flow(**fields) -> dict:
     """Create a flow run (delegates to store_flows)."""

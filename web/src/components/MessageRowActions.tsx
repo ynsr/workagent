@@ -1,12 +1,14 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { ClipboardList, FlaskConical, Play, Trash2, Zap } from "@/components/ui/icon"
+import { ClipboardList, ExternalLink, FlaskConical, History, Play, Rocket, Trash2, Zap } from "@/components/ui/icon"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ImmediateRunDialog, runsImmediately } from "@/components/ImmediateRunForm"
 import { HarnessPicker } from "@/components/HarnessPicker"
+import { RunResumeActions } from "@/components/RunActions"
 import { RunModeSelect } from "@/components/StartForm"
 import type { RunMode } from "@/lib/launchConfig"
 import { messageRunModeArgs, messageScopeArgs } from "@/lib/messageLaunchConfig"
@@ -121,6 +123,45 @@ export function MessageRowActions({ row, onDone }: { row: MessageRow; onDone?: (
             <ClipboardList aria-hidden /> Run
           </Button>
         </div>
+      )}
+      <Button
+        variant="outline"
+        size="sm"
+        title={`Open runs for ${row.message_id}`}
+        onClick={() => navigate(`/runs?message=${encodeURIComponent(row.message_id)}`)}
+      >
+        <Rocket aria-hidden /> Open runs
+        {(row.run_count ?? 0) > 0 ? (
+          <Badge variant="secondary" className="ml-1 px-1.5 py-0 text-[11px]">
+            {row.run_count}
+          </Badge>
+        ) : null}
+      </Button>
+      {row.latest_run?.harness_name === "gmd" && row.latest_run.chat_url ? (
+        <Button variant="outline" size="sm" asChild title={`Continue Gemini chat (${row.latest_run.chat_url})`}>
+          <a href={row.latest_run.chat_url} target="_blank" rel="noreferrer">
+            <ExternalLink aria-hidden /> Open chat
+          </a>
+        </Button>
+      ) : row.latest_run?.workdir && row.latest_run.session_file ? (
+        <RunResumeActions
+          runId={row.latest_run.id}
+          worktree={row.latest_run.workdir}
+          sessionFile={row.latest_run.session_file}
+          transcriptReady={row.latest_run.transcript_ready}
+          harnessName={row.latest_run.harness_name}
+          resumeCommand={row.latest_run.resume_command}
+          variant="outline"
+        />
+      ) : (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled
+          title={`No resumable session for ${row.message_id} yet`}
+        >
+          <History aria-hidden /> Resume
+        </Button>
       )}
       <Button variant="outline" size="sm" onClick={() => void handleDelete()}>
         <Trash2 aria-hidden /> Delete

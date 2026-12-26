@@ -529,12 +529,18 @@ export interface Run {
    * existed. The Runs label prefers it over the command. */
   session_type: string | null
   worktree: string
+  /** Resolved working directory (worktree or repo path for message runs). */
+  workdir?: string
   /** Linked worktree key (`worktrees.ref_key`), or null when unlinked/multi-worktree. */
   worktree_ref?: string | null
+  /** Linked registered message id when run is message-scoped. */
+  message_id?: string | null
   /** AI harness name that produced this run (e.g. "agy" | "omp"). */
   harness_name?: string
   /** Shell resume command computed by the server when transcript is ready. */
   resume_command?: string
+  /** Gemini chat URL for `gmd` runs, when captured. */
+  chat_url?: string | null
   last_seq: number
   /** Parent run ID (`db-<id>` or live run id) when spawned by a parent run (flow / review --all). */
   parent_run_id?: string | null
@@ -630,7 +636,38 @@ export type RunCommand =
   | "backup"
   | "adhoc"
   | "config"
-export interface MessageRow { id: number; message_id: string; thread_id: string; app_name: string; sender_username: string; content: string; ts: string; repos: string[]; related_repos?: string[]; worktrees?: string[]; added_at: string }
+export interface MessageLatestRun {
+  id: string
+  db_id?: number
+  command?: string
+  action?: string
+  harness_name: string
+  model_id: string
+  state: RunState
+  session_file: string
+  transcript_ready: boolean
+  resume_command: string
+  chat_url?: string | null
+  workdir: string
+  worktree_ref?: string | null
+  created_at: string
+  created?: number
+}
+export interface MessageRow {
+  id: number
+  message_id: string
+  thread_id: string
+  app_name: string
+  sender_username: string
+  content: string
+  ts: string
+  repos: string[]
+  related_repos?: string[]
+  worktrees?: string[]
+  added_at: string
+  run_count?: number
+  latest_run?: MessageLatestRun | null
+}
 export type FlowExecutionMode = "sequential" | "parallel"
 export interface FlowStep { kind: string; action_label?: string; execution_mode?: FlowExecutionMode; config?: Record<string, unknown> }
 export interface FlowTemplateRow { id: number; label: string; name: string; icon?: string; steps: FlowStep[]; pre_execution: string; post_execution: string; parent_labels?: string[]; protected?: boolean; sort_order?: number; dedicated_top_bar?: boolean; dedicated_overlay?: boolean; category?: string; run_immediately?: boolean; default_harness?: string; default_model?: string; default_effort?: string; created_at: string; modified_at: string }
@@ -866,9 +903,14 @@ export const api = {
   /** GET /api/prodtest-releases/{id} — one release-scoped prodtest run + overall report. */
   prodtestReleaseDetail: (runId: number) =>
     request<ProdtestReleaseRunRow>(`/api/prodtest-releases/${runId}`),
-   /** GET /api/messages/{ref} — one registered message; rejects on 404. */
-   messageDetail: (ref: string) =>
-     request<MessageRow>(`/api/messages/${encodeURIComponent(ref)}`),
+  /** GET /api/messages/{ref} — one registered message; rejects on 404. */
+  messageDetail: (ref: string) =>
+    request<MessageRow>(`/api/messages/${encodeURIComponent(ref)}`),
+  /** GET /api/messages/{ref}/runs — runs linked to a message, newest first. */
+  messageRuns: (ref: string, limit?: number) =>
+    request<{ message_id: string; runs: Run[] }>(
+      `/api/messages/${encodeURIComponent(ref)}/runs${qs({ limit: limit !== undefined ? String(limit) : undefined })}`,
+    ),
   trackerDomains: () => request<{ disabled_domains: string[] }>("/api/tracker-domains"),
   setTrackerDomains: (domains: string[]) =>
     request<{ disabled_domains: string[] }>("/api/tracker-domains", {
@@ -927,10 +969,11 @@ export const api = {
   reviewSession: (ref: string) =>
     request<{ ref: string; run_id: number | null; file_path: string | null }>(`/api/review-session${qs({ ref })}`),
 
-  runs: (opts?: { worktree?: string; includeDeleted?: boolean }) =>
+  runs: (opts?: { worktree?: string; message?: string; includeDeleted?: boolean }) =>
     request<Run[]>(
       `/api/runs${qs({
         worktree: opts?.worktree,
+        message: opts?.message,
         include_deleted: opts?.includeDeleted ? "true" : undefined,
       })}`,
     ),

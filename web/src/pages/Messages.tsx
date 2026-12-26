@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { useListHotkeys } from "@/hooks/useHotkeys"
 import { ChevronDown, ChevronRight, Copy, Download, MessageSquare, Plus } from "@/components/ui/icon"
 import { LaunchDrawer } from "@/components/LaunchDrawer"
@@ -271,6 +271,7 @@ function MessageTable({ rows, expanded, setExpanded, focusedId, onDelete, onRefe
           <TableHead>Repos</TableHead>
           <TableHead>Related</TableHead>
           <TableHead>Worktrees</TableHead>
+          <TableHead>Sessions</TableHead>
           <TableHead>Updated</TableHead>
         </TableRow>
       </TableHeader>
@@ -310,6 +311,15 @@ function MessageTable({ rows, expanded, setExpanded, focusedId, onDelete, onRefe
                   {(m.worktrees ?? []).map((w) => <Badge key={w} variant="outline">{w}</Badge>)}
                 </div>
               </TableCell>
+              <TableCell>
+                {(m.run_count ?? 0) > 0 ? (
+                  <Link to={`/runs?message=${encodeURIComponent(m.message_id)}`} title={`View ${m.run_count} linked session(s)`}>
+                    <Badge variant="secondary">{m.run_count}</Badge>
+                  </Link>
+                ) : (
+                  <span className="text-xs text-muted-foreground">—</span>
+                )}
+              </TableCell>
               <TableCell className="whitespace-nowrap text-xs text-muted-foreground" title={m.added_at}>
                 {relativeDate(m.added_at)}
               </TableCell>
@@ -319,7 +329,7 @@ function MessageTable({ rows, expanded, setExpanded, focusedId, onDelete, onRefe
             </TableRow>
             {expanded === m.id && (
               <TableRow key={`${m.id}-detail`}>
-                <TableCell colSpan={10}>
+                <TableCell colSpan={11}>
                   <div className="space-y-3">
                     <MessageDetail row={m} />
                     <MessageRowActions row={m} onDone={onRefetch} />

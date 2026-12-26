@@ -125,6 +125,65 @@ def _db_row_target(command: str, args: list[str]) -> str:
         return ""
     return ""
 
+def _message_id_for_run(command: str, args: list[str], target: str = "",
+                        metadata: dict | None = None) -> str:
+    """Canonical message_id attributed to a run, or "" if not message-scoped."""
+    if isinstance(metadata, dict):
+        mid = str(metadata.get("message_id") or "").strip()
+        if mid:
+            return mid
+    from .store_messages import extract_message_id
+    raw_ref = ""
+    if command == "message" and args:
+        sub = args[0]
+        if sub in ("custom-prompt", "verify-jira", "draft-reply", "resume", "adhoc", "validate"):
+            sub_key = {"adhoc": "custom-prompt", "validate": "verify-jira"}.get(sub, sub)
+            raw_ref = _first_positional(args[1:], VAL_FLAGS.get(f"message {sub_key}", ()))
+        elif sub in ("action", "flow") and len(args) >= 4 and args[1] == "run":
+            pos = _positionals(args[2:], VAL_FLAGS.get(f"message {sub} run", ()))
+            if len(pos) >= 2:
+                raw_ref = pos[1]
+    if not raw_ref and target.startswith("message:"):
+        tail = target[len("message:"):]
+        if tail.startswith(("action:", "flow:")):
+            tail = tail.split(":", 1)[1]
+        raw_ref = tail
+    if not raw_ref and args and len(args) == 1 and str(args[0]).startswith("msg:"):
+        raw_ref = str(args[0])[4:]
+    if not raw_ref:
+        return ""
+    mid = extract_message_id(raw_ref)
+    try:
+        from . import store as _store
+        row = _store.get_message(mid)
+        if row and row.get("message_id"):
+            return str(row["message_id"])
+    except Exception:
+        pass
+    return mid
+
+
+def _message_workdir_fallback(message_id: str) -> str:
+    """Best-effort repo path fallback for a repo-scoped message run."""
+    if not message_id:
+        return ""
+    try:
+        from . import store as _store
+        msg = _store.get_message(message_id)
+        if not msg:
+            return ""
+        repos = msg.get("repos") or []
+        if repos:
+            reg = _store.load_repos()
+            hit = reg.get(repos[0]) or {}
+            path = str(hit.get("path") or "")
+            if path:
+                return path
+    except Exception:
+        pass
+    return ""
+
+
 def _precreate_run_row(run: Run, registry: Registry | None = None) -> None:
     """Persist a web run at spawn as one state='running' row, adopted on finish.
 
@@ -153,6 +212,13 @@ def _precreate_run_row(run: Run, registry: Registry | None = None) -> None:
                  or _sq.derive_session_type(f"{run.command} {' '.join(args)}".strip()))
         meta = {"origin": "web-run", "web_run_id": run.id,
                 "target": run.target or ""}
+        if run.command == "message":
+            msg_id = _message_id_for_run(run.command, args, run.target or "")
+            if msg_id:
+                meta["message_id"] = msg_id
+                wd = _message_workdir_fallback(msg_id)
+                if wd:
+                    meta["workdir"] = wd
         try:
             hname = run.harness_name or _harness_arg(args) or _store.default_harness()
             rid = _sq.insert_run(db, run.command, args, None,
@@ -616,6 +682,7 @@ def _summary(
                            "session_type": run.session_type,
                            "worktree": worktree,
                            "worktree_ref": (run.db_worktree_ref or None),
+                           "message_id": (_message_id_for_run(run.command, list(run.args or []), run.target or "") or None),
                            "harness_name": hname,
                            "resume_command": resume_cmd,
                            "last_seq": run.last_seq,
@@ -788,8 +855,14 @@ def _persisted_summary(
                     worktree = str(links[resolved_ref].get("worktree") or "")
     except Exception:
         worktree = ""
+    meta_dict = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    if not worktree:
+        worktree = str(meta_dict.get("workdir") or "")
     cmd = str(row.get("command") or "")
     argv = list(args) if isinstance(args, list) else []
+    msg_id = _message_id_for_run(cmd, argv, str(meta_dict.get("target") or ""), meta_dict)
+    if not worktree and msg_id:
+        worktree = _message_workdir_fallback(msg_id)
     # Step rows store `flow step <kind>` as the command: not a real
     # subcommand (issue #91 showed `workagent flow step review …`
     # in the header). Map back to the step's real command + ref so the
@@ -874,14 +947,27 @@ def _persisted_summary(
     duration_ms = row.get("duration_ms")
     if duration_ms is None and finished is not None and created > 0:
         duration_ms = max(0, int((finished - created) * 1000))
+    chat_url: str | None = None
+    if hname == "gmd":
+        try:
+            from .gmd_helpers import extract_gmd_run_details
+            _cu, _ = extract_gmd_run_details(session_file, meta_dict)
+            chat_url = _cu or None
+        except Exception:
+            chat_url = str(meta_dict.get("chat_url") or "") or None
+    elif meta_dict.get("chat_url"):
+        chat_url = str(meta_dict.get("chat_url") or "") or None
     return {"id": f"db-{row.get('id')}", "command": cmd,
             "args": argv, "state": state,
             "exit_code": exit_code, "truncated": bool(row.get("truncated")),
             "created": created, "finished": finished, "target": target,
             "session_file": session_file, "worktree": worktree,
+            "workdir": worktree,
             "worktree_ref": (str(row.get("worktree_ref") or "") or None),
+            "message_id": msg_id or None,
             "harness_name": hname,
             "resume_command": resume_cmd,
+            "chat_url": chat_url,
             "transcript_ready": t_ready,
             "session_type": row.get("session_type"),
             "last_seq": last_seq,

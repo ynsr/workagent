@@ -217,10 +217,12 @@ export function Runs() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const worktreeFilter = (params.get("worktree") ?? "").trim()
+  const messageFilter = (params.get("message") ?? "").trim()
   const target = params.get("target") ?? ""
   const { data: runs, isPending, isFetching, isError, error, refetch } = useRuns({
     worktree: worktreeFilter || undefined,
-    includeDeleted: Boolean(worktreeFilter || target),
+    message: messageFilter || undefined,
+    includeDeleted: Boolean(worktreeFilter || messageFilter || target),
   })
   const { data: repos } = useRepos()
   const { data: flowsData } = useFlows()
@@ -297,6 +299,12 @@ export function Runs() {
     setParams(p, { replace: true })
   }
 
+  function clearMessage() {
+    const p = new URLSearchParams(params)
+    p.delete("message")
+    setParams(p, { replace: true })
+  }
+
   function clearFlow() {
     const p = new URLSearchParams(params)
     p.delete("flow")
@@ -369,6 +377,18 @@ export function Runs() {
             <Button variant="ghost"
               aria-label={`Clear target filter ${target}`}
               onClick={clearTarget}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <XCircle aria-hidden className="size-4" />
+            </Button>
+          </span>
+        ) : null}
+        {messageFilter ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full border bg-muted px-3 text-sm">
+            <span className="font-mono text-[13px]">message:{messageFilter}</span>
+            <Button variant="ghost"
+              aria-label={`Clear message filter ${messageFilter}`}
+              onClick={clearMessage}
               className="text-muted-foreground hover:text-foreground"
             >
               <XCircle aria-hidden className="size-4" />

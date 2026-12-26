@@ -86,8 +86,13 @@ def message_show(
     ref: str = typer.Argument(..., help="Message id/message_id/thread."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON."),
 ) -> None:
-    """Show one registered message."""
-    _print_result(store.resolve_message(ref), json_output)
+    """Show one registered message and its linked AI harness runs."""
+    from .store_messages import message_run_summary
+    msg = store.resolve_message(ref)
+    enriched = store.enrich_message_with_runs(msg)
+    run_rows = store.runs_for_message(str(msg["message_id"]), limit=20)
+    enriched["runs"] = [message_run_summary(r) for r in run_rows]
+    _print_result(enriched, json_output)
 
 
 @message_app.command("update")
@@ -286,7 +291,9 @@ def _run_prompt(msg: dict, prompt: str, ref_opt: str, repo_opt: str, launch: boo
                 env_file: Optional[str], session_file: Optional[str],
                 dry_run: bool, yes: bool, json_output: bool,
                 acp: bool = False, run_mode: Optional[str] = None,
-                model: Optional[str] = None, effort: Optional[str] = None) -> None:
+                model: Optional[str] = None, effort: Optional[str] = None,
+                subcommand: str = "message",
+                continue_run: Optional[int] = None) -> None:
     """Shared adhoc/validate runner: message-header + prompt → harness."""
     from .cli_harness import _guard_harness, _run_harness, append_extra_prompt
     if sum(bool(x) for x in (launch, terminal, acp)) > 1:
@@ -307,7 +314,9 @@ def _run_prompt(msg: dict, prompt: str, ref_opt: str, repo_opt: str, launch: boo
     if dry_run:
         _print_result({"message": msg.get("message_id"), "workdir": workdir,
                        "key": key, "mode": mode, "dry_run": True,
-                       "prompt_chars": len(body)}, json_output)
+                       "prompt_chars": len(body),
+                       **({"continued_from_run_id": continue_run} if isinstance(continue_run, int) and continue_run > 0 else {})},
+                      json_output)
         return
     import sys as _sys
     if not yes and _sys.stdin.isatty() and mode == "preview":
@@ -320,10 +329,53 @@ def _run_prompt(msg: dict, prompt: str, ref_opt: str, repo_opt: str, launch: boo
     use_acp = mode == "acp"
     use_terminal = mode == "terminal"
     no_tty_flag = mode in ("headless", "acp")
-    _run_harness(harness or store.default_harness(),
+    harness_name = harness or store.default_harness()
+    run_meta: dict = {
+        "action": subcommand,
+        "subcommand": subcommand,
+        "mode": mode,
+        "message_id": msg.get("message_id"),
+        "workdir": workdir,
+    }
+    run_result: dict = {"command": "message", "session_metadata": run_meta}
+    if isinstance(continue_run, int) and continue_run > 0:
+        run_result["continued_from_run_id"] = continue_run
+        run_meta["continued_from_run_id"] = continue_run
+        run_meta["follow_up"] = True
+        try:
+            from . import backend as _backend, store_sqlite as _sq
+            db = _sq.db_path()
+            prev = _sq.get_run(db, continue_run, include_deleted_worktrees=True) if db.exists() else None
+            if prev:
+                prev_meta = prev.get("metadata") if isinstance(prev.get("metadata"), dict) else {}
+                prev_sid = str(prev_meta.get("acp_session_id") or "")
+                if prev_sid:
+                    run_result["resume_session_id"] = prev_sid
+                prev_path = str(prev.get("file_path") or "")
+                prev_conv_id = str(prev_meta.get("conversation_id") or "").strip()
+                if prev_conv_id:
+                    run_meta["conversation_id"] = prev_conv_id
+                prev_chat = str(prev_meta.get("chat_url") or prev_conv_id or "")
+                if not prev_chat and prev_path:
+                    try:
+                        from .gmd_harness import resolve_chat_url as _resolve_chat_url
+                        prev_chat = _resolve_chat_url(prev_path, prev_meta)
+                    except Exception:
+                        prev_chat = ""
+                if prev_chat.startswith(("http://", "https://")):
+                    run_meta["chat_url"] = prev_chat
+                if prev_path:
+                    h = _backend.get_harness(harness_name)
+                    summary = h.extract_last_assistant_text(prev_path, max_chars=2000)
+                    if summary:
+                        run_result["resume_context"] = (
+                            f"[Continuing from run #{continue_run} — previous assistant summary]\n{summary}"
+                        )
+        except Exception:
+            pass
+    _run_harness(harness_name,
                  body, workdir, workdir, no_tty_flag, use_launch,
-                 {"command": "message", "session_metadata": {"action": "message",
-                  "mode": mode, "message_id": msg.get("message_id")}},
+                 run_result,
                  json_output, run_key=key or None, session_file=session_file,
                  terminal=use_terminal, env_file=env_file,
                  acp=use_acp, run_mode=run_mode, model=model, effort=effort)
@@ -346,6 +398,7 @@ def message_draft_reply(
     extra_prompt: Optional[str] = typer.Option(None, "--extra-prompt", help="Extra instructions."),
     env_file: Optional[str] = typer.Option(None, "--env-file", help="Shell script sourced before commands."),
     session_file: Optional[str] = typer.Option(None, "--session-file", help="Transcript .jsonl path."),
+    continue_run: Optional[int] = typer.Option(None, "--continue-run", help="Continue from a previous run id."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print plan without acting."),
     yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompts."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
@@ -361,7 +414,8 @@ def message_draft_reply(
     prompt_body = build_draft_reply_prompt(harness or store.default_harness())
     _run_prompt(row, prompt_body, ref, repo, launch, terminal, harness, extra_prompt,
                 env_file, session_file, dry_run, yes, json_output,
-                acp=acp, run_mode=run_mode, model=model, effort=effort)
+                acp=acp, run_mode=run_mode, model=model, effort=effort,
+                subcommand="draft-reply", continue_run=continue_run)
 
 
 @message_app.command("custom-prompt")
@@ -382,6 +436,7 @@ def message_adhoc(
     extra_prompt: Optional[str] = typer.Option(None, "--extra-prompt", help="Extra instructions."),
     env_file: Optional[str] = typer.Option(None, "--env-file", help="Shell script sourced before commands."),
     session_file: Optional[str] = typer.Option(None, "--session-file", help="Transcript .jsonl path."),
+    continue_run: Optional[int] = typer.Option(None, "--continue-run", help="Continue from a previous run id."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print plan without acting."),
     yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompts."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON."),
@@ -390,7 +445,8 @@ def message_adhoc(
     row = _resolve_or_fetch(msg, repo, ref)
     _run_prompt(row, prompt, ref, repo, launch, terminal, harness, extra_prompt,
                 env_file, session_file, dry_run, yes, json_output,
-                acp=acp, run_mode=run_mode, model=model, effort=effort)
+                acp=acp, run_mode=run_mode, model=model, effort=effort,
+                subcommand="custom-prompt", continue_run=continue_run)
 
 
 @message_app.command("verify-jira")
@@ -408,6 +464,7 @@ def message_validate(
     run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered)."),
+    continue_run: Optional[int] = typer.Option(None, "--continue-run", help="Continue from a previous run id."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print plan without acting."),
     yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompts."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
@@ -415,7 +472,125 @@ def message_validate(
     """Validate the claimed issues in the message content and generate Jira issues if issue(s) confirmed."""
     row = _resolve_or_fetch(msg, repo, ref)
     default = ("Validate the claimed issues in the message and generate Jira issues if issue(s) confirmed. Investigate each claimed issue: read the message and mentioned repos, and attempt reproduction (if non-destructive). If the issue(s) approved, use the create-jira-issue skill to file the jira issue(s).")
-    _run_prompt(row, (prompt or "").strip() or default, ref, repo, launch, terminal, harness, None, None, None, dry_run, yes, json_output, acp=acp, run_mode=run_mode, model=model, effort=effort)
+    _run_prompt(row, (prompt or "").strip() or default, ref, repo, launch, terminal, harness, None, None, None, dry_run, yes, json_output, acp=acp, run_mode=run_mode, model=model, effort=effort, subcommand="verify-jira", continue_run=continue_run)
+
+
+@message_app.command("resume")
+@_catch_harness_errors
+def message_resume(
+    msg: str = typer.Argument(..., help="Message id/message_id/thread/permalink."),
+    run_id: Optional[str] = typer.Option(None, "--run", help="Specific run id (e.g. 42 or db-42); defaults to latest resumable run."),
+    prompt: str = typer.Option("", "--prompt", help="Continuation prompt (used with --launch/--acp)."),
+    launch: bool = typer.Option(False, "--launch", help="Continue headlessly as a follow-up turn."),
+    terminal: bool = typer.Option(False, "--terminal", help="Resume transcript in OS terminal (XOR --launch)."),
+    acp: bool = typer.Option(False, "--acp", help="Continue via ACP stdio (JSON-RPC)."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal."),
+    harness: Optional[str] = typer.Option(None, "--harness", help="Override harness name."),
+    model: Optional[str] = typer.Option(None, "--model", help="Model id."),
+    effort: Optional[str] = typer.Option(None, "--effort", help="Effort level."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Print plan without acting."),
+    yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompts."),
+    json_output: bool = typer.Option(False, "--json", help="Output as JSON."),
+) -> None:
+    """Resume an AI harness session linked to a registered message."""
+    from . import store_sqlite as _sq
+    from .store_messages import _is_resumable_summary, message_run_summary
+    if sum(bool(x) for x in (launch, terminal, acp)) > 1:
+        _fail("--launch, --terminal, and --acp are mutually exclusive", EXIT_USAGE)
+    rm = (run_mode or "").strip().lower() if isinstance(run_mode, str) else ""
+    mode = rm if rm in ("preview", "headless", "acp", "terminal") else (
+        "acp" if acp else ("terminal" if terminal else ("headless" if launch else "preview"))
+    )
+    row = store.resolve_message(msg)
+    mid = str(row["message_id"])
+    db = _sq.db_path()
+    target_row: dict | None = None
+    if run_id is not None and str(run_id).strip():
+        raw_rid = str(run_id).strip()
+        if raw_rid.startswith("db-"):
+            raw_rid = raw_rid[3:]
+        if not raw_rid.isdigit():
+            _fail(f"invalid --run id: {run_id!r}", EXIT_USAGE)
+        target_row = _sq.get_run(db, int(raw_rid), include_deleted_worktrees=True) if db.exists() else None
+        if target_row is None:
+            _fail(f"unknown run id: {run_id!r}", EXIT_USAGE)
+        from .web_runs import _message_id_for_run
+        t_meta = target_row.get("metadata") if isinstance(target_row.get("metadata"), dict) else {}
+        t_args = target_row.get("args") if isinstance(target_row.get("args"), list) else []
+        t_mid = _message_id_for_run(
+            str(target_row.get("command") or ""), list(t_args),
+            str(t_meta.get("target") or ""), t_meta,
+        )
+        if t_mid and t_mid != mid:
+            _fail(f"run {run_id!r} belongs to message {t_mid!r}, not {mid!r}", EXIT_USAGE)
+    else:
+        candidates = store.runs_for_message(mid, limit=50)
+        if not candidates:
+            _fail(f"no sessions found for message {mid}", EXIT_USAGE)
+        summaries = [(r, message_run_summary(r)) for r in candidates]
+        picked = next(((r, s) for r, s in summaries if _is_resumable_summary(s)), None)
+        target_row = picked[0] if picked is not None else candidates[0]
+    summary = message_run_summary(target_row)
+    workdir = summary.get("workdir") or ""
+    if not workdir:
+        try:
+            workdir, _ = _resolve_exec(row, str(target_row.get("worktree_ref") or ""), "")
+        except Exception:
+            workdir = ""
+    hname = harness or summary.get("harness_name") or store.default_harness()
+    session_file = summary.get("session_file") or ""
+    resume_cmd = summary.get("resume_command") or ""
+    if not resume_cmd and workdir and session_file:
+        try:
+            from .web_runs import _resume_shell_command
+            meta = target_row.get("metadata") if isinstance(target_row.get("metadata"), dict) else None
+            resume_cmd = _resume_shell_command(workdir, session_file, harness_name=hname, metadata=meta)
+        except Exception:
+            resume_cmd = ""
+    chat_url = summary.get("chat_url") or None
+    out_info = {
+        "message": mid,
+        "run_id": summary["id"],
+        "db_run_id": int(target_row["id"]),
+        "harness": hname,
+        "workdir": workdir,
+        "session_file": session_file,
+        "transcript_ready": bool(summary.get("transcript_ready")),
+        "resume_command": resume_cmd,
+        "chat_url": chat_url,
+        "mode": mode,
+    }
+    if dry_run:
+        _print_result({**out_info, "dry_run": True}, json_output)
+        return
+    if mode == "terminal":
+        if not resume_cmd:
+            _fail(f"run {summary['id']} for message {mid} has no resumable terminal command", EXIT_USAGE)
+        from .cli_harness import spawn_in_terminal
+        tpid = spawn_in_terminal(resume_cmd, workdir)
+        if not json_output:
+            eprint(f"terminal resume pid: {tpid}")
+        _print_result({**out_info, "terminal_pid": tpid}, json_output)
+        return
+    if mode in ("headless", "acp"):
+        from .store_messages import repo_name_for_workdir
+        cont_prompt = (prompt or "").strip() or "Continue the previous session and provide the next update."
+        pinned_repo = repo_name_for_workdir(workdir, row.get("repos"))
+        _run_prompt(
+            row, cont_prompt,
+            str(target_row.get("worktree_ref") or ""), pinned_repo,
+            mode == "headless", False, hname, None, None,
+            session_file or None, False, yes, json_output,
+            acp=(mode == "acp"), run_mode=mode, model=model, effort=effort,
+            subcommand="resume", continue_run=int(target_row["id"]),
+        )
+        return
+    if not json_output:
+        if resume_cmd:
+            eprint(f"resume command: {resume_cmd}")
+        elif chat_url:
+            eprint(f"chat url: {chat_url}")
+    _print_result(out_info, json_output)
 action_app = typer.Typer(help="Run message-scoped custom actions.", no_args_is_help=True)
 message_app.add_typer(action_app, name="action")
 
@@ -467,11 +642,20 @@ def message_action_run(
               f" {workdir} with no linked worktree — re-run with"
               " --ref <worktree>", EXIT_USAGE)
     header_extra = f"{_message_header(row)}\n\n{(extra_prompt or '').strip()}".strip()
-    _action_run(label, found, launch=launch, terminal=terminal, harness=harness,
-                acp=acp, run_mode=run_mode, model=model, effort=effort,
-                extra_prompt=header_extra or None,
-                env_file=env_file, session_file=session_file, dry_run=dry_run,
-                yes=yes, json_output=json_output)
+    import os as _os
+    _prev_mid = _os.environ.get("WORKAGENT_MESSAGE_ID")
+    _os.environ["WORKAGENT_MESSAGE_ID"] = str(row.get("message_id") or "")
+    try:
+        _action_run(label, found, launch=launch, terminal=terminal, harness=harness,
+                    acp=acp, run_mode=run_mode, model=model, effort=effort,
+                    extra_prompt=header_extra or None,
+                    env_file=env_file, session_file=session_file, dry_run=dry_run,
+                    yes=yes, json_output=json_output)
+    finally:
+        if _prev_mid is None:
+            _os.environ.pop("WORKAGENT_MESSAGE_ID", None)
+        else:
+            _os.environ["WORKAGENT_MESSAGE_ID"] = _prev_mid
 
 flow_app = typer.Typer(help="Run message-scoped flow templates.", no_args_is_help=True)
 message_app.add_typer(flow_app, name="flow")
@@ -534,4 +718,13 @@ def message_flow_run(
             merged["extra_prompt"] = f"{header}\n\n{prev}".strip() if prev else header
             s["config"] = merged
     from . import cli_flow_run as _cfr
-    _cfr.flow_run(label, ref_opt, resume_id=None, from_step=None, steps_override=None, dry_run=dry_run, json_output=json_output, harness=harness, acp=acp, run_mode=run_mode, model=model, effort=effort, no_auto_register=False, prompt=None, fresh_retry=False)
+    import os as _os
+    _prev_mid = _os.environ.get("WORKAGENT_MESSAGE_ID")
+    _os.environ["WORKAGENT_MESSAGE_ID"] = str(row.get("message_id") or "")
+    try:
+        _cfr.flow_run(label, ref_opt, resume_id=None, from_step=None, steps_override=None, dry_run=dry_run, json_output=json_output, harness=harness, acp=acp, run_mode=run_mode, model=model, effort=effort, no_auto_register=False, prompt=None, fresh_retry=False)
+    finally:
+        if _prev_mid is None:
+            _os.environ.pop("WORKAGENT_MESSAGE_ID", None)
+        else:
+            _os.environ["WORKAGENT_MESSAGE_ID"] = _prev_mid

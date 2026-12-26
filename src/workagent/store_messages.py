@@ -232,3 +232,181 @@ def delete_message(db: Path, ref: str) -> None:
     with _connect(db) as conn:
         base = resolve_message(db, ref)
         conn.execute("DELETE FROM messages WHERE id = ?", (base["id"],))
+
+
+_CRUD_MESSAGE_SUBS = frozenset({"add", "list", "show", "update", "remove"})
+
+
+def _is_crud_message_run(row: dict) -> bool:
+    """True for non-session message CRUD commands (add/list/show/update/remove)."""
+    if str(row.get("command") or "") != "message":
+        return False
+    args = row.get("args") or []
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except Exception:
+            args = []
+    return bool(args) and str(args[0]) in _CRUD_MESSAGE_SUBS
+
+
+def _run_matches_message(row: dict, mid: str) -> bool:
+    """True when *row* is attributed to exact message_id *mid* (no substring false positives)."""
+    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    if str(meta.get("message_id") or "").strip() == mid:
+        return True
+    from .web_runs import _message_id_for_run
+    args = row.get("args") if isinstance(row.get("args"), list) else []
+    resolved = _message_id_for_run(
+        str(row.get("command") or ""),
+        list(args),
+        str(meta.get("target") or ""),
+        meta,
+    )
+    return resolved == mid
+
+
+def repo_name_for_workdir(workdir: str, candidate_repos: list[str] | None = None) -> str:
+    """Resolve registered repo name matching *workdir* (preferring *candidate_repos*)."""
+    wd = (workdir or "").strip()
+    if not wd:
+        return ""
+    try:
+        from . import store as _store
+        reg = _store.load_repos() or {}
+        cands = list(candidate_repos) if candidate_repos else list(reg.keys())
+        for name in cands:
+            info = reg.get(name) or {}
+            if str(info.get("path") or "").strip() == wd:
+                return name
+    except Exception:
+        pass
+    return ""
+
+
+def runs_for_message(
+    db: Path,
+    message_id: str,
+    limit: int = 50,
+    *,
+    collapse_wrappers: bool = True,
+) -> list[dict]:
+    """Persisted runs attributed to *message_id*, newest first.
+
+    Matches canonical ``metadata.message_id`` as well as legacy rows whose
+    ``metadata.target`` or ``args`` reference *message_id* (exact match after
+    SQL pre-filter to prevent substring/wildcard collisions), plus child runs
+    spawned under any matched web-run wrapper. Pure CRUD commands
+    (add/list/show/update/remove) are excluded. When *collapse_wrappers* is
+    True, an outer ``origin='web-run'`` row is hidden if one of its child
+    harness rows is already in the matched set so each invocation counts once.
+    """
+    mid = extract_message_id(message_id or "").strip()
+    if not mid or not db.exists():
+        return []
+    from . import store_sqlite as _sq
+    like_mid = f"%{mid}%"
+    like_target = f"message:%{mid}%"
+    like_msg_arg = f"%msg:{mid}%"
+    with _connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        direct_rows = conn.execute(
+            "SELECT r.* FROM runs r"
+            " WHERE json_extract(r.metadata, '$.message_id') = ?"
+            "    OR json_extract(r.metadata, '$.target') = ?"
+            "    OR json_extract(r.metadata, '$.target') LIKE ?"
+            "    OR (r.command = 'message' AND r.args LIKE ?)"
+            "    OR r.args LIKE ?"
+            " ORDER BY r.id DESC",
+            (mid, f"message:{mid}", like_target, like_mid, like_msg_arg),
+        ).fetchall()
+        by_id: dict[int, dict] = {}
+        for r in direct_rows:
+            d = _sq._run_dict(r)
+            if _is_crud_message_run(d):
+                continue
+            if not _run_matches_message(d, mid):
+                continue
+            by_id[int(d["id"])] = d
+        if by_id:
+            placeholders = ", ".join("?" * len(by_id))
+            child_rows = conn.execute(
+                f"SELECT r.* FROM runs r WHERE r.parent_run_id IN ({placeholders})"
+                " ORDER BY r.id DESC",
+                tuple(by_id.keys()),
+            ).fetchall()
+            for r in child_rows:
+                d = _sq._run_dict(r)
+                if _is_crud_message_run(d):
+                    continue
+                by_id[int(d["id"])] = d
+    if not by_id:
+        return []
+    if collapse_wrappers:
+        parents_with_children = {
+            int(d["parent_run_id"])
+            for d in by_id.values()
+            if d.get("parent_run_id") is not None and int(d["parent_run_id"]) in by_id
+        }
+        filtered = [
+            d for rid, d in by_id.items()
+            if not (
+                rid in parents_with_children
+                and isinstance(d.get("metadata"), dict)
+                and d["metadata"].get("origin") == "web-run"
+            )
+        ]
+    else:
+        filtered = list(by_id.values())
+    filtered.sort(key=lambda d: int(d["id"]), reverse=True)
+    return filtered[:max(1, int(limit))]
+
+
+def message_run_summary(row: dict) -> dict:
+    """Compact session/run summary for message list/detail API & CLI."""
+    from .web_runs import _persisted_summary
+    s = _persisted_summary(row)
+    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    action = str(meta.get("subcommand") or meta.get("action") or s.get("command") or "")
+    return {
+        "id": s["id"],
+        "db_id": int(row["id"]),
+        "command": s["command"],
+        "action": action,
+        "harness_name": s.get("harness_name") or "",
+        "model_id": s.get("model_id") or "",
+        "state": s.get("state") or "",
+        "session_file": s.get("session_file") or "",
+        "transcript_ready": bool(s.get("transcript_ready")),
+        "resume_command": s.get("resume_command") or "",
+        "chat_url": s.get("chat_url") or None,
+        "workdir": s.get("workdir") or s.get("worktree") or "",
+        "worktree_ref": s.get("worktree_ref"),
+        "created_at": str(row.get("created_at") or ""),
+        "created": s.get("created") or 0.0,
+    }
+
+
+def _is_resumable_summary(s: dict) -> bool:
+    if s.get("harness_name") == "gmd":
+        return bool(s.get("chat_url") or s.get("transcript_ready"))
+    return bool(s.get("transcript_ready") and s.get("workdir") and s.get("session_file"))
+
+
+def enrich_message_with_runs(db: Path, msg: dict) -> dict:
+    """Return a copy of *msg* augmented with ``run_count`` and ``latest_run``."""
+    out = dict(msg)
+    rows = runs_for_message(db, str(msg.get("message_id") or ""))
+    out["run_count"] = len(rows)
+    if not rows:
+        out["latest_run"] = None
+        return out
+    summaries = [message_run_summary(r) for r in rows]
+    resumable = next((s for s in summaries if _is_resumable_summary(s)), None)
+    out["latest_run"] = resumable or summaries[0]
+    return out
+
+
+def enrich_messages_with_runs(db: Path, messages: list[dict]) -> list[dict]:
+    """Attach ``run_count`` and ``latest_run`` to each message dict."""
+    return [enrich_message_with_runs(db, m) for m in messages]

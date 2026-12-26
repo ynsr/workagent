@@ -248,12 +248,23 @@ by the Dashboard Actions dropdown; unlinked PR/MR refs auto-register a worktree 
 {"trackers": {"jira:IPG": {"repos": ["/home/x/projects/projectx"]}},
  "worktrees": { …same shape as GET /api/status… }}
 ```
-### `GET /api/messages?thread=` → `{"messages": [...]}`, `GET /api/messages/{ref}`
+### `GET /api/messages?thread=` → `{"messages": [...]}`, `GET /api/messages/{ref}`, `GET /api/messages/{ref}/runs`
 ```json
 {"messages": [{"id": 1, "message_id": "p1", "thread_id": "t1", "app_name": "mattermost",
   "sender_username": "u", "content": "deploy broke", "ts": "…",
-  "repos": ["r1"], "related_repos": ["r2"], "worktrees": ["jira:X"], "added_at": "…"}]}
+  "repos": ["r1"], "related_repos": ["r2"], "worktrees": ["jira:X"], "added_at": "…",
+  "run_count": 2,
+  "latest_run": {"id": "db-42", "db_id": 42, "command": "message", "action": "custom-prompt",
+    "harness_name": "omp", "model_id": "", "state": "succeeded",
+    "session_file": "/…/runs/omp/…jsonl", "transcript_ready": true,
+    "resume_command": "cd /… && omp --resume /…jsonl", "chat_url": null,
+    "workdir": "/…/repo", "worktree_ref": null, "created_at": "…", "created": 1700000000}}]}
 ```
+`GET /api/messages/{ref}/runs` returns `{"message_id": "p1", "runs": [...]}` (newest-first,
+collapsed over web-run wrappers, merged with live registry state; 404 on unknown ref).
+`GET /api/runs?message=<id>` (and `GET /api/runs?worktree=msg:<id>`) filter runs to a message.
+`POST /api/runs/{id}/resume` and `POST /api/runs/{id}/follow-up` also support repo-scoped message
+runs (falling back to `metadata.workdir` and spawning `message custom-prompt --continue-run`).
 (`message add --worktree W...` links worktree refs alongside `--repo R...`;
 `--related-repo R...` (Start-style) records extra linked repos whose paths
 are appended to the run prompt body as `Related repos:` context — record-only,
@@ -266,7 +277,7 @@ Unregistered `message custom-prompt/verify-jira/draft-reply` and `message action
 or the `--ref` worktree's repo when several repos exist — otherwise exit 2
 naming `--repo` candidates). Runs keep a single `--repo` pin; the web repo
 pin is singular (no fan-out). The detail endpoint 404s on unknown ref
-(ambiguous substring → 404). `message custom-prompt/verify-jira/draft-reply` and
+(ambiguous substring → 404). `message custom-prompt/verify-jira/draft-reply/resume` and
 `message action run` / `message flow run` (`--harness NAME` supported) run via `POST /api/runs` with target
 key `message:<ref>` (draft-reply: `message:<ref>`; skills drafting-mattermost-replies +
 writing-persian-chats: facts-only, never sends, ZWNJ-free ≤160-char draft)

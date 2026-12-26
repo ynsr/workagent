@@ -170,6 +170,7 @@ export function useServerEvents(): void {
         case "runs":
           scheduleInvalidate(queryKeys.runs)
           scheduleInvalidate(queryKeys.statusAll)
+          scheduleInvalidate(["messages"])
           if (payload.row_key) {
             scheduleInvalidate(queryKeys.run(payload.row_key))
             scheduleInvalidate(queryKeys.run(`db-${payload.row_key}`))
