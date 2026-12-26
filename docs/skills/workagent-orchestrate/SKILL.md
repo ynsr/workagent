@@ -61,8 +61,8 @@ Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, deco
 - `workagent adhoc <ref> --prompt "..." [--continue-run <id>] [--acp | --launch | --terminal] --yes` — run a targeted follow-up prompt on a linked worktree.
 - `workagent action run <label> <ref> --yes` — run a registered custom action.
 - `workagent prodtest plan <ref> --launch` / `workagent prodtest run <ref> --launch` — generate or execute post-release production tests.
-- `workagent cleanup <ref> [--run-tests] [--auto-fix-tests] [--auto-sync] --yes --json` — run tests, merge, close issue, and clean up worktree/branch (preview with `--dry-run --json` first).
-- `workagent release <repo> [--checks ci|local|both|none] [--diff remote|local] [--dry-run] --yes --json` — FF-only release merge (only when explicitly requested).
+- `workagent cleanup <ref> [--no-run-tests] [--no-auto-fix-tests] [--no-auto-sync] --yes --json` — run tests, merge, close issue, and clean up worktree/branch (`--run-tests`, `--auto-fix-tests`, and `--auto-sync` are enabled by default; preview with `--dry-run --json` first).
+- `workagent release <repo> [--checks local|ci|both|none] [--diff remote|local] [--dry-run] --yes --json` — FF-only release merge (`--checks` defaults to `local`; only when explicitly requested).
 - `workagent rollback refs <repo>` / `workagent rollback apply <repo> <ref> --dry-run` — inspect or trigger release rollback.
 - `workagent register <path> --issue <ref> --yes --json` — adopt an existing unregistered git worktree.
 - `workagent artifact add <file> [--kind spec|plan|prodtest|doc|other] [--worktree <ref>] [--prodtest <ref>] --json` — register persistent artifacts that survive `cleanup`.
@@ -135,6 +135,8 @@ workagent flow run workagent_start_to_cleanup OWNER/REPO#123 \
     {"kind":"cleanup","execution_mode":"sequential","config":{"run_tests":true,"auto_fix_tests":true,"auto_sync":true}}
   ]'
 ```
+
+On `cleanup` steps, `run_tests`, `auto_fix_tests`, and `auto_sync` default to `true` (pass `false` to opt out).
 
 **Harness selection guidelines:**
 - Always verify the resolved per-step harness/model/run_mode chain with `--dry-run --json` before launching.
