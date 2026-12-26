@@ -69,6 +69,7 @@ workagent --help | doctor | serve --host 127.0.0.1 --port 3344
 - `.agents/rules/` is a flat directory of relative symlinks pointing to nested `AGENTS.md` files as single sources of truth (no duplicated rule content).
 - Nested `AGENTS.md` files include `trigger: glob` and `globs:` YAML frontmatter so Antigravity scopes them automatically when symlinked — do not remove this frontmatter.
 - Every nested `AGENTS.md` (except root index and `vendored/`) needs a matching `.agents/rules/` symlink, `trigger: glob` + `globs:` frontmatter, and ≤12,000 chars per file including root — enforced by `tests/test_ai_rules.py`.
+- **Post-merge `workagent` skill sync check:** After any `workagent` issue/PR is merged, verify whether its CLI, flow, or workflow changes require updating `docs/skills/workagent-orchestrate/SKILL.md` (local) and the Gemini web `workagent-orchestrate` skill, and sync both whenever they drift.
 
 ## CLI Help Contract
 - `-h` / `--help` prints the plain-text agent-friendly `full` man-page at every depth (root, group, nested group, leaf); `-hc` / `--help-compact` (or `--help --compact`) prints the user-friendly `compact` help. `--help-json` emits structured JSON from the same catalog (exit 0, zero ANSI). Override default mode with `WORKAGENT_HELP=full|compact|json`.
