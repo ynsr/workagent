@@ -2750,6 +2750,17 @@ def reconcile_stale_flows(
         from . import store as _store, store_flows as _sf
         now = datetime.now(timezone.utc)
 
+        def _meta_pid_alive(meta_obj: object) -> bool:
+            if not isinstance(meta_obj, dict):
+                return False
+            pid = meta_obj.get("pid")
+            if not isinstance(pid, int) or pid <= 0:
+                return False
+            ticks = meta_obj.get("pid_ticks")
+            return _store._pid_alive(pid) and (
+                ticks is None or _store._proc_start_ticks(pid) in (None, ticks)
+            )
+
         # Pass 1: dead cli-flow runs with recorded pid/pid_ticks.
         dead_cli_rids: list[int] = []
         with connect(path) as conn:
@@ -2768,11 +2779,7 @@ def reconcile_stale_flows(
                 pid = meta.get("pid")
                 if not isinstance(pid, int) or pid <= 0:
                     continue
-                ticks = meta.get("pid_ticks")
-                alive = _store._pid_alive(pid) and (
-                    ticks is None or _store._proc_start_ticks(pid) in (None, ticks)
-                )
-                if not alive:
+                if not _meta_pid_alive(meta):
                     dead_cli_rids.append(int(row["id"]))
         for rid in dead_cli_rids:
             finish_run(path, rid, "failed", exit_code=-1)
@@ -2860,7 +2867,9 @@ def reconcile_stale_flows(
                 )
                 if not is_flow_step:
                     continue
-                if _meta_wrapper_alive(meta):
+                if isinstance(meta, dict) and meta.get("origin") == "cli-flow":
+                    continue
+                if _meta_wrapper_alive(meta) or _meta_pid_alive(meta):
                     continue
                 pstate = row["parent_state"]
                 if pstate is None or str(pstate) != "running":

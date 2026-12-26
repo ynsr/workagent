@@ -511,3 +511,159 @@ def test_reconcile_dead_web_run_with_running_step_and_orphaned_grandchild(isolat
     assert sq.get_run(db, orphan_step, include_deleted_worktrees=True)["state"] == "failed"
     assert sq.get_run(db, grandchild, include_deleted_worktrees=True)["state"] == "failed"
     assert sf.get_flow(db, flow2["id"], include_deleted_worktrees=True)["status"] == "failed"
+
+
+def test_cli_flow_under_parent_run_id_creates_standalone_run_and_survives_reconcile(
+    isolated_config, monkeypatch,
+):
+    """CLI flow launched with WORKAGENT_PARENT_RUN_ID creates its own cli-flow run and survives reconcile (#395)."""
+    import workagent.cli  # noqa: F401
+    import workagent.cli_flow as cli_mod
+    from typer.testing import CliRunner
+
+    db = sq.db_path()
+    sq.init_db(db)
+    store.record_link(
+        "wt-395",
+        {"branch": "wt-395", "worktree": str(db.parent / "wt-395"), "repo": "r395"},
+    )
+    orch_rid = sq.insert_run(
+        db, "orchestrate", ["--prompt", "wave"], 0,
+        state="finished", initiator_command="orchestrate",
+    )
+    tpl = {"label": "t395", "name": "T395", "steps": [{"kind": "sync", "config": {}}]}
+    monkeypatch.setattr("workagent.store.get_template", lambda l: tpl)
+    monkeypatch.setattr("workagent.store.get_action", lambda l: {"label": l})
+    monkeypatch.setattr("workagent.store.load_links", lambda **k: {})
+    monkeypatch.setattr("workagent.store.load_repos", lambda: {})
+    monkeypatch.delenv("WORKAGENT_RUN_ID", raising=False)
+    monkeypatch.setenv("WORKAGENT_PARENT_RUN_ID", str(orch_rid))
+    monkeypatch.setattr(cli_mod, "_resolve_ref", lambda ref: ("wt-395", {}, None))
+
+    observed: dict = {}
+
+    def _sync_step(*a, **k):
+        flows = store.list_flows(include_deleted_worktrees=True)
+        fid = flows[0]["id"]
+        runs = sq.list_runs(db, limit=20, include_deleted_worktrees=True)
+        cli_flow_runs = [
+            r for r in runs
+            if isinstance(r.get("metadata"), dict) and r["metadata"].get("origin") == "cli-flow"
+        ]
+        step_runs = [
+            r for r in runs
+            if isinstance(r.get("metadata"), dict) and r["metadata"].get("origin") == "flow-step"
+        ]
+        reconciled = sq.reconcile_stale_flows(db, active_web_ids=set())
+        observed["fid"] = fid
+        observed["reconciled"] = reconciled
+        observed["cli_flow_runs"] = cli_flow_runs
+        observed["step_runs"] = step_runs
+        observed["orch_after"] = sq.get_run(db, orch_rid, include_deleted_worktrees=True)
+        if cli_flow_runs:
+            observed["cli_flow_after"] = sq.get_run(
+                db, cli_flow_runs[0]["id"], include_deleted_worktrees=True,
+            )
+        if step_runs:
+            observed["step_after"] = sq.get_run(
+                db, step_runs[0]["id"], include_deleted_worktrees=True,
+            )
+        observed["flow_after"] = sf.get_flow(db, fid, include_deleted_worktrees=True)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(cli_mod, "_run_sync_step", _sync_step)
+
+    res = CliRunner().invoke(cli_mod.app, ["flow", "run", "t395", "wt-395"])
+    assert res.exit_code == 0, res.output
+
+    assert len(observed["cli_flow_runs"]) == 1
+    assert len(observed["step_runs"]) == 1
+    cli_flow_row = observed["cli_flow_runs"][0]
+    step_row = observed["step_runs"][0]
+
+    # Standalone cli-flow row is linked under orchestrator run without hijacking orchestrator.flow_id.
+    assert cli_flow_row["parent_run_id"] == orch_rid
+    assert cli_flow_row["flow_id"] == observed["fid"]
+    assert cli_flow_row["metadata"].get("pid") == os.getpid()
+    assert observed["orch_after"]["flow_id"] is None
+
+    # Step row is attached to standalone cli-flow row and carries live pid metadata.
+    assert step_row["parent_run_id"] == cli_flow_row["id"]
+    assert step_row["metadata"].get("pid") == os.getpid()
+
+    # Mid-run reconcile_stale_flows must not mark either run or the flow as failed/cancelled.
+    assert observed["fid"] not in observed["reconciled"]
+    assert observed["cli_flow_after"]["state"] == "running"
+    assert observed["step_after"]["state"] == "running"
+    assert observed["step_after"]["exit_code"] is None
+    assert observed["flow_after"]["status"] == "running"
+
+    # After completion, both rows and flow finalize cleanly.
+    final_cli = sq.get_run(db, cli_flow_row["id"], include_deleted_worktrees=True)
+    final_step = sq.get_run(db, step_row["id"], include_deleted_worktrees=True)
+    final_flow = sf.get_flow(db, observed["fid"], include_deleted_worktrees=True)
+    assert final_cli["state"] == "finished" and final_cli["exit_code"] == 0
+    assert final_step["state"] == "finished" and final_step["exit_code"] == 0
+    assert final_flow["status"] == "done"
+
+
+def test_reconcile_stale_flows_pass2_guards_live_pid_and_reaps_dead_pid(isolated_config):
+    """Pass 2 never reaps live flow-step or cli-flow processes whose parent finished, but still reaps dead ones (#395)."""
+    db = sq.db_path()
+    sq.init_db(db)
+
+    finished_orch = sq.insert_run(
+        db, "orchestrate", [], 0,
+        state="finished", initiator_command="orchestrate",
+    )
+
+    live_flow = sf.create_flow(db, template_label="t395", worktree_ref="wt-live-step")
+    sf.update_flow(db, live_flow["id"], status="running")
+    live_cli = sq.insert_run(
+        db, "flow", ["run", "t395", "wt-live-step"], None,
+        state="running", initiator_command="flow", session_type="flow",
+        flow_id=live_flow["id"], parent_run_id=finished_orch,
+        metadata={
+            "origin": "cli-flow",
+            "flow_id": live_flow["id"],
+            "pid": os.getpid(),
+            "pid_ticks": store._proc_start_ticks(os.getpid()),
+        },
+    )
+    live_step = sq.insert_run(
+        db, "start", ["wt-live-step"], None,
+        state="running", initiator_command="start", session_type="start",
+        flow_id=live_flow["id"], parent_run_id=finished_orch, step_index=0,
+        metadata={
+            "origin": "flow-step",
+            "flow_id": live_flow["id"],
+            "pid": os.getpid(),
+            "pid_ticks": store._proc_start_ticks(os.getpid()),
+        },
+    )
+
+    dead_flow = sf.create_flow(db, template_label="t395", worktree_ref="wt-dead-step")
+    sf.update_flow(db, dead_flow["id"], status="running")
+    dead_step = sq.insert_run(
+        db, "start", ["wt-dead-step"], None,
+        state="running", initiator_command="start", session_type="start",
+        flow_id=dead_flow["id"], parent_run_id=finished_orch, step_index=0,
+        metadata={
+            "origin": "flow-step",
+            "flow_id": dead_flow["id"],
+            "pid": 999999999,
+            "pid_ticks": 1,
+        },
+    )
+
+    reconciled = sq.reconcile_stale_flows(db, active_web_ids=set())
+
+    assert live_flow["id"] not in reconciled
+    assert sq.get_run(db, live_cli, include_deleted_worktrees=True)["state"] == "running"
+    assert sq.get_run(db, live_step, include_deleted_worktrees=True)["state"] == "running"
+    assert sf.get_flow(db, live_flow["id"], include_deleted_worktrees=True)["status"] == "running"
+
+    assert dead_flow["id"] in reconciled
+    assert sq.get_run(db, dead_step, include_deleted_worktrees=True)["state"] == "failed"
+    assert sq.get_run(db, dead_step, include_deleted_worktrees=True)["exit_code"] == -1
+    assert sf.get_flow(db, dead_flow["id"], include_deleted_worktrees=True)["status"] == "failed"
