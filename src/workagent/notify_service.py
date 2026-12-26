@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -397,11 +398,156 @@ def _resolve_worker_session_uri(item: dict[str, Any]) -> str:
         return ""
 
 
+def _normalize_repo_entries(repo_entries: list[tuple[str, str]] | None) -> list[tuple[str, str]]:
+    seen: set[tuple[str, str]] = set()
+    out: list[tuple[str, str]] = []
+    for pair in repo_entries or []:
+        if not pair or len(pair) < 2:
+            continue
+        name = str(pair[0] or "").strip()
+        path = str(pair[1] or "").strip()
+        if not name and not path:
+            continue
+        key = (name, path)
+        if key not in seen:
+            seen.add(key)
+            out.append(key)
+    return out
+
+
+def _repo_path_from_registry(repo_key: str) -> str:
+    if not repo_key:
+        return ""
+    try:
+        reg = store.load_repos()
+        info = reg.get(repo_key)
+        if isinstance(info, dict) and info.get("path"):
+            return str(info["path"])
+    except Exception:
+        pass
+    return repo_key
+
+
+def _pipeline_repo_context(
+    detail: dict[str, Any],
+    item: dict[str, Any] | None = None,
+) -> tuple[list[tuple[str, str]], str]:
+    keys: set[str] = set()
+    for it in detail.get("items") or []:
+        if isinstance(it, dict):
+            rk = str(it.get("repo_key") or "").strip()
+            if rk:
+                keys.add(rk)
+    if isinstance(item, dict):
+        rk = str(item.get("repo_key") or "").strip()
+        if rk:
+            keys.add(rk)
+    entries = [(rk, _repo_path_from_registry(rk)) for rk in sorted(keys)]
+    ws = ""
+    if isinstance(item, dict):
+        wt_ref = str(item.get("worktree_ref") or "").strip()
+        if wt_ref:
+            try:
+                link = store.load_links(include_deleted=True).get(wt_ref, {})
+                if isinstance(link, dict):
+                    ws = str(link.get("worktree") or "").strip()
+            except Exception:
+                ws = ""
+        if not ws:
+            item_rk = str(item.get("repo_key") or "").strip()
+            if item_rk:
+                ws = _repo_path_from_registry(item_rk)
+    if not ws and entries:
+        ws = entries[0][1]
+    return entries, ws
+
+
+def build_orchestrator_bootstrap_prompt(
+    harness_name: str,
+    *,
+    scope: str,
+    repo_entries: list[tuple[str, str]] | None = None,
+    workspace: str = "",
+) -> str:
+    """Build a harness-aware standby bootstrap prompt for auto-minted orchestrators."""
+    from . import prompts as _prompts
+
+    safe_scope = re.sub(r"[^A-Za-z0-9._-]+", "-", (scope or "orchestrator").strip()).strip("-") or "orchestrator"
+    entries = _normalize_repo_entries(repo_entries)
+    ws = (workspace or "").strip() or next((p for _, p in entries if p), "")
+    orch_skill = _prompts.skill_ref("workagent-orchestrate", harness_name)
+
+    if _prompts.is_gmd_harness(harness_name):
+        gb_tasks_skill = _prompts.skill_ref("running-gembridge-tasks", harness_name)
+        lines = [
+            f"@Gembridge Use {orch_skill} and {gb_tasks_skill}.",
+            "",
+            f"Initialize an orchestrator thread for {safe_scope}.",
+        ]
+        if ws:
+            lines.append(f"Workspace: {ws}")
+        if entries:
+            lines.append("Target repositories:")
+            for name, path in entries:
+                lines.append(f"- {name}: {path}" if (name and path) else f"- {name or path}")
+        lines.extend([
+            "",
+            "Standby only: do not start work or call/wait on gmd__report_task_done. Reply READY and wait for notifications.",
+        ])
+        return "\n".join(lines)
+
+    lines = [
+        f"Use {orch_skill}.",
+        "",
+        f"Initialize an orchestrator thread for {safe_scope}.",
+    ]
+    if ws:
+        lines.append(f"Workspace: {ws}")
+    if entries:
+        lines.append("Target repositories:")
+        for name, path in entries:
+            lines.append(f"- {name}: {path}" if (name and path) else f"- {name or path}")
+    lines.extend([
+        "",
+        "Standby only: reply READY and wait for notifications.",
+    ])
+    return "\n".join(lines)
+
+
+def _mint_call_kwargs(
+    fn: Callable[..., str],
+    *,
+    scope: str,
+    repo_entries: list[tuple[str, str]] | None = None,
+    workspace: str = "",
+    bootstrap_prompt: str = "",
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {"scope": scope}
+    extras: dict[str, Any] = {
+        "repo_entries": repo_entries,
+        "workspace": workspace,
+        "bootstrap_prompt": bootstrap_prompt,
+    }
+    try:
+        params = inspect.signature(fn).parameters
+        accepts_varkw = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        return kwargs
+    for key, val in extras.items():
+        if val is None or val == "":
+            continue
+        if accepts_varkw or key in params:
+            kwargs[key] = val
+    return kwargs
+
+
 def mint_orchestrator_uri(
     harness_name: str,
     *,
     scope: str,
     bootstrap_prompt: str = "",
+    repo_entries: list[tuple[str, str]] | None = None,
+    workspace: str = "",
     runner: Callable[..., Any] | None = None,
 ) -> str:
     """Mint a dedicated orchestrator session URI for *harness_name* and *scope*."""
@@ -423,8 +569,11 @@ def mint_orchestrator_uri(
             binary = shutil.which(candidate) or shutil.which(AgyAcpHarness.name) or candidate
         except Exception:
             binary = shutil.which(AgyAcpHarness.binary) or shutil.which(AgyAcpHarness.name) or AgyAcpHarness.binary
-        prompt = bootstrap_prompt or (
-            f"Initialize an orchestrator thread for {safe_scope}. Reply READY and wait for notifications."
+        prompt = bootstrap_prompt if bootstrap_prompt.strip() else build_orchestrator_bootstrap_prompt(
+            harness,
+            scope=safe_scope,
+            repo_entries=repo_entries,
+            workspace=workspace,
         )
         run_fn = runner or subprocess.run
         try:
@@ -464,8 +613,11 @@ def mint_orchestrator_uri(
         return ""
     if harness == GmdHarness.name:
         binary = resolve_gmd_binary()
-        prompt = bootstrap_prompt or (
-            f"Initialize an orchestrator thread for {safe_scope}. Reply READY and wait for notifications."
+        prompt = bootstrap_prompt if bootstrap_prompt.strip() else build_orchestrator_bootstrap_prompt(
+            harness,
+            scope=safe_scope,
+            repo_entries=repo_entries,
+            workspace=workspace,
         )
         run_fn = runner or subprocess.run
         try:
@@ -510,6 +662,9 @@ def resolve_or_auto_mint_orchestrator_uri(
     enabled_events: set[str] | frozenset[str],
     scope: str,
     auto_harness: str | None = None,
+    repo_entries: list[tuple[str, str]] | None = None,
+    workspace: str = "",
+    bootstrap_prompt: str = "",
     persist_fn: Callable[[str], None] | None = None,
     mint_fn: Callable[..., str] | None = None,
 ) -> str:
@@ -536,8 +691,16 @@ def resolve_or_auto_mint_orchestrator_uri(
     harness = (auto_harness if auto_harness is not None else store.auto_orchestrator_harness()).strip().lower()
     if not harness:
         return ""
+    fn = mint_fn or mint_orchestrator_uri
+    mint_kwargs = _mint_call_kwargs(
+        fn,
+        scope=scope,
+        repo_entries=repo_entries,
+        workspace=workspace,
+        bootstrap_prompt=bootstrap_prompt,
+    )
     try:
-        raw = (mint_fn or mint_orchestrator_uri)(harness, scope=scope)
+        raw = fn(harness, **mint_kwargs)
     except Exception:
         return ""
     if not raw:
@@ -564,6 +727,8 @@ def emit_pipeline_notification(
     error: str = "",
     timeout_kind: str = "",
     summary: str = "",
+    repo_entries: list[tuple[str, str]] | None = None,
+    workspace: str = "",
 ) -> dict[str, Any] | None:
     """Emit an async engine notification if the pipeline has a URI and enables *event*."""
     raw_on = detail.get("notify_on")
@@ -581,6 +746,14 @@ def emit_pipeline_notification(
         if pipeline_id:
             store.update_pipeline(pipeline_id, notify_orchestrator_uri=new_uri)
 
+    resolved_repos, resolved_workspace = repo_entries, workspace
+    if resolved_repos is None or not resolved_workspace:
+        fallback_repos, fallback_ws = _pipeline_repo_context(detail, item=item)
+        if resolved_repos is None:
+            resolved_repos = fallback_repos
+        if not resolved_workspace:
+            resolved_workspace = fallback_ws
+
     raw_parent = detail.get("parent_run_id")
     parent_rid = int(raw_parent) if raw_parent else None
     uri = resolve_or_auto_mint_orchestrator_uri(
@@ -589,6 +762,8 @@ def emit_pipeline_notification(
         event=event,
         enabled_events=enabled,
         scope=f"pipeline-{pipeline_id or 'unknown'}",
+        repo_entries=resolved_repos,
+        workspace=resolved_workspace,
         persist_fn=_persist,
     )
     if not uri:

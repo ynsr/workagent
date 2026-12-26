@@ -636,3 +636,60 @@ def test_coordinator_late_resolves_parent_run_uri_before_minting(monkeypatch):
     expected_uri = "gmd://chat/https://gemini.google.com/app/late-parent"
     assert store.get_pipeline(p["id"])["notify_orchestrator_uri"] == expected_uri
     assert any(e["event"] == "done" and e["uri"] == expected_uri for e in events)
+
+
+def test_coordinator_threads_repo_and_workspace_to_auto_mint(monkeypatch, tmp_path):
+    repo_dir = tmp_path / "repo-pipe"
+    repo_dir.mkdir()
+    monkeypatch.setattr(store, "load_repos", lambda: {"repo-pipe": {"path": str(repo_dir), "tool": "gh"}})
+
+    seen_mint: list[dict] = []
+    monkeypatch.setenv("WORKAGENT_AUTO_ORCHESTRATOR_HARNESS", "gmd")
+    monkeypatch.setattr(
+        "workagent.notify_service.dispatch_notification_async",
+        lambda **kw: {"id": 1, "status": "pending"},
+    )
+    monkeypatch.setattr(
+        "workagent.notify_service.mint_orchestrator_uri",
+        lambda harness, *, scope, repo_entries=None, workspace="": (
+            seen_mint.append({
+                "harness": harness,
+                "scope": scope,
+                "repo_entries": repo_entries,
+                "workspace": workspace,
+            })
+            or f"gmd://chat/https://gemini.google.com/app/{scope}"
+        ),
+    )
+
+    p = store.create_pipeline(
+        name="auto-ctx",
+        spec={"name": "auto-ctx", "waves": []},
+        waves=[{"wave_index": 0, "name": "w0"}],
+        items=[
+            {
+                "item_id": "a",
+                "wave_index": 0,
+                "kind": "action",
+                "ref": "o/r#9",
+                "canonical_target": "github:o/r#9",
+                "repo_key": "repo-pipe",
+                "spec": {"id": "a", "kind": "action", "action": "sync", "ref": "o/r#9"},
+            }
+        ],
+        edges=[],
+    )
+
+    class FailProc:
+        pid = 33333
+
+        def poll(self):
+            return 1
+
+    assert pe.run_coordinator(p["id"], spawner=lambda *a, **k: FailProc(), poll_interval=0) == "failed"
+    assert seen_mint == [{
+        "harness": "gmd",
+        "scope": f"pipeline-{p['id']}",
+        "repo_entries": [("repo-pipe", str(repo_dir))],
+        "workspace": str(repo_dir),
+    }]

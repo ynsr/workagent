@@ -297,3 +297,161 @@ def test_resolve_or_auto_mint_orchestrator_uri_policy(isolated_config):
         assert minted == "omp://session/minted-pipe-2"
     assert len(mint_calls) == 3
     assert len(persisted) == 3
+
+
+def test_build_orchestrator_bootstrap_prompt_gmd_and_others(isolated_config):
+    from workagent.notify_service import build_orchestrator_bootstrap_prompt
+
+    repos = [("api", "/repos/api"), ("web", "/repos/web"), ("api", "/repos/api")]
+
+    gmd_prompt = build_orchestrator_bootstrap_prompt(
+        "gmd",
+        scope="pipeline-pipe_42",
+        repo_entries=repos,
+        workspace="/wt/api-42",
+    )
+    assert gmd_prompt.startswith("@Gembridge Use @workagent-orchestrate and @running-gembridge-tasks.")
+    assert "Initialize an orchestrator thread for pipeline-pipe_42." in gmd_prompt
+    assert "Workspace: /wt/api-42" in gmd_prompt
+    assert "Target repositories:\n- api: /repos/api\n- web: /repos/web" in gmd_prompt
+    assert "gmd__report_task_done" in gmd_prompt
+    assert "READY" in gmd_prompt
+
+    for h in ("agy", "omp"):
+        p = build_orchestrator_bootstrap_prompt(
+            h,
+            scope="flow-7",
+            repo_entries=[("api", "/repos/api")],
+        )
+        assert p.startswith("Use workagent-orchestrate.")
+        assert "Initialize an orchestrator thread for flow-7." in p
+        assert "Workspace: /repos/api" in p
+        assert "Target repositories:\n- api: /repos/api" in p
+        assert "READY" in p
+        assert "@Gembridge" not in p
+        assert "@running-gembridge-tasks" not in p
+        assert "gmd__report_task_done" not in p
+
+
+def test_mint_orchestrator_uri_enriches_prompt_and_preserves_override(isolated_config):
+    from workagent.notify_service import mint_orchestrator_uri
+
+    seen_gmd: list[list[str]] = []
+
+    def _gmd_ok(argv, **kwargs):
+        seen_gmd.append(list(argv))
+        return subprocess.CompletedProcess(
+            argv,
+            returncode=0,
+            stdout=json.dumps({"type": "session", "chat_url": "https://gemini.google.com/app/ok1"}) + "\n",
+            stderr="",
+        )
+
+    assert (
+        mint_orchestrator_uri(
+            "gmd",
+            scope="pipeline-p9",
+            repo_entries=[("workagent", "/repos/workagent")],
+            workspace="/wt/p9",
+            runner=_gmd_ok,
+        )
+        == "gmd://chat/https://gemini.google.com/app/ok1"
+    )
+    gmd_prompt = seen_gmd[0][-1]
+    assert "@Gembridge" in gmd_prompt
+    assert "@workagent-orchestrate" in gmd_prompt
+    assert "@running-gembridge-tasks" in gmd_prompt
+    assert "Workspace: /wt/p9" in gmd_prompt
+    assert "- workagent: /repos/workagent" in gmd_prompt
+    assert "gmd__report_task_done" in gmd_prompt
+    assert "READY" in gmd_prompt
+
+    # Explicit bootstrap_prompt overrides builder verbatim
+    assert (
+        mint_orchestrator_uri(
+            "gmd",
+            scope="pipeline-p9",
+            bootstrap_prompt="Custom GMD prompt",
+            repo_entries=[("workagent", "/repos/workagent")],
+            workspace="/wt/p9",
+            runner=_gmd_ok,
+        )
+        == "gmd://chat/https://gemini.google.com/app/ok1"
+    )
+    assert seen_gmd[1][-1] == "Custom GMD prompt"
+
+    seen_agy: list[list[str]] = []
+
+    def _agy_ok(argv, **kwargs):
+        seen_agy.append(list(argv))
+        return subprocess.CompletedProcess(
+            argv,
+            returncode=0,
+            stdout=json.dumps({"event": "init", "conversation_id": "conv-99"}) + "\n",
+            stderr="",
+        )
+
+    assert (
+        mint_orchestrator_uri(
+            "agy",
+            scope="flow-12",
+            repo_entries=[("workagent", "/repos/workagent")],
+            workspace="/wt/flow-12",
+            runner=_agy_ok,
+        )
+        == "agy://conversation/conv-99"
+    )
+    agy_flag = next(a for a in seen_agy[0] if a.startswith("-p="))
+    assert "Use workagent-orchestrate." in agy_flag
+    assert "Workspace: /wt/flow-12" in agy_flag
+    assert "- workagent: /repos/workagent" in agy_flag
+    assert "READY" in agy_flag
+    assert "@Gembridge" not in agy_flag
+
+    assert (
+        mint_orchestrator_uri(
+            "agy",
+            scope="flow-12",
+            bootstrap_prompt="Custom AGY prompt",
+            repo_entries=[("workagent", "/repos/workagent")],
+            workspace="/wt/flow-12",
+            runner=_agy_ok,
+        )
+        == "agy://conversation/conv-99"
+    )
+    assert "-p=Custom AGY prompt" in seen_agy[1]
+
+
+def test_resolve_or_auto_mint_forwards_context_when_supported(isolated_config):
+    from workagent.notify_service import resolve_or_auto_mint_orchestrator_uri
+
+    captured: list[dict] = []
+
+    def _rich_mint(harness, *, scope, repo_entries=None, workspace="", bootstrap_prompt=""):
+        captured.append({
+            "harness": harness,
+            "scope": scope,
+            "repo_entries": repo_entries,
+            "workspace": workspace,
+            "bootstrap_prompt": bootstrap_prompt,
+        })
+        return f"omp://session/rich-{scope}"
+
+    uri = resolve_or_auto_mint_orchestrator_uri(
+        event="failed",
+        enabled_events={"failed"},
+        scope="pipe-ctx",
+        auto_harness="omp",
+        repo_entries=[("r1", "/repos/r1")],
+        workspace="/wt/r1",
+        bootstrap_prompt="override text",
+        mint_fn=_rich_mint,
+    )
+    assert uri == "omp://session/rich-pipe-ctx"
+    assert captured == [{
+        "harness": "omp",
+        "scope": "pipe-ctx",
+        "repo_entries": [("r1", "/repos/r1")],
+        "workspace": "/wt/r1",
+        "bootstrap_prompt": "override text",
+    }]

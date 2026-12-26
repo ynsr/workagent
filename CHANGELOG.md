@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Enrich auto-minted orchestrator bootstrap prompt with skills, @Gembridge, and repo/workspace context [390]
 - Fix auto-minted agy orchestrator URIs to use real conversation IDs and emit standalone flow notifications on exit-2 failures [388]
 - Auto-mint per-pipeline orchestrator URIs on failure or approval gate and fix gmd orchestrate chat URL and parent run propagation [385]
 - Fix pipeline idle watchdog eagerly linking flow/run IDs and probing active child-step transcripts and DB activity [383]
