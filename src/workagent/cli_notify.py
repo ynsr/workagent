@@ -169,6 +169,10 @@ def notify(
         meta["pipeline_id"] = eff_pipeline_id
     if eff_item_id:
         meta["item_id"] = eff_item_id
+    if eff_flow_id is not None:
+        meta["flow_id"] = eff_flow_id
+    if eff_run_id is not None:
+        meta["run_id"] = eff_run_id
     meta["event"] = eff_event
 
     if dry_run:

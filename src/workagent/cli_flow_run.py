@@ -433,6 +433,91 @@ def _flow_notify_context(
     return entries, ws
 
 
+def _resolve_flow_pr_url(flow_row: dict | None) -> str:
+    snap = (flow_row or {}).get("repo_snapshot")
+    snap_repo = str(snap.get("repo") or "").strip() if isinstance(snap, dict) else ""
+    wt_ref = str((flow_row or {}).get("worktree_ref") or "").strip()
+    if wt_ref:
+        link: dict = {}
+        try:
+            loaded = store.load_links(include_deleted=True).get(wt_ref, {})
+            if isinstance(loaded, dict):
+                link = loaded
+        except Exception:
+            link = {}
+        pr_url = str(link.get("pr_url") or "").strip()
+        if pr_url:
+            return pr_url
+        branch = str(link.get("branch") or "").strip()
+        repo = str(link.get("repo") or snap_repo or "").strip()
+        if branch:
+            try:
+                entry = store.lookup_pr_cache(branch, repo=repo)
+                pr = entry.get("pr") if isinstance(entry, dict) else None
+                if isinstance(pr, dict) and pr.get("url"):
+                    return str(pr["url"]).strip()
+            except Exception:
+                pass
+    if isinstance(snap, dict):
+        last_rel = snap.get("last_release")
+        if isinstance(last_rel, dict) and last_rel.get("mr_url"):
+            return str(last_rel["mr_url"]).strip()
+    return ""
+
+
+def _resolve_flow_step_label(flow_row: dict | None, *, event: str) -> str:
+    if not isinstance(flow_row, dict):
+        return ""
+    step_results = flow_row.get("step_results")
+    cur_step = flow_row.get("current_step")
+    if isinstance(step_results, list) and step_results:
+        if event != "done":
+            for sr in reversed(step_results):
+                if isinstance(sr, dict) and str(sr.get("status") or "").lower() in ("failed", "error", "timeout"):
+                    kind = str(sr.get("kind") or "").strip()
+                    if kind:
+                        return f"{kind} (step {cur_step})" if cur_step is not None else kind
+            if cur_step is not None:
+                return f"step {cur_step}"
+        if isinstance(step_results[-1], dict):
+            kind = str(step_results[-1].get("kind") or "").strip()
+            if kind:
+                return kind
+    if cur_step is not None:
+        return f"step {cur_step}"
+    return ""
+
+
+def _build_flow_notify_summary(
+    *,
+    flow_id: int,
+    event: str,
+    worktree_ref: str = "",
+    step: str = "",
+    exit_code: int | None = None,
+    error: str = "",
+) -> str:
+    prefix = f"flow #{flow_id}"
+    if worktree_ref:
+        prefix += f" ({worktree_ref})"
+    if step:
+        prefix += f" [{step}]"
+    if event == "done":
+        text = f"{prefix} done"
+    else:
+        suffix = f" (exit {int(exit_code)})" if exit_code is not None else ""
+        first_err = ""
+        for line in (error or "").splitlines():
+            cleaned = " ".join(line.split()).strip()
+            if cleaned:
+                first_err = cleaned
+                break
+        text = f"{prefix} {event}{suffix}: {first_err}" if first_err else f"{prefix} {event}{suffix}"
+    if len(text) > 200:
+        return text[:199].rstrip() + "…"
+    return text
+
+
 def _maybe_emit_flow_notification(
     flow_id: int,
     *,
@@ -442,6 +527,10 @@ def _maybe_emit_flow_notification(
     error: str = "",
     timeout_kind: str = "",
     run_id: int | None = None,
+    step: str = "",
+    exit_code: int | None = None,
+    url: str = "",
+    summary: str = "",
     repo_entries: list[tuple[str, str]] | None = None,
     workspace: str = "",
 ) -> dict | None:
@@ -496,12 +585,28 @@ def _maybe_emit_flow_notification(
         )
         if not uri:
             return None
+        wt_ref = str((_flow_row or {}).get("worktree_ref") or "").strip()
+        eff_step = (step or "").strip() or _resolve_flow_step_label(_flow_row, event=event)
+        eff_url = (url or "").strip() or _resolve_flow_pr_url(_flow_row)
+        eff_summary = (summary or "").strip() or _build_flow_notify_summary(
+            flow_id=int(flow_id),
+            event=event,
+            worktree_ref=wt_ref,
+            step=eff_step,
+            exit_code=exit_code,
+            error=error,
+        )
         msg, payload = _ns.build_engine_notification_payload(
             event=event,
             flow_id=int(flow_id),
             run_id=int(run_id) if run_id else None,
+            worktree_ref=wt_ref,
+            step=eff_step,
+            exit_code=exit_code,
+            url=eff_url,
             timeout_kind=timeout_kind,
             error=error,
+            summary=eff_summary,
         )
         return _ns.dispatch_notification_async(
             uri=uri,
@@ -1508,6 +1613,7 @@ def flow_run(
             notify_uri=_resolve_flow_notify_uri(notify_orchestrator, _flow_parent_rid),
             notify_on=notify_on,
             run_id=_flow_parent_rid,
+            exit_code=0,
             workspace=wt_path,
         )
         _print_result({"flow": fid, "status": "done",
@@ -1531,6 +1637,7 @@ def flow_run(
                     error=_last_step_error or f"flow exited with code {_top_exit_code}",
                     timeout_kind="wall" if _last_step_is_timeout else "",
                     run_id=_flow_parent_rid,
+                    exit_code=_top_exit_code,
                     workspace=wt_path,
                 )
         raise
@@ -1554,6 +1661,7 @@ def flow_run(
                     notify_on=notify_on, error=str(_he),
                     timeout_kind="wall" if _is_to else "",
                     run_id=_flow_parent_rid,
+                    exit_code=_top_exit_code,
                     workspace=wt_path,
                 )
         raise
@@ -1574,6 +1682,7 @@ def flow_run(
                     notify_uri=_resolve_flow_notify_uri(notify_orchestrator, _flow_parent_rid),
                     notify_on=notify_on, error=f"{type(_be).__name__}: {_be}",
                     run_id=_flow_parent_rid,
+                    exit_code=_top_exit_code,
                     workspace=wt_path,
                 )
         raise

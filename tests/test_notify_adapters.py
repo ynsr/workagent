@@ -35,7 +35,61 @@ def test_omp_agy_gmd_commands(monkeypatch):
     assert "--task-id=pipe_1" in argv
     assert "--summary=boom" in argv
     assert "--url=https://example.com/pr/1" in argv
+    assert argv[-1] == "-"
     assert stdin == "body text"
+
+
+def test_gmd_adapter_passes_stdin_dash_and_standalone_flow_metadata(monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+    gmd_u = parse_orchestrator_uri("gmd://chat/https://gemini.google.com/app/flow-test")
+    adapter = get_notify_adapter("gmd")
+
+    # Standalone flow failure: falls back to flow-<id>, first line of error, and pr_url; appends '-'
+    argv, stdin = adapter.build_command(
+        gmd_u,
+        "full notification body",
+        metadata={
+            "event": "failed",
+            "flow_id": 42,
+            "run_id": 99,
+            "error": "  review step failed\nsecond line details  ",
+            "pr_url": "https://github.com/o/r/pull/7",
+        },
+    )
+    assert "--status=failed" in argv
+    assert "--task-id=flow-42" in argv
+    assert "--summary=review step failed" in argv
+    assert "--url=https://github.com/o/r/pull/7" in argv
+    assert argv[-1] == "-"
+    assert stdin == "full notification body"
+
+    # Run-only fallback + mr_url + explicit summary wins over error
+    argv_run, stdin_run = adapter.build_command(
+        gmd_u,
+        "done body",
+        metadata={
+            "event": "done",
+            "run_id": 77,
+            "summary": "flow done cleanly",
+            "error": "ignored error",
+            "mr_url": "https://gitlab.example/g/r/-/merge_requests/12",
+        },
+    )
+    assert "--status=done" in argv_run
+    assert "--task-id=run-77" in argv_run
+    assert "--summary=flow done cleanly" in argv_run
+    assert "--url=https://gitlab.example/g/r/-/merge_requests/12" in argv_run
+    assert argv_run[-1] == "-"
+    assert stdin_run == "done body"
+
+    # Empty/whitespace message omits '-' and passes stdin=None
+    argv_empty, stdin_empty = adapter.build_command(
+        gmd_u,
+        "   ",
+        metadata={"event": "done", "flow_id": 5},
+    )
+    assert "-" not in argv_empty
+    assert stdin_empty is None
 
 
 def test_transient_vs_permanent_classification():
