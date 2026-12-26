@@ -441,16 +441,8 @@ def run_cleanup_step(key: str, config: dict, json_output: bool,
     def _resolve_tests_for_entry(ent: dict) -> tuple[bool, bool]:
         rt, af = run_tests, auto_fix_tests
         if rt and not (run_tests_explicit or auto_fix_explicit):
-            from pathlib import Path as _P
             from . import cleanup_tests as _ct
-            from .cli_core import eprint as _ep
-            _rn, _cmd = _ct._repo_for(dict(ent))
-            _wt = str(ent.get("worktree", "") or "")
-            if not _cmd:
-                _ep(f"cleanup: skipping pre-release tests (no pre-release command configured for {_rn or ent.get('repo', '')}).")
-                return False, False
-            if not _wt or not _P(_wt).is_dir():
-                _ep(f"cleanup: skipping pre-release tests (worktree for {key} is missing).")
+            if not _ct.can_run_default_tests(key, dict(ent)):
                 return False, False
         return rt, af
 

@@ -394,21 +394,12 @@ def cleanup(
     test_cmd = ""
     if run_tests:
         from . import cleanup_tests as _ct
-        if run_tests_explicit or (auto_fix_tests and auto_fix_explicit):
+        if (run_tests_explicit or (auto_fix_tests and auto_fix_explicit)
+                or _ct.can_run_default_tests(key, dict(entry))):
             _, test_cmd, _ = _ct.validate_run_tests(dict(entry), test_timeout)
         else:
-            _repo_name, _cmd = _ct._repo_for(dict(entry))
-            _wt_dir = str(entry.get("worktree", "") or "")
-            if not _cmd:
-                eprint(f"cleanup: skipping pre-release tests (no pre-release command configured for {_repo_name or entry.get('repo', '')}).")
-                run_tests = False
-                auto_fix_tests = False
-            elif not dry_run and (not _wt_dir or not Path(_wt_dir).is_dir()):
-                eprint(f"cleanup: skipping pre-release tests (worktree for {key} is missing).")
-                run_tests = False
-                auto_fix_tests = False
-            else:
-                _, test_cmd, _ = _ct.validate_run_tests(dict(entry), test_timeout)
+            run_tests = False
+            auto_fix_tests = False
     from . import cleanup_recovery as _cr
     recovery_cfg = _cr.RecoveryConfig(
         auto_sync=auto_sync,
