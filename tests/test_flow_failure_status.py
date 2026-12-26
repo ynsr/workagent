@@ -656,6 +656,15 @@ def test_reconcile_stale_flows_pass2_guards_live_pid_and_reaps_dead_pid(isolated
         },
     )
 
+    legacy_cli_flow = sf.create_flow(db, template_label="t395", worktree_ref="wt-legacy-cli")
+    sf.update_flow(db, legacy_cli_flow["id"], status="running")
+    legacy_cli = sq.insert_run(
+        db, "flow", ["run", "t395", "wt-legacy-cli"], None,
+        state="running", initiator_command="flow", session_type="flow",
+        flow_id=legacy_cli_flow["id"], parent_run_id=finished_orch,
+        metadata={"origin": "cli-flow", "flow_id": legacy_cli_flow["id"]},
+    )
+
     reconciled = sq.reconcile_stale_flows(db, active_web_ids=set())
 
     assert live_flow["id"] not in reconciled
@@ -667,3 +676,28 @@ def test_reconcile_stale_flows_pass2_guards_live_pid_and_reaps_dead_pid(isolated
     assert sq.get_run(db, dead_step, include_deleted_worktrees=True)["state"] == "failed"
     assert sq.get_run(db, dead_step, include_deleted_worktrees=True)["exit_code"] == -1
     assert sf.get_flow(db, dead_flow["id"], include_deleted_worktrees=True)["status"] == "failed"
+
+    assert legacy_cli_flow["id"] in reconciled
+    assert sq.get_run(db, legacy_cli, include_deleted_worktrees=True)["state"] == "failed"
+    assert sq.get_run(db, legacy_cli, include_deleted_worktrees=True)["exit_code"] == -1
+    assert sf.get_flow(db, legacy_cli_flow["id"], include_deleted_worktrees=True)["status"] == "failed"
+
+
+def test_resolve_flow_notify_uri_falls_back_to_fallback_parent_run_id(monkeypatch):
+    """_resolve_flow_notify_uri falls back to fallback_parent_run_id when parent_run_id has no URI (#395)."""
+    from workagent.cli_flow_run import _resolve_flow_notify_uri
+
+    monkeypatch.delenv("WORKAGENT_ORCHESTRATOR_URI", raising=False)
+    calls: list[int] = []
+
+    def _fake_resolve(rid: int) -> str:
+        calls.append(rid)
+        if rid == 202:
+            return "agy://conv-orch-202"
+        return ""
+
+    monkeypatch.setattr("workagent.orchestrator_uri.resolve_orchestrator_uri_from_run", _fake_resolve)
+
+    uri = _resolve_flow_notify_uri(None, parent_run_id=101, fallback_parent_run_id=202)
+    assert uri == "agy://conv-orch-202"
+    assert calls == [101, 202]

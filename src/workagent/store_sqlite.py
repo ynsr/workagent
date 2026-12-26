@@ -2867,7 +2867,13 @@ def reconcile_stale_flows(
                 )
                 if not is_flow_step:
                     continue
-                if isinstance(meta, dict) and meta.get("origin") == "cli-flow":
+                if (
+                    isinstance(meta, dict)
+                    and meta.get("origin") == "cli-flow"
+                    and isinstance(meta.get("pid"), int)
+                    and not isinstance(meta.get("pid"), bool)
+                    and meta.get("pid") > 0
+                ):
                     continue
                 if _meta_wrapper_alive(meta) or _meta_pid_alive(meta):
                     continue
