@@ -65,3 +65,28 @@ def test_cli_notify_rejects_zero_timeout_and_empty_message():
     assert r_to.exit_code == 2
     r_empty = runner.invoke(app, ["notify", "omp://session/s1", "--message", ""], input="should-not-read")
     assert r_empty.exit_code == 2
+
+
+def test_cli_notify_gmd_dry_run_includes_stdin_dash_and_flow_task_id():
+    res = runner.invoke(
+        app,
+        [
+            "notify",
+            "gmd://chat/https://gemini.google.com/app/test-cli",
+            "--flow-id",
+            "42",
+            "--status",
+            "failed",
+            "--message",
+            "worker failed with details",
+            "--dry-run",
+            "--json",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["harness"] == "gmd"
+    assert "--task-id=flow-42" in data["argv"]
+    assert "--status=failed" in data["argv"]
+    assert data["argv"][-1] == "-"
+    assert data["stdin_chars"] == len("worker failed with details")

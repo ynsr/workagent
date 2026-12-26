@@ -94,6 +94,10 @@ def build_engine_notification_payload(
     item_id: str = "",
     flow_id: int | None = None,
     run_id: int | None = None,
+    worktree_ref: str = "",
+    step: str = "",
+    exit_code: int | None = None,
+    url: str = "",
     worker_session_uri: str = "",
     timeout_kind: str = "",
     error: str = "",
@@ -125,11 +129,28 @@ def build_engine_notification_payload(
         "circuit_open": bool(circuit_open),
         "auto_fix_tool_bugs": bool(auto_fix_tool_bugs),
     }
+    if worktree_ref:
+        data["worktree_ref"] = worktree_ref
+    if step:
+        data["step"] = step
+    if exit_code is not None:
+        data["exit_code"] = int(exit_code)
+    if url:
+        data["url"] = url
+    if summary:
+        data["summary"] = summary
 
-    target_label = f"pipeline `{pipeline_id}`" if pipeline_id else f"flow #{flow_id}"
+    if pipeline_id:
+        target_label = f"pipeline `{pipeline_id}`"
+    elif worktree_ref:
+        target_label = f"flow #{flow_id} (`{worktree_ref}`)"
+    else:
+        target_label = f"flow #{flow_id}"
     lines = [f"[workagent] {target_label} — **{event}** (source=engine)"]
     if summary:
         lines.append(summary)
+        if error and error.strip() and error not in summary:
+            lines.append(f"Error: {error}")
     elif wave_index is not None or item_id:
         wlabel = f"Wave {wave_index}" + (f" (`{wave_name}`)" if wave_name else "") if wave_index is not None else ""
         parts = [p for p in (wlabel, f"item `{item_id}`" if item_id else "") if p]
@@ -141,6 +162,21 @@ def build_engine_notification_payload(
             lines.append(detail)
     elif error:
         lines.append(error)
+
+    ctx_bits = [
+        b
+        for b in (
+            f"worktree `{worktree_ref}`" if worktree_ref else "",
+            f"step `{step}`" if step else "",
+            f"run #{run_id}" if (run_id and not pipeline_id) else "",
+            f"exit_code={int(exit_code)}" if exit_code is not None else "",
+        )
+        if b
+    ]
+    if ctx_bits:
+        lines.append("Context: " + ", ".join(ctx_bits))
+    if url:
+        lines.append(f"PR/MR: {url}")
 
     if worker_session_uri:
         lines.append(f"Worker session: `{worker_session_uri}`")
@@ -800,6 +836,7 @@ def emit_pipeline_notification(
         item_id=str(item.get("item_id") or ""),
         flow_id=int(flow_id) if flow_id else None,
         run_id=int(run_id) if run_id else None,
+        worktree_ref=str(item.get("worktree_ref") or ""),
         worker_session_uri=worker_uri,
         timeout_kind=timeout_kind or str(item.get("timeout_kind") or ""),
         error=error,

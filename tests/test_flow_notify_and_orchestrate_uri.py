@@ -686,3 +686,181 @@ def test_standalone_flow_exit_2_outer_harness_error_notifies_failed(isolated_con
     assert events[0]["event"] == "failed"
     assert events[0]["flow_id"] == flows[0]["id"]
     assert "post check needs user action" in events[0]["message"]
+
+
+def test_standalone_flow_gmd_notification_delivers_full_identity_pr_url_and_error(isolated_config, monkeypatch):
+    import subprocess
+    from workagent import store, store_sqlite as sq
+    from workagent.notify_service import deliver_notification
+
+    monkeypatch.delenv("WORKAGENT_PIPELINE_ID", raising=False)
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+
+    db = sq.db_path()
+    sq.init_db(db)
+    store.record_link(
+        "github:ynsr/workagent#392",
+        {
+            "repo": "workagent",
+            "branch": "392--fix",
+            "worktree": str(db.parent / "wt-392"),
+            "pr_url": "https://github.com/ynsr/workagent/pull/393",
+        },
+    )
+    flow = store.create_flow(
+        template_label="issue_start_review_fix",
+        worktree_ref="github:ynsr/workagent#392",
+        repo_snapshot={"repo": "workagent"},
+    )
+    fid = flow["id"]
+    store.update_flow(
+        fid,
+        status="failed",
+        current_step=1,
+        step_results=[
+            {"kind": "start", "status": "ok", "detail": "", "run_id": 10},
+            {"kind": "review", "status": "failed", "detail": "harness exited 2", "run_id": 11},
+        ],
+    )
+
+    captured: list[tuple[list[str], str | None]] = []
+
+    def fake_runner(argv, **kwargs):
+        captured.append((list(argv), kwargs.get("input")))
+        return subprocess.CompletedProcess(argv, returncode=0, stdout='{"ok":true}', stderr="")
+
+    # Deliver failure notification synchronously via fake runner
+    dispatched: list[dict] = []
+    monkeypatch.setattr(
+        "workagent.notify_service.dispatch_notification_async",
+        lambda **kw: (
+            dispatched.append(kw)
+            or deliver_notification(
+                store.create_notification(
+                    source=kw["source"],
+                    event=kw["event"],
+                    uri=kw["uri"],
+                    harness="gmd",
+                    flow_id=kw.get("flow_id"),
+                    run_id=kw.get("run_id"),
+                    payload={"message": kw["message"], **(kw.get("metadata") or {})},
+                )["id"],
+                kw["message"],
+                metadata=kw.get("metadata"),
+                runner=fake_runner,
+            )
+        ),
+    )
+
+    res_fail = cfr._maybe_emit_flow_notification(
+        fid,
+        event="failed",
+        notify_uri="gmd://chat/https://gemini.google.com/app/orch-392",
+        error="review step failed: exit 2",
+        run_id=55,
+        exit_code=2,
+    )
+    assert res_fail is not None and res_fail["status"] == "sent"
+    assert len(captured) == 1
+    fail_argv, fail_stdin = captured[0]
+    assert fail_argv[-1] == "-"
+    assert "--status=failed" in fail_argv
+    assert f"--task-id=flow-{fid}" in fail_argv
+    assert any(a.startswith("--summary=") and "github:ynsr/workagent#392" in a and "review step failed: exit 2" in a for a in fail_argv)
+    assert "--url=https://github.com/ynsr/workagent/pull/393" in fail_argv
+    assert fail_stdin is not None
+    assert f"flow #{fid}" in fail_stdin
+    assert "github:ynsr/workagent#392" in fail_stdin
+    assert "review (step 1)" in fail_stdin
+    assert "run #55" in fail_stdin
+    assert "exit_code=2" in fail_stdin
+    assert "review step failed: exit 2" in fail_stdin
+
+    # Done notification includes PR URL via pr_cache fallback when link has no pr_url
+    store.record_link(
+        "github:ynsr/workagent#394",
+        {
+            "repo": "workagent",
+            "branch": "394--done",
+            "worktree": str(db.parent / "wt-394"),
+            "pr_url": "",
+        },
+    )
+    saved_link = store.load_links(include_deleted=True)["github:ynsr/workagent#394"]
+    sq.upsert_pr_cache_entry(
+        db,
+        store.pr_cache_key(saved_link["repo"], "394--done"),
+        lambda cur: {"pr": {"url": "https://github.com/ynsr/workagent/pull/395", "state": "OPEN"}},
+    )
+    flow_done = store.create_flow(
+        template_label="issue_start_review_fix",
+        worktree_ref="github:ynsr/workagent#394",
+        repo_snapshot={"repo": "workagent"},
+    )
+    store.update_flow(
+        flow_done["id"],
+        status="done",
+        current_step=2,
+        step_results=[
+            {"kind": "start", "status": "ok", "detail": "", "run_id": 20},
+            {"kind": "review", "status": "ok", "detail": "", "run_id": 21},
+        ],
+    )
+    res_done = cfr._maybe_emit_flow_notification(
+        flow_done["id"],
+        event="done",
+        notify_uri="gmd://chat/https://gemini.google.com/app/orch-392",
+        run_id=66,
+        exit_code=0,
+    )
+    assert res_done is not None and res_done["status"] == "sent"
+    assert len(captured) == 2
+    done_argv, done_stdin = captured[1]
+    assert done_argv[-1] == "-"
+    assert "--status=done" in done_argv
+    assert f"--task-id=flow-{flow_done['id']}" in done_argv
+    assert "--url=https://github.com/ynsr/workagent/pull/395" in done_argv
+    assert done_stdin is not None
+    assert "https://github.com/ynsr/workagent/pull/395" in done_stdin
+    assert "github:ynsr/workagent#394" in done_stdin
+    assert "run #66" in done_stdin
+
+
+def test_resolve_flow_pr_url_includes_inactive_worktree_and_failed_step_uses_entry_index(isolated_config):
+    from workagent import store, store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    store.record_link(
+        "github:ynsr/workagent#399",
+        {
+            "repo": "workagent",
+            "branch": "399--inactive",
+            "worktree": str(db.parent / "wt-399"),
+            "pr_url": "https://github.com/ynsr/workagent/pull/399",
+        },
+    )
+    store.set_worktree_active("github:ynsr/workagent#399", False)
+
+    flow_row = {
+        "worktree_ref": "github:ynsr/workagent#399",
+        "repo_snapshot": {"repo": "workagent"},
+        "current_step": 3,
+        "step_results": [
+            {"kind": "start", "status": "ok"},
+            {"kind": "review", "status": "failed"},
+            {"kind": "cleanup", "status": "skipped"},
+        ],
+    }
+    assert cfr._resolve_flow_pr_url(flow_row) == "https://github.com/ynsr/workagent/pull/399"
+    assert cfr._resolve_flow_step_label(flow_row, event="failed") == "review (step 1)"
+
+    summary = cfr._build_flow_notify_summary(
+        flow_id=7,
+        event="failed",
+        worktree_ref="github:ynsr/workagent#399",
+        step="review (step 1)",
+        exit_code=1,
+        error="  \n  first   line\nsecond line",
+    )
+    assert summary == "flow #7 (github:ynsr/workagent#399) [review (step 1)] failed (exit 1): first line"

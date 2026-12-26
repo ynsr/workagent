@@ -88,6 +88,38 @@ class AgyNotifyAdapter:
         return ([binary, "--dangerously-skip-permissions", "--conversation", uri.target, f"-p={message}"], None)
 
 
+def _compact_single_line(text: str, *, max_len: int = 200) -> str:
+    for line in (text or "").splitlines():
+        cleaned = " ".join(line.split()).strip()
+        if cleaned:
+            if len(cleaned) > max_len:
+                return cleaned[: max_len - 1].rstrip() + "…"
+            return cleaned
+    return ""
+
+
+def _resolve_gmd_task_id(meta: dict[str, Any]) -> str:
+    for key in ("task_id", "pipeline_id", "item_id"):
+        val = str(meta.get(key) or "").strip()
+        if val:
+            return val
+    flow_id = meta.get("flow_id")
+    if flow_id is not None and str(flow_id).strip():
+        return f"flow-{str(flow_id).strip()}"
+    run_id = meta.get("run_id")
+    if run_id is not None and str(run_id).strip():
+        return f"run-{str(run_id).strip()}"
+    return ""
+
+
+def _resolve_gmd_summary(meta: dict[str, Any]) -> str:
+    for key in ("summary", "error"):
+        val = _compact_single_line(str(meta.get(key) or ""))
+        if val:
+            return val
+    return ""
+
+
 class GmdNotifyAdapter:
     scheme = GmdHarness.name
 
@@ -105,16 +137,19 @@ class GmdNotifyAdapter:
         mapped_status = raw_status if raw_status in _GMD_VALID_STATUSES else _GMD_STATUS_MAP.get(raw_status, "")
         if mapped_status:
             argv.append(f"--status={mapped_status}")
-        task_id = str(meta.get("task_id") or meta.get("pipeline_id") or meta.get("item_id") or "").strip()
+        task_id = _resolve_gmd_task_id(meta)
         if task_id:
             argv.append(f"--task-id={task_id}")
-        summary = str(meta.get("summary") or "").strip()
+        summary = _resolve_gmd_summary(meta)
         if summary:
             argv.append(f"--summary={summary}")
-        url = str(meta.get("url") or "").strip()
+        url = str(meta.get("url") or meta.get("pr_url") or meta.get("mr_url") or "").strip()
         if url:
             argv.append(f"--url={url}")
-        return (argv, message)
+        if message and message.strip():
+            argv.append("-")
+            return (argv, message)
+        return (argv, None)
 
 
 NOTIFY_ADAPTERS: dict[str, NotifyAdapter] = {}
