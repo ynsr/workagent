@@ -86,6 +86,10 @@ def _run_rollback_step(*a, **k):
     return _seam("_run_rollback_step")(*a, **k)
 
 
+def _run_install_step(*a, **k):
+    return _seam("_run_install_step")(*a, **k)
+
+
 def _run_repo_command(*a, **k):
     return _seam("_run_repo_command")(*a, **k)
 
@@ -185,6 +189,8 @@ def _step_command_info(kind: str, flow_key: str,
         return "prodtest", (["run", "--repo", flow_key] if flow_key else ["run"]), "prodtest_run"
     if kind == "rollback":
         return "rollback", (["apply", flow_key] if flow_key else ["apply"]), "rollback"
+    if kind == "install":
+        return "install", ([flow_key] if flow_key else []), "install"
     return f"flow step {kind}", [kind, flow_key or ""], "flow"
 
 
@@ -844,7 +850,7 @@ def flow_run(
     except TypeError:
         key, entry, parsed = _resolve_ref(ref)
     except (typer.Exit, SystemExit):
-        if merged_steps and merged_steps[0].get("kind") == "rollback":
+        if merged_steps and merged_steps[0].get("kind") in ("rollback", "install"):
             key, entry, parsed = "", {}, None
         else:
             raise
@@ -863,7 +869,7 @@ def flow_run(
     if (
         not key
         and not any(s["kind"] == "start" for s in merged_steps)
-        and not (merged_steps and merged_steps[0].get("kind") == "rollback")
+        and not (merged_steps and merged_steps[0].get("kind") in ("rollback", "install"))
     ):
         _fail(f"no linked worktree for {ref}", EXIT_USAGE)
     if flow is None:
@@ -874,7 +880,8 @@ def flow_run(
         # resume after cleanup soft-delete still needs the repo name).
         link = entry or store.load_links(include_deleted=True).get(key, {})
         repo = str((link or {}).get("repo", "") or "")
-        if not repo and merged_steps and merged_steps[0].get("kind") == "rollback":
+        if not repo and merged_steps and merged_steps[0].get("kind") in ("rollback", "install"):
+            first_kind = merged_steps[0].get("kind")
             registry = store.load_repos()
             if ref in registry:
                 repo = ref
@@ -887,7 +894,7 @@ def flow_run(
                     except OSError:
                         continue
             if not repo:
-                _fail(f"rollback flow target {ref!r} is not a registered repo or linked worktree", EXIT_USAGE)
+                _fail(f"{first_kind} flow target {ref!r} is not a registered repo or linked worktree", EXIT_USAGE)
         if repo:
             info = store.load_repos().get(repo, {})
             snap = {"repo": repo, "launch_ref": ref, "default_branch": str(
@@ -919,6 +926,7 @@ def flow_run(
     _flow_paused = False
     _notify_emitted = False
     _flow_started = False
+    _deferred_service_restart = False
     wt_path = ""
     _last_step_error = ""
     _last_step_is_timeout = False
@@ -1179,7 +1187,7 @@ def flow_run(
                     action_label=label,
                     cmd_target=(
                         str((flow.get("repo_snapshot") or {}).get("repo") or "")
-                        if kind == "rollback" else None
+                        if kind in ("rollback", "install") else None
                     ),
                     retry_of_run_id=retry_of_rid,
                     attempt_number=attempt_num,
@@ -1343,6 +1351,11 @@ def flow_run(
                             outcome = _run_rollback_step(snap, config, json_output)
                             if not outcome.get("skipped"):
                                 _record_rollback_meta(child_rid, outcome)
+                    elif kind == "install":
+                        snap = (store.get_flow(fid, include_deleted_worktrees=True) or {}).get("repo_snapshot") or {}
+                        outcome = _run_install_step(snap, config, json_output)
+                        if isinstance(outcome, dict) and outcome.get("deferred_service_restart"):
+                            _deferred_service_restart = True
                     else:  # pragma: no cover — validate_template guards kinds
                         raise HarnessError(f"unknown step kind {kind!r}",
                                            exit_code=2)
@@ -1725,6 +1738,9 @@ def flow_run(
                                    exit_code=_top_exit_code)
             except Exception:
                 pass
+        if _deferred_service_restart:
+            from . import cli_install as _cli_install
+            _cli_install._schedule_deferred_service_restart()
 
 
 @flow_app.command("list")

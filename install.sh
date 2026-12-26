@@ -156,10 +156,19 @@ print('  -> install receipt:', d.hexdigest()[:12])
 
 # Restart the user service when it is already running, so the daemon picks
 # up the just-installed code (stale daemons 405 on routes added since start).
+# When invoked via `workagent install` (WORKAGENT_DEFER_SERVICE_RESTART=1),
+# defer the restart until the in-flight run row is finalized.
 if command -v workagent &>/dev/null && command -v systemctl &>/dev/null; then
   if systemctl --user is-active --quiet workagent 2>/dev/null; then
-    echo "==> Restarting workagent service..."
-    workagent service restart || echo "warning: service restart failed — run 'workagent service restart' manually."
+    if [ "${WORKAGENT_DEFER_SERVICE_RESTART:-}" = "1" ]; then
+      echo "==> Deferring workagent service restart (WORKAGENT_DEFER_SERVICE_RESTART=1)..."
+      if [ -n "${WORKAGENT_DEFER_RESTART_FILE:-}" ]; then
+        echo "restart" > "$WORKAGENT_DEFER_RESTART_FILE"
+      fi
+    else
+      echo "==> Restarting workagent service..."
+      workagent service restart || echo "warning: service restart failed — run 'workagent service restart' manually."
+    fi
   fi
 fi
 

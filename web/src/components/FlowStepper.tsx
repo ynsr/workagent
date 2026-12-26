@@ -31,6 +31,7 @@ const KIND_LABELS: Record<string, string> = {
   sync: "Sync",
   cleanup: "Cleanup",
   release: "Release",
+  install: "Install",
   rollback: "Rollback",
   prodtest_plan: "Prodtest",
   prodtest_run: "Prodtest run",

@@ -661,10 +661,10 @@ def register_runs_routes(app, registry) -> None:
         _sync_yes = {"--yes", "-y", "--force"}
         _has_yes = ("--yes" in body.args
                     or (body.command == "sync" and not _sync_yes.isdisjoint(body.args))
-                    or (body.command == "rollback" and "-y" in body.args))
+                    or (body.command in ("rollback", "install") and "-y" in body.args))
         if body.confirm and "--dry-run" not in body.args and not _has_yes \
                 and (body.command in ("start", "review", "cleanup", "sync",
-                                      "release", "orchestrate")
+                                      "release", "install", "orchestrate")
                      or (body.command == "rollback" and body.args[:1] == ["apply"])
                      or (body.command == "message"
                          and _message_needs_yes(body.args))):

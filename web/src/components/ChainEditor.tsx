@@ -32,6 +32,7 @@ export const STEP_KINDS = [
   "release",
   "prodtest_run",
   "rollback",
+  "install",
 ] as const
 
 export const STEP_ORDER = [
@@ -123,9 +124,14 @@ export function validateChain(
   const releases = kinds.map((k, i) => (k === "release" ? i : -1)).filter((i) => i >= 0)
   const prodtestRuns = kinds.map((k, i) => (k === "prodtest_run" ? i : -1)).filter((i) => i >= 0)
   const rollbacks = kinds.map((k, i) => (k === "rollback" ? i : -1)).filter((i) => i >= 0)
+  const installs = kinds.map((k, i) => (k === "install" ? i : -1)).filter((i) => i >= 0)
   if (releases.length > 1) errors.push("At most one 'release' step is allowed.")
   if (prodtestRuns.length > 1) errors.push("At most one 'prodtest_run' step is allowed.")
   if (rollbacks.length > 1) errors.push("At most one 'rollback' step is allowed.")
+  if (installs.length > 1) errors.push("At most one 'install' step is allowed.")
+  if (installs.length === 1 && installs[0] !== kinds.length - 1) {
+    errors.push("'install' must be the last step.")
+  }
   let trailingOnFailRb = false
   if (rollbacks.length === 1) {
     const rbIdx = rollbacks[0] ?? -1
@@ -335,6 +341,7 @@ function StepConfigForm({
   const showProdtestRun = kind === "prodtest_run"
   const showRollback = kind === "rollback"
   const showRelease = kind === "release"
+  const showInstall = kind === "install"
   const showSyncStrategy = kind === "sync"
   const showHarness =
     kind === "start" ||
@@ -752,6 +759,48 @@ function StepConfigForm({
               <option value="local">local</option>
             </select>
           </div>
+        </>
+      ) : null}
+      {showInstall ? (
+        <>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${idPrefix}-install-timeout`}>Timeout</Label>
+            <Input
+              id={`${idPrefix}-install-timeout`}
+              value={typeof config.timeout === "string" ? config.timeout : ""}
+              placeholder={typeof hints?.timeout === "string" && hints.timeout ? hints.timeout : "10m"}
+              onChange={(e) => patch("timeout", e.target.value.trim() || undefined)}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor={`${idPrefix}-install-env-file`}>Env file</Label>
+            <Input
+              id={`${idPrefix}-install-env-file`}
+              value={typeof config.env_file === "string" ? config.env_file : ""}
+              placeholder="Optional shell script (--env-file)"
+              onChange={(e) => patch("env_file", e.target.value.trim() || undefined)}
+            />
+          </div>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input
+              id={`${idPrefix}-install-no-pull`}
+              type="checkbox"
+              checked={config.no_pull === true}
+              onChange={(e) => patch("no_pull", e.target.checked || undefined)}
+              className="size-4 accent-current"
+            />
+            Skip git pull (--no-pull)
+          </label>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input
+              id={`${idPrefix}-install-skip-unconfigured`}
+              type="checkbox"
+              checked={config.skip_if_unconfigured === true}
+              onChange={(e) => patch("skip_if_unconfigured", e.target.checked || undefined)}
+              className="size-4 accent-current"
+            />
+            Skip cleanly when repo has no install command
+          </label>
         </>
       ) : null}
       {showSyncStrategy ? (

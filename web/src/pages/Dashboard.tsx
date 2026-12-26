@@ -15,6 +15,7 @@ import { CandidatesCard } from "@/components/CandidatesCard"
 import { LaunchDrawer } from "@/components/LaunchDrawer"
 import { Launch } from "@/pages/Launch"
 import { ReleaseCard } from "@/components/ReleaseCard"
+import { InstallCard } from "@/components/InstallButton"
 import { ActionsMenu } from "@/components/ActionsMenu"
 import { DashboardBulkMenu } from "@/components/DashboardBulkMenu"
 import { FlowsMenu } from "@/components/FlowsMenu"
@@ -1208,6 +1209,9 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
       </div>
       <div className="mt-6">
         <ReleaseCard repoFilter={repoFilter} />
+      </div>
+      <div className="mt-6">
+        <InstallCard repoFilter={repoFilter} />
       </div>
       <Accordion type="single" collapsible className="mt-3 rounded-md border border-border/70 px-3">
         <AccordionItem value="cache-ttls">

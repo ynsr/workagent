@@ -1,0 +1,354 @@
+"""Tests for per-repo install command config, `workagent install`, and `install` flow step (#400)."""
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from workagent import cli, cli_install, repos, store, store_flows, store_sqlite
+
+runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _init_sqlite_db():
+    store_sqlite.init_db(store_sqlite.db_path())
+
+
+def _git(cwd: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return proc.stdout.strip()
+
+
+def _init_repo_with_origin(tmp_path: Path, name: str = "mytool", *, executable_install: bool = True) -> tuple[Path, Path]:
+    """Create a bare origin + local clone on main, optionally with ./install.sh."""
+    origin = tmp_path / f"{name}.git"
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True, capture_output=True)
+    repo = tmp_path / name
+    subprocess.run(["git", "clone", str(origin), str(repo)], check=True, capture_output=True)
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test User")
+    (repo / "README.md").write_text("hello\n", encoding="utf-8")
+    if executable_install:
+        script = repo / "install.sh"
+        script.write_text("#!/usr/bin/env bash\necho installed-ok\n", encoding="utf-8")
+        script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "initial")
+    _git(repo, "push", "-u", "origin", "main")
+    return repo, origin
+
+
+def test_detect_install_command(tmp_path: Path):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    assert repos.detect_install_command(repo) is None
+    script = repo / "install.sh"
+    script.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    script.chmod(0o644)
+    assert repos.detect_install_command(repo) is None
+    script.chmod(0o755)
+    assert repos.detect_install_command(repo) == "./install.sh"
+
+
+def test_repo_add_autodetects_and_update_toggles_install_cmd(tmp_path: Path):
+    repo, _ = _init_repo_with_origin(tmp_path, "tool1", executable_install=True)
+    res = runner.invoke(cli.app, [
+        "repo", "add", "--name", "tool1", "--path", str(repo),
+        "--tracker", "github:ynsr/tool1", "--json",
+    ])
+    assert res.exit_code == 0, res.output
+    loaded = store.load_repos()["tool1"]
+    assert loaded["commands"].get("install") == "./install.sh"
+
+    # Update install cmd
+    res = runner.invoke(cli.app, [
+        "repo", "update", "tool1", "--install-cmd", "./install.sh --production", "--json",
+    ])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["install"] == "./install.sh --production"
+    assert store.load_repos()["tool1"]["commands"]["install"] == "./install.sh --production"
+
+    # Repo list includes install
+    res = runner.invoke(cli.app, ["repo", "list", "--json"])
+    assert res.exit_code == 0
+    rows = json.loads(res.stdout)
+    assert any(r["name"] == "tool1" and r["install"] == "./install.sh --production" for r in rows)
+
+    # Clear install cmd
+    res = runner.invoke(cli.app, ["repo", "update", "tool1", "--install-cmd", "", "--json"])
+    assert res.exit_code == 0
+    assert json.loads(res.stdout)["install"] == ""
+    assert "install" not in store.load_repos()["tool1"]["commands"]
+
+
+def test_install_unconfigured_exits_2(tmp_path: Path):
+    repo, _ = _init_repo_with_origin(tmp_path, "noinstall", executable_install=False)
+    repos.register_repo("noinstall", repo, tracker_key="github:ynsr/noinstall")
+    res = runner.invoke(cli.app, ["install", "noinstall", "--yes", "--json"])
+    assert res.exit_code == 2
+
+
+def test_install_dry_run_previews_without_mutating(tmp_path: Path):
+    repo, _ = _init_repo_with_origin(tmp_path, "tool-dry", executable_install=True)
+    repos.register_repo("tool-dry", repo, tracker_key="github:ynsr/tool-dry")
+    res = runner.invoke(cli.app, ["install", "tool-dry", "--dry-run", "--no-pull", "--timeout", "5m", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["dry_run"] is True
+    assert data["repo"] == "tool-dry"
+    assert data["default_branch"] == "main"
+    assert data["pull"] is False
+    assert data["command"] == "./install.sh"
+    assert data["timeout"] == "5m"
+
+
+def test_install_requires_yes_non_interactive(tmp_path: Path):
+    repo, _ = _init_repo_with_origin(tmp_path, "tool-noyes", executable_install=True)
+    repos.register_repo("tool-noyes", repo, tracker_key="github:ynsr/tool-noyes")
+    res = runner.invoke(cli.app, ["install", "tool-noyes", "--json"])
+    assert res.exit_code == 2
+
+
+def test_install_fails_fast_on_dirty_tree_and_wrong_branch(tmp_path: Path):
+    repo, _ = _init_repo_with_origin(tmp_path, "tool-checks", executable_install=True)
+    repos.register_repo("tool-checks", repo, tracker_key="github:ynsr/tool-checks")
+
+    # Dirty tree
+    (repo / "README.md").write_text("dirty\n", encoding="utf-8")
+    res = runner.invoke(cli.app, ["install", "tool-checks", "--yes", "--json"])
+    assert res.exit_code == 1
+    _git(repo, "checkout", "--", "README.md")
+
+    # Wrong branch
+    _git(repo, "checkout", "-b", "feat/other")
+    res = runner.invoke(cli.app, ["install", "tool-checks", "--yes", "--json"])
+    assert res.exit_code == 1
+
+
+def test_install_pulls_ff_only_runs_command_and_persists_run(tmp_path: Path):
+    repo, origin = _init_repo_with_origin(tmp_path, "tool-ok", executable_install=True)
+    marker = tmp_path / "ran.txt"
+    script = repo / "install.sh"
+    script.write_text(f"#!/usr/bin/env bash\necho ok > {marker}\n", encoding="utf-8")
+    script.chmod(0o755)
+    _git(repo, "add", "install.sh")
+    _git(repo, "commit", "-m", "update install.sh")
+    _git(repo, "push", "origin", "main")
+
+    # Push a new commit from a second clone so local checkout is 1 behind origin/main
+    other = tmp_path / "other"
+    subprocess.run(["git", "clone", str(origin), str(other)], check=True, capture_output=True)
+    _git(other, "config", "user.email", "test@example.com")
+    _git(other, "config", "user.name", "Test User")
+    (other / "NEW.txt").write_text("from-origin\n", encoding="utf-8")
+    _git(other, "add", "NEW.txt")
+    _git(other, "commit", "-m", "remote commit")
+    _git(other, "push", "origin", "main")
+
+    repos.register_repo("tool-ok", repo, tracker_key="github:ynsr/tool-ok")
+    res = runner.invoke(cli.app, ["install", "tool-ok", "--yes", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["status"] == "installed"
+    assert data["pulled"] is True
+    assert data["deferred_service_restart"] is False
+    assert (repo / "NEW.txt").read_text(encoding="utf-8") == "from-origin\n"
+    assert marker.read_text(encoding="utf-8").strip() == "ok"
+
+    # Verify runs row persisted and finished
+    rows = store_sqlite.list_runs(store_sqlite.db_path(), limit=10)
+    install_rows = [r for r in rows if r.get("command") == "install"]
+    assert len(install_rows) == 1
+    assert install_rows[0]["state"] == "finished"
+    assert install_rows[0]["exit_code"] == 0
+    assert install_rows[0]["session_type"] == "install"
+
+
+def test_install_defers_service_restart_until_run_finalized(tmp_path: Path, monkeypatch):
+    repo, _ = _init_repo_with_origin(tmp_path, "workagent-self", executable_install=True)
+    script = repo / "install.sh"
+    script.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "${WORKAGENT_DEFER_SERVICE_RESTART:-}" = "1" ] && [ -n "${WORKAGENT_DEFER_RESTART_FILE:-}" ]; then\n'
+        '  echo "restart" > "$WORKAGENT_DEFER_RESTART_FILE"\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    _git(repo, "add", "install.sh")
+    _git(repo, "commit", "-m", "defer test")
+    _git(repo, "push", "origin", "main")
+
+    repos.register_repo("workagent-self", repo, tracker_key="github:ynsr/workagent-self")
+
+    observed_states: list[tuple[str, int | None]] = []
+
+    def _fake_schedule(delay_s: int = 2) -> bool:
+        rows = store_sqlite.list_runs(store_sqlite.db_path(), limit=5)
+        rec = next(r for r in rows if r.get("command") == "install")
+        observed_states.append((rec["state"], rec["exit_code"]))
+        return True
+
+    monkeypatch.setattr(cli_install, "_schedule_deferred_service_restart", _fake_schedule)
+    res = runner.invoke(cli.app, ["install", "workagent-self", "--no-pull", "--yes", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["deferred_service_restart"] is True
+    # Run row MUST already be finished with exit_code=0 when deferred restart is scheduled
+    assert observed_states == [("finished", 0)]
+
+
+def test_flow_template_install_validation():
+    # Standalone install
+    steps = store_flows.validate_template([{"kind": "install"}])
+    assert steps == [{"kind": "install", "execution_mode": "sequential", "config": {}}]
+
+    # After cleanup
+    steps = store_flows.validate_template([
+        {"kind": "start"},
+        {"kind": "cleanup"},
+        {"kind": "install", "config": {"skip_if_unconfigured": True}},
+    ])
+    assert steps[-1]["kind"] == "install"
+    assert steps[-1]["execution_mode"] == "sequential"
+
+    # Reject parallel
+    with pytest.raises(Exception, match="parallel"):
+        store_flows.validate_template([{"kind": "install", "execution_mode": "parallel"}])
+
+    # Reject not last
+    with pytest.raises(Exception, match="last step"):
+        store_flows.validate_template([{"kind": "install"}, {"kind": "cleanup"}])
+
+    # Reject duplicate
+    with pytest.raises(Exception, match="at most one"):
+        store_flows.validate_template([{"kind": "install"}, {"kind": "install"}])
+
+    # Reject non-bool skip_if_unconfigured
+    with pytest.raises(Exception, match="boolean"):
+        store_flows.validate_template([{"kind": "install", "config": {"skip_if_unconfigured": "yes"}}])
+
+
+def test_flow_schema_includes_install():
+    res = runner.invoke(cli.app, ["flow", "schema", "--json"])
+    assert res.exit_code == 0
+    schema = json.loads(res.stdout)
+    assert "install" in schema["kinds"]
+    assert "install" in schema["sequential_only_kinds"]
+    assert "install" in schema["config_by_kind"]
+    assert "skip_if_unconfigured" in schema["config_by_kind"]["install"]
+
+
+def test_flow_run_standalone_install_and_skip_if_unconfigured(tmp_path: Path):
+    repo, _ = _init_repo_with_origin(tmp_path, "flowtool", executable_install=True)
+    marker = tmp_path / "flow_ran.txt"
+    script = repo / "install.sh"
+    script.write_text(f"#!/usr/bin/env bash\necho flow-ok > {marker}\n", encoding="utf-8")
+    script.chmod(0o755)
+    _git(repo, "add", "install.sh")
+    _git(repo, "commit", "-m", "flow install script")
+    _git(repo, "push", "origin", "main")
+
+    repos.register_repo("flowtool", repo, tracker_key="github:ynsr/flowtool")
+    db = store_sqlite.db_path()
+    store_flows.create_template(
+        db,
+        name="Local Install",
+        label="local_install",
+        steps=[{"kind": "install", "config": {"no_pull": True}}],
+    )
+    res = runner.invoke(cli.app, ["flow", "run", "local_install", "flowtool", "--json"])
+    assert res.exit_code == 0, res.output
+    out = json.loads(res.stdout)
+    assert out["status"] == "done"
+    assert marker.read_text(encoding="utf-8").strip() == "flow-ok"
+
+    # Skip cleanly when skip_if_unconfigured=True and repo has no install cmd
+    repo2, _ = _init_repo_with_origin(tmp_path, "plainrepo", executable_install=False)
+    repos.register_repo("plainrepo", repo2, tracker_key="github:ynsr/plainrepo")
+    store_flows.create_template(
+        db,
+        name="Optional Install",
+        label="opt_install",
+        steps=[{"kind": "install", "config": {"skip_if_unconfigured": True}}],
+    )
+    res2 = runner.invoke(cli.app, ["flow", "run", "opt_install", "plainrepo", "--json"])
+    assert res2.exit_code == 0, res2.output
+    out2 = json.loads(res2.stdout)
+    assert out2["status"] == "done"
+    flows = store.list_flows()
+    opt_flow = next(f for f in flows if f["template_label"] == "opt_install")
+    assert opt_flow["step_results"][-1]["status"] == "skipped"
+
+
+def test_install_cli_args_records_env_file(tmp_path: Path):
+    repo, _ = _init_repo_with_origin(tmp_path, "tool-env", executable_install=True)
+    env_script = tmp_path / "custom-env.sh"
+    env_script.write_text("export TEST_INSTALL_FLAG=1\n", encoding="utf-8")
+    repos.register_repo("tool-env", repo, tracker_key="github:ynsr/tool-env")
+
+    res = runner.invoke(
+        cli.app,
+        ["install", "tool-env", "--no-pull", "--env-file", str(env_script), "--yes", "--json"],
+    )
+    assert res.exit_code == 0, res.output
+    rows = store_sqlite.list_runs(store_sqlite.db_path(), limit=10)
+    rec = next(r for r in rows if r.get("command") == "install")
+    assert "--env-file" in rec["args"]
+    assert str(env_script) in rec["args"]
+
+
+def test_flow_install_empty_timeout_and_deferred_restart_after_finalization(tmp_path: Path, monkeypatch):
+    repo, _ = _init_repo_with_origin(tmp_path, "flow-defer", executable_install=True)
+    script = repo / "install.sh"
+    script.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "${WORKAGENT_DEFER_SERVICE_RESTART:-}" = "1" ] && [ -n "${WORKAGENT_DEFER_RESTART_FILE:-}" ]; then\n'
+        '  echo "restart" > "$WORKAGENT_DEFER_RESTART_FILE"\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    _git(repo, "add", "install.sh")
+    _git(repo, "commit", "-m", "flow defer test")
+    _git(repo, "push", "origin", "main")
+
+    repos.register_repo("flow-defer", repo, tracker_key="github:ynsr/flow-defer")
+    db = store_sqlite.db_path()
+    store_flows.create_template(
+        db,
+        name="Flow Defer Install",
+        label="flow_defer_install",
+        steps=[{"kind": "install", "config": {"no_pull": True, "timeout": "", "env_file": ""}}],
+    )
+
+    observed: list[tuple[str, dict[str, str]]] = []
+
+    def _fake_schedule(delay_s: int = 2) -> bool:
+        flows = store.list_flows()
+        fl = next(f for f in flows if f["template_label"] == "flow_defer_install")
+        runs = store_sqlite.list_runs(db, limit=10)
+        states = {
+            str(r.get("session_type")): str(r.get("state"))
+            for r in runs
+            if r.get("flow_id") == fl["id"]
+        }
+        observed.append((str(fl["status"]), states))
+        return True
+
+    monkeypatch.setattr(cli_install, "_schedule_deferred_service_restart", _fake_schedule)
+    res = runner.invoke(cli.app, ["flow", "run", "flow_defer_install", "flow-defer", "--json"])
+    assert res.exit_code == 0, res.output
+    assert observed == [("done", {"flow": "finished", "install": "finished"})]

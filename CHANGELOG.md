@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Add per-repo local install command, `workagent install` CLI, sequential `install` flow step, and Dashboard/Repos UI controls [400]
 - Fix CLI flow steps launched under WORKAGENT_PARENT_RUN_ID falsely flipping to cancelled while running [395]
 - Link, display, and resume message-related AI harness sessions across CLI, REST API, and Web UI [394]
 - Enable cleanup test/recovery options (run-tests, auto-fix-tests, auto-sync) by default (opt-out) and default release checks to local [396]

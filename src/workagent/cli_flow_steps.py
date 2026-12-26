@@ -5,6 +5,7 @@ from .cli_flow_util import (
     ACTION_FLAGS,
     CLEANUP_FLAGS,
     FIX_CI_FLAGS,
+    INSTALL_FLAGS,
     PRODTEST_PLAN_FLAGS,
     PRODTEST_RUN_FLAGS,
     RELEASE_FLAGS,
@@ -633,6 +634,48 @@ def run_rollback_step(repo_snapshot: dict, config: dict, json_output: bool,
         **(out or {}),
         "repo": repo,
         "status": str((out or {}).get("pipeline_status") or (out or {}).get("status") or "rolled_back"),
+    }
+
+
+def run_install_step(repo_snapshot: dict, config: dict, json_output: bool,
+                     spawn, manual) -> dict:
+    """Repo-scoped local install step (after cleanup or standalone)."""
+    from . import store as _store
+    from .errors import HarnessError as _HE
+    repo = str((repo_snapshot or {}).get("repo", "") or "")
+    if not repo:
+        raise _HE("flow has no repo snapshot — cannot install", exit_code=2)
+    info = _store.load_repos().get(repo) or {}
+    install_cmd = str(((info.get("commands") or {}).get("install") or "")).strip()
+    if not install_cmd and bool((config or {}).get("skip_if_unconfigured", False)):
+        return {"repo": repo, "status": "skipped", "detail": "install-unconfigured"}
+    extra = flag_argv(config, *INSTALL_FLAGS)
+    if bool(config.get("terminal", False)):
+        return spawn("install", [repo, *extra])
+    if not (bool(config.get("launch", True))
+            and not any(config.get(k) for k in ("preview", "dry_run", "terminal"))):
+        return manual("install", [repo, *extra])
+    from . import cli_install as _mod
+    install_kwargs = pick(config, "no_pull", "timeout", "env_file")
+    if "timeout" in install_kwargs and not str(install_kwargs["timeout"] or "").strip():
+        install_kwargs.pop("timeout", None)
+    if "env_file" in install_kwargs and not str(install_kwargs["env_file"] or "").strip():
+        install_kwargs.pop("env_file", None)
+    out = _mod.run_install(
+        repo,
+        yes=True,
+        dry_run=False,
+        json_output=json_output,
+        allow_prompt=False,
+        skip_run_insert=True,
+        acquire_lock=False,
+        schedule_deferred_restart=False,
+        **install_kwargs,
+    )
+    return {
+        "repo": repo,
+        "status": str((out or {}).get("status") or "installed"),
+        **(out or {}),
     }
 
 

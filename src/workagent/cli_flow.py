@@ -402,6 +402,12 @@ def _run_rollback_step(repo_snapshot: dict, config: dict, json_output: bool) -> 
                                     _spawn_terminal_step, _manual_step)
 
 
+def _run_install_step(repo_snapshot: dict, config: dict, json_output: bool) -> dict:
+    """Install step (delegates to cli_flow_steps; keeps this file small)."""
+    return _steps.run_install_step(repo_snapshot, config, json_output,
+                                   _spawn_terminal_step, _manual_step)
+
+
 def _run_repo_command(repo_name: str, phase: str, command: str, cwd: str) -> None:
     _steps.run_repo_command(repo_name, phase, command, cwd)
 
@@ -443,6 +449,10 @@ def flow_schema(
             "ref": "str [optional; falls back to last_release.old_tip]",
             **_flags_map(_futil.ROLLBACK_FLAGS),
         },
+        "install": {
+            **_flags_map(_futil.INSTALL_FLAGS),
+            "skip_if_unconfigured": "bool (default false; skip cleanly when repo has no commands['install'])",
+        },
     }
     payload = {
         "step_object": {
@@ -458,6 +468,7 @@ def flow_schema(
         "ordering_rules": [
             "at least 1 step object",
             "'release' requires a prior 'cleanup' step and may only be followed by at most one 'prodtest_run' and/or trailing on_failure 'rollback' step",
+            "'install' may appear at most once as the last step (after 'cleanup' or standalone on a repo) without requiring release_branch",
             "'review' followed later by 'cleanup' requires 'fix_comments' between them (or 'then_fix_comments' enabled on the review step)",
             "'start', 'action', 'prodtest_plan', and 'fix_ci' must come before 'cleanup'",
         ],

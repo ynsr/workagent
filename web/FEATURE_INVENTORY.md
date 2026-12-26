@@ -213,6 +213,12 @@ API passes `--yes` only when the request carries `confirm: true`
 - Web API: `GET /api/repos/{name}/rollback/refs`, `GET /api/repos/{name}/rollback/status`, mutations via `POST /api/runs` (`command: "rollback"`, `args: ["apply", ...]`, `confirm: true`).
 - Web UI: `RollbackDialog.tsx` opened from `ReleaseCard.tsx` (shown for all release-branched repos even when `diff_count === 0`) and `Repos.tsx` (plus edit-modal fields for rollback defaults); `ChainEditor.tsx`, `FlowStepper.tsx`, `FlowTemplateForm.tsx`, and `FlowWizard.tsx` support `rollback` steps.
 
+### Per-repo local install (#400)
+- Repo config: `repos.commands["install"]` configurable via `workagent repo update <name> --install-cmd "<cmd>"` (empty clears) and Repos page UI; auto-detected as `./install.sh` on `repo add` (and `/api/repos/detect`) when an executable `install.sh` exists at repo root.
+- CLI: `workagent install <repo> [--no-pull] [--timeout 10m] [--env-file <script>] [--dry-run] [--yes] [--json]` (acquires per-repo `SequentialStepLock`, verifies clean default-branch checkout, fast-forward pulls unless `--no-pull`, executes `commands["install"]`, persists `runs` row, and defers `workagent service restart` via `WORKAGENT_DEFER_SERVICE_RESTART=1` for clean self-reinstall).
+- Flow step: `install` (sequential-only, non-harness; allowed after `cleanup` or standalone on a repo; supports `no_pull`, `timeout`, `env_file`, `skip_if_unconfigured`).
+- Web UI: `InstallButton.tsx` (`InstallButton` + `InstallCard`) surfaced on Dashboard and Repos page whenever `commands["install"]` is set; `ChainEditor.tsx` and `FlowStepper.tsx` support `install` steps.
+
 ## Multi-Wave Pipelines (#365, #366, #370)
 - CLI: `workagent pipeline validate|run|list|show|pause|resume|retry|skip|cancel|approve-gate|delete` + `pipeline template add|list|show|update|delete` (all `--json`; dedicated REST API, not `/api/runs`). `pipeline run` adds `--notify-orchestrator`, `--notify-on`, `--idle-timeout`, `--step-timeout`, `--wave-timeout`, `--max-recovery-attempts`; `pipeline validate` adds `--notify-orchestrator`.
 - CLI: `workagent notify [<uri>] --message <text> [--file <path|->] [--source manual|worker|engine] [--event ...] [--detach] [--json]` — sends canonical multi-harness (`omp://`, `agy://`, `gmd://`) notifications with worker rate limiting.
