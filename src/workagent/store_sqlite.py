@@ -1714,7 +1714,7 @@ MAX_RUN_OUTPUT_LINES = 10000
 SESSION_TYPES = ("start", "review", "sync", "fix_comments", "custom_action",
                  "flow", "flow_pre_execution", "flow_post_execution",
                  "prodtest_plan", "prodtest_run", "fix_ci",
-                 "cleanup", "release", "rollback")
+                 "cleanup", "release", "rollback", "install")
 
 #: Allowed values for runs.state — the lifecycle of one execution row.
 RUN_STATES = ("running", "finished", "failed", "preview", "unknown")

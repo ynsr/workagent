@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import threading
@@ -119,6 +120,20 @@ def detect_prerelease_command(path: str | Path) -> str | None:
     """
     from . import cleanup_ecosystems as _ce
     return _ce.detect_prerelease_command(path)
+
+
+def detect_install_command(path: str | Path) -> str | None:
+    """Auto-detect ``./install.sh`` when an executable install script exists at repo root.
+
+    Pure function, never raises (unreadable/missing path → None).
+    """
+    try:
+        script = Path(path).expanduser() / "install.sh"
+        if script.is_file() and os.access(script, os.X_OK):
+            return "./install.sh"
+    except OSError:
+        return None
+    return None
 
 
 def default_branch(path: Path) -> str:
@@ -311,7 +326,8 @@ def register_repo(name: str, path: Path, tracker_key: str = "",
                   fetch_enabled: bool | None = None,
                   default_branch_name: str | None = None,
                   release_branch: str | None = None,
-                  pre_release: str | None = None) -> None:
+                  pre_release: str | None = None,
+                  install_cmd: str | None = None) -> None:
     """Register *name* → *path* (+ mandatory tracker derivation).
 
     Post-migration the SQLite repos row is the registry (``tracker_key``
@@ -320,7 +336,8 @@ def register_repo(name: str, path: Path, tracker_key: str = "",
     the stored/vendor-aware default; explicit bool sets it.
     Branch args None auto-detect (default via ``default_branch(path)``,
     release via ``detect_release_branch(path)``, pre-release via
-    ``detect_prerelease_command(path)``); explicit '' clears.
+    ``detect_prerelease_command(path)``, install via
+    ``detect_install_command(path)``); explicit '' clears.
     Pre-migration both the config.json registry and the tracker mapping
     are updated (dual-write).
     """
@@ -344,7 +361,16 @@ def register_repo(name: str, path: Path, tracker_key: str = "",
             pre_release = detect_prerelease_command(path)
         except Exception:
             pre_release = None
-    gate = {} if not pre_release else {"pre-release": pre_release}
+    if install_cmd is None:
+        try:
+            install_cmd = detect_install_command(path)
+        except Exception:
+            install_cmd = None
+    gate: dict[str, str] = {}
+    if pre_release:
+        gate["pre-release"] = pre_release
+    if install_cmd:
+        gate["install"] = install_cmd
     if store._sqlite_path() is not None:
         from . import store_sqlite as sq
         sq.register_repo_row(sq.db_path(), name, str(path), tid,

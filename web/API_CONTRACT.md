@@ -399,7 +399,7 @@ Request:
  "confirm": true, "force": false}
 ```
  - `action suggest-icon [--name --label --prompt --pre-execution --post-execution --used-icons --harness --json]` / `flow template suggest-icon [--name --label --steps --pre-execution --post-execution --used-icons --harness --json]`: Ask-AI Lucide icon (issues #62, #84) — ONE bare judge-style harness session (temp dir, no checkout; uses `Harness.judge_argv`, e.g. `agy-guard --model gemini-3.8-flash-low --disable-slash-commands --mode plan` or `omp --smol --no-skills --no-tools ...`), stdout `{"icon": "Rocket"}`; target keys `suggest-icon:action` / `suggest-icon:flow` so long AI runs never 409-block saves; the prompt lists all 1611 Lucide icons (pinned lucide-react 0.525.0 registry) plus the already-used icons of other actions/templates (explicit `--used-icons` unioned with the store-collected fallback) so the model avoids duplicates; parsed against `SUGGEST_ICON_CHOICES`, never confirmed.
- - `command`: one of `start | review | cleanup | release | sync | open | register |
+ - `command`: one of `start | review | cleanup | release | install | rollback | sync | open | register |
    repo | link | tracker | action | flow | message | backup | prodtest | adhoc | orchestrate | config` (subcommand goes first in `args`: `["add", "--name", …]`; flow template CRUD nests two deep: `["template", "add", …]`; prodtest: `["plan", REF, …]` / `["run", REF, …]`; adhoc: `[REF, --prompt P, …]`; orchestrate: `[--repo R…, --prompt P, …]` (single-flight key `orchestrate:<repos>:<prompt-hash>`); config: `["show"]` or `["set", "default-harness|default-model|default-effort", VALUE]`, non-destructive under target key `"config"`).
  - `sync [REF]` accepts `--rebase` (default: remote rebase; mutually exclusive with `-m/--merge`), `--harness <name>` (selects the conflict-resolution harness; default: configured `default_harness`) and `--no-auto-register` (skip auto-registering an unlinked PR/MR worktree). `agy` (`agy-guard`) is the default AI harness (`DEFAULT_HARNESS = "agy"`): headless uses `agy-guard --dangerously-skip-permissions --output-format stream-json -p=<prompt>` and preview/interactive uses `agy-guard -i=<prompt>` (or bare `agy-guard`). `adhoc` also accepts `--no-auto-register`.
 - Global `-v` may be passed as `args[0]`.
@@ -765,6 +765,7 @@ Read-only wrapper over `gitsmith rollback status --json` using the repo's `relea
 
 ### Mutations (`POST /api/runs`)
 - `command: "rollback"`, `args: ["apply", "<repo>", "<ref>", ...]`, `confirm: true` (spawns `workagent rollback apply ... --yes`; target key `rollback:<repo>`). Pass `"--dry-run"` to preview payload/actions without acquiring `.release.lock` or writing a `runs` row.
+- `command: "install"`, `args: ["<repo>", ...]`, `confirm: true` (spawns `workagent install ... --yes`; target key `install:<repo>`; supports `--no-pull`, `--timeout`, `--env-file`, `--dry-run`, `--json`). `GET /api/repos/detect?path=...` returns `{"pre-release": <cmd|null>, "install": <cmd|null>}`.
 
 ## Pipeline Endpoints (#365, #366, #370)
 

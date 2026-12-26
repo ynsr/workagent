@@ -778,13 +778,17 @@ def create_app(static_dir: Path, host: str, port: int,
 
     @app.get("/api/repos/detect")
     def repos_detect(path: str = "") -> dict:
-        """Auto-detect the pre-release gate for a local path (read-only)."""
+        """Auto-detect pre-release gate and install command for a local path (read-only)."""
         from . import repos as _repos
         try:
             cmd = _repos.detect_prerelease_command(path)
         except Exception:
             cmd = None
-        return {"pre-release": cmd}
+        try:
+            install_cmd = _repos.detect_install_command(path)
+        except Exception:
+            install_cmd = None
+        return {"pre-release": cmd, "install": install_cmd}
 
     @app.get("/api/repos/{name}/rollback/refs")
     def repo_rollback_refs(name: str, kind: str = "", limit: int = 20) -> dict:

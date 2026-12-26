@@ -271,7 +271,7 @@ export interface Repo {
   trackers?: string[]
   default_branch?: string
   release_branch?: string
-  commands?: { "pre-release"?: string | null }
+  commands?: { "pre-release"?: string | null; install?: string | null }
   /** Per-repo StatusTable overlay visibility: {button_id: bool} (missing = all visible). */
   overlay_buttons?: Record<string, boolean>
   /** Opt-in background watcher: auto-fix failing PR CI checks. */
@@ -621,6 +621,7 @@ export type RunCommand =
   | "review"
   | "cleanup"
   | "release"
+  | "install"
   | "rollback"
   | "sync"
   | "open"

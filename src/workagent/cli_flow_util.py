@@ -143,6 +143,11 @@ ROLLBACK_FLAGS = (("var", "--var", "str"),
                   ("wait", "--wait", "bool"),
                   ("timeout", "--timeout", "str"))
 
+#: install-step config keys for the terminal/manual handoff.
+INSTALL_FLAGS = (("no_pull", "--no-pull", "bool"),
+                 ("timeout", "--timeout", "str"),
+                 ("env_file", "--env-file", "str"))
+
 
 def flag_argv(config: dict, *specs: tuple[str, str, str]) -> list[str]:
     """Render config keys as CLI argv fragments for terminal/manual steps.

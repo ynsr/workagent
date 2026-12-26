@@ -5,36 +5,13 @@ from .cli_help import GroupMeta, HelpMeta, register_help_catalog
 from .cli_help_subcommands import SUBCOMMAND_HELP_META
 
 WORKFLOWS: tuple[tuple[str, str], ...] = (
-    (
-        "Issue to Release",
-        "candidates --json -> start <ref> --launch --no-tty --yes -> status <ref> --json "
-        "-> review <ref> --launch --no-tty -> sync <ref> --yes -> cleanup <ref> --yes -> release <repo> --yes",
-    ),
-    (
-        "Automated Flow",
-        "flow template list --json -> flow run <template> <ref> --dry-run --json "
-        "-> flow run <template> <ref> --json -> flow show <flow_id> --json",
-    ),
-    (
-        "Adopt Existing Worktree",
-        "register <path> --issue <KEY> -> status <ref> --json -> adhoc <ref> --prompt \"...\" --launch",
-    ),
-    (
-        "Watch & Fix CI / Review Comments",
-        "watch --once --json -> review <ref> --launch --no-tty / sync <ref> --yes",
-    ),
-    (
-        "Post-Release Prodtest",
-        "prodtest plan <ref> --launch -> release <repo> --yes -> prodtest run <ref> --launch",
-    ),
-    (
-        "First-Time Repo & Tracker Setup",
-        "repo add --name <n> --path <p> -> tracker add <t> -> link set <t> <n> -> doctor --json",
-    ),
-    (
-        "Chat Message Triage",
-        "message add --message-id <id> ... -> message verify-jira <msg> / message draft-reply <msg>",
-    ),
+    ("Issue to Release", "candidates -> start <ref> -L --yes -> review <ref> -L -> sync <ref> --yes -> cleanup <ref> --yes -> release <repo> --yes"),
+    ("Local Install", "start <ref> -L --yes -> cleanup <ref> --yes -> install <repo> --yes"),
+    ("Flow", "flow template list -> flow run <tpl> <ref> --dry-run -> flow run <tpl> <ref> --json"),
+    ("Adopt Worktree", "register <path> --issue <KEY> -> status <ref> -> adhoc <ref> --prompt \"...\" --launch"),
+    ("Watch & Prodtest", "watch --once | prodtest plan <ref> -L -> release <repo> --yes -> prodtest run <ref> -L"),
+    ("Setup", "repo add --name <n> --path <p> -> tracker add <t> -> link set <t> <n> -> doctor"),
+    ("Chat Triage", "message add --message-id <id> ... -> message verify-jira <msg> / message draft-reply <msg>"),
 )
 
 PANEL_ORDER: tuple[str, ...] = (
@@ -45,12 +22,9 @@ PANEL_ORDER: tuple[str, ...] = (
 )
 
 CONTRACT_GOTCHAS: tuple[tuple[str, str], ...] = (
-    ("Output:", "stdout=data only; logs/errors->stderr. Pass --json or --csv to parse."),
-    ("Inputs:", "Refs: issue/PR URL, OWNER/REPO#NUM, Jira key, branch, or worktree."),
-    ("Precedence:", "CLI flag > WORKAGENT_* env > config.json > default."),
-    ("Harness:", "Raw harness args after `--` (e.g. start PROJ-123 -- --model ...)."),
-    ("Safety:", "Preview destructive ops (cleanup, release, link destroy-deleted) with --dry-run."),
-    ("Help mode:", "-h/--help full; -hc/--help-compact compact (--help-json / WORKAGENT_HELP)."),
+    ("I/O & Refs:", "stdout=data only (--json/--csv); logs->stderr. Refs: URL, OWNER/REPO#NUM, Jira key, branch, worktree."),
+    ("Config & Harness:", "Flag > WORKAGENT_* > config.json > default. Raw harness args after `--`. -h full, -hc compact, --help-json."),
+    ("Safety:", "Preview mutating ops (cleanup, release, install, link destroy-deleted) with --dry-run."),
     ("Exit codes:", "0=ok | 1=error | 2=usage / WAITING_USER_RESPONSE | 130=interrupted."),
 )
 
@@ -153,6 +127,15 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
             "workagent release my-service --dry-run --json",
             "workagent release my-service --yes --json",
         ),
+    ),
+    "install": HelpMeta(
+        summary="Pull default branch (--ff-only) and run repo's local install command.",
+        panel="Core Lifecycle",
+        safety=("mutates-local",),
+        required="<repo>",
+        key_flags="--no-pull, --timeout, --env-file, --dry-run, --yes, --json",
+        constraints="Needs commands['install'] & clean default branch; non-TTY needs --yes/--dry-run.",
+        examples=("workagent install my-tool --dry-run --json", "workagent install my-tool --yes"),
     ),
     "watch": HelpMeta(
         summary="Watch active worktrees for failing CI or unresolved PR review comments.",

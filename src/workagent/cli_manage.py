@@ -41,6 +41,7 @@ def repo_add(
         help="Fetch this repo's MRs/PRs for Candidates (default: on, except GitHub gh-tooled repos which default off)."),
     release_branch: Optional[str] = typer.Option(None, "--release-branch", help="Release branch (default: auto-detect master on Jibit repos, else none)."),
     pre_release: Optional[str] = typer.Option(None, "--pre-release", help="Pre-release gate command (default: auto-detect from project type; empty string clears)."),
+    install_cmd: Optional[str] = typer.Option(None, "--install-cmd", help="Local install command (default: auto-detect ./install.sh if executable; empty string clears)."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
 ) -> None:
     """Register an offline repo.
@@ -58,7 +59,7 @@ def repo_add(
     tid = trackers.normalize_id(tracker) if tracker else trackers.default_tracker_for_repo(p)
     if not tid:
         _fail("cannot derive tracker from origin remote: pass --tracker IPG|github:O/R|GitLab URL", EXIT_USAGE)
-    repos.register_repo(name, p, tracker_key=tid, fetch_enabled=fetch, release_branch=release_branch, pre_release=pre_release)
+    repos.register_repo(name, p, tracker_key=tid, fetch_enabled=fetch, release_branch=release_branch, pre_release=pre_release, install_cmd=install_cmd)
     _print_result({"registered": name, "path": str(p), "tracker": tid}, json_output)
 
 
@@ -100,10 +101,11 @@ def repo_list(
               "default_branch": v.get("default_branch", ""),
               "release_branch": v.get("release_branch", ""),
               "pre-release": (v.get("commands") or {}).get("pre-release", ""),
+              "install": (v.get("commands") or {}).get("install", ""),
               "overlay_buttons": v.get("overlay_buttons", {}) or {}}
              for n, v in store.load_repos().items()]
     _print_rows(items, json_output, csv_output,
-                ["name", "path", "trackers", "default_branch", "release_branch", "pre-release"],
+                ["name", "path", "trackers", "default_branch", "release_branch", "pre-release", "install"],
                 "Registered repos", "(no repos registered)")
 
 
@@ -114,6 +116,7 @@ def repo_update(
     default_branch: Optional[str] = typer.Option(None, "--default-branch", help="Default branch (empty string clears)."),
     release_branch: Optional[str] = typer.Option(None, "--release-branch", help="Release branch (empty string clears release support)."),
     pre_release: Optional[str] = typer.Option(None, "--pre-release", help="Pre-release gate command (empty string clears)."),
+    install_cmd: Optional[str] = typer.Option(None, "--install-cmd", help="Local install command (empty string clears)."),
     overlay_buttons: Optional[str] = typer.Option(None, "--overlay-buttons", help="StatusTable overlay visibility: comma list of button ids, `-id` hides (e.g. 'sync,review,-adhoc'; flow:<label>/action:<label> for dedicated buttons; empty string resets to all visible)."),
     auto_fix_ci: Optional[bool] = typer.Option(None, "--auto-fix-ci/--no-auto-fix-ci", help="Opt-in background watcher to auto-fix failing PR CI checks."),
     auto_fix_reviews: Optional[bool] = typer.Option(None, "--auto-fix-reviews/--no-auto-fix-reviews", help="Opt-in background watcher to auto-fix unresolved PR review comments."),
@@ -131,10 +134,11 @@ def repo_update(
     if name not in registry:
         _fail(f"unknown repo: {name}", EXIT_USAGE)
     if (default_branch is None and release_branch is None and pre_release is None
+            and install_cmd is None
             and overlay_buttons is None and auto_fix_ci is None and auto_fix_reviews is None
             and ci_ignore is None and rollback_var is None and rollback_workflow is None
             and rollback_ref_kind is None):
-        _fail("nothing to update: pass --default-branch, --release-branch, --pre-release, --overlay-buttons, --auto-fix-ci/--no-auto-fix-ci, --auto-fix-reviews/--no-auto-fix-reviews, --ci-ignore, --rollback-var, --rollback-workflow, or --rollback-ref-kind.", EXIT_USAGE)
+        _fail("nothing to update: pass --default-branch, --release-branch, --pre-release, --install-cmd, --overlay-buttons, --auto-fix-ci/--no-auto-fix-ci, --auto-fix-reviews/--no-auto-fix-reviews, --ci-ignore, --rollback-var, --rollback-workflow, or --rollback-ref-kind.", EXIT_USAGE)
     if rollback_ref_kind is not None and rollback_ref_kind not in ("tags", "commits"):
         _fail(f"invalid --rollback-ref-kind {rollback_ref_kind!r}: use tags or commits.", EXIT_USAGE)
     overlay_reset = overlay_buttons is not None and overlay_buttons.strip() == ""
@@ -149,12 +153,18 @@ def repo_update(
             entry["default_branch"] = default_branch
         if release_branch is not None:
             entry["release_branch"] = release_branch
-        if pre_release is not None:
+        if pre_release is not None or install_cmd is not None:
             cmds = dict(entry.get("commands") or {})
-            if pre_release:
-                cmds["pre-release"] = pre_release
-            else:
-                cmds.pop("pre-release", None)
+            if pre_release is not None:
+                if pre_release:
+                    cmds["pre-release"] = pre_release
+                else:
+                    cmds.pop("pre-release", None)
+            if install_cmd is not None:
+                if install_cmd:
+                    cmds["install"] = install_cmd
+                else:
+                    cmds.pop("install", None)
             entry["commands"] = cmds
         if overlay_map is not None:
             if overlay_reset:
@@ -179,6 +189,7 @@ def repo_update(
         _print_result({"updated": name, "default_branch": entry.get("default_branch", ""),
                        "release_branch": entry.get("release_branch", ""),
                        "pre-release": (entry.get("commands") or {}).get("pre-release", ""),
+                       "install": (entry.get("commands") or {}).get("install", ""),
                        "overlay_buttons": entry.get("overlay_buttons", {}),
                        "auto_fix_ci": bool(entry.get("auto_fix_ci", False)),
                        "auto_fix_reviews": bool(entry.get("auto_fix_reviews", False)),
@@ -197,15 +208,21 @@ def repo_update(
         if release_branch is not None:
             conn.execute("UPDATE repos SET release_branch = ? WHERE key_ref = ?",
                          (release_branch, name))
-        if pre_release is not None:
+        if pre_release is not None or install_cmd is not None:
             import json as _json
             cur = conn.execute("SELECT commands FROM repos WHERE key_ref = ?", (name,)).fetchone()
             from .store_trackers import _parse_commands as _pc
             cmds = _pc(cur[0] if cur else None)
-            if pre_release:
-                cmds["pre-release"] = pre_release
-            else:
-                cmds.pop("pre-release", None)
+            if pre_release is not None:
+                if pre_release:
+                    cmds["pre-release"] = pre_release
+                else:
+                    cmds.pop("pre-release", None)
+            if install_cmd is not None:
+                if install_cmd:
+                    cmds["install"] = install_cmd
+                else:
+                    cmds.pop("install", None)
             conn.execute("UPDATE repos SET commands = ? WHERE key_ref = ?",
                          (_json.dumps(cmds), name))
         if overlay_map is not None:
@@ -257,9 +274,11 @@ def repo_update(
     from .store_trackers import _parse_commands as _pc2
     from .store_trackers import _parse_overlay_buttons as _po2
     from .store_trackers import _parse_ci_ignore as _pci
+    parsed_cmds = _pc2(row[2] if row else None)
     stored = {"updated": name, "default_branch": (row[0] if row else "") or "",
               "release_branch": (row[1] if row else "") or "",
-              "pre-release": _pc2(row[2] if row else None).get("pre-release", ""),
+              "pre-release": parsed_cmds.get("pre-release", ""),
+              "install": parsed_cmds.get("install", ""),
               "overlay_buttons": _po2(row[3] if row else None),
               "auto_fix_ci": bool(row[4]) if row and row[4] is not None else False,
               "auto_fix_reviews": bool(row[5]) if row and row[5] is not None else False,

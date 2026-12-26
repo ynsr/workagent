@@ -12,7 +12,7 @@ EXECUTION_MODES = ("sequential", "parallel")
 
 #: Steps whose side effects cannot be parallelized across worktrees
 #: (teardown/creation ordering, branch races). Forced to sequential.
-SEQUENTIAL_ONLY_STEPS = ("cleanup", "release", "prodtest_run", "rollback")
+SEQUENTIAL_ONLY_STEPS = ("cleanup", "release", "prodtest_run", "rollback", "install")
 
 
 def default_execution_mode(kind: str) -> str:
@@ -20,7 +20,7 @@ def default_execution_mode(kind: str) -> str:
     return "parallel" if kind == "start" else "sequential"
 
 STEP_KINDS = ("start", "review", "fix_comments", "sync", "action",
-              "prodtest_plan", "fix_ci", "cleanup", "release", "prodtest_run", "rollback")
+              "prodtest_plan", "fix_ci", "cleanup", "release", "prodtest_run", "rollback", "install")
 #: Step kinds that support harness/model/effort configuration.
 HARNESS_STEP_KINDS = ("start", "review", "fix_comments", "sync", "action",
                       "prodtest_plan", "fix_ci", "prodtest_run")
@@ -113,6 +113,7 @@ def validate_template(steps: list[dict] | str,
     releases = [i for i, k in enumerate(kinds) if k == "release"]
     prodtest_runs = [i for i, k in enumerate(kinds) if k == "prodtest_run"]
     rollbacks = [i for i, k in enumerate(kinds) if k == "rollback"]
+    installs = [i for i, k in enumerate(kinds) if k == "install"]
     if len(releases) > 1:
         raise HarnessError("flow template must have at most one "
                            "'release' step", exit_code=2)
@@ -122,6 +123,11 @@ def validate_template(steps: list[dict] | str,
     if len(rollbacks) > 1:
         raise HarnessError("flow template must have at most one "
                            "'rollback' step", exit_code=2)
+    if len(installs) > 1:
+        raise HarnessError("flow template must have at most one "
+                           "'install' step", exit_code=2)
+    if installs and installs[0] != len(kinds) - 1:
+        raise HarnessError("'install' must be the last step", exit_code=2)
     rb_trigger = ""
     if rollbacks:
         rb_idx = rollbacks[0]
@@ -233,6 +239,12 @@ def validate_template(steps: list[dict] | str,
                 raise HarnessError(
                     f"{banned!r} is rejected in cleanup steps — cleanup "
                     f"is fixed to squash + soft-delete", exit_code=2)
+        if k == "install":
+            cfg = config if isinstance(config, dict) else {}
+            if "skip_if_unconfigured" in cfg and not isinstance(cfg["skip_if_unconfigured"], bool):
+                raise HarnessError(
+                    f"'skip_if_unconfigured' must be a boolean, got {cfg['skip_if_unconfigured']!r}",
+                    exit_code=2)
         if k == "release":
             cfg = config if isinstance(config, dict) else {}
             if "checks" in cfg and cfg["checks"] not in ("ci", "local", "both", "none"):

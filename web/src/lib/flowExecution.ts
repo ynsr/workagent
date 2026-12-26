@@ -1,7 +1,7 @@
 import { api, type FlowExecutionMode, type FlowStep } from "@/lib/api"
 
 export const EXECUTION_MODES = ["sequential", "parallel"] as const
-export const SEQUENTIAL_ONLY_STEPS = ["cleanup", "release", "prodtest_run", "rollback"] as const
+export const SEQUENTIAL_ONLY_STEPS = ["cleanup", "release", "prodtest_run", "rollback", "install"] as const
 
 export function defaultExecutionMode(kind: string): FlowExecutionMode {
   return kind === "start" ? "parallel" : "sequential"
