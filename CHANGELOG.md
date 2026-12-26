@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Fix CLI flow steps launched under WORKAGENT_PARENT_RUN_ID falsely flipping to cancelled while running [395]
 - Pass stdin dash argument and standalone flow identity, PR URL, and error details in gmd notifications [392]
 - Enrich auto-minted orchestrator bootstrap prompt with skills, @Gembridge, and repo/workspace context [390]
 - Fix auto-minted agy orchestrator URIs to use real conversation IDs and emit standalone flow notifications on exit-2 failures [388]

@@ -200,6 +200,7 @@ def _begin_step_run(fid: int, flow_key: str, kind: str, banner: str, *,
 
     Best effort: returns 0 when no DB exists or the insert fails.
     """
+    import os as _os
     from . import store_sqlite as _sq
     try:
         db = _sq.db_path()
@@ -208,6 +209,7 @@ def _begin_step_run(fid: int, flow_key: str, kind: str, banner: str, *,
         cmd, args, stype = _step_command_info(
             kind, cmd_target if cmd_target is not None else flow_key, action_label,
         )
+        _pid = _os.getpid()
         return _sq.insert_run(db, cmd, args,
                               None, state="running",
                               worktree_ref=flow_key or None,
@@ -215,7 +217,9 @@ def _begin_step_run(fid: int, flow_key: str, kind: str, banner: str, *,
                               session_type=stype,
                               metadata={"origin": "flow-step", "flow_id": fid,
                                         "step": kind,
-                                        "action_label": action_label},
+                                        "action_label": action_label,
+                                        "pid": _pid,
+                                        "pid_ticks": store._proc_start_ticks(_pid)},
                               output=[banner], flow_id=fid,
                               parent_run_id=parent_run_id,
                               step_index=step_index,
@@ -231,6 +235,7 @@ def _begin_hook_run(fid: int, flow_key: str, phase: str, cmd_str: str, *,
                     retry_of_run_id: int | None = None,
                     attempt_number: int = 1) -> int:
     """Create a child run row for a flow-level pre/post_execution hook."""
+    import os as _os
     from . import store_sqlite as _sq
     try:
         db = _sq.db_path()
@@ -238,13 +243,16 @@ def _begin_hook_run(fid: int, flow_key: str, phase: str, cmd_str: str, *,
             return 0
         heading = phase.replace("_", "-")
         banner = f"{STEP_BAR}\n### {heading}\n{STEP_BAR}\n$ {cmd_str}"
+        _pid = _os.getpid()
         return _sq.insert_run(
             db, "flow", [phase, cmd_str], None, state="running",
             worktree_ref=flow_key or None,
             initiator_command="flow",
             session_type=f"flow_{phase}",
             metadata={"origin": "flow-hook", "flow_id": fid,
-                      "phase": phase, "command": cmd_str},
+                      "phase": phase, "command": cmd_str,
+                      "pid": _pid,
+                      "pid_ticks": store._proc_start_ticks(_pid)},
             output=[banner], flow_id=fid,
             parent_run_id=parent_run_id,
             step_index=None,
@@ -380,19 +388,26 @@ def _apply_cascade(steps: list[dict], cascade: dict, default_harness: str) -> No
             cfg.update(non_harness)
 
 
-def _resolve_flow_notify_uri(notify_orchestrator: str | None, parent_run_id: int | None) -> str:
+def _resolve_flow_notify_uri(
+    notify_orchestrator: str | None,
+    parent_run_id: int | None,
+    fallback_parent_run_id: int | None = None,
+) -> str:
     import os as _os
 
     uri = (notify_orchestrator or "").strip() or (_os.environ.get("WORKAGENT_ORCHESTRATOR_URI") or "").strip()
     if uri:
         return uri
-    if parent_run_id:
-        try:
-            from .orchestrator_uri import resolve_orchestrator_uri_from_run as _res_uri
+    for rid in (parent_run_id, fallback_parent_run_id):
+        if rid:
+            try:
+                from .orchestrator_uri import resolve_orchestrator_uri_from_run as _res_uri
 
-            return _res_uri(int(parent_run_id)) or ""
-        except Exception:
-            return ""
+                resolved = _res_uri(int(rid)) or ""
+                if resolved:
+                    return resolved
+            except Exception:
+                continue
     return ""
 
 
@@ -915,6 +930,7 @@ def flow_run(
         _os.environ["WORKAGENT_AUTO_FIX_BUG_ID"] = str(flow["source_bug_id"])
         _set_auto_fix_bug_env = True
     _flow_parent_rid: int | None = None
+    _env_parent_rid: int | None = None
     _standalone_top_rid: int | None = None
     _standalone_db = None
     _top_exit_code: int = 0
@@ -1002,29 +1018,39 @@ def flow_run(
             update_fields["effective_steps"] = merged_steps
         store.update_flow(fid, **update_fields)
         _flow_started = True
-        _raw_run_id = (_os.environ.get("WORKAGENT_RUN_ID")
-                       or _os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
+        _explicit_run_id: int | None = None
+        _raw_run_id = (_os.environ.get("WORKAGENT_RUN_ID") or "").strip()
         if _raw_run_id:
             try:
                 _v = int(_raw_run_id)
                 if _v > 0:
-                    _flow_parent_rid = _v
-                    try:
-                        from . import store_sqlite as _sq
-                        _db = _sq.db_path()
-                        if _db.exists():
-                            with _sq.connect(_db) as _conn:
-                                _conn.execute("UPDATE runs SET flow_id = ? WHERE id = ?", (fid, _v))
-                                if key:
-                                    _conn.execute(
-                                        "UPDATE runs SET worktree_ref = ? "
-                                        "WHERE id = ? AND (worktree_ref IS NULL OR worktree_ref = '') "
-                                        "AND EXISTS (SELECT 1 FROM worktrees WHERE ref_key = ?)",
-                                        (key, _v, key),
-                                    )
-                    except Exception:
-                        pass
+                    _explicit_run_id = _v
             except ValueError:
+                pass
+        _raw_parent_id = (_os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
+        if _raw_parent_id:
+            try:
+                _pv = int(_raw_parent_id)
+                if _pv > 0:
+                    _env_parent_rid = _pv
+            except ValueError:
+                pass
+        if _explicit_run_id is not None:
+            _flow_parent_rid = _explicit_run_id
+            try:
+                from . import store_sqlite as _sq
+                _db = _sq.db_path()
+                if _db.exists():
+                    with _sq.connect(_db) as _conn:
+                        _conn.execute("UPDATE runs SET flow_id = ? WHERE id = ?", (fid, _explicit_run_id))
+                        if key:
+                            _conn.execute(
+                                "UPDATE runs SET worktree_ref = ? "
+                                "WHERE id = ? AND (worktree_ref IS NULL OR worktree_ref = '') "
+                                "AND EXISTS (SELECT 1 FROM worktrees WHERE ref_key = ?)",
+                                (key, _explicit_run_id, key),
+                            )
+            except Exception:
                 pass
         else:
             try:
@@ -1032,6 +1058,7 @@ def flow_run(
                 _db = _sq.db_path()
                 if _db.exists():
                     _top_args = ["run", tpl["label"]] + ([ref] if ref else [])
+                    _pid = _os.getpid()
                     _standalone_top_rid = _sq.insert_run(
                         _db, "flow", _top_args, None,
                         worktree_ref=key or None,
@@ -1039,8 +1066,8 @@ def flow_run(
                         session_type="flow",
                         metadata={"origin": "cli-flow", "flow_id": fid,
                                   "template": tpl["label"],
-                                  "pid": _os.getpid(),
-                                  "pid_ticks": store._proc_start_ticks(_os.getpid())},
+                                  "pid": _pid,
+                                  "pid_ticks": store._proc_start_ticks(_pid)},
                         state="running",
                         output=[f"$ workagent flow {shlex.join(_top_args)}".strip()],
                         flow_id=fid,
@@ -1049,16 +1076,7 @@ def flow_run(
                     _standalone_db = _db
             except Exception:
                 _standalone_top_rid = None
-        _eager_run_id: int | None = None
-        if _standalone_top_rid:
-            _eager_run_id = int(_standalone_top_rid)
-        else:
-            _explicit_run_id = (_os.environ.get("WORKAGENT_RUN_ID") or "").strip()
-            try:
-                if _explicit_run_id and int(_explicit_run_id) > 0:
-                    _eager_run_id = int(_explicit_run_id)
-            except ValueError:
-                _eager_run_id = None
+        _eager_run_id: int | None = _standalone_top_rid or _explicit_run_id
         store.link_active_pipeline_item(flow_id=int(fid), run_id=_eager_run_id, only_if_unset=True)
         if _standalone_top_rid and _standalone_db is not None:
             _tee_stack.enter_context(_tee_stdio(_standalone_db, _standalone_top_rid))
@@ -1605,7 +1623,7 @@ def flow_run(
         _maybe_emit_flow_notification(
             fid,
             event="done",
-            notify_uri=_resolve_flow_notify_uri(notify_orchestrator, _flow_parent_rid),
+            notify_uri=_resolve_flow_notify_uri(notify_orchestrator, _flow_parent_rid, _env_parent_rid),
             notify_on=notify_on,
             run_id=_flow_parent_rid,
             exit_code=0,
@@ -1627,7 +1645,7 @@ def flow_run(
                 _maybe_emit_flow_notification(
                     fid,
                     event="timeout" if _last_step_is_timeout else "failed",
-                    notify_uri=_resolve_flow_notify_uri(notify_orchestrator, _flow_parent_rid),
+                    notify_uri=_resolve_flow_notify_uri(notify_orchestrator, _flow_parent_rid, _env_parent_rid),
                     notify_on=notify_on,
                     error=_last_step_error or f"flow exited with code {_top_exit_code}",
                     timeout_kind="wall" if _last_step_is_timeout else "",
@@ -1652,7 +1670,7 @@ def flow_run(
                 _is_to = isinstance(_he, _HarnessTimeout) or "timed out" in str(_he).lower()
                 _maybe_emit_flow_notification(
                     fid, event="timeout" if _is_to else "failed",
-                    notify_uri=_resolve_flow_notify_uri(notify_orchestrator, _flow_parent_rid),
+                    notify_uri=_resolve_flow_notify_uri(notify_orchestrator, _flow_parent_rid, _env_parent_rid),
                     notify_on=notify_on, error=str(_he),
                     timeout_kind="wall" if _is_to else "",
                     run_id=_flow_parent_rid,
@@ -1674,7 +1692,7 @@ def flow_run(
                 _notify_emitted = True
                 _maybe_emit_flow_notification(
                     fid, event="failed",
-                    notify_uri=_resolve_flow_notify_uri(notify_orchestrator, _flow_parent_rid),
+                    notify_uri=_resolve_flow_notify_uri(notify_orchestrator, _flow_parent_rid, _env_parent_rid),
                     notify_on=notify_on, error=f"{type(_be).__name__}: {_be}",
                     run_id=_flow_parent_rid,
                     exit_code=_top_exit_code,
