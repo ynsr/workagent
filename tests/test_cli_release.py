@@ -1419,3 +1419,18 @@ def test_run_release_with_run_prodtest_chains_and_records_summary(monkeypatch, p
     assert captured["mr_url"] == "http://mr/1"
     assert captured["deploy_timeout"] == "15m"
 
+
+def test_release_default_checks_is_local(monkeypatch):
+    """CLI `release` and `run_release` default --checks to 'local'."""
+    from typer.testing import CliRunner
+    from workagent import cli
+    _registry(monkeypatch)
+    out = _rel.run_release("rx", yes=True, dry_run=True, json_output=True)
+    assert out["checks"] == "local"
+
+    res = CliRunner().invoke(cli.app, ["release", "rx", "--dry-run", "--json"])
+    assert res.exit_code == 0, res.output
+    import json
+    assert json.loads(res.stdout)["checks"] == "local"
+
+

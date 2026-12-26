@@ -104,11 +104,37 @@ def test_flow_cleanup_step_forwards_run_tests(isolated_config, tmp_path, monkeyp
     monkeypatch.setattr(cli_cleanup, "_merge_only_one",
                         lambda *a, **k: {"status": "merged", "key": "jira:IPG-1"})
 
-    out = run_cleanup_step("jira:IPG-1", {"run_tests": True, "test_timeout": "4m"}, False, None, None)
+    out = run_cleanup_step(
+        "jira:IPG-1",
+        {"run_tests": True, "auto_fix_tests": False, "test_timeout": "4m"},
+        False,
+        None,
+        None,
+    )
     assert out["status"] == "cleaned"
     assert ran == [("jira:IPG-1", "4m")]
 
     ran.clear()
-    out2 = run_cleanup_step("jira:IPG-1", {"merge_only": True, "run_tests": True}, False, None, None)
+    out2 = run_cleanup_step(
+        "jira:IPG-1",
+        {"merge_only": True, "run_tests": True, "auto_fix_tests": False},
+        False,
+        None,
+        None,
+    )
     assert out2["status"] == "merged"
     assert ran == [("jira:IPG-1", "10m")]
+
+    # Opt-out flags forwarded in manual mode
+    manual_calls.clear()
+    run_cleanup_step(
+        "jira:IPG-1",
+        {"launch": False, "run_tests": False, "auto_fix_tests": False, "auto_sync": False},
+        False,
+        None,
+        lambda c, a: manual_calls.append((c, a)) or {"status": "paused"},
+    )
+    assert manual_calls == [(
+        "cleanup",
+        ["jira:IPG-1", "--no-run-tests", "--no-auto-sync", "--no-auto-fix-tests"],
+    )]

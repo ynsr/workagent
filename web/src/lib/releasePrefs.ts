@@ -10,24 +10,24 @@ const DIFFS: DiffMode[] = ["remote", "local"]
 export function loadPrefs(): { checks: Checks; diff: DiffMode; runProdtest: boolean } {
   try {
     const raw = localStorage.getItem(KEY)
-    if (!raw) return { checks: "ci", diff: "remote", runProdtest: false }
+    if (!raw) return { checks: "local", diff: "remote", runProdtest: false }
     const p = JSON.parse(raw) as Partial<{ checks: string; diff: string; runProdtest: boolean }>
     // `none` is a one-shot run choice: always reset to the default on load.
     const checks: Checks = CHECKS.includes(p.checks as Checks) && p.checks !== "none"
       ? (p.checks as Checks)
-      : "ci"
+      : "local"
     const diff: DiffMode = p.diff === "local" ? "local" : "remote"
     const runProdtest = p.runProdtest === true
     return { checks, diff, runProdtest }
   } catch {
-    return { checks: "ci", diff: "remote", runProdtest: false }
+    return { checks: "local", diff: "remote", runProdtest: false }
   }
 }
 
 export function savePrefs(checks: Checks, diff: DiffMode, runProdtest = false): void {
   try {
     // Never persist `none`: reset to the default immediately.
-    localStorage.setItem(KEY, JSON.stringify({ checks: checks === "none" ? "ci" : checks, diff, runProdtest }))
+    localStorage.setItem(KEY, JSON.stringify({ checks: checks === "none" ? "local" : checks, diff, runProdtest }))
   } catch {
     /* storage unavailable */
   }

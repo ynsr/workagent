@@ -562,8 +562,15 @@ describe("ChainEditor fix_ci and cleanup run_tests", () => {
         knownActions={[]}
       />,
     )
-    await user.click(within(c2).getByRole("checkbox", { name: /Run whole repo tests/i }))
-    expect(nextCleanup[0]?.config?.run_tests).toBe(true)
+    const runTestsCb = within(c2).getByRole<HTMLInputElement>("checkbox", { name: /Run whole repo tests/i })
+    const autoFixCb = within(c2).getByRole<HTMLInputElement>("checkbox", { name: /Auto-fix test failures/i })
+    const autoSyncCb = within(c2).getByRole<HTMLInputElement>("checkbox", { name: /Auto-sync & retry/i })
+    expect(runTestsCb.checked).toBe(true)
+    expect(autoFixCb.checked).toBe(true)
+    expect(autoSyncCb.checked).toBe(true)
+    await user.click(runTestsCb)
+    expect(nextCleanup[0]?.config?.run_tests).toBe(false)
+    expect(nextCleanup[0]?.config?.auto_fix_tests).toBe(false)
     u2()
 
     let nextCleanupTimeout: FlowStep[] = []
@@ -579,6 +586,18 @@ describe("ChainEditor fix_ci and cleanup run_tests", () => {
     fireEvent.change(timeoutInput, { target: { value: "5m" } })
     expect(nextCleanupTimeout[0]?.config?.test_timeout).toBe("5m")
     u3()
+
+    const { container: c4, unmount: u4 } = render(
+      <ChainEditor
+        mode="edit"
+        steps={[{ kind: "release", config: {} }]}
+        onChange={vi.fn()}
+        knownActions={[]}
+      />,
+    )
+    const checksSelect = within(c4).getByLabelText<HTMLSelectElement>("Checks")
+    expect(checksSelect.value).toBe("local")
+    u4()
   })
 })
 

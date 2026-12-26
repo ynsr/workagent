@@ -608,7 +608,7 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         try {
           const { run_id } = await createRun.mutateAsync({
             command: "cleanup",
-            args: [key],
+            args: [key, "--no-run-tests", "--no-auto-fix-tests", "--no-auto-sync"],
             confirm: true,
           })
           toast.success(`Cleanup ${key} started`, {
@@ -650,11 +650,11 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
 
   function recoveryArgs(opts: CleanupRecoveryOptions): string[] {
     const out: string[] = []
-    if (opts.runTests) out.push("--run-tests")
-    if (opts.autoFixTests) out.push("--auto-fix-tests")
-    if (opts.autoSync) out.push("--auto-sync")
-    if (opts.testTimeout) out.push("--test-timeout", opts.testTimeout)
-    if (opts.autoSync || opts.autoFixTests) {
+    if (opts.runTests === false) out.push("--no-run-tests")
+    if (opts.autoFixTests === false) out.push("--no-auto-fix-tests")
+    if (opts.autoSync === false) out.push("--no-auto-sync")
+    if (opts.runTests !== false && opts.testTimeout) out.push("--test-timeout", opts.testTimeout)
+    if (opts.autoSync !== false || opts.autoFixTests !== false) {
       if (opts.maxSyncRetries) out.push("--max-sync-retries", String(opts.maxSyncRetries))
       if (opts.maxFixRetries) out.push("--max-fix-retries", String(opts.maxFixRetries))
       if (opts.ciTimeout) out.push("--ci-timeout", opts.ciTimeout)

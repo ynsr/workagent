@@ -347,8 +347,22 @@ function StepConfigForm({
     kind === "fix_ci"
   const harness = typeof config.harness === "string" ? config.harness : ""
   const hintHarness = typeof hints?.harness === "string" ? hints.harness : ""
-  const releaseChecks = typeof config.checks === "string" ? config.checks : "ci"
+  const releaseChecks = typeof config.checks === "string"
+    ? config.checks
+    : (typeof hints?.checks === "string" ? hints.checks : "local")
   const releaseDiff = typeof config.diff === "string" ? config.diff : "remote"
+  const hintAutoFixTests = hints?.auto_fix_tests !== false && hints?.run_tests !== false
+  const hintRunTests = hints?.run_tests !== false || hintAutoFixTests
+  const hintAutoSync = hints?.auto_sync !== false
+  const cleanupAutoFixTests = config.auto_fix_tests !== undefined
+    ? config.auto_fix_tests === true
+    : (config.run_tests === false ? false : hintAutoFixTests)
+  const cleanupRunTests = config.run_tests !== undefined
+    ? (config.run_tests === true || cleanupAutoFixTests)
+    : (cleanupAutoFixTests || hintRunTests)
+  const cleanupAutoSync = config.auto_sync !== undefined
+    ? config.auto_sync === true
+    : hintAutoSync
   function patch(key: string, value: unknown) {
     const next = { ...config }
     const hint = key === "run_mode" ? hintRunMode : hints?.[key]
@@ -473,33 +487,39 @@ function StepConfigForm({
             <input
               id={`${idPrefix}-run-tests`}
               type="checkbox"
-              checked={config.run_tests === true || config.auto_fix_tests === true}
+              checked={cleanupRunTests}
               onChange={(e) => {
                 const next = { ...config }
                 if (e.target.checked) {
-                  next.run_tests = true
+                  if (!hints || hintRunTests) delete next.run_tests
+                  else next.run_tests = true
                 } else {
-                  delete next.run_tests
-                  delete next.auto_fix_tests
+                  if (hints && !hintRunTests) delete next.run_tests
+                  else next.run_tests = false
+                  if (hints && !hintAutoFixTests) delete next.auto_fix_tests
+                  else next.auto_fix_tests = false
                 }
                 onChange(next)
               }}
               className="size-4 accent-current"
             />
-            Run whole repo tests (--run-tests){hints?.run_tests === true ? " (template: on)" : ""}
+            Run whole repo tests (--run-tests){hints ? (hintRunTests ? " (default: on)" : " (template: off)") : ""}
           </label>
           <label className="flex items-center gap-2 text-sm sm:col-span-2">
             <input
               id={`${idPrefix}-auto-fix-tests`}
               type="checkbox"
-              checked={config.auto_fix_tests === true}
+              checked={cleanupAutoFixTests}
               onChange={(e) => {
                 const next = { ...config }
                 if (e.target.checked) {
-                  next.auto_fix_tests = true
-                  next.run_tests = true
+                  if (!hints || hintAutoFixTests) delete next.auto_fix_tests
+                  else next.auto_fix_tests = true
+                  if (!hints || hintRunTests) delete next.run_tests
+                  else next.run_tests = true
                 } else {
-                  delete next.auto_fix_tests
+                  if (hints && !hintAutoFixTests) delete next.auto_fix_tests
+                  else next.auto_fix_tests = false
                 }
                 onChange(next)
               }}
@@ -511,15 +531,23 @@ function StepConfigForm({
             <input
               id={`${idPrefix}-auto-sync`}
               type="checkbox"
-              checked={config.auto_sync === true}
-              onChange={(e) => patch("auto_sync", e.target.checked || undefined)}
+              checked={cleanupAutoSync}
+              onChange={(e) => {
+                const next = { ...config }
+                if ((!hints && e.target.checked) || (hints && e.target.checked === hintAutoSync)) {
+                  delete next.auto_sync
+                } else {
+                  next.auto_sync = e.target.checked
+                }
+                onChange(next)
+              }}
               className="size-4 accent-current"
             />
             Auto-sync &amp; retry (--auto-sync)
           </label>
         </>
       ) : null}
-      {kind === "cleanup" && (config.run_tests === true || config.auto_fix_tests === true || hints?.run_tests === true) ? (
+      {kind === "cleanup" && cleanupRunTests ? (
         <div className="grid gap-1.5">
           <Label htmlFor={`${idPrefix}-test-timeout`}>Test timeout</Label>
           <Input
@@ -530,7 +558,7 @@ function StepConfigForm({
           />
         </div>
       ) : null}
-      {kind === "cleanup" && (config.auto_sync === true || config.auto_fix_tests === true) ? (
+      {kind === "cleanup" && (cleanupAutoSync || cleanupAutoFixTests) ? (
         <>
           <div className="grid gap-1.5">
             <Label htmlFor={`${idPrefix}-ci-timeout`}>CI timeout</Label>

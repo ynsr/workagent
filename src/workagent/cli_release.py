@@ -40,7 +40,7 @@ def release(
     yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompts."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print plan without acting."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
-    checks: str = typer.Option("ci", "--checks", help="Gates: ci, local, both, or none."),
+    checks: str = typer.Option("local", "--checks", help="Gates: ci, local, both, or none (default: local)."),
     diff: str = typer.Option("remote", "--diff", help="Diff source: remote or local."),
     pre_release_timeout: str = typer.Option("10m", "--pre-release-timeout",
                                             help="Timeout for the pre-release gate (e.g. 10m)."),
@@ -309,7 +309,7 @@ def _wait_mr_mergeable(path: str, mr_url: str,
 
 
 def _merge_pinned(tool: str, path: str, release_branch: str, pinned: str,
-                  mr_url: str, strategy: list[str], checks: str = "ci",
+                  mr_url: str, strategy: list[str], checks: str = "local",
                   ci_timeout_s: int = 900) -> str:
     """Merge *pinned* via the first viable strategy; return strategy used.
 
@@ -451,7 +451,7 @@ def _resolve_name(repo: str, registry: dict) -> str:
 
 
 def run_release(repo: str, *, yes: bool, dry_run: bool, json_output: bool,
-                checks: str = "ci", diff: str = "remote",
+                checks: str = "local", diff: str = "remote",
                 pre_release_timeout: str = "10m", ci_timeout: str = "15m",
                 env_file: str | None = None, no_status: bool = False,
                 run_prodtest: bool = False, prodtest_fix_mode: str = "report-only",
