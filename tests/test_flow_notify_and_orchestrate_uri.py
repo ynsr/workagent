@@ -824,3 +824,43 @@ def test_standalone_flow_gmd_notification_delivers_full_identity_pr_url_and_erro
     assert "https://github.com/ynsr/workagent/pull/395" in done_stdin
     assert "github:ynsr/workagent#394" in done_stdin
     assert "run #66" in done_stdin
+
+
+def test_resolve_flow_pr_url_includes_inactive_worktree_and_failed_step_uses_entry_index(isolated_config):
+    from workagent import store, store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    store.record_link(
+        "github:ynsr/workagent#399",
+        {
+            "repo": "workagent",
+            "branch": "399--inactive",
+            "worktree": str(db.parent / "wt-399"),
+            "pr_url": "https://github.com/ynsr/workagent/pull/399",
+        },
+    )
+    store.set_worktree_active("github:ynsr/workagent#399", False)
+
+    flow_row = {
+        "worktree_ref": "github:ynsr/workagent#399",
+        "repo_snapshot": {"repo": "workagent"},
+        "current_step": 3,
+        "step_results": [
+            {"kind": "start", "status": "ok"},
+            {"kind": "review", "status": "failed"},
+            {"kind": "cleanup", "status": "skipped"},
+        ],
+    }
+    assert cfr._resolve_flow_pr_url(flow_row) == "https://github.com/ynsr/workagent/pull/399"
+    assert cfr._resolve_flow_step_label(flow_row, event="failed") == "review (step 1)"
+
+    summary = cfr._build_flow_notify_summary(
+        flow_id=7,
+        event="failed",
+        worktree_ref="github:ynsr/workagent#399",
+        step="review (step 1)",
+        exit_code=1,
+        error="  \n  first   line\nsecond line",
+    )
+    assert summary == "flow #7 (github:ynsr/workagent#399) [review (step 1)] failed (exit 1): first line"

@@ -12,6 +12,7 @@ from . import cli_flow_util as _futil
 from . import flow_lock as _flock
 from . import store, worktrees
 from . import store_flows as sf
+from .notify_adapters import _compact_single_line
 from .cli_core import (
     EXIT_GENERAL,
     EXIT_USAGE,
@@ -440,7 +441,7 @@ def _resolve_flow_pr_url(flow_row: dict | None) -> str:
     if wt_ref:
         link: dict = {}
         try:
-            loaded = store.load_links(include_deleted=True).get(wt_ref, {})
+            loaded = store.load_links(include_inactive=True, include_deleted=True).get(wt_ref, {})
             if isinstance(loaded, dict):
                 link = loaded
         except Exception:
@@ -472,11 +473,12 @@ def _resolve_flow_step_label(flow_row: dict | None, *, event: str) -> str:
     cur_step = flow_row.get("current_step")
     if isinstance(step_results, list) and step_results:
         if event != "done":
-            for sr in reversed(step_results):
+            for idx in range(len(step_results) - 1, -1, -1):
+                sr = step_results[idx]
                 if isinstance(sr, dict) and str(sr.get("status") or "").lower() in ("failed", "error", "timeout"):
                     kind = str(sr.get("kind") or "").strip()
                     if kind:
-                        return f"{kind} (step {cur_step})" if cur_step is not None else kind
+                        return f"{kind} (step {idx})"
             if cur_step is not None:
                 return f"step {cur_step}"
         if isinstance(step_results[-1], dict):
@@ -506,16 +508,9 @@ def _build_flow_notify_summary(
         text = f"{prefix} done"
     else:
         suffix = f" (exit {int(exit_code)})" if exit_code is not None else ""
-        first_err = ""
-        for line in (error or "").splitlines():
-            cleaned = " ".join(line.split()).strip()
-            if cleaned:
-                first_err = cleaned
-                break
+        first_err = _compact_single_line(error)
         text = f"{prefix} {event}{suffix}: {first_err}" if first_err else f"{prefix} {event}{suffix}"
-    if len(text) > 200:
-        return text[:199].rstrip() + "…"
-    return text
+    return _compact_single_line(text, max_len=200)
 
 
 def _maybe_emit_flow_notification(
