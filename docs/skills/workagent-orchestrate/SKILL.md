@@ -31,7 +31,7 @@ Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, deco
 ## 1. Discovery & Inspection Commands
 
 - `workagent status [<ref>] [--refresh-pr] --json` — inspect active worktrees, branches, PRs/MRs, CI, and display status.
-- `workagent candidates [--repo <repo>] [--issues-days 30] --json` — inspect unlinked open PRs/MRs and recent issues.
+- `workagent candidates [--issues-days 30] [--issues-scope mine|all] [--reset-cache] --json` — inspect unlinked open PRs/MRs and recent issues.
 - `workagent repo list --json` / `workagent repo pull <repo>` — list registered repos (local `path`, `trackers`, `default_branch`, `release_branch`, `pre-release` command) or fast-forward local default branches.
 - **Direct SQLite lookup (read-only) for local repo paths:** If `TARGET_REPOS` is omitted or you need to resolve a repository's local path directly from the installed `workagent` SQLite DB (`${WORKAGENT_CONFIG_DIR:-$HOME/.config/workagent}/state.db`, `repos` table: `key_ref`, `name`, `path`, `remote`, `default_branch`, `release_branch`), query it read-only via Python's stdlib `sqlite3` (never mutate `state.db` directly):
   ```bash
@@ -43,7 +43,8 @@ Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, deco
 - `workagent config show --json` — inspect configured default harness, model, effort, and flow defaults.
 - `workagent flow template list --json` / `workagent flow template show <name> --json` — inspect available flow templates.
 - `workagent flow schema --json` — inspect valid step `kinds`, `harness_kinds`, `config_by_kind`, and `ordering_rules`.
-- `workagent flow list --json` / `workagent flow show <flow_id> --json` — monitor running, failed, or completed flows.
+- `workagent flow list [--worktree <ref>] --json` / `workagent flow show <flow_id> --json` — monitor running, failed, or completed flows.
+- `workagent pipeline list --json` / `workagent pipeline show <pipeline_id> --json` — monitor multi-wave pipelines (`pipeline validate`, `pipeline run --detach --dry-run --yes --json`, `pipeline pause|resume|retry|skip|cancel|approve-gate`).
 - `workagent action list --json` — list registered custom actions (for `action run` or `kind: "action"` flow steps).
 - `workagent artifact list [--worktree <ref>] [--prodtest <ref>] --json` / `workagent artifact read <id_or_name>` — inspect persistent specs, plans, and prodtest artifacts.
 - `workagent message show <ref> --json` — inspect a registered Mattermost message/thread.
@@ -61,7 +62,7 @@ Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, deco
 - `workagent action run <label> <ref> --yes` — run a registered custom action.
 - `workagent prodtest plan <ref> --launch` / `workagent prodtest run <ref> --launch` — generate or execute post-release production tests.
 - `workagent cleanup <ref> [--run-tests] [--auto-fix-tests] [--auto-sync] --yes --json` — run tests, merge, close issue, and clean up worktree/branch (preview with `--dry-run --json` first).
-- `workagent release <repo> [--checks] [--diff] [--dry-run] --yes --json` — FF-only release merge (only when explicitly requested).
+- `workagent release <repo> [--checks ci|local|both|none] [--diff remote|local] [--dry-run] --yes --json` — FF-only release merge (only when explicitly requested).
 - `workagent rollback refs <repo>` / `workagent rollback apply <repo> <ref> --dry-run` — inspect or trigger release rollback.
 - `workagent register <path> --issue <ref> --yes --json` — adopt an existing unregistered git worktree.
 - `workagent artifact add <file> [--kind spec|plan|prodtest|doc|other] [--worktree <ref>] [--prodtest <ref>] --json` — register persistent artifacts that survive `cleanup`.
@@ -71,15 +72,20 @@ Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, deco
 Use `workagent flow run` to execute an end-to-end chain on a worktree/issue/PR:
 
 ```bash
-# Dry-run a template first
+# Dry-run a template first (flow run does not take --yes)
 workagent flow run <template> <ref> --dry-run --json
 
 # Run a template
-workagent flow run <template> <ref> --yes --json
+workagent flow run <template> <ref> --json
 
-# Resume a failed/stopped flow from a specific 0-indexed step
-workagent flow run --resume <flow_id> [--from-step <N>] [--steps '<json>'] --yes
+# Resume a failed/stopped flow (or advance past a paused step / fresh-retry)
+workagent flow run --resume <flow_id> [--from-step <N>] [--steps '<json>'] [--mark-step-done | --fresh-retry | --prompt "..."] --json
 ```
+
+**Launching & resuming flows safely:**
+- `workagent flow run` runs in the **foreground** until the chain finishes. For multi-wave orchestration, prefer `workagent pipeline run --detach --yes --json` (detached coordinator); when launching a standalone `workagent flow run` from a timeout-capped shell (e.g., GemBridge `shell_exec`), start it via a persistent process manager (`proc_manage(action="start")`) rather than `nohup ... &` inside a short-lived shell call.
+- **Check templates for hardcoded `repo` / `default_harness`:** Always inspect `workagent flow template show <name> --json` first. Templates may hardcode step-0 `repo` (e.g., `projectx`) or `default_harness` (e.g., `gmd`); when targeting another repo or harness, pass explicit `--steps` with the target `"repo"` and `"harness"` (plus `--harness <name>`) and verify with `--dry-run --json`.
+- **Never `--resume` over a live harness:** Before running `workagent flow run --resume <flow_id>` (even if `flow show` reports `failed` or `exit_code: -1`), check `ps` / `workagent status --json` to confirm no harness PID is still holding the worktree. Resuming while a worker is live fails with `already has a live harness` and emits spurious `status=failed` notifications.
 
 **Flow ordering rules (enforced by `workagent flow schema`):**
 - Valid `kind` values: `start`, `review`, `fix_comments`, `sync`, `action`, `prodtest_plan`, `fix_ci`, `cleanup`, `release`, `prodtest_run`, `rollback`.
@@ -99,10 +105,10 @@ Before launching any flow or pipeline, inspect each issue description and step p
   - Prompts that explicitly ask to grill, clarify, or interactively steer design, triage, or debugging with the user.
   - Tasks with unresolved product/UX tradeoffs where unattended guessing would cause rework.
 - **Use `headless` or `acp`** for well-bounded, unattended steps (`start` on bounded issues with settled specs, `review`, `fix_comments`, `sync`, `fix_ci`, `cleanup`).
-- **Note on terminal continuation:** Until automatic terminal continuation (#372) lands, a terminal-mode step pauses the flow after spawning the terminal; once the user finishes in the terminal, advance the remaining steps via `workagent flow run --resume <flow_id> --from-step <idx+1>`.
+- **Terminal continuation:** Wrapped terminal steps (`workagent _terminal-wrap`) wait on their completion sentinel and advance automatically once the user exits the terminal; if a terminal/manual step pauses without auto-continuation, advance it via `workagent flow run --resume <flow_id> --mark-step-done` (or `--from-step <idx+1>`).
 
 ### B. Flow-Level or Single-Command Selection
-- `--harness <name>` — coding harness name (discover configured defaults via `workagent config show --json`; e.g. `agy`, `omp`, `claude`, `codex`, `gemini_web`).
+- `--harness <name>` — coding harness name (discover configured defaults via `workagent config show --json`; supported: `agy`, `omp`, `gmd`).
 - `--run-mode <preview|headless|acp|terminal>` (or shorthand `--acp`, `--launch`/`-L`, `--terminal`; `--launch` and `--terminal` are mutually exclusive).
 - `--model <id>` — model ID (ACP-discovered or passed through when supported by the harness).
 - `--effort <level>` — effort level (only pass when supported by the chosen model/harness; verify with `--dry-run`).
@@ -129,6 +135,7 @@ workagent flow run workagent_start_to_cleanup OWNER/REPO#123 \
 
 **Harness selection guidelines:**
 - Always verify the resolved per-step harness/model/run_mode chain with `--dry-run --json` before launching.
+- For the `agy` harness, stay within `neon`/`helium` models (`gemini-4-neon`, `gemini-helium`) and avoid `high` effort (`low`/`medium` only) unless explicitly requested.
 - Avoid passing `--effort` to models that do not support effort levels (check ACP/config capabilities first).
 - Use `plan: true` + `run_mode: "terminal"` on `start` for architectural issues that require interactive brainstorming/grilling so the spec & plan PR is approved and merged before launching the implementation wave.
 - Group independent issues into parallel waves, and fast-forward `main` (`git pull --ff-only` / `workagent repo pull`) before launching dependent downstream waves.
