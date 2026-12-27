@@ -1357,8 +1357,9 @@ def flow_run(
                                             failure_phase="post_execution",
                                         ) from None
                             elif kind in ("review", "fix_comments") and key:
-                                _rev_wt = wt_path or str(((store.load_links().get(key, {}) or {}).get("worktree", "")) or "")
-                                if _rev_wt:
+                                _rev_link = store.load_links().get(key)
+                                _rev_wt = wt_path or str(((_rev_link or {}).get("worktree", "")) or "")
+                                if _rev_link and _rev_wt:
                                     try:
                                         from . import cli_review as _cr
                                         _cr._mark_reviewed(key, _rev_wt)

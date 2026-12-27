@@ -801,3 +801,92 @@ def test_flow_resume_review_restores_reviewed_marker(monkeypatch, tmp_path):
     assert res.exit_code == 0, res.output
     assert len(adhoc_calls) == 1
     assert store.load_links()["k1"].get("reviewed") is True
+
+
+def test_flow_resume_paused_cleanup_does_not_short_circuit(monkeypatch, tmp_path):
+    """Resuming a paused cleanup step with a resumable session must re-run cleanup (#409)."""
+    from typer.testing import CliRunner
+    from workagent import cli_flow, cli_flow_run, cli as cli_mod, store, store_sqlite as sq
+
+    steps = [
+        {"kind": "start", "config": {}},
+        {"kind": "cleanup", "config": {}},
+    ]
+    db, wt, transcript = _seed_flow_env(tmp_path, steps, template_label="t_cleanup_paused")
+    flow = store.create_flow(
+        template_label="t_cleanup_paused",
+        worktree_ref="k1",
+        repo_snapshot={"repo": "r", "launch_ref": "k1"},
+        effective_steps=steps,
+    )
+    prev = sq.insert_run(
+        db, "cleanup", ["k1"], 2, state="finished", worktree_ref="k1",
+        harness_name="gmd", session_type="cleanup", flow_id=flow["id"],
+        step_index=1, file_path=str(transcript),
+        attempt_number=1, failure_phase="",
+    )
+    store.update_flow(
+        flow["id"], status="paused", current_step=1,
+        step_results=[
+            {"kind": "start", "status": "ok", "detail": "started"},
+            {"kind": "cleanup", "status": "paused", "detail": "paused", "run_id": f"db-{prev}"},
+        ],
+    )
+    monkeypatch.setattr(cli_flow, "_resolve_ref", lambda ref, **k: ("k1", {"worktree": str(wt), "branch": "feat/x", "repo": "r"}, None))
+    adhoc_calls: list[dict] = []
+    monkeypatch.setattr(cli_flow_run, "_invoke_resume_adhoc", lambda refs, **kw: adhoc_calls.append({"refs": refs, **kw}))
+    cleanup_calls: list[str] = []
+    monkeypatch.setattr(
+        cli_flow, "_run_cleanup_step",
+        lambda key, cfg, json_out: (cleanup_calls.append(key), {"key": key, "status": "cleaned"})[1],
+    )
+    monkeypatch.setattr(cli_flow, "_tag_flow_run", lambda *a, **k: None)
+
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, ["flow", "run", "--resume", str(flow["id"]), "--json"])
+    assert res.exit_code == 0, res.output
+    assert adhoc_calls == []
+    assert cleanup_calls == ["k1"]
+    newest = sq.latest_step_run(db, flow["id"], step_index=1)
+    assert newest is not None
+    assert newest["retry_of_run_id"] == prev
+    assert newest["continued_from_run_id"] is None
+
+
+def test_flow_resume_review_exit_zero_restores_reviewed_marker(monkeypatch, tmp_path):
+    """_invoke_resume_adhoc raising typer.Exit(0) still restores the reviewed marker (#409)."""
+    import typer
+    from typer.testing import CliRunner
+    from workagent import cli_flow, cli_flow_run, cli as cli_mod, store, store_sqlite as sq
+
+    steps = [{"kind": "review", "config": {"then_fix_comments": True}}]
+    db, wt, transcript = _seed_flow_env(tmp_path, steps, template_label="t_review_exit0")
+    flow = store.create_flow(
+        template_label="t_review_exit0",
+        worktree_ref="k1",
+        repo_snapshot={"repo": "r", "launch_ref": "k1"},
+        effective_steps=steps,
+    )
+    prev = sq.insert_run(
+        db, "review", ["k1"], 1, state="failed", worktree_ref="k1",
+        harness_name="agy", session_type="review", flow_id=flow["id"],
+        step_index=0, file_path=str(transcript),
+        attempt_number=1, failure_phase="harness",
+    )
+    store.update_flow(
+        flow["id"], status="failed", current_step=0,
+        step_results=[{"kind": "review", "status": "failed", "detail": "boom", "run_id": f"db-{prev}"}],
+    )
+    monkeypatch.setattr(cli_flow, "_resolve_ref", lambda ref, **k: ("k1", {"worktree": str(wt), "branch": "feat/x", "repo": "r"}, None))
+
+    def _raise_exit0(refs, **kw):
+        raise typer.Exit(0)
+
+    monkeypatch.setattr(cli_flow_run, "_invoke_resume_adhoc", _raise_exit0)
+    monkeypatch.setattr(cli_flow, "_tag_flow_run", lambda *a, **k: None)
+
+    assert not store.load_links()["k1"].get("reviewed")
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, ["flow", "run", "--resume", str(flow["id"]), "--json"])
+    assert res.exit_code == 0, res.output
+    assert store.load_links()["k1"].get("reviewed") is True

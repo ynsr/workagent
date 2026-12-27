@@ -212,3 +212,33 @@ def test_enrich_flows_composite_step_fallback_from_step_results(tmp_path):
         "failed_run_id": f"db-{r1}",
         "can_fresh_retry": False,
     }
+
+
+def test_enrich_flows_paused_composite_step_is_retry_step(tmp_path):
+    """Paused composite steps with resumable sessions also report retry_step (#409)."""
+    db = tmp_path / "state.db"
+    sq.init_db(db)
+    transcript = tmp_path / "c3.jsonl"
+    transcript.write_text('{"t":"sync"}\n')
+
+    flow = sf.create_flow(
+        db, template_label="t_paused_cleanup", worktree_ref="",
+        effective_steps=[{"kind": "cleanup"}],
+    )
+    fid = flow["id"]
+    sf.update_flow(
+        db, fid, status="paused", current_step=0,
+        step_results=[{"kind": "cleanup", "status": "paused", "detail": "paused"}],
+    )
+    r0 = sq.insert_run(
+        db, "cleanup", ["X"], 2, state="finished", flow_id=fid, step_index=0,
+        session_type="cleanup", file_path=str(transcript), failure_phase="",
+    )
+    enriched = sf.enrich_flows_with_runs(db, [sf.get_flow(db, fid, include_deleted_worktrees=True)])[0]
+    assert enriched["recovery"] == {
+        "mode": "retry_step",
+        "step_index": 0,
+        "phase": "",
+        "failed_run_id": f"db-{r0}",
+        "can_fresh_retry": False,
+    }
