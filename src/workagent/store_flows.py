@@ -24,6 +24,13 @@ STEP_KINDS = ("start", "review", "fix_comments", "sync", "action",
 #: Step kinds that support harness/model/effort configuration.
 HARNESS_STEP_KINDS = ("start", "review", "fix_comments", "sync", "action",
                       "prodtest_plan", "fix_ci", "prodtest_run")
+#: Composite/multi-phase step kinds where a harness invocation (if any) is only
+#: an internal sub-phase rather than the entire step. Resuming these via
+#: ``resume_session_mode`` would short-circuit their remaining deterministic
+#: phases (e.g. cleanup test verification, PR merge, issue close, and worktree
+#: removal; release orchestration; or multi-plan prodtest_run rollup), so
+#: ``flow run --resume`` must re-run the step itself (#409).
+COMPOSITE_STEP_KINDS = ("cleanup", "release", "prodtest_run", "rollback", "install")
 
 
 def is_flow_default_step(config: dict | None) -> bool:
@@ -674,6 +681,30 @@ def has_resumable_session(run_row: dict | None) -> bool:
     return False
 
 
+def _step_kind_at(flow: dict, step_index: int, raw_results: list) -> str:
+    """Resolve the step kind at *step_index* from effective_steps or step_results."""
+    if step_index < 0:
+        return ""
+    eff = flow.get("effective_steps")
+    if isinstance(eff, str):
+        try:
+            eff = json.loads(eff)
+        except Exception:
+            eff = None
+    if isinstance(eff, list) and step_index < len(eff) and isinstance(eff[step_index], dict):
+        kind = str(eff[step_index].get("kind") or "")
+        if kind:
+            return kind
+    if isinstance(raw_results, list):
+        non_hook = [
+            r for r in raw_results
+            if isinstance(r, dict) and r.get("kind") not in ("pre_execution", "post_execution")
+        ]
+        if step_index < len(non_hook):
+            return str(non_hook[step_index].get("kind") or "")
+    return ""
+
+
 def _derive_flow_recovery(flow: dict, attempts: dict[str, list[dict]]) -> dict | None:
     """Derive the recommended recovery action for a failed or paused flow."""
     status = str(flow.get("status") or "")
@@ -711,8 +742,10 @@ def _derive_flow_recovery(flow: dict, attempts: dict[str, list[dict]]) -> dict |
     last = step_list[-1]
     phase = str(last.get("failure_phase") or "")
     resumable = bool(last.get("resumable"))
+    step_kind = _step_kind_at(flow, cur_step, raw_results)
     can_resume = (
         resumable
+        and step_kind not in COMPOSITE_STEP_KINDS
         and (
             (status == "failed" and phase == "harness")
             or (status == "paused" and phase in ("", "harness"))

@@ -644,3 +644,160 @@ def test_flow_single_start_deferred_pre_execution_resume_does_not_rerun_start(mo
     assert hook_calls == ["pre-execution", "pre-execution"]
     h2 = sq.latest_step_run(db, fid, session_type="flow_pre_execution")
     assert h2 is not None and h2["attempt_number"] == 2 and h2["state"] == "finished"
+
+
+def test_flow_resume_cleanup_harness_failure_does_not_short_circuit(monkeypatch, tmp_path):
+    """Resuming a failed cleanup step with a resumable harness sub-phase must run cleanup (#409)."""
+    from typer.testing import CliRunner
+    from workagent import cli_flow, cli_flow_run, cli as cli_mod, store, store_sqlite as sq
+
+    steps = [
+        {"kind": "start", "config": {}},
+        {"kind": "cleanup", "config": {"run_tests": True, "auto_fix_tests": True, "auto_sync": True}},
+        {"kind": "install", "config": {}},
+    ]
+    db, wt, transcript = _seed_flow_env(tmp_path, steps, template_label="t_cleanup_resume")
+    flow = store.create_flow(
+        template_label="t_cleanup_resume",
+        worktree_ref="k1",
+        repo_snapshot={"repo": "r", "launch_ref": "gh:org/r#406"},
+        effective_steps=steps,
+    )
+    r0 = sq.insert_run(
+        db, "start", ["k1"], 0, state="finished", worktree_ref="k1",
+        harness_name="gmd", session_type="start", flow_id=flow["id"],
+        step_index=0, attempt_number=1,
+    )
+    prev = sq.insert_run(
+        db, "cleanup", ["k1"], 13, state="failed", worktree_ref="k1",
+        harness_name="gmd", session_type="cleanup", flow_id=flow["id"],
+        step_index=1, file_path=str(transcript),
+        metadata={"chat_url": "https://gemini.google.com/app/deadbeef"},
+        attempt_number=1, failure_phase="harness",
+    )
+    store.update_flow(
+        flow["id"], status="failed", current_step=1,
+        step_results=[
+            {"kind": "start", "status": "ok", "detail": "started", "run_id": f"db-{r0}"},
+            {"kind": "cleanup", "status": "failed", "detail": "auto_sync GATE_MISMATCH", "run_id": f"db-{prev}"},
+        ],
+    )
+    monkeypatch.setattr(cli_flow, "_resolve_ref", lambda ref, **k: ("k1", {"worktree": str(wt), "branch": "feat/x", "repo": "r"}, None))
+    adhoc_calls: list[dict] = []
+    monkeypatch.setattr(cli_flow_run, "_invoke_resume_adhoc", lambda refs, **kw: adhoc_calls.append({"refs": refs, **kw}))
+    cleanup_calls: list[str] = []
+    monkeypatch.setattr(
+        cli_flow, "_run_cleanup_step",
+        lambda key, cfg, json_out: (cleanup_calls.append(key), {"key": key, "status": "cleaned"})[1],
+    )
+    install_calls: list[dict] = []
+    monkeypatch.setattr(
+        cli_flow, "_run_install_step",
+        lambda snap, cfg, json_out: (install_calls.append(snap), {"status": "installed"})[1],
+    )
+    monkeypatch.setattr(cli_flow, "_tag_flow_run", lambda *a, **k: None)
+
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, ["flow", "run", "--resume", str(flow["id"]), "--json"])
+    assert res.exit_code == 0, res.output
+    assert adhoc_calls == [], "cleanup must not short-circuit via _invoke_resume_adhoc"
+    assert cleanup_calls == ["k1"], "cleanup step must execute its merge/teardown logic on resume"
+    assert len(install_calls) == 1
+
+    updated = store.get_flow(flow["id"], include_deleted_worktrees=True)
+    assert updated is not None
+    assert updated["status"] == "done"
+    newest = sq.latest_step_run(db, flow["id"], step_index=1)
+    assert newest is not None
+    assert newest["retry_of_run_id"] == prev
+    assert newest["continued_from_run_id"] is None
+    assert newest["attempt_number"] == 2
+
+
+def test_flow_resume_prodtest_run_harness_failure_does_not_short_circuit(monkeypatch, tmp_path):
+    """Resuming a failed prodtest_run step with a resumable session re-runs prodtest_run (#409)."""
+    from typer.testing import CliRunner
+    from workagent import cli_flow, cli_flow_run, cli as cli_mod, store, store_sqlite as sq
+
+    steps = [
+        {"kind": "cleanup", "config": {}},
+        {"kind": "release", "config": {}},
+        {"kind": "prodtest_run", "config": {}},
+    ]
+    db, wt, transcript = _seed_flow_env(tmp_path, steps, template_label="t_pt_resume")
+    flow = store.create_flow(
+        template_label="t_pt_resume",
+        worktree_ref="k1",
+        repo_snapshot={"repo": "r", "launch_ref": "k1"},
+        effective_steps=steps,
+    )
+    prev = sq.insert_run(
+        db, "prodtest", ["run", "--repo", "r"], 1, state="failed", worktree_ref="k1",
+        harness_name="agy", session_type="prodtest_run", flow_id=flow["id"],
+        step_index=2, file_path=str(transcript),
+        attempt_number=1, failure_phase="harness",
+    )
+    store.update_flow(
+        flow["id"], status="failed", current_step=2,
+        step_results=[
+            {"kind": "cleanup", "status": "ok", "detail": "cleaned"},
+            {"kind": "release", "status": "ok", "detail": "released"},
+            {"kind": "prodtest_run", "status": "failed", "detail": "plan failed", "run_id": f"db-{prev}"},
+        ],
+    )
+    monkeypatch.setattr(cli_flow, "_resolve_ref", lambda ref, **k: ("k1", {"worktree": str(wt), "branch": "feat/x", "repo": "r"}, None))
+    adhoc_calls: list[dict] = []
+    monkeypatch.setattr(cli_flow_run, "_invoke_resume_adhoc", lambda refs, **kw: adhoc_calls.append({"refs": refs, **kw}))
+    pt_calls: list[dict] = []
+    monkeypatch.setattr(
+        cli_flow, "_run_prodtest_run_step",
+        lambda snap, cfg, json_out: (pt_calls.append(snap), {"repo": "r", "status": "passed"})[1],
+    )
+    monkeypatch.setattr(cli_flow, "_tag_flow_run", lambda *a, **k: None)
+
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, ["flow", "run", "--resume", str(flow["id"]), "--json"])
+    assert res.exit_code == 0, res.output
+    assert adhoc_calls == []
+    assert len(pt_calls) == 1
+    newest = sq.latest_step_run(db, flow["id"], step_index=2)
+    assert newest is not None
+    assert newest["retry_of_run_id"] == prev
+    assert newest["continued_from_run_id"] is None
+    assert newest["attempt_number"] == 2
+
+
+def test_flow_resume_review_restores_reviewed_marker(monkeypatch, tmp_path):
+    """Resuming a review step via resume_session_mode restores the reviewed marker (#409)."""
+    from typer.testing import CliRunner
+    from workagent import cli_flow, cli_flow_run, cli as cli_mod, store, store_sqlite as sq
+
+    steps = [{"kind": "review", "config": {"then_fix_comments": True}}]
+    db, wt, transcript = _seed_flow_env(tmp_path, steps, template_label="t_review_mark")
+    flow = store.create_flow(
+        template_label="t_review_mark",
+        worktree_ref="k1",
+        repo_snapshot={"repo": "r", "launch_ref": "k1"},
+        effective_steps=steps,
+    )
+    prev = sq.insert_run(
+        db, "review", ["k1"], 1, state="failed", worktree_ref="k1",
+        harness_name="agy", session_type="review", flow_id=flow["id"],
+        step_index=0, file_path=str(transcript),
+        attempt_number=1, failure_phase="harness",
+    )
+    store.update_flow(
+        flow["id"], status="failed", current_step=0,
+        step_results=[{"kind": "review", "status": "failed", "detail": "boom", "run_id": f"db-{prev}"}],
+    )
+    monkeypatch.setattr(cli_flow, "_resolve_ref", lambda ref, **k: ("k1", {"worktree": str(wt), "branch": "feat/x", "repo": "r"}, None))
+    adhoc_calls: list[dict] = []
+    monkeypatch.setattr(cli_flow_run, "_invoke_resume_adhoc", lambda refs, **kw: adhoc_calls.append({"refs": refs, **kw}))
+    monkeypatch.setattr(cli_flow, "_tag_flow_run", lambda *a, **k: None)
+
+    assert not store.load_links()["k1"].get("reviewed")
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, ["flow", "run", "--resume", str(flow["id"]), "--json"])
+    assert res.exit_code == 0, res.output
+    assert len(adhoc_calls) == 1
+    assert store.load_links()["k1"].get("reviewed") is True

@@ -149,3 +149,66 @@ def test_enrich_flows_post_execution_failure_recovery(tmp_path):
         "failed_run_id": f"db-{hook}",
         "can_fresh_retry": False,
     }
+
+
+def test_enrich_flows_composite_step_harness_failure_is_retry_step(tmp_path):
+    """Composite steps (cleanup, release, prodtest_run) never recommend resume_session (#409)."""
+    db = tmp_path / "state.db"
+    sq.init_db(db)
+    transcript = tmp_path / "c.jsonl"
+    transcript.write_text('{"t":"sync"}\n')
+
+    for kind in ("cleanup", "release", "prodtest_run"):
+        flow = sf.create_flow(
+            db, template_label=f"t_{kind}", worktree_ref="",
+            effective_steps=[{"kind": kind}],
+        )
+        fid = flow["id"]
+        sf.update_flow(
+            db, fid, status="failed", current_step=0,
+            step_results=[{"kind": kind, "status": "failed", "detail": "harness failed"}],
+        )
+        r0 = sq.insert_run(
+            db, kind, ["X"], 13, state="failed", flow_id=fid, step_index=0,
+            session_type=kind, file_path=str(transcript), failure_phase="harness",
+            metadata={"chat_url": "https://gemini.google.com/app/abc"},
+        )
+        enriched = sf.enrich_flows_with_runs(db, [sf.get_flow(db, fid, include_deleted_worktrees=True)])[0]
+        assert enriched["step_attempts"]["0"][0]["resumable"] is True
+        assert enriched["recovery"] == {
+            "mode": "retry_step",
+            "step_index": 0,
+            "phase": "harness",
+            "failed_run_id": f"db-{r0}",
+            "can_fresh_retry": False,
+        }
+
+
+def test_enrich_flows_composite_step_fallback_from_step_results(tmp_path):
+    """Fallback to step_results when effective_steps is unset (#409)."""
+    db = tmp_path / "state.db"
+    sq.init_db(db)
+    transcript = tmp_path / "c2.jsonl"
+    transcript.write_text('{"t":"sync"}\n')
+
+    flow = sf.create_flow(db, template_label="t_legacy", worktree_ref="")
+    fid = flow["id"]
+    sf.update_flow(
+        db, fid, status="failed", current_step=1,
+        step_results=[
+            {"kind": "start", "status": "ok", "detail": "started"},
+            {"kind": "cleanup", "status": "failed", "detail": "auto_sync failed"},
+        ],
+    )
+    r1 = sq.insert_run(
+        db, "cleanup", ["X"], 13, state="failed", flow_id=fid, step_index=1,
+        session_type="cleanup", file_path=str(transcript), failure_phase="harness",
+    )
+    enriched = sf.enrich_flows_with_runs(db, [sf.get_flow(db, fid, include_deleted_worktrees=True)])[0]
+    assert enriched["recovery"] == {
+        "mode": "retry_step",
+        "step_index": 1,
+        "phase": "harness",
+        "failed_run_id": f"db-{r1}",
+        "can_fresh_retry": False,
+    }
