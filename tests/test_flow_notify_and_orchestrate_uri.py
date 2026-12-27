@@ -864,3 +864,57 @@ def test_resolve_flow_pr_url_includes_inactive_worktree_and_failed_step_uses_ent
         error="  \n  first   line\nsecond line",
     )
     assert summary == "flow #7 (github:ynsr/workagent#399) [review (step 1)] failed (exit 1): first line"
+
+
+def test_flow_notify_discovers_prior_notification_and_recent_orchestrate_uri(isolated_config, monkeypatch):
+    from workagent import store, store_sqlite as sq
+
+    db = sq.db_path()
+    sq.init_db(db)
+    events: list[dict] = []
+    monkeypatch.delenv("WORKAGENT_PIPELINE_ID", raising=False)
+    monkeypatch.setenv("WORKAGENT_AUTO_ORCHESTRATOR_HARNESS", "gmd")
+    monkeypatch.setattr(
+        "workagent.notify_service.dispatch_notification_async",
+        lambda **kw: events.append(kw) or {"id": 99, "status": "pending"},
+    )
+    monkeypatch.setattr(
+        "workagent.notify_service.mint_orchestrator_uri",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not mint when existing URI is discoverable")),
+    )
+
+    # Flow 1: no notify_orchestrator_uri in repo_snapshot, but prior notification exists for this flow
+    flow1 = store.create_flow(template_label="tpl", worktree_ref="", repo_snapshot={"repo": "workagent"})
+    fid1 = flow1["id"]
+    prior_uri = "gmd://chat/https://gemini.google.com/app/38db21f0ea8c0929"
+    store.create_notification(
+        source="engine",
+        event="failed",
+        uri=prior_uri,
+        harness="gmd",
+        flow_id=fid1,
+        status="sent",
+    )
+    res1 = cfr._maybe_emit_flow_notification(fid1, event="failed", error="cleanup failed")
+    assert res1 is not None
+    assert events[-1]["uri"] == prior_uri
+    assert store.get_flow(fid1, include_deleted_worktrees=True)["repo_snapshot"]["notify_orchestrator_uri"] == prior_uri
+
+    # Flow 2: no prior notification, falls back to recent matching-harness orchestrate run
+    orch_url = "https://gemini.google.com/app/active-orch-chat"
+    sq.insert_run(
+        db,
+        "orchestrate",
+        [],
+        None,
+        harness_name="gmd",
+        metadata={"chat_url": orch_url, "repos": ["workagent"]},
+        state="running",
+    )
+    flow2 = store.create_flow(template_label="tpl", worktree_ref="", repo_snapshot={"repo": "workagent"})
+    fid2 = flow2["id"]
+    res2 = cfr._maybe_emit_flow_notification(fid2, event="failed", error="start failed")
+    assert res2 is not None
+    expected_orch_uri = f"gmd://chat/{orch_url}"
+    assert events[-1]["uri"] == expected_orch_uri
+    assert store.get_flow(fid2, include_deleted_worktrees=True)["repo_snapshot"]["notify_orchestrator_uri"] == expected_orch_uri

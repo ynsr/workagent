@@ -703,10 +703,114 @@ def mint_orchestrator_uri(
     return ""
 
 
+def _discover_prior_notification_uri(
+    *,
+    flow_id: int | None = None,
+    pipeline_id: str = "",
+) -> str:
+    """Find the most recent valid orchestrator URI already recorded for this flow/pipeline."""
+    pid = (pipeline_id or "").strip()
+    fid = int(flow_id) if flow_id and int(flow_id) > 0 else None
+    if not pid and fid is None:
+        return ""
+    try:
+        rows = (
+            store.list_notifications(pipeline_id=pid, limit=20)
+            if pid
+            else store.list_notifications(flow_id=fid, limit=20)
+        )
+    except Exception:
+        return ""
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        raw = str(row.get("uri") or "").strip()
+        if not raw:
+            continue
+        try:
+            return parse_orchestrator_uri(raw).canonical
+        except OrchestratorUriError:
+            continue
+    return ""
+
+
+def _discover_recent_orchestrate_run_uri(
+    *,
+    harness: str = "",
+    repo_entries: list[tuple[str, str]] | None = None,
+    limit: int = 20,
+) -> str:
+    """Find the latest matching-harness `orchestrate` run with a valid orchestrator URI."""
+    from . import store_sqlite as sq
+
+    db = sq.db_path()
+    if not db.exists():
+        return ""
+    norm_harness = (harness or "").strip().lower()
+    clauses = ["command = 'orchestrate'", "COALESCE(state, '') != 'preview'"]
+    params: list[Any] = []
+    if norm_harness:
+        clauses.append("LOWER(COALESCE(harness_name, '')) = ?")
+        params.append(norm_harness)
+    params.append(max(1, int(limit)))
+    try:
+        conn = sq.connect(db)
+        try:
+            rows = conn.execute(
+                f"SELECT id, metadata FROM runs WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT ?",
+                params,
+            ).fetchall()
+        finally:
+            conn.close()
+    except Exception:
+        return ""
+    if not rows:
+        return ""
+
+    target_repos = {name for name, _ in _normalize_repo_entries(repo_entries) if name}
+    candidates: list[int] = []
+    for row in rows:
+        rid = int(row[0])
+        raw_meta = row[1]
+        meta: dict[str, Any] = {}
+        if isinstance(raw_meta, str) and raw_meta.strip():
+            try:
+                parsed = json.loads(raw_meta)
+                if isinstance(parsed, dict):
+                    meta = parsed
+            except (ValueError, TypeError):
+                meta = {}
+        elif isinstance(raw_meta, dict):
+            meta = raw_meta
+        run_repos = meta.get("repos")
+        run_repo_set = (
+            {str(r).strip() for r in run_repos if str(r).strip()}
+            if isinstance(run_repos, list)
+            else set()
+        )
+        if not target_repos or not run_repo_set or (target_repos & run_repo_set):
+            candidates.append(rid)
+
+    for rid in candidates:
+        try:
+            resolved = resolve_orchestrator_uri_from_run(rid) or ""
+        except Exception:
+            resolved = ""
+        if not resolved:
+            continue
+        try:
+            return parse_orchestrator_uri(resolved).canonical
+        except OrchestratorUriError:
+            continue
+    return ""
+
+
 def resolve_or_auto_mint_orchestrator_uri(
     *,
     existing_uri: str = "",
     parent_run_id: int | None = None,
+    flow_id: int | None = None,
+    pipeline_id: str = "",
     event: str,
     enabled_events: set[str] | frozenset[str],
     scope: str,
@@ -717,29 +821,46 @@ def resolve_or_auto_mint_orchestrator_uri(
     persist_fn: Callable[[str], None] | None = None,
     mint_fn: Callable[..., str] | None = None,
 ) -> str:
-    """Resolve an existing/parent orchestrator URI or lazily mint one on failure/gate."""
+    """Resolve an existing/parent/prior orchestrator URI or lazily mint one on failure/gate."""
     if event not in enabled_events:
         return ""
     cur = (existing_uri or "").strip()
     if cur:
         return cur
+
+    def _persist_and_return(resolved_uri: str) -> str:
+        if persist_fn is not None:
+            try:
+                persist_fn(resolved_uri)
+            except Exception:
+                pass
+        return resolved_uri
+
     if parent_run_id:
         try:
             resolved = resolve_orchestrator_uri_from_run(int(parent_run_id)) or ""
         except Exception:
             resolved = ""
         if resolved:
-            if persist_fn is not None:
-                try:
-                    persist_fn(resolved)
-                except Exception:
-                    pass
-            return resolved
+            return _persist_and_return(resolved)
+
+    prior_uri = _discover_prior_notification_uri(flow_id=flow_id, pipeline_id=pipeline_id)
+    if prior_uri:
+        return _persist_and_return(prior_uri)
+
     if event not in AUTO_MINT_EVENTS:
         return ""
     harness = (auto_harness if auto_harness is not None else store.auto_orchestrator_harness()).strip().lower()
     if not harness:
         return ""
+
+    recent_orch_uri = _discover_recent_orchestrate_run_uri(
+        harness=harness,
+        repo_entries=repo_entries,
+    )
+    if recent_orch_uri:
+        return _persist_and_return(recent_orch_uri)
+
     fn = mint_fn or mint_orchestrator_uri
     mint_kwargs = _mint_call_kwargs(
         fn,
@@ -758,12 +879,7 @@ def resolve_or_auto_mint_orchestrator_uri(
         canonical = parse_orchestrator_uri(raw).canonical
     except OrchestratorUriError:
         return ""
-    if persist_fn is not None:
-        try:
-            persist_fn(canonical)
-        except Exception:
-            pass
-    return canonical
+    return _persist_and_return(canonical)
 
 
 def emit_pipeline_notification(
@@ -808,6 +924,7 @@ def emit_pipeline_notification(
     uri = resolve_or_auto_mint_orchestrator_uri(
         existing_uri=str(detail.get("notify_orchestrator_uri") or ""),
         parent_run_id=parent_rid,
+        pipeline_id=pipeline_id,
         event=event,
         enabled_events=enabled,
         scope=f"pipeline-{pipeline_id or 'unknown'}",

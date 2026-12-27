@@ -890,6 +890,142 @@ def test_resume_repairs_empty_repo_snapshot(monkeypatch):
     assert updates.get("repo_snapshot", {}).get("repo") == "r"
 
 
+def test_resume_repairs_repo_snapshot_preserving_existing_keys(monkeypatch):
+    """Resume repo_snapshot repair must merge instead of wiping notify_orchestrator_uri / last_release."""
+    from typer.testing import CliRunner
+    import workagent.cli  # noqa: F401
+    import workagent.cli_flow as cli_mod
+
+    tpl = {"label": "cr", "name": "CR", "steps": [{"kind": "sync"}, {"kind": "cleanup"}, {"kind": "release"}]}
+    monkeypatch.setattr("workagent.store.get_template", lambda l: tpl)
+    existing_uri = "gmd://chat/https://gemini.google.com/app/38db21f0ea8c0929"
+    last_release = {"pinned_sha": "deadbeef", "old_tip": "cafebabe", "mr_url": "", "released_issues": []}
+    existing = {
+        "id": 492,
+        "template_label": "cr",
+        "worktree_ref": "wt-1",
+        "repo_snapshot": {
+            "launch_ref": "wt-1",
+            "notify_orchestrator_uri": existing_uri,
+            "last_release": last_release,
+        },
+        "status": "failed",
+        "current_step": 2,
+        "step_results": [{"kind": "sync", "status": "ok"}, {"kind": "cleanup", "status": "ok"}],
+    }
+    updates: dict = {}
+    monkeypatch.setattr("workagent.store.update_flow", lambda fid, **f: updates.update(f) or {"id": fid, **f})
+    monkeypatch.setattr("workagent.store.get_flow", lambda fid, **k: {**existing, **updates})
+    monkeypatch.setattr(
+        cli_mod,
+        "_resolve_ref",
+        lambda ref: ("wt-1", {"repo": "r", "worktree": "/tmp/wt", "branch": "b"}, None),
+    )
+    monkeypatch.setattr("workagent.store.load_links", lambda **k: {"wt-1": {"repo": "r"}})
+    monkeypatch.setattr("workagent.store.load_repos", lambda: {"r": {"default_branch": "main", "release_branch": "rel"}})
+    seen: dict = {}
+    monkeypatch.setattr(cli_mod, "_run_release_step", lambda snap, *a, **k: seen.update(snap) or {"status": "released"})
+
+    runner = CliRunner()
+    res = runner.invoke(cli_mod.app, ["flow", "run", "--resume", "492", "--from-step", "2", "--json"])
+    assert res.exit_code == 0, res.output
+    snap = updates.get("repo_snapshot", {})
+    assert snap["repo"] == "r"
+    assert snap["launch_ref"] == "wt-1"
+    assert snap["default_branch"] == "main"
+    assert snap["release_branch"] == "rel"
+    assert snap["notify_orchestrator_uri"] == existing_uri
+    assert snap["last_release"] == last_release
+    assert seen["notify_orchestrator_uri"] == existing_uri
+    assert seen["last_release"] == last_release
+
+
+def test_start_step_backfills_repo_snapshot_preserving_existing_keys(monkeypatch, tmp_path):
+    """Post-start repo_snapshot backfill (regular and terminal continuation) must preserve existing keys."""
+    from typer.testing import CliRunner
+    import workagent.cli  # noqa: F401
+    import workagent.cli_flow as cli_mod
+    import workagent.cli_flow_run as cfr
+
+    existing_uri = "gmd://chat/https://gemini.google.com/app/preserve-after-start"
+    last_release = {"pinned_sha": "1111aaaa"}
+
+    for terminal_mode in (False, True):
+        tpl = {"label": "st", "name": "ST", "steps": [{"kind": "start"}]}
+        monkeypatch.setattr("workagent.store.get_template", lambda l, _t=tpl: _t)
+        state = {
+            "id": 700 + int(terminal_mode),
+            "template_label": "st",
+            "worktree_ref": "",
+            "repo_snapshot": {
+                "launch_ref": "gh:org/r#408",
+                "notify_orchestrator_uri": existing_uri,
+                "last_release": last_release,
+            },
+            "status": "failed",
+            "current_step": 0,
+            "step_results": [],
+        }
+
+        def _fake_update(fid, _s=state, **fields):
+            _s.update(fields)
+            return dict(_s)
+
+        monkeypatch.setattr("workagent.store.update_flow", _fake_update)
+        monkeypatch.setattr("workagent.store.get_flow", lambda fid, _s=state, **k: dict(_s))
+        monkeypatch.setattr("workagent.store.load_repos", lambda: {"r": {"default_branch": "main", "release_branch": "rel"}})
+
+        resolved_after = ("gh:org/r#408", {"repo": "r", "worktree": str(tmp_path), "branch": "408--fix"})
+        call_count = {"n": 0}
+
+        def _fake_resolve(ref, **kw):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                return "", {}, {"kind": "issue", "repo": ""}
+            return resolved_after[0], resolved_after[1], {"kind": "issue", "repo": "r"}
+
+        monkeypatch.setattr(cli_mod, "_resolve_ref", _fake_resolve)
+        monkeypatch.setattr(cfr, "_resolve_ref", _fake_resolve)
+        monkeypatch.setattr(
+            "workagent.store.load_links",
+            lambda **k: {"gh:org/r#408": {"repo": "r", "worktree": str(tmp_path), "branch": "408--fix"}}
+            if call_count["n"] > 1
+            else {},
+        )
+        if terminal_mode:
+            sentinel = tmp_path / "term.sentinel"
+            monkeypatch.setattr(
+                cli_mod,
+                "_run_start_step",
+                lambda *a, **k: {"preview": True, "terminal_wrapped": True, "sentinel_path": str(sentinel), "command": "start"},
+            )
+            monkeypatch.setattr(
+                "workagent.flow_terminal.wait_for_terminal_step",
+                lambda p: {"state": "ok", "continue": True},
+            )
+        else:
+            monkeypatch.setattr(
+                cli_mod,
+                "_run_start_step",
+                lambda *a, **k: {"status": "ok", "key": "gh:org/r#408"},
+            )
+            monkeypatch.setattr(
+                "workagent.store.load_links",
+                lambda **k: {"gh:org/r#408": {"repo": "r", "worktree": str(tmp_path), "branch": "408--fix"}},
+            )
+
+        runner = CliRunner()
+        res = runner.invoke(cli_mod.app, ["flow", "run", "--resume", str(state["id"]), "--json"])
+        assert res.exit_code == 0, res.output
+        snap = state["repo_snapshot"]
+        assert snap["repo"] == "r"
+        assert snap["launch_ref"] == "gh:org/r#408"
+        assert snap["default_branch"] == "main"
+        assert snap["release_branch"] == "rel"
+        assert snap["notify_orchestrator_uri"] == existing_uri
+        assert snap["last_release"] == last_release
+
+
 def test_template_add_display_flags(tmp_path, monkeypatch):
     from typer.testing import CliRunner
     import workagent.cli  # noqa: F401  (register commands)

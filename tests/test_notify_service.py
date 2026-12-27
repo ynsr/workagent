@@ -563,3 +563,179 @@ def test_pipeline_repo_context_unregistered_and_local_dir(isolated_config, monke
     entries_dir, ws_dir = _pipeline_repo_context({"items": [{"repo_key": str(local_dir)}]})
     assert entries_dir == [(str(local_dir), str(local_dir.resolve()))]
     assert ws_dir == str(local_dir.resolve())
+
+
+def test_resolve_or_auto_mint_discovers_prior_notification_uri_for_flow_and_pipeline(isolated_config):
+    from workagent import store
+    from workagent.notify_service import resolve_or_auto_mint_orchestrator_uri
+
+    mint_calls: list[tuple[str, str]] = []
+
+    def _forbid_mint(harness, *, scope):
+        mint_calls.append((harness, scope))
+        return f"gmd://chat/https://gemini.google.com/app/unexpected-{scope}"
+
+    # Seed an invalid notification (newest) and a valid prior notification (older) for flow 492
+    store.create_notification(
+        source="engine",
+        event="failed",
+        uri="gmd://chat/https://gemini.google.com/app/prior-flow-492",
+        harness="gmd",
+        flow_id=492,
+        status="sent",
+    )
+    store.create_notification(
+        source="engine",
+        event="failed",
+        uri="bogus://not-valid",
+        harness="gmd",
+        flow_id=492,
+        status="failed",
+    )
+
+    persisted_flow: list[str] = []
+    for ev in ("failed", "done"):
+        uri = resolve_or_auto_mint_orchestrator_uri(
+            flow_id=492,
+            event=ev,
+            enabled_events={"failed", "done"},
+            scope="flow-492",
+            auto_harness="gmd",
+            persist_fn=persisted_flow.append,
+            mint_fn=_forbid_mint,
+        )
+        assert uri == "gmd://chat/https://gemini.google.com/app/prior-flow-492"
+    assert persisted_flow == [
+        "gmd://chat/https://gemini.google.com/app/prior-flow-492",
+        "gmd://chat/https://gemini.google.com/app/prior-flow-492",
+    ]
+    assert mint_calls == []
+
+    # Same for pipeline_id
+    store.create_notification(
+        source="engine",
+        event="item_failed",
+        uri="agy://conversation/prior-pipe-7",
+        harness="agy",
+        pipeline_id="pipe_7",
+        status="sent",
+    )
+    persisted_pipe: list[str] = []
+    uri_pipe = resolve_or_auto_mint_orchestrator_uri(
+        pipeline_id="pipe_7",
+        event="failed",
+        enabled_events={"failed"},
+        scope="pipeline-pipe_7",
+        auto_harness="gmd",
+        persist_fn=persisted_pipe.append,
+        mint_fn=_forbid_mint,
+    )
+    assert uri_pipe == "agy://conversation/prior-pipe-7"
+    assert persisted_pipe == ["agy://conversation/prior-pipe-7"]
+    assert mint_calls == []
+
+
+def test_resolve_or_auto_mint_discovers_recent_orchestrate_run_uri_before_minting(isolated_config):
+    from workagent import store_sqlite as sq
+    from workagent.notify_service import resolve_or_auto_mint_orchestrator_uri
+
+    db = sq.db_path()
+    sq.init_db(db)
+
+    # Older orchestrate run scoped to workagent
+    sq.insert_run(
+        db,
+        "orchestrate",
+        [],
+        None,
+        harness_name="gmd",
+        metadata={"chat_url": "https://gemini.google.com/app/orch-workagent", "repos": ["workagent"]},
+        state="finished",
+    )
+    # Newer orchestrate run scoped to a different repo
+    sq.insert_run(
+        db,
+        "orchestrate",
+        [],
+        None,
+        harness_name="gmd",
+        metadata={"chat_url": "https://gemini.google.com/app/orch-other", "repos": ["other-repo"]},
+        state="running",
+    )
+    # Newest orchestrate run is preview-only — must be ignored
+    sq.insert_run(
+        db,
+        "orchestrate",
+        [],
+        None,
+        harness_name="gmd",
+        metadata={"chat_url": "https://gemini.google.com/app/orch-preview", "repos": ["workagent"]},
+        state="preview",
+    )
+
+    mint_calls: list[tuple[str, str]] = []
+
+    def _fake_mint(harness, *, scope):
+        mint_calls.append((harness, scope))
+        return f"omp://session/minted-{scope}"
+
+    # Prefers repo-matching orchestrate run over newer unrelated-repo run, skips preview, and persists
+    persisted: list[str] = []
+    uri = resolve_or_auto_mint_orchestrator_uri(
+        event="failed",
+        enabled_events={"failed", "done"},
+        scope="flow-501",
+        auto_harness="gmd",
+        repo_entries=[("workagent", "/repos/workagent")],
+        persist_fn=persisted.append,
+        mint_fn=_fake_mint,
+    )
+    assert uri == "gmd://chat/https://gemini.google.com/app/orch-workagent"
+    assert persisted == ["gmd://chat/https://gemini.google.com/app/orch-workagent"]
+    assert mint_calls == []
+
+    # Without repo filter, picks the newest non-preview matching-harness orchestrate run
+    uri_any = resolve_or_auto_mint_orchestrator_uri(
+        event="failed",
+        enabled_events={"failed"},
+        scope="flow-502",
+        auto_harness="gmd",
+        mint_fn=_fake_mint,
+    )
+    assert uri_any == "gmd://chat/https://gemini.google.com/app/orch-other"
+    assert mint_calls == []
+
+    # Never attaches an unrelated orchestrate run on done events
+    assert (
+        resolve_or_auto_mint_orchestrator_uri(
+            event="done",
+            enabled_events={"done", "failed"},
+            scope="flow-503",
+            auto_harness="gmd",
+            mint_fn=_fake_mint,
+        )
+        == ""
+    )
+
+    # Disjoint repo_entries must not reuse another repo's orchestrate run; falls through to mint_fn
+    minted_disjoint = resolve_or_auto_mint_orchestrator_uri(
+        event="failed",
+        enabled_events={"failed"},
+        scope="flow-505",
+        auto_harness="gmd",
+        repo_entries=[("unrelated-repo", "/repos/unrelated-repo")],
+        mint_fn=_fake_mint,
+    )
+    assert minted_disjoint == "omp://session/minted-flow-505"
+    assert mint_calls == [("gmd", "flow-505")]
+
+    # Mismatched harness falls back to mint_fn
+    minted = resolve_or_auto_mint_orchestrator_uri(
+        event="failed",
+        enabled_events={"failed"},
+        scope="flow-504",
+        auto_harness="omp",
+        mint_fn=_fake_mint,
+    )
+    assert minted == "omp://session/minted-flow-504"
+    assert mint_calls == [("gmd", "flow-505"), ("omp", "flow-504")]
