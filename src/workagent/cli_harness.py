@@ -732,7 +732,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                 None,
                 worktree_ref=wt_ref,
                 harness_name=harness_name,
-                initiator_command=result.get("command", harness_name),
+                initiator_command=_run_cmd,
                 prompt=prompt, file_path=session_path,
                 session_type=stype,
                 metadata=result.get("session_metadata"),

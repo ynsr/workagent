@@ -1231,6 +1231,10 @@ def flow_run(
                 _step_cmd_target = (
                     str((flow.get("repo_snapshot") or {}).get("repo") or "")
                     if kind in ("rollback", "install")
+                    else (
+                        str((flow.get("repo_snapshot") or {}).get("repo") or "")
+                        or (child_key or key or ref)
+                    ) if kind == "prodtest_run"
                     else (child_key or key or ref)
                 )
                 child_rid = _begin_step_run(

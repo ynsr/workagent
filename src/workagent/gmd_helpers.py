@@ -361,15 +361,19 @@ def find_gmd_session_for_workdir(
             continue
         stem = p.stem
         is_exact = False
+        is_other_hashed = False
         if norm_repo and len(stem) > 17 and stem[-17] == "-":
             slug = stem[:-17]
             digest = stem[-16:]
-            expected = hashlib.sha256(f"{slug}\0{norm_repo}".encode()).hexdigest()[:16]
-            if digest == expected:
-                is_exact = True
+            if all(c in "0123456789abcdef" for c in digest.lower()):
+                expected = hashlib.sha256(f"{slug}\0{norm_repo}".encode()).hexdigest()[:16]
+                if digest == expected:
+                    is_exact = True
+                else:
+                    is_other_hashed = True
         if is_exact:
             exact_hits.append((st.st_mtime_ns, info))
-        else:
+        elif not is_other_hashed:
             fallback_hits.append((st.st_mtime_ns, info))
     pool = exact_hits or fallback_hits
     if not pool:

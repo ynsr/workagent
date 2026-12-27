@@ -469,13 +469,13 @@ class GmdHarness(Harness):
             chat_url = str(info.get("chat_url") or "").strip()
             if not chat_url or chat_url == last_chat_url:
                 return False
-            last_chat_url = chat_url
             wrote = _write_gmd_session_event(target_path, info)
             meta_update = {"chat_url": chat_url, "conversation_id": chat_url}
             if result is not None:
                 if wrote:
                     result["session_file"] = target_path
                 result.setdefault("session_metadata", {}).update(meta_update)
+            db_ok = True
             if run_id and db and db.exists():
                 try:
                     _sq.set_run_metadata(db, run_id, meta_update)
@@ -499,8 +499,11 @@ class GmdHarness(Harness):
                             if wrote and not str(prow.get("file_path") or ""):
                                 _sq.set_run_file_path(db, int(parent_id), target_path)
                 except Exception:
-                    pass
-            return True
+                    db_ok = False
+            if wrote and db_ok:
+                last_chat_url = chat_url
+                return True
+            return False
 
         while stop_event is None or not stop_event.is_set():
             found = _persist_if_found()

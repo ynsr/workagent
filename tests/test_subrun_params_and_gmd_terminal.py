@@ -405,3 +405,107 @@ def test_start_terminal_wraps_watch_and_exec_when_preview_has_empty_session_file
     assert "watch-and-exec" in opened[0][0]
     assert f"--run-id {rid}" in opened[0][0]
     assert "--harness gmd" in opened[0][0]
+
+
+def test_find_gmd_session_ignores_concurrent_other_repo_session(tmp_path):
+    from workagent import gmd_helpers as gh
+
+    sessions_dir = tmp_path / "sessions"
+    target_repo = tmp_path / "repo-a"
+    other_repo = tmp_path / "repo-b"
+    target_repo.mkdir()
+    other_repo.mkdir()
+
+    snap = gh.snapshot_gmd_sessions(sessions_dir=sessions_dir)
+    since = time.time()
+
+    # Another repo mints a brand-new session AFTER since while repo-a has none yet.
+    _write_gmd_session(
+        sessions_dir,
+        "bs-90",
+        str(other_repo),
+        "https://gemini.google.com/app/otherrepo999",
+    )
+    assert (
+        gh.find_gmd_session_for_workdir(
+            str(target_repo), since, snapshot=snap, sessions_dir=sessions_dir
+        )
+        is None
+    )
+
+    # Once repo-a mints its own session, it is matched cleanly.
+    _write_gmd_session(
+        sessions_dir,
+        "bs-90",
+        str(target_repo),
+        "https://gemini.google.com/app/targetrepo111",
+    )
+    found = gh.find_gmd_session_for_workdir(
+        str(target_repo), since, snapshot=snap, sessions_dir=sessions_dir
+    )
+    assert found is not None
+    assert found["chat_url"] == "https://gemini.google.com/app/targetrepo111"
+
+
+def test_gmd_watch_transcript_retries_after_transient_db_error(tmp_path, monkeypatch):
+    db = sq.db_path()
+    sq.init_db(db)
+    workdir = tmp_path / "projectx"
+    workdir.mkdir()
+    gmd_cfg = tmp_path / "gmd-cfg"
+    monkeypatch.setenv("GEMDELEGATE_CONFIG_DIR", str(gmd_cfg))
+
+    rid = sq.insert_run(
+        db,
+        "message",
+        ["custom-prompt", "https://mm/p1", "--harness", "gmd", "--terminal"],
+        0,
+        state="preview",
+        harness_name="gmd",
+        metadata={"origin": "preview", "workdir": str(workdir)},
+    )
+    scope_dir = sq.runs_dir() / "gmd"
+    scope_dir.mkdir(parents=True, exist_ok=True)
+    launched_at = time.time()
+    orig_set_meta = sq.set_run_metadata
+    attempts = {"n": 0}
+
+    def _flaky_set_meta(*a, **kw):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise RuntimeError("sqlite busy")
+        return orig_set_meta(*a, **kw)
+
+    monkeypatch.setattr(sq, "set_run_metadata", _flaky_set_meta)
+    stop = threading.Event()
+
+    def _mint_and_stop():
+        time.sleep(0.15)
+        _write_gmd_session(
+            gmd_cfg / "sessions",
+            "bs-90",
+            str(workdir),
+            "https://gemini.google.com/app/retryok777",
+        )
+        time.sleep(2.3)
+        stop.set()
+
+    t = threading.Thread(target=_mint_and_stop, daemon=True)
+    t.start()
+    GmdHarness().watch_transcript(
+        str(workdir),
+        scope_dir,
+        None,
+        rid,
+        db,
+        session_file="",
+        launched_at=launched_at,
+        stop_event=stop,
+    )
+    t.join(timeout=5.0)
+
+    assert attempts["n"] >= 2
+    row = sq.get_run(db, rid, include_deleted_worktrees=True)
+    assert row is not None
+    assert row["metadata"].get("chat_url") == "https://gemini.google.com/app/retryok777"
+    assert row["file_path"] and Path(row["file_path"]).is_file()
