@@ -1232,6 +1232,7 @@ def flow_run(
                             idx == start_idx
                             and from_step is None
                             and not fresh_retry
+                            and kind not in sf.COMPOSITE_STEP_KINDS
                             and prev_resumable
                             and (
                                 (orig_flow_status == "failed" and prev_phase == "harness")
@@ -1340,6 +1341,7 @@ def flow_run(
                                 )
                         else:
                             outcome = {"status": "ok"}
+                        if outcome.get("status") == "ok":
                             if kind == "action" and label:
                                 _act = store.get_action(label)
                                 _act_post = str((_act or {}).get("post_execution") or "").strip()
@@ -1354,6 +1356,15 @@ def flow_run(
                                             exit_code=_pe.exit_code,
                                             failure_phase="post_execution",
                                         ) from None
+                            elif kind in ("review", "fix_comments") and key:
+                                _rev_link = store.load_links().get(key)
+                                _rev_wt = wt_path or str(((_rev_link or {}).get("worktree", "")) or "")
+                                if _rev_link and _rev_wt:
+                                    try:
+                                        from . import cli_review as _cr
+                                        _cr._mark_reviewed(key, _rev_wt)
+                                    except Exception:
+                                        pass
                     elif kind == "start":
                         _had_wt_before_start = bool(wt_path)
                         outcome = _run_start_step(ref, key, config, json_output)

@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Prevent `flow run --resume` from short-circuiting composite steps (`cleanup`, `release`, `prodtest_run`, `rollback`, `install`) via session resume and restore `reviewed` markers after resumed review/fix-comments steps [409]
 - Preserve repo_snapshot keys on flow resume/start backfill and discover existing orchestrator URIs before auto-minting [408]
 - Track detached `--terminal` run lifecycle (`running` → `finished`/`failed`), detect immediate terminal-emulator spawn failures, and capture harness failure exit codes and output tails in `watch-and-exec` [406]
 - Persist full executed command/args, model_id, and effort on sub-runs and capture gmd terminal/preview chat_url and session_file for Open in Gemini Web and Resume buttons [404]
