@@ -1268,12 +1268,12 @@ def register_runs_routes(app, registry) -> None:
         row_id: int | None = None
         try:
             if db.exists() and key in _store.load_links(include_inactive=True, include_deleted=True):
-                row_id = _sq.insert_run(db, command, [key], 0,
+                row_id = _sq.insert_run(db, command, [key], None,
                                         worktree_ref=key, harness_name=harness_name,
                                         initiator_command=command, prompt="",
                                         file_path=session_path, session_type=stype,
                                         metadata={"origin": "terminal-worktree"},
-                                        state="preview")
+                                        state="running")
         except Exception:
             row_id = None
         scope_dir = str(Path(session_path).parent) if session_path else worktree

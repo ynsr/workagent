@@ -657,10 +657,8 @@ def test_terminal_worktree_launch_records_one_preview_run(client, monkeypatch, t
     rows = sq.list_runs(db, include_deleted_worktrees=True)
     assert len(rows) == 1 and rows[0]["id"] == rid
     row = sq.get_run(db, rid)
-    assert row["state"] == "preview"
-    # exit_code 0, not None: the row is a terminal preview, not a running run
-    # (the API derives state from exit_code → None would advertise running).
-    assert row["exit_code"] == 0
+    assert row["state"] == "running"
+    assert row["exit_code"] is None
     assert row["session_type"] == "prodtest_run"
     assert row["file_path"] == body["session_file"]
     assert row["worktree_ref"] == "rk-term"

@@ -523,35 +523,22 @@ def test_launch_watch_shim_includes_harness_workdir_session_file(tmp_path, monke
     assert "--" in argv
 
 
-def test_watch_and_exec_options_and_fork(monkeypatch, tmp_path):
-    from workagent import cli_harness
+def test_watch_and_exec_runs_command_and_marks_finished(isolated_config, monkeypatch, tmp_path):
+    """watch-and-exec runs argv, delegates to watch_transcript, and finishes the run row (#406)."""
+    import sys
+    from workagent import cli_harness, store_sqlite as sq
     from typer.testing import CliRunner
     runner = CliRunner()
 
-    execed = []
-    monkeypatch.setattr(cli_harness.os, "fork", lambda: 1234)
-    monkeypatch.setattr(cli_harness.os, "execvp", lambda f, a: execed.append((f, a)))
-    r = runner.invoke(cli_harness.app, [
-        "watch-and-exec", "--run-id", "12",
-        "--harness", "omp",
-        "--workdir", str(tmp_path),
-        "--session-file", str(tmp_path / "sess.jsonl"),
-        "--scope-dir", str(tmp_path),
-        "--before", "",
-        "--", "echo", "done"
-    ])
-    assert execed and execed[0] == ("echo", ["echo", "done"])
-
-
-def test_watch_and_exec_child_delegates_to_watch_transcript(monkeypatch, tmp_path):
-    from workagent import cli_harness
-    from typer.testing import CliRunner
-    runner = CliRunner()
+    db = sq.db_path()
+    sq.init_db(db)
+    rid = sq.insert_run(db, "start", ["k"], None, harness_name="omp", state="running",
+                        output=["harness command: echo done"])
 
     watched = []
 
     class FakeHarness:
-        def watch_transcript(self, workdir, scope_dir, before, run_id, db,
+        def watch_transcript(self, workdir, scope_dir, before, run_id, db_path,
                              result=None, session_file="", launched_at=0.0,
                              stop_event=None):
             watched.append({
@@ -563,24 +550,95 @@ def test_watch_and_exec_child_delegates_to_watch_transcript(monkeypatch, tmp_pat
             })
 
     monkeypatch.setattr("workagent.backend.get_harness", lambda name: FakeHarness())
-    monkeypatch.setattr(cli_harness.os, "fork", lambda: 0)  # child branch
-    exited = []
-    monkeypatch.setattr(cli_harness.os, "_exit", lambda code: exited.append(code))
-
     r = runner.invoke(cli_harness.app, [
-        "watch-and-exec", "--run-id", "12",
+        "watch-and-exec", "--run-id", str(rid),
         "--harness", "omp",
         "--workdir", str(tmp_path),
         "--session-file", str(tmp_path / "sess.jsonl"),
         "--scope-dir", str(tmp_path),
         "--before", "",
-        "--", "echo", "done"
+        "--", sys.executable, "-c", "print('done')",
     ])
-    assert exited == [0]
+    assert r.exit_code == 0, r.output
     assert len(watched) == 1
-    assert watched[0]["run_id"] == 12
-    assert watched[0]["workdir"] == str(tmp_path)
-    assert watched[0]["session_file"] == str(tmp_path / "sess.jsonl")
+    assert watched[0]["run_id"] == rid
+    row = sq.get_run(db, rid)
+    assert row is not None
+    assert row["state"] == "finished"
+    assert row["exit_code"] == 0
+
+
+def test_watch_and_exec_records_failure_exit_code_and_stderr_tail(isolated_config, monkeypatch, tmp_path):
+    """Non-zero inner harness exit marks the run failed with real exit_code and stderr tail (#406)."""
+    import sys
+    from workagent import cli_harness, store_sqlite as sq
+    from typer.testing import CliRunner
+    runner = CliRunner()
+
+    db = sq.db_path()
+    sq.init_db(db)
+    rid = sq.insert_run(db, "start", ["k"], 0, harness_name="gmd", state="preview",
+                        output=["harness command: gmd start"])
+
+    class FakeHarness:
+        def watch_transcript(self, *a, **kw):
+            pass
+
+    monkeypatch.setattr("workagent.backend.get_harness", lambda name: FakeHarness())
+    r = runner.invoke(cli_harness.app, [
+        "watch-and-exec", "--run-id", str(rid),
+        "--harness", "gmd",
+        "--workdir", str(tmp_path),
+        "--session-file", str(tmp_path / "sess.jsonl"),
+        "--scope-dir", str(tmp_path),
+        "--before", "",
+        "--", sys.executable, "-c",
+        "import sys; sys.stderr.write('\\x1b[31mBrowserType.connect_over_cdp: Target page closed\\x1b[0m\\n'); sys.exit(3)",
+    ])
+    assert r.exit_code == 3
+    row = sq.get_run(db, rid)
+    assert row is not None
+    assert row["state"] == "failed"
+    assert row["exit_code"] == 3
+    assert row["failure_phase"] == "harness"
+    assert "harness command: gmd start" in row["output"]
+    assert "terminal harness exited with code 3" in row["output"]
+    assert "BrowserType.connect_over_cdp: Target page closed" in row["output"]
+    assert "\x1b[" not in row["output"]
+
+
+def test_watch_and_exec_missing_executable_marks_failed(isolated_config, monkeypatch, tmp_path):
+    """Missing inner executable records exit_code=127 and failure reason (#406)."""
+    from workagent import cli_harness, store_sqlite as sq
+    from typer.testing import CliRunner
+    runner = CliRunner()
+
+    db = sq.db_path()
+    sq.init_db(db)
+    rid = sq.insert_run(db, "start", ["k"], None, harness_name="omp", state="running",
+                        output=["harness command: nonexistent-bin"])
+
+    class FakeHarness:
+        def watch_transcript(self, *a, **kw):
+            pass
+
+    monkeypatch.setattr("workagent.backend.get_harness", lambda name: FakeHarness())
+    r = runner.invoke(cli_harness.app, [
+        "watch-and-exec", "--run-id", str(rid),
+        "--harness", "omp",
+        "--workdir", str(tmp_path),
+        "--session-file", "",
+        "--scope-dir", str(tmp_path),
+        "--before", "",
+        "--", "/nonexistent-workagent-binary-406",
+    ])
+    assert r.exit_code == 127
+    row = sq.get_run(db, rid)
+    assert row is not None
+    assert row["state"] == "failed"
+    assert row["exit_code"] == 127
+    assert row["failure_phase"] == "harness"
+    assert "failed to execute" in row["output"]
 
 
 def test_no_bare_harness_names_outside_owning_class():
