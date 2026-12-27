@@ -754,19 +754,21 @@ def _discover_recent_orchestrate_run_uri(
         params.append(norm_harness)
     params.append(max(1, int(limit)))
     try:
-        with sq.connect(db) as conn:
+        conn = sq.connect(db)
+        try:
             rows = conn.execute(
                 f"SELECT id, metadata FROM runs WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT ?",
                 params,
             ).fetchall()
+        finally:
+            conn.close()
     except Exception:
         return ""
     if not rows:
         return ""
 
     target_repos = {name for name, _ in _normalize_repo_entries(repo_entries) if name}
-    preferred: list[int] = []
-    fallback: list[int] = []
+    candidates: list[int] = []
     for row in rows:
         rid = int(row[0])
         raw_meta = row[1]
@@ -787,11 +789,9 @@ def _discover_recent_orchestrate_run_uri(
             else set()
         )
         if not target_repos or not run_repo_set or (target_repos & run_repo_set):
-            preferred.append(rid)
-        else:
-            fallback.append(rid)
+            candidates.append(rid)
 
-    for rid in (*preferred, *fallback):
+    for rid in candidates:
         try:
             resolved = resolve_orchestrator_uri_from_run(rid) or ""
         except Exception:

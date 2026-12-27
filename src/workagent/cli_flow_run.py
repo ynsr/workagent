@@ -1375,17 +1375,18 @@ def flow_run(
                                               or wt_path)
                             if key and not (flow.get("repo_snapshot") or {}).get("repo"):
                                 repo = str((entry or {}).get("repo", "") or "")
-                                info = store.load_repos().get(repo, {})
-                                flow = _merge_flow_repo_snapshot(
-                                    fid,
-                                    flow,
-                                    {
-                                        "repo": repo,
-                                        "launch_ref": ref,
-                                        "default_branch": str(info.get("default_branch", "") or ""),
-                                        "release_branch": str(info.get("release_branch", "") or ""),
-                                    },
-                                )
+                                if repo:
+                                    info = store.load_repos().get(repo, {})
+                                    flow = _merge_flow_repo_snapshot(
+                                        fid,
+                                        flow,
+                                        {
+                                            "repo": repo,
+                                            "launch_ref": ref,
+                                            "default_branch": str(info.get("default_branch", "") or ""),
+                                            "release_branch": str(info.get("release_branch", "") or ""),
+                                        },
+                                    )
                             if pre and not _had_wt_before_start:
                                 wt = wt_path or str((store.load_links().get(key, {}) or {}
                                                      ).get("worktree", "") or "")
@@ -1607,17 +1608,18 @@ def flow_run(
                                 wt_path = str((entry or {}).get("worktree", "") or wt_path)
                             if key and not (flow.get("repo_snapshot") or {}).get("repo"):
                                 repo = str((entry or {}).get("repo", "") or "")
-                                info = store.load_repos().get(repo, {})
-                                flow = _merge_flow_repo_snapshot(
-                                    fid,
-                                    flow,
-                                    {
-                                        "repo": repo,
-                                        "launch_ref": ref,
-                                        "default_branch": str(info.get("default_branch", "") or ""),
-                                        "release_branch": str(info.get("release_branch", "") or ""),
-                                    },
-                                )
+                                if repo:
+                                    info = store.load_repos().get(repo, {})
+                                    flow = _merge_flow_repo_snapshot(
+                                        fid,
+                                        flow,
+                                        {
+                                            "repo": repo,
+                                            "launch_ref": ref,
+                                            "default_branch": str(info.get("default_branch", "") or ""),
+                                            "release_branch": str(info.get("release_branch", "") or ""),
+                                        },
+                                    )
                             if pre and not _had_wt_before:
                                 wt = wt_path or str(
                                     (store.load_links().get(key, {}) or {}).get("worktree", "") or ""

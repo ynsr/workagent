@@ -717,6 +717,18 @@ def test_resolve_or_auto_mint_discovers_recent_orchestrate_run_uri_before_mintin
         == ""
     )
 
+    # Disjoint repo_entries must not reuse another repo's orchestrate run; falls through to mint_fn
+    minted_disjoint = resolve_or_auto_mint_orchestrator_uri(
+        event="failed",
+        enabled_events={"failed"},
+        scope="flow-505",
+        auto_harness="gmd",
+        repo_entries=[("unrelated-repo", "/repos/unrelated-repo")],
+        mint_fn=_fake_mint,
+    )
+    assert minted_disjoint == "omp://session/minted-flow-505"
+    assert mint_calls == [("gmd", "flow-505")]
+
     # Mismatched harness falls back to mint_fn
     minted = resolve_or_auto_mint_orchestrator_uri(
         event="failed",
@@ -726,4 +738,4 @@ def test_resolve_or_auto_mint_discovers_recent_orchestrate_run_uri_before_mintin
         mint_fn=_fake_mint,
     )
     assert minted == "omp://session/minted-flow-504"
-    assert mint_calls == [("omp", "flow-504")]
+    assert mint_calls == [("gmd", "flow-505"), ("omp", "flow-504")]
