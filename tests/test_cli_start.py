@@ -320,8 +320,8 @@ def test_start_terminal_xor_launch(isolated_config, tmp_path, monkeypatch):
     assert "--terminal" in r.output
 
 
-def test_start_terminal_claims_lock_and_persists_preview(isolated_config, tmp_path, monkeypatch):
-    """--terminal persists a preview row, claims the terminal lock, and spawns."""
+def test_start_terminal_claims_lock_and_persists_running(isolated_config, tmp_path, monkeypatch):
+    """--terminal persists a running row, claims the terminal lock, and spawns."""
     from workagent import store_sqlite
     from workagent import cli_harness as ch
     repo_dir = tmp_path / "proj"
@@ -347,7 +347,8 @@ def test_start_terminal_claims_lock_and_persists_preview(isolated_config, tmp_pa
         assert rec is not None and rec["origin"] == "terminal"
         assert rec["pid"] == p.pid
         rows = store_sqlite.list_runs(store_sqlite.db_path())
-        assert len(rows) == 1 and rows[0]["state"] == "preview"
+        assert len(rows) == 1 and rows[0]["state"] == "running"
+        assert rows[0]["exit_code"] is None
         assert out["run_id"] == rows[0]["id"]
     finally:
         store.clear_harness_run("github:o/r#22")
@@ -355,6 +356,141 @@ def test_start_terminal_claims_lock_and_persists_preview(isolated_config, tmp_pa
             p.kill()
         except OSError:
             pass
+
+
+def test_start_terminal_spawn_failure_marks_run_failed(isolated_config, tmp_path, monkeypatch):
+    """If spawn_in_terminal fails, --terminal marks the run failed and exits non-zero (#406)."""
+    from workagent import store_sqlite
+    from workagent import cli_harness as ch
+    from workagent.web_args import ApiError
+    repo_dir = tmp_path / "proj"
+    repo_dir.mkdir()
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    store_sqlite.init_db(store_sqlite.db_path())
+    _start_mocks(monkeypatch, repo_dir)
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
+                        lambda repo, **kw: {"worktree_path": str(worktree),
+                                            "branch": "feat/22--x"})
+
+    def _boom(cmd, cwd=""):
+        raise ApiError("no_terminal", "terminal spawn failed (exit 1): cannot open display", 500)
+
+    monkeypatch.setattr(ch, "spawn_in_terminal", _boom)
+    r = runner.invoke(cli.app, ["start", "o/r#22", "--terminal", "--json"])
+    assert r.exit_code == 1
+    assert "cannot open display" in (r.output or "")
+    rows = store_sqlite.list_runs(store_sqlite.db_path())
+    assert len(rows) == 1
+    assert rows[0]["state"] == "failed"
+    assert rows[0]["exit_code"] == 1
+    assert rows[0]["failure_phase"] == "pre_execution"
+    assert "cannot open display" in rows[0]["output"]
+    assert store.active_harness("github:o/r#22") is None
+
+
+def test_start_terminal_blocker_prevents_spawn(isolated_config, tmp_path, monkeypatch):
+    """Existing live harness blocks --terminal before spawn_in_terminal is called."""
+    from workagent import store_sqlite
+    from workagent import cli_harness as ch
+    repo_dir = tmp_path / "proj"
+    repo_dir.mkdir()
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    store_sqlite.init_db(store_sqlite.db_path())
+    _start_mocks(monkeypatch, repo_dir)
+    monkeypatch.setattr(cli.gitsmith, "start_worktree",
+                        lambda repo, **kw: {"worktree_path": str(worktree),
+                                            "branch": "feat/22--x"})
+    p = subprocess.Popen(["sleep", "30"])
+    spawned = []
+    try:
+        store.record_harness_run("github:o/r#22", "omp", str(worktree),
+                                 origin="terminal", pid=p.pid)
+        monkeypatch.setattr(ch, "spawn_in_terminal",
+                            lambda cmd, cwd="": spawned.append((cmd, cwd)) or 99999)
+        r = runner.invoke(cli.app, ["start", "o/r#22", "--terminal", "--json"])
+        assert r.exit_code == 1
+        assert not spawned
+        rows = store_sqlite.list_runs(store_sqlite.db_path())
+        assert len(rows) == 1
+        assert rows[0]["state"] == "failed"
+        assert rows[0]["failure_phase"] == "pre_execution"
+    finally:
+        store.clear_harness_run("github:o/r#22")
+        try:
+            p.kill()
+        except OSError:
+            pass
+
+
+def test_spawn_in_terminal_detects_immediate_nonzero_exit(monkeypatch):
+    """spawn_in_terminal captures stderr and raises ApiError on immediate non-zero exit (#406)."""
+    import sys
+    from workagent import cli_harness as ch
+    from workagent.web_args import ApiError
+    monkeypatch.setenv("DISPLAY", ":99")
+    monkeypatch.setenv("WORKAGENT_TERMINAL_SPAWN_PROBE_S", "0.5")
+    monkeypatch.setattr(ch.shutil, "which", lambda t: "/usr/bin/xterm" if t == "xterm" else None)
+    real_popen = subprocess.Popen
+
+    def _fake_popen(argv, **kw):
+        # Simulate a terminal emulator that prints an error to stderr and exits 1 immediately.
+        return real_popen(
+            [sys.executable, "-c", "import sys; sys.stderr.write('cannot open display :99\\n'); sys.exit(1)"],
+            stdin=kw.get("stdin"),
+            stdout=kw.get("stdout"),
+            stderr=kw.get("stderr"),
+        )
+
+    monkeypatch.setattr(ch.subprocess, "Popen", _fake_popen)
+    with pytest.raises(ApiError) as ei:
+        ch.spawn_in_terminal("echo hi", "/tmp")
+    assert ei.value.code == "no_terminal"
+    assert "exit 1" in ei.value.message
+    assert "cannot open display :99" in ei.value.message
+
+
+def test_spawn_in_terminal_allows_client_server_zero_exit(monkeypatch):
+    """Client-server terminals (ptyxis/gnome-terminal) that exit 0 immediately succeed (#406)."""
+    import sys
+    from workagent import cli_harness as ch
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("WORKAGENT_TERMINAL_SPAWN_PROBE_S", "0.5")
+    monkeypatch.setattr(ch.shutil, "which", lambda t: "/usr/bin/ptyxis" if t == "ptyxis" else None)
+    real_popen = subprocess.Popen
+
+    def _fake_popen(argv, **kw):
+        return real_popen(
+            [sys.executable, "-c", "import sys; sys.exit(0)"],
+            stdin=kw.get("stdin"),
+            stdout=kw.get("stdout"),
+            stderr=kw.get("stderr"),
+        )
+
+    monkeypatch.setattr(ch.subprocess, "Popen", _fake_popen)
+    pid = ch.spawn_in_terminal("echo hi", "/tmp")
+    assert isinstance(pid, int) and pid > 0
+
+
+def test_spawn_in_terminal_ignores_nonfinite_probe_env(monkeypatch):
+    """Non-finite WORKAGENT_TERMINAL_SPAWN_PROBE_S falls back to default probe timeout."""
+    from workagent import cli_harness as ch
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("WORKAGENT_TERMINAL_SPAWN_PROBE_S", "inf")
+    monkeypatch.setattr(ch.shutil, "which", lambda t: "/usr/bin/xterm" if t == "xterm" else None)
+    seen_timeouts: list[float] = []
+
+    class _FakeProc:
+        pid = 12345
+
+        def wait(self, timeout=None):
+            seen_timeouts.append(timeout)
+            raise subprocess.TimeoutExpired(["xterm"], timeout)
+
+    monkeypatch.setattr(ch.subprocess, "Popen", lambda argv, **kw: _FakeProc())
+    assert ch.spawn_in_terminal("echo hi", "/tmp") == 12345
+    assert seen_timeouts == [ch._TERMINAL_SPAWN_PROBE_SEC]
 
 
 def test_start_preview_persists_run_row(isolated_config, tmp_path, monkeypatch):

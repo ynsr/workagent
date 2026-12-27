@@ -7,11 +7,15 @@ names so `cli._run_harness` / `cli._guard_harness` keep working.
 from __future__ import annotations
 
 import contextvars
+import math
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Optional
@@ -79,6 +83,46 @@ def _harness_cell(key: str, worktree: str = "") -> str:
     if rec is not None and rec.get("origin") == "terminal":
         return f"terminal {rec['pid']}"
     return f"{rec['harness']} {rec['pid']}" if rec else ""
+
+
+_TERMINAL_SPAWN_PROBE_SEC = 0.25
+_WATCH_TAIL_BYTES = 16384
+_WATCH_TAIL_MAX_LINES = 40
+_ANSI_RE = re.compile(
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])"
+)
+
+
+def _clean_captured_tail(raw: bytes, max_lines: int = _WATCH_TAIL_MAX_LINES) -> list[str]:
+    """Decode captured terminal/stderr bytes into clean, non-empty tail lines."""
+    if not raw:
+        return []
+    text = raw.decode("utf-8", errors="replace")
+    text = _ANSI_RE.sub("", text)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
+    return lines[-max_lines:]
+
+
+def _is_real_tty(stream) -> bool:
+    """True when *stream* is backed by a real OS TTY file descriptor."""
+    try:
+        return bool(stream is not None and stream.isatty() and stream.fileno() >= 0)
+    except Exception:
+        return False
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    """Write all bytes in *data* to *fd*, handling short writes and EINTR."""
+    view = memoryview(data)
+    while view:
+        try:
+            written = os.write(fd, view)
+        except InterruptedError:
+            continue
+        if written <= 0:
+            raise OSError("short write returned 0 bytes")
+        view = view[written:]
 
 
 def spawn_in_terminal(cmd: str, cwd: str = "") -> int | None:
@@ -157,10 +201,66 @@ def spawn_in_terminal(cmd: str, cwd: str = "") -> int | None:
                                "$WAYLAND_DISPLAY) — copy the harness command instead", 500)
             raise ApiError("no_terminal",
                            "no terminal emulator found (set $TERMINAL)", 500)
+    err_file = None
     try:
-        return subprocess.Popen(argv, **kwargs).pid
+        err_file = tempfile.TemporaryFile(mode="w+b")
+        kwargs["stderr"] = err_file
+    except OSError:
+        err_file = None
+        kwargs["stderr"] = subprocess.DEVNULL
+    try:
+        proc = subprocess.Popen(argv, **kwargs)
     except (FileNotFoundError, OSError, PermissionError) as e:
+        if err_file is not None:
+            try:
+                err_file.close()
+            except OSError:
+                pass
         raise ApiError("no_terminal", f"terminal spawn failed: {e}", 500)
+    try:
+        wait_fn = getattr(proc, "wait", None)
+        if callable(wait_fn):
+            try:
+                probe_s = float(
+                    os.environ.get(
+                        "WORKAGENT_TERMINAL_SPAWN_PROBE_S",
+                        str(_TERMINAL_SPAWN_PROBE_SEC),
+                    )
+                )
+            except ValueError:
+                probe_s = _TERMINAL_SPAWN_PROBE_SEC
+            if not math.isfinite(probe_s):
+                probe_s = _TERMINAL_SPAWN_PROBE_SEC
+            if probe_s > 0:
+                try:
+                    rc = wait_fn(timeout=probe_s)
+                except subprocess.TimeoutExpired:
+                    rc = None
+            else:
+                poll_fn = getattr(proc, "poll", None)
+                rc = poll_fn() if callable(poll_fn) else None
+            if rc is not None and rc != 0:
+                detail = ""
+                if err_file is not None:
+                    try:
+                        err_file.flush()
+                        err_file.seek(0)
+                        raw_err = err_file.read(4096)
+                        lines = _clean_captured_tail(raw_err, max_lines=8)
+                        detail = " | ".join(lines) if lines else ""
+                    except OSError:
+                        detail = ""
+                msg = f"terminal spawn failed (exit {rc})"
+                if detail:
+                    msg = f"{msg}: {detail}"
+                raise ApiError("no_terminal", msg, 500)
+        return proc.pid
+    finally:
+        if err_file is not None:
+            try:
+                err_file.close()
+            except OSError:
+                pass
 
 
 def _launch_in_worktree(key: str, entry: dict, harness: str | None, no_tty: bool,
@@ -462,6 +562,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
         except Exception:
             session_dir = ""
         _term_meta = dict(_smeta_in) if isinstance(_smeta_in, dict) else {}
+        _term_meta.setdefault("origin", "terminal")
         if session_dir:
             _term_meta.update({"session_dir": session_dir, "branch_path": bpath})
         _term_key = run_key or str(result.get("key", "")) or (f"msg:{_msg_id}" if _msg_id else fallback_dir)
@@ -480,13 +581,15 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             _term_key,
             _term_cmd,
             prompt, harness_name, f"harness command: {full_cmd}",
+            exit_code=None,
             args=_term_args,
             metadata=_term_meta or None,
             session_file=session_file if isinstance(session_file, str) else None,
             fix_comments=bool(result.get("fix_comments")),
             model_id=model or "",
             effort=effort or "",
-            session_type=action)
+            session_type=action,
+            state="running")
         if rid:
             result["run_id"] = rid
         term_cmd = full_cmd
@@ -554,16 +657,60 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             result["inline_terminal"] = True
             _print_result(result, json_output)
             return
-        tpid = spawn_in_terminal(term_cmd, worktree or fallback_dir)
         key_t = run_key or str(result.get("key", "")) or ""
+        claimed_term_lock = False
         if key_t:
             blocker = store.record_harness_run(
                 key_t, harness_name, worktree or fallback_dir,
-                origin="terminal", pid=tpid if isinstance(tpid, int) else None)
+                origin="terminal", pid=None)
             if blocker is not None:
-                _fail(f"worktree {worktree or fallback_dir} already has a live harness "
-                      f"({blocker['harness']}, pid {blocker['pid']}) — wait for it to "
-                      "finish or kill it", 1)
+                msg = (
+                    f"worktree {worktree or fallback_dir} already has a live harness "
+                    f"({blocker['harness']}, pid {blocker['pid']}) — wait for it to "
+                    "finish or kill it"
+                )
+                if rid:
+                    try:
+                        _db_blk = _sq.db_path()
+                        if _db_blk.exists():
+                            _sq.update_run(_db_blk, rid, exit_code=1,
+                                           output=[msg], append=True)
+                            _sq.finish_run(_db_blk, rid, "failed",
+                                           exit_code=1, failure_phase="pre_execution")
+                    except Exception:
+                        pass
+                _fail(msg, 1)
+            claimed_term_lock = True
+        try:
+            tpid = spawn_in_terminal(term_cmd, worktree or fallback_dir)
+        except Exception as exc:
+            if claimed_term_lock and key_t:
+                try:
+                    store.clear_harness_run(key_t)
+                except Exception:
+                    pass
+            if rid:
+                try:
+                    _db_spawn = _sq.db_path()
+                    if _db_spawn.exists():
+                        _sq.update_run(
+                            _db_spawn, rid, exit_code=1,
+                            output=[f"terminal spawn failed: {exc}"], append=True,
+                        )
+                        _sq.finish_run(
+                            _db_spawn, rid, "failed",
+                            exit_code=1, failure_phase="pre_execution",
+                        )
+                except Exception:
+                    pass
+            if isinstance(exc, ApiError):
+                raise HarnessError(exc.message, 1, failure_phase="pre_execution") from exc
+            raise
+        if key_t:
+            store.record_harness_run(
+                key_t, harness_name, worktree or fallback_dir,
+                origin="terminal", pid=tpid if isinstance(tpid, int) else None,
+                overwrite=True)
         result["terminal_pid"] = tpid
         eprint(f"terminal agent pid: {tpid}")
         _print_result(result, json_output)
@@ -1213,8 +1360,6 @@ def _watch_minted_transcript(db, scope_dir, before, run_id, result,
     (stops the daemon). Never raises; all DB writes best-effort.
     Only started for blocking headless launches (returning control).
     """
-    import threading
-    import time
     stop = threading.Event()
     if run_id is None:
         return stop
@@ -1261,14 +1406,15 @@ def record_headless_attempt(key: str, command: str, args: list[str],
 
 def record_preview_run(key: str, command: str, prompt: str,
                        harness_name: str, output: str,
-                       exit_code: int = 0,
+                       exit_code: int | None = 0,
                        args: list[str] | None = None,
                        metadata: dict | None = None,
                        session_file: str | None = None,
                        fix_comments: bool = False,
                        model_id: str = "",
                        effort: str = "",
-                       session_type: str | None = None) -> int | None:
+                       session_type: str | None = None,
+                       state: str = "preview") -> int | None:
     """Persist a preview (no-launch) invocation as one run row.
 
     None pre-cutover (no state.db). Preview = transcript identity + full
@@ -1382,7 +1528,7 @@ def record_preview_run(key: str, command: str, prompt: str,
                     db, command, run_args, exit_code,
                     worktree_ref=key or None, harness_name=harness_name,
                     initiator_command=command, prompt=prompt,
-                    metadata=meta, state="preview", session_type=stype,
+                    metadata=meta, state=state, session_type=stype,
                     continued_from_run_id=int(root["id"]),
                     output=[output],
                     model_id=model_id or "",
@@ -1392,12 +1538,245 @@ def record_preview_run(key: str, command: str, prompt: str,
             worktree_ref=key or None, harness_name=harness_name,
             initiator_command=command, prompt=prompt, file_path=pinned,
             session_type=stype,
-            metadata=meta, state="preview", output=[output],
+            metadata=meta, state=state, output=[output],
             model_id=model_id or "",
             effort=effort or "")
     except Exception as e:
         eprint(f"warning: preview run record failed: {e}")
         return None
+
+def _run_watch_child_pty(
+    argv: list[str],
+    on_spawn=None,
+    tail_limit: int = _WATCH_TAIL_BYTES,
+) -> tuple[int, bytes]:
+    """Run *argv* inside a PTY proxy, preserving TTY UX and capturing tail output."""
+    import fcntl
+    import pty
+    import select
+    import signal
+    import termios
+    import tty
+
+    stdin_fd = sys.stdin.fileno()
+    stdout_fd = sys.stdout.fileno()
+    master_fd, slave_fd = pty.openpty()
+    old_tty = None
+    prev_handlers: dict[int, object] = {}
+    proc: subprocess.Popen | None = None
+
+    def _sync_winsize() -> None:
+        try:
+            ws = fcntl.ioctl(stdin_fd, termios.TIOCGWINSZ, b"\x00" * 8)
+            fcntl.ioctl(master_fd, termios.TIOCSWINSZ, ws)
+        except OSError:
+            pass
+
+    def _set_ctty() -> None:
+        os.setsid()
+        try:
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+        except OSError:
+            pass
+
+    _sync_winsize()
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            close_fds=True,
+            preexec_fn=_set_ctty,
+        )
+    except OSError:
+        try:
+            os.close(slave_fd)
+        except OSError:
+            pass
+        try:
+            os.close(master_fd)
+        except OSError:
+            pass
+        raise
+
+    try:
+        os.close(slave_fd)
+    except OSError:
+        pass
+
+    if callable(on_spawn):
+        on_spawn()
+
+    def _handle_winch(_signum: int, _frame) -> None:
+        _sync_winsize()
+        if proc is not None and proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGWINCH)
+            except OSError:
+                pass
+
+    def _handle_term(signum: int, _frame) -> None:
+        if proc is not None and proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signum)
+            except OSError:
+                pass
+
+    try:
+        old_tty = termios.tcgetattr(stdin_fd)
+        tty.setraw(stdin_fd)
+    except OSError:
+        old_tty = None
+
+    for sig_name, handler in (("SIGWINCH", _handle_winch),
+                              ("SIGTERM", _handle_term),
+                              ("SIGHUP", _handle_term)):
+        sig_obj = getattr(signal, sig_name, None)
+        if sig_obj is None:
+            continue
+        try:
+            prev_handlers[sig_obj] = signal.signal(sig_obj, handler)
+        except (ValueError, OSError):
+            pass
+
+    tail = bytearray()
+    stdin_open = True
+    try:
+        while True:
+            rlist = [master_fd]
+            if stdin_open:
+                rlist.append(stdin_fd)
+            try:
+                ready, _, _ = select.select(rlist, [], [], 0.2)
+            except InterruptedError:
+                continue
+            except OSError:
+                break
+            if master_fd in ready:
+                try:
+                    chunk = os.read(master_fd, 4096)
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    break
+                try:
+                    _write_all(stdout_fd, chunk)
+                except OSError:
+                    pass
+                tail.extend(chunk)
+                if len(tail) > tail_limit * 2:
+                    del tail[:-tail_limit]
+            if stdin_fd in ready:
+                try:
+                    data = os.read(stdin_fd, 4096)
+                except OSError:
+                    data = b""
+                if not data:
+                    stdin_open = False
+                else:
+                    try:
+                        _write_all(master_fd, data)
+                    except OSError:
+                        break
+            if not ready and proc.poll() is not None:
+                try:
+                    r2, _, _ = select.select([master_fd], [], [], 0.05)
+                    if master_fd in r2:
+                        chunk = os.read(master_fd, 4096)
+                        if chunk:
+                            try:
+                                _write_all(stdout_fd, chunk)
+                            except OSError:
+                                pass
+                            tail.extend(chunk)
+                            if len(tail) > tail_limit * 2:
+                                del tail[:-tail_limit]
+                            continue
+                except OSError:
+                    pass
+                break
+        rc = proc.wait()
+        return int(rc), bytes(tail[-tail_limit:])
+    finally:
+        if old_tty is not None:
+            try:
+                termios.tcsetattr(stdin_fd, termios.TCSADRAIN, old_tty)
+            except OSError:
+                pass
+        for sig_obj, prev in prev_handlers.items():
+            try:
+                signal.signal(sig_obj, prev)
+            except (ValueError, OSError):
+                pass
+        try:
+            os.close(master_fd)
+        except OSError:
+            pass
+
+
+def _run_watch_child_piped(
+    argv: list[str],
+    on_spawn=None,
+    tail_limit: int = _WATCH_TAIL_BYTES,
+) -> tuple[int, bytes]:
+    """Run *argv* with piped stdout/stderr, forwarding live output and capturing tail."""
+    proc = subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if callable(on_spawn):
+        on_spawn()
+
+    out_tail = bytearray()
+    err_tail = bytearray()
+
+    def _pump(src, dst, buf: bytearray) -> None:
+        if src is None:
+            return
+        try:
+            while True:
+                chunk = src.read(4096)
+                if not chunk:
+                    break
+                try:
+                    raw_dst = getattr(dst, "buffer", None)
+                    if raw_dst is not None:
+                        raw_dst.write(chunk)
+                        raw_dst.flush()
+                    else:
+                        dst.write(chunk.decode("utf-8", errors="replace"))
+                        dst.flush()
+                except Exception:
+                    pass
+                buf.extend(chunk)
+                if len(buf) > tail_limit * 2:
+                    del buf[:-tail_limit]
+        finally:
+            try:
+                src.close()
+            except OSError:
+                pass
+
+    t_out = threading.Thread(
+        target=_pump, args=(proc.stdout, sys.stdout, out_tail),
+        name="watch-stdout-pump", daemon=True,
+    )
+    t_err = threading.Thread(
+        target=_pump, args=(proc.stderr, sys.stderr, err_tail),
+        name="watch-stderr-pump", daemon=True,
+    )
+    t_out.start()
+    t_err.start()
+    try:
+        rc = proc.wait()
+    finally:
+        t_out.join(timeout=2.0)
+        t_err.join(timeout=2.0)
+    captured = err_tail if err_tail else out_tail
+    return int(rc), bytes(captured[-tail_limit:])
+
 
 @app.command("watch-and-exec", hidden=True)
 def watch_and_exec(
@@ -1409,14 +1788,12 @@ def watch_and_exec(
     before: str = typer.Option("", "--before", help="Pre-launch newest transcript (empty = none)."),
     argv: list[str] = typer.Argument(..., help="Harness argv after --."),
 ) -> None:
-    """Watch transcript, record it ASAP, exec *argv*.
+    """Watch transcript, run *argv*, and finalize the SQLite run row on exit.
 
-    Hidden shim: `backend.launch` execs through here for interactive runs so
-    the minted transcript lands in the DB seconds after start even though the
-    parent process is replaced. Signals need no forwarding — exec replaces
-    this process with the harness, restoring native semantics.
+    Hidden shim: detached `--terminal` and interactive launches route through
+    here so the minted transcript lands in SQLite ASAP and the real exit code
+    and failure output tail are recorded when the inner harness exits (#406).
     """
-    import time
     from . import store_sqlite as _sq
     harness_name = harness or store.default_harness()
     w_dir = workdir or os.getcwd()
@@ -1425,49 +1802,79 @@ def watch_and_exec(
     harness_obj = backend.get_harness(harness_name)
     db = _sq.db_path()
 
-    if hasattr(os, "fork"):
-        parent_pid = os.getpid()
-        pid = os.fork()
-        if pid == 0:
-            import threading
-            stop_event = threading.Event()
+    if run_id and run_id > 0 and db.exists():
+        try:
+            _sq.mark_run_running(db, run_id)
+        except Exception:
+            pass
 
-            def _parent_monitor():
-                deadline = time.time() + 86400.0
-                while not stop_event.is_set() and time.time() < deadline:
-                    if os.getppid() != parent_pid:
-                        stop_event.set()
-                        break
-                    time.sleep(1.0)
-                stop_event.set()
+    stop_event = threading.Event()
+    watcher_holder: list[threading.Thread | None] = [None]
 
-            monitor = threading.Thread(target=_parent_monitor, name="parent-liveness-monitor", daemon=True)
-            monitor.start()
+    def _start_watcher() -> None:
+        if watcher_holder[0] is not None:
+            return
+        launched_at = time.time()
+
+        def _watch() -> None:
             try:
                 harness_obj.watch_transcript(
                     w_dir, scope, before_p, run_id, db,
-                    session_file=session_file, launched_at=time.time(),
+                    session_file=session_file, launched_at=launched_at,
                     stop_event=stop_event,
                 )
             except Exception:
                 pass
-            finally:
-                os._exit(0)
-        else:
-            os.execvp(argv[0], argv)
-    else:
-        import threading
-        stop = threading.Event()
-        t = threading.Thread(
-            target=lambda: harness_obj.watch_transcript(
-                w_dir, scope, before_p, run_id, db,
-                session_file=session_file, launched_at=time.time(),
-                stop_event=stop,
-            ),
-            name="workagent-watch-thread", daemon=True
-        )
+
+        t = threading.Thread(target=_watch, name="workagent-watch-thread", daemon=True)
+        watcher_holder[0] = t
         t.start()
-        os.execvp(argv[0], argv)
+
+    rc = 1
+    captured_tail = b""
+    spawn_error = ""
+    try:
+        if not argv:
+            spawn_error = "watch-and-exec requires a command after --"
+            eprint(f"error: {spawn_error}")
+            rc = 2
+        elif os.name == "posix" and _is_real_tty(sys.stdin) and _is_real_tty(sys.stdout):
+            rc, captured_tail = _run_watch_child_pty(list(argv), on_spawn=_start_watcher)
+        else:
+            rc, captured_tail = _run_watch_child_piped(list(argv), on_spawn=_start_watcher)
+    except KeyboardInterrupt:
+        rc = 130
+    except OSError as exc:
+        rc = 127 if isinstance(exc, FileNotFoundError) else 1
+        spawn_error = f"failed to execute {argv[0]}: {exc}"
+        eprint(f"error: {spawn_error}")
+    finally:
+        stop_event.set()
+        wt = watcher_holder[0]
+        if wt is not None:
+            wt.join(timeout=1.0)
+        if run_id and run_id > 0 and db.exists():
+            try:
+                if rc != 0:
+                    tail_lines = _clean_captured_tail(captured_tail)
+                    failure_lines: list[str] = [f"terminal harness exited with code {rc}"]
+                    if spawn_error:
+                        failure_lines.append(spawn_error)
+                    failure_lines.extend(tail_lines)
+                    _sq.update_run(
+                        db, run_id, exit_code=rc,
+                        output=failure_lines, append=True,
+                    )
+                    _sq.finish_run(
+                        db, run_id, "failed",
+                        exit_code=rc, failure_phase="harness",
+                    )
+                else:
+                    _sq.finish_run(db, run_id, "finished", exit_code=0)
+            except Exception:
+                pass
+    if rc != 0:
+        raise typer.Exit(rc)
 
 @app.command("_terminal-wrap", hidden=True,
               context_settings={"allow_extra_args": True,

@@ -634,8 +634,8 @@ def test_terminal_stop_endpoint_headless_lock_is_404(client, isolated_config):
             pass
 
 
-def test_terminal_worktree_launch_records_one_preview_run(client, monkeypatch, tmp_path):
-    """Bare terminal launch records ONE preview run and watches that row."""
+def test_terminal_worktree_launch_records_one_running_run(client, monkeypatch, tmp_path):
+    """Bare terminal launch records ONE running run and watches that row."""
     from workagent import store as _store
     from workagent import store_sqlite as sq
     from workagent import cli_harness as _h
@@ -657,10 +657,8 @@ def test_terminal_worktree_launch_records_one_preview_run(client, monkeypatch, t
     rows = sq.list_runs(db, include_deleted_worktrees=True)
     assert len(rows) == 1 and rows[0]["id"] == rid
     row = sq.get_run(db, rid)
-    assert row["state"] == "preview"
-    # exit_code 0, not None: the row is a terminal preview, not a running run
-    # (the API derives state from exit_code → None would advertise running).
-    assert row["exit_code"] == 0
+    assert row["state"] == "running"
+    assert row["exit_code"] is None
     assert row["session_type"] == "prodtest_run"
     assert row["file_path"] == body["session_file"]
     assert row["worktree_ref"] == "rk-term"
@@ -681,19 +679,24 @@ def test_terminal_worktree_spawn_failure_finalizes_row(client, monkeypatch, tmp_
     _store.record_link("rk-term-fail", {"worktree": str(wt), "branch": "b-fail",
                                         "repo": "/tmp/r"})
 
+    calls = []
+
     def boom(cmd, cwd=""):
+        calls.append(cmd)
         raise ApiError("no_terminal", "no terminal emulator found", 500)
 
     monkeypatch.setattr(_h, "spawn_in_terminal", boom)
     r = client.post("/api/worktrees/rk-term-fail/terminal", json={"mode": "harness"})
     assert r.status_code == 500, r.text
     assert r.json()["error"]["code"] == "no_terminal"
+    assert len(calls) == 1  # ApiError must not be retried with a second spawn
     assert _store.active_harness("rk-term-fail") is None  # lock cleared
     rows = sq.list_runs(db, include_deleted_worktrees=True)
     assert len(rows) == 1
     row = sq.get_run(db, rows[0]["id"])
     assert row["state"] == "failed"
     assert row["exit_code"] == 1
+    assert row["failure_phase"] == "pre_execution"
     assert "terminal spawn failed" in (row["output"] or "")
 
 

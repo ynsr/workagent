@@ -483,6 +483,8 @@ def _open_terminal_watch(worktree: str, session_file: str, run_id: int | None,
     shim_cmd = " ".join(_shlex.quote(a) for a in shim_argv)
     try:
         return _spawn_term(shim_cmd, worktree)
+    except ApiError:
+        raise
     except Exception:
         return _spawn_term(full_cmd, worktree)
 
@@ -1268,12 +1270,12 @@ def register_runs_routes(app, registry) -> None:
         row_id: int | None = None
         try:
             if db.exists() and key in _store.load_links(include_inactive=True, include_deleted=True):
-                row_id = _sq.insert_run(db, command, [key], 0,
+                row_id = _sq.insert_run(db, command, [key], None,
                                         worktree_ref=key, harness_name=harness_name,
                                         initiator_command=command, prompt="",
                                         file_path=session_path, session_type=stype,
                                         metadata={"origin": "terminal-worktree"},
-                                        state="preview")
+                                        state="running")
         except Exception:
             row_id = None
         scope_dir = str(Path(session_path).parent) if session_path else worktree
@@ -1300,7 +1302,8 @@ def register_runs_routes(app, registry) -> None:
                 # never be minted (frontend would offer Resume/Cancel on it).
                 _sq.update_run(db, row_id, exit_code=1,
                                output=[f"terminal spawn failed: {exc}"])
-                _sq.finish_run(db, row_id, "failed")
+                _sq.finish_run(db, row_id, "failed",
+                               exit_code=1, failure_phase="pre_execution")
             raise
         _claim_terminal_lock(worktree, key, pid, overwrite=True, harness_name=harness_name)
         if row_id:

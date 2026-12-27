@@ -2076,6 +2076,18 @@ def finish_run(path: Path, run_id: int, state: str, *,
                      (*vals, run_id))
 
 
+def mark_run_running(path: Path, run_id: int) -> None:
+    """Transition a pre-recorded preview run row to state='running' (#406)."""
+    if not path.exists() or not run_id:
+        return
+    with connect(path) as conn:
+        conn.execute(
+            "UPDATE runs SET state = 'running', exit_code = NULL, finished_at = ''"
+            " WHERE id = ? AND state = 'preview'",
+            (int(run_id),),
+        )
+
+
 def set_run_failure_phase(path: Path, run_id: int, failure_phase: str) -> None:
     """Backfill failure_phase on a run row when not yet set (#364)."""
     from .errors import FAILURE_PHASES
