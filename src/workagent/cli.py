@@ -26,6 +26,7 @@ from .cli_core import (
     EXIT_GENERAL,
     EXIT_OK,
     EXIT_USAGE,
+    _CLI_ARGV,
     _HARNESS_ARGS,
     _catch_harness_errors,
     _fail,
@@ -378,6 +379,7 @@ def main() -> None:
     # watch-and-exec and _terminal-wrap own their argv after -- (backend shims);
     # the harness-args split must not strip it or the shim sees an empty argv (exit 2).
     raw = sys.argv[1:]
+    _CLI_ARGV[:] = raw
     if raw[:1] in (["watch-and-exec"], ["_terminal-wrap"]):
         argv, harness_args = raw, []
     else:

@@ -39,6 +39,9 @@ app = typer.Typer(
 # Extra harness args collected in main() by splitting argv on the first
 # bare `--` (argparse.REMAINDER-style flags would swallow --repo etc.).
 _HARNESS_ARGS: list[str] = []
+# Raw CLI argv (sys.argv[1:]) captured in main() so sub-runs record the full
+# executed command and parameters instead of collapsing to `[key]` or `[""]`.
+_CLI_ARGV: list[str] = []
 
 from .errors import HarnessError
 

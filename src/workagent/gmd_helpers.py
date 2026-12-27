@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import signal
@@ -259,3 +260,149 @@ def kill_process_group(proc: subprocess.Popen) -> None:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             pass
+
+
+def gmd_sessions_dir() -> Path:
+    """Return the gemdelegate saved-sessions directory (``<config>/sessions``)."""
+    override = os.environ.get("GEMDELEGATE_CONFIG_DIR", "").strip()
+    if override:
+        return Path(override).expanduser() / "sessions"
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    if xdg:
+        return Path(xdg).expanduser() / "gemdelegate" / "sessions"
+    return Path.home() / ".config" / "gemdelegate" / "sessions"
+
+
+def _read_gmd_session_json(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    url = str(data.get("chat_url") or "").strip()
+    if not is_http_url(url):
+        return None
+    return {
+        "chat_url": url,
+        "model": str(data.get("model") or "").strip(),
+        "ui_mode": str(data.get("ui_mode") or "task").strip() or "task",
+        "updated_at": str(data.get("updated_at") or "").strip(),
+        "session_json": str(path),
+    }
+
+
+def snapshot_gmd_sessions(
+    sessions_dir: Path | None = None,
+) -> dict[Path, tuple[int, str, str]]:
+    """Snapshot existing gemdelegate session files as ``{path: (mtime_ns, chat_url, updated_at)}``."""
+    sdir = sessions_dir if sessions_dir is not None else gmd_sessions_dir()
+    snap: dict[Path, tuple[int, str, str]] = {}
+    if not sdir.is_dir():
+        return snap
+    try:
+        entries = list(sdir.glob("*.json"))
+    except OSError:
+        return snap
+    for p in entries:
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        info = _read_gmd_session_json(p)
+        snap[p] = (
+            st.st_mtime_ns,
+            info["chat_url"] if info else "",
+            info["updated_at"] if info else "",
+        )
+    return snap
+
+
+def find_gmd_session_for_workdir(
+    workdir: str,
+    since: float,
+    *,
+    snapshot: dict[Path, tuple[int, str, str]] | None = None,
+    sessions_dir: Path | None = None,
+) -> dict | None:
+    """Find a newly minted or updated gemdelegate session for *workdir* after *since*.
+
+    Prefers exact ``(slug, resolved_workdir)`` SHA-256 digest matches (matching
+    ``gemdelegate.session.session_path_for``), falling back to the newest
+    changed session file modified at or after ``since - 2.0``.
+    """
+    sdir = sessions_dir if sessions_dir is not None else gmd_sessions_dir()
+    if not sdir.is_dir():
+        return None
+    norm_repo = ""
+    if workdir:
+        try:
+            norm_repo = str(Path(workdir).expanduser().resolve())
+        except OSError:
+            norm_repo = str(workdir)
+    exact_hits: list[tuple[int, dict]] = []
+    fallback_hits: list[tuple[int, dict]] = []
+    try:
+        entries = list(sdir.glob("*.json"))
+    except OSError:
+        return None
+    for p in entries:
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if since > 0.0 and st.st_mtime < since - 2.0:
+            continue
+        info = _read_gmd_session_json(p)
+        if info is None:
+            continue
+        sig = (st.st_mtime_ns, info["chat_url"], info["updated_at"])
+        if snapshot is not None and snapshot.get(p) == sig:
+            continue
+        stem = p.stem
+        is_exact = False
+        if norm_repo and len(stem) > 17 and stem[-17] == "-":
+            slug = stem[:-17]
+            digest = stem[-16:]
+            expected = hashlib.sha256(f"{slug}\0{norm_repo}".encode()).hexdigest()[:16]
+            if digest == expected:
+                is_exact = True
+        if is_exact:
+            exact_hits.append((st.st_mtime_ns, info))
+        else:
+            fallback_hits.append((st.st_mtime_ns, info))
+    pool = exact_hits or fallback_hits
+    if not pool:
+        return None
+    pool.sort(key=lambda item: item[0], reverse=True)
+    return pool[0][1]
+
+
+def write_gmd_session_event(session_file: str, info: dict) -> bool:
+    """Write/append a ``session`` event to a gmd ``.jsonl`` transcript file."""
+    if not session_file:
+        return False
+    chat_url = str(info.get("chat_url") or "").strip()
+    if not is_http_url(chat_url):
+        return False
+    dest = Path(session_file)
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.is_file() and dest.stat().st_size > 0:
+            existing = resolve_chat_url(session_file)
+            if existing == chat_url:
+                return True
+        ev = {
+            "type": "session",
+            "chat_url": chat_url,
+            "model": str(info.get("model") or ""),
+            "ui_mode": str(info.get("ui_mode") or "task"),
+            "updated_at": str(info.get("updated_at") or ""),
+            "source": "gmd_terminal",
+        }
+        with dest.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(ev) + "\n")
+            fh.flush()
+        return True
+    except OSError:
+        return False

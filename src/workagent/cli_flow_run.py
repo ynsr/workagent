@@ -162,36 +162,73 @@ def _resume_start_step(flow: dict, total_steps: int) -> int:
 
 
 def _step_command_info(kind: str, flow_key: str,
-                       action_label: str = "") -> tuple[str, list[str], str]:
-    """Return (command, args, session_type) for a flow step run row."""
+                       action_label: str = "",
+                       config: dict | None = None,
+                       harness: str = "") -> tuple[str, list[str], str]:
+    """Return (command, args, session_type) for a flow step run row.
+
+    Includes the step's resolved CLI flags (``--harness``, ``--model``,
+    ``--effort``, mode flags, and step-specific options from *config*) so
+    sub-runs display and re-run with their full executed parameters.
+    """
+    from . import cli_flow_util as _futil
+
+    cfg = dict(config or {})
+    if harness and not cfg.get("harness"):
+        cfg["harness"] = harness
+
+    def _with_flags(
+        base: list[str],
+        flag_spec: tuple[tuple[str, str, str], ...],
+        *,
+        harness_step: bool = False,
+    ) -> list[str]:
+        out = list(base)
+        extra = _futil.flag_argv(cfg, *flag_spec) if flag_spec else []
+        out.extend(extra)
+        if harness_step:
+            if cfg.get("terminal"):
+                if "--terminal" not in out:
+                    out.append("--terminal")
+            elif cfg.get("acp"):
+                pass  # already emitted by flag_argv when in flag_spec
+            elif cfg.get("launch", True) and not any(
+                cfg.get(k) for k in ("preview", "dry_run", "terminal", "acp")
+            ):
+                if "--launch" not in out:
+                    out.append("--launch")
+        return out
+
     if kind == "start":
-        return "start", ([flow_key] if flow_key else []), "start"
+        return "start", _with_flags([flow_key] if flow_key else [], _futil.START_FLAGS, harness_step=True), "start"
     if kind == "review":
-        return "review", ([flow_key] if flow_key else []), "review"
+        return "review", _with_flags([flow_key] if flow_key else [], _futil.REVIEW_FLAGS, harness_step=True), "review"
     if kind == "fix_comments":
-        args = [flow_key, "--fix-comments"] if flow_key else ["--fix-comments"]
-        return "review", args, "fix_comments"
+        base = [flow_key, "--fix-comments"] if flow_key else ["--fix-comments"]
+        return "review", _with_flags(base, _futil.REVIEW_FLAGS, harness_step=True), "fix_comments"
     if kind == "sync":
-        return "sync", ([flow_key] if flow_key else []), "sync"
+        return "sync", _with_flags([flow_key] if flow_key else [], _futil.SYNC_FLAGS, harness_step=False), "sync"
     if kind == "action":
-        args = ["run", action_label] + ([flow_key] if flow_key else [])
-        return "action", args, "custom_action"
+        base = ["run", action_label] + ([flow_key] if flow_key else [])
+        return "action", _with_flags(base, _futil.ACTION_FLAGS, harness_step=True), "custom_action"
     if kind == "prodtest_plan":
-        args = ["plan", flow_key] if flow_key else ["plan"]
-        return "prodtest", args, "prodtest_plan"
+        base = ["plan", flow_key] if flow_key else ["plan"]
+        return "prodtest", _with_flags(base, _futil.PRODTEST_PLAN_FLAGS, harness_step=True), "prodtest_plan"
     if kind == "fix_ci":
-        return "fix-ci", ([flow_key] if flow_key else []), "fix_ci"
+        return "fix-ci", _with_flags([flow_key] if flow_key else [], _futil.FIX_CI_FLAGS, harness_step=True), "fix_ci"
     if kind == "cleanup":
-        return "cleanup", ([flow_key] if flow_key else []), "cleanup"
+        return "cleanup", _with_flags([flow_key] if flow_key else [], _futil.CLEANUP_FLAGS, harness_step=False), "cleanup"
     if kind == "release":
-        return "release", ([flow_key] if flow_key else []), "release"
+        return "release", _with_flags([flow_key] if flow_key else [], _futil.RELEASE_FLAGS, harness_step=False), "release"
     if kind == "prodtest_run":
-        return "prodtest", (["run", "--repo", flow_key] if flow_key else ["run"]), "prodtest_run"
+        base = ["run", "--repo", flow_key] if flow_key else ["run"]
+        return "prodtest", _with_flags(base, _futil.PRODTEST_RUN_FLAGS, harness_step=False), "prodtest_run"
     if kind == "rollback":
-        return "rollback", (["apply", flow_key] if flow_key else ["apply"]), "rollback"
+        base = ["apply", flow_key] if flow_key else ["apply"]
+        return "rollback", _with_flags(base, _futil.ROLLBACK_FLAGS, harness_step=False), "rollback"
     if kind == "install":
-        return "install", ([flow_key] if flow_key else []), "install"
-    return f"flow step {kind}", [kind, flow_key or ""], "flow"
+        return "install", _with_flags([flow_key] if flow_key else [], _futil.INSTALL_FLAGS, harness_step=False), "install"
+    return f"flow step {kind}", ([kind, flow_key] if flow_key else [kind]), "flow"
 
 
 def _begin_step_run(fid: int, flow_key: str, kind: str, banner: str, *,
@@ -199,6 +236,8 @@ def _begin_step_run(fid: int, flow_key: str, kind: str, banner: str, *,
                     step_index: int | None = None,
                     action_label: str = "",
                     cmd_target: str | None = None,
+                    config: dict | None = None,
+                    harness_name: str = "",
                     retry_of_run_id: int | None = None,
                     attempt_number: int = 1,
                     continued_from_run_id: int | None = None) -> int:
@@ -212,13 +251,20 @@ def _begin_step_run(fid: int, flow_key: str, kind: str, banner: str, *,
         db = _sq.db_path()
         if not db.exists():
             return 0
+        cfg = config if isinstance(config, dict) else {}
+        eff_harness = str(harness_name or cfg.get("harness") or "").strip()
         cmd, args, stype = _step_command_info(
-            kind, cmd_target if cmd_target is not None else flow_key, action_label,
+            kind,
+            cmd_target if cmd_target is not None else flow_key,
+            action_label,
+            config=cfg,
+            harness=eff_harness,
         )
         _pid = _os.getpid()
         return _sq.insert_run(db, cmd, args,
                               None, state="running",
                               worktree_ref=flow_key or None,
+                              harness_name=eff_harness,
                               initiator_command=cmd,
                               session_type=stype,
                               metadata={"origin": "flow-step", "flow_id": fid,
@@ -229,6 +275,8 @@ def _begin_step_run(fid: int, flow_key: str, kind: str, banner: str, *,
                               output=[banner], flow_id=fid,
                               parent_run_id=parent_run_id,
                               step_index=step_index,
+                              model_id=str(cfg.get("model") or ""),
+                              effort=str(cfg.get("effort") or ""),
                               retry_of_run_id=retry_of_run_id,
                               attempt_number=attempt_number,
                               continued_from_run_id=continued_from_run_id)
@@ -1180,15 +1228,22 @@ def flow_run(
                         else:
                             retry_of_rid = int(prev_run["id"])
                             attempt_num = int(prev_run.get("attempt_number") or 1) + 1
+                _step_cmd_target = (
+                    str((flow.get("repo_snapshot") or {}).get("repo") or "")
+                    if kind in ("rollback", "install")
+                    else (child_key or key or ref)
+                )
                 child_rid = _begin_step_run(
                     fid, child_key, kind, banner,
                     parent_run_id=_flow_parent_rid,
                     step_index=idx,
                     action_label=label,
-                    cmd_target=(
-                        str((flow.get("repo_snapshot") or {}).get("repo") or "")
-                        if kind in ("rollback", "install") else None
-                    ),
+                    cmd_target=_step_cmd_target,
+                    config=config,
+                    harness_name=step_harness if kind in (
+                        "start", "review", "fix_comments", "sync", "action",
+                        "prodtest_plan", "fix_ci", "cleanup", "release", "prodtest_run",
+                    ) else "",
                     retry_of_run_id=retry_of_rid,
                     attempt_number=attempt_num,
                     continued_from_run_id=continued_from_rid,
@@ -1383,6 +1438,7 @@ def flow_run(
                             fid, "", "rollback", _step_title(rb_idx, "rollback"),
                             parent_run_id=_flow_parent_rid, step_index=rb_idx,
                             cmd_target=rb_repo,
+                            config=rb_cfg,
                         )
                         if rb_rid:
                             print(f"{_STEP_MARKER}{rb_rid}", file=_sys.stderr, flush=True)

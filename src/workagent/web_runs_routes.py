@@ -259,6 +259,28 @@ def _resolve_session_file(session_file: str, run_id: int | str = "") -> str:
                                 _sq.set_run_metadata(db, row_id, meta)
             except Exception:
                 pass
+        from . import gmd_harness as _gmd
+        if hname == _gmd.GmdHarness.name and row:
+            try:
+                from . import gmd_helpers as _gmd_h
+                meta = row.get("metadata") or {}
+                if not isinstance(meta, dict):
+                    meta = {}
+                chat_url = _gmd_h.resolve_chat_url(session_file or db_file, meta)
+                if chat_url:
+                    dest = session_file or db_file
+                    if not dest:
+                        dest = str(_sq.session_file_path(
+                            _sq.gen_session_id(), _gmd.GmdHarness.name,
+                            session_type=row.get("session_type"),
+                        ))
+                    if _gmd_h.write_gmd_session_event(dest, {"chat_url": chat_url}) and _transcript_ready(dest):
+                        if row_id and db.exists():
+                            _sq.set_run_file_path(db, row_id, dest)
+                            _sq.set_run_metadata(db, row_id, {"chat_url": chat_url, "conversation_id": chat_url})
+                        return dest
+            except Exception:
+                pass
         # Stem fallback: the CLI child recorded its own row under the same
         # stem after rescoping to the branch dir; point the web row at it.
         stem = _Path(session_file).stem if session_file else ""
@@ -1145,11 +1167,12 @@ def register_runs_routes(app, registry) -> None:
             raise ApiError("conflict", _conflict_msg(worktree, blocker), 409)
         from . import store as _store
         hname = hname or _store.default_harness()
-        if db_run_id and worktree and session_file:
+        if db_run_id and (worktree or session_file):
             import shlex as _shlex
             from pathlib import Path as _Path
             from . import store_sqlite as _sq
-            scope = str(_Path(session_file).parent) if session_file else worktree
+            scope = str(_Path(session_file).parent) if session_file else str(_sq.runs_dir() / hname)
+            _Path(scope).mkdir(parents=True, exist_ok=True)
             before = _sq.newest_transcript(_Path(scope)) if scope else None
             shim_argv = [sys.executable, "-m", "workagent", "watch-and-exec",
                          "--run-id", str(db_run_id),
