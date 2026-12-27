@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Persist full executed command/args, model_id, and effort on sub-runs and capture gmd terminal/preview chat_url and session_file for Open in Gemini Web and Resume buttons [404]
 - Include @Gembridge mention in gmd notify prompts so Gemini Web orchestrators wake with local tools attached [402]
 - Add per-repo local install command, `workagent install` CLI, sequential `install` flow step, and Dashboard/Repos UI controls [400]
 - Fix CLI flow steps launched under WORKAGENT_PARENT_RUN_ID falsely flipping to cancelled while running [395]

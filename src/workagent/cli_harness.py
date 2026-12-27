@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Optional
 
 from . import backend, store
-from .cli_core import _HARNESS_ARGS, _fail, _print_result, app, eprint
+from .cli_core import _CLI_ARGV, _HARNESS_ARGS, _fail, _print_result, app, eprint
 from .errors import HarnessError
 from .web_args import ApiError
 
@@ -201,6 +201,63 @@ def _session_action(result: dict) -> str | None:
                                        bool(result.get("fix_comments")))
     except Exception:
         return None
+
+
+def _resolve_run_command_args(
+    command: str,
+    fallback_key: str = "",
+    *,
+    harness_name: str = "",
+    model: str | None = None,
+    effort: str | None = None,
+    terminal: bool = False,
+    acp: bool = False,
+    launch: bool = False,
+    fix_comments: bool = False,
+) -> tuple[str, list[str]]:
+    """Return ``(cmd, args)`` representing the full executed command for a sub-run.
+
+    Prefers the real CLI argv captured in ``cli.main()`` when its leading
+    command matches *command* (so subcommands like ``custom-prompt``/``plan``
+    and all passed flags like ``--prompt``, ``--repo``, ``--harness``,
+    ``--model``, ``--effort``, ``--terminal``, ``--yes`` are preserved verbatim).
+    Falls back to synthesizing non-empty args from the resolved parameters when
+    invoked in-process (e.g. tests or nested calls) — never returning ``[""]``.
+    """
+    raw_cmd = (command or "").strip()
+    cmd_parts = raw_cmd.split()
+    global_flags = {"-v", "--verbose", "-q", "--quiet"}
+    tokens = list(_CLI_ARGV)
+    idx = 0
+    while idx < len(tokens) and tokens[idx] in global_flags:
+        idx += 1
+    trimmed = tokens[idx:]
+    if cmd_parts and len(trimmed) >= len(cmd_parts) and trimmed[:len(cmd_parts)] == cmd_parts:
+        return cmd_parts[0], list(trimmed[1:])
+    if len(cmd_parts) >= 2:
+        resolved_cmd = cmd_parts[0]
+        args: list[str] = list(cmd_parts[1:])
+    else:
+        resolved_cmd = raw_cmd or harness_name
+        args = []
+    fk = (fallback_key or "").strip()
+    if fk:
+        args.append(fk)
+    if fix_comments and "--fix-comments" not in args:
+        args.append("--fix-comments")
+    if harness_name:
+        args.extend(["--harness", harness_name])
+    if model:
+        args.extend(["--model", model])
+    if effort:
+        args.extend(["--effort", effort])
+    if terminal:
+        args.append("--terminal")
+    elif acp:
+        args.append("--acp")
+    elif launch:
+        args.append("--launch")
+    return resolved_cmd, args
 
 
 def _rescope_session_path(session_path: str, harness_name: str, branch: str,
@@ -407,13 +464,29 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
         _term_meta = dict(_smeta_in) if isinstance(_smeta_in, dict) else {}
         if session_dir:
             _term_meta.update({"session_dir": session_dir, "branch_path": bpath})
-        rid = record_preview_run(
-            run_key or str(result.get("key", "")) or (f"msg:{_msg_id}" if _msg_id else fallback_dir),
+        _term_key = run_key or str(result.get("key", "")) or (f"msg:{_msg_id}" if _msg_id else fallback_dir)
+        _term_cmd, _term_args = _resolve_run_command_args(
             str(result.get("command", harness_name)),
+            _term_key,
+            harness_name=harness_name,
+            model=model,
+            effort=effort,
+            terminal=True,
+            acp=acp,
+            launch=launch,
+            fix_comments=bool(result.get("fix_comments")),
+        )
+        rid = record_preview_run(
+            _term_key,
+            _term_cmd,
             prompt, harness_name, f"harness command: {full_cmd}",
+            args=_term_args,
             metadata=_term_meta or None,
             session_file=session_file if isinstance(session_file, str) else None,
-            fix_comments=bool(result.get("fix_comments")))
+            fix_comments=bool(result.get("fix_comments")),
+            model_id=model or "",
+            effort=effort or "",
+            session_type=action)
         if rid:
             result["run_id"] = rid
         term_cmd = full_cmd
@@ -502,13 +575,29 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
         eprint(f"harness command: {full_cmd}")
         result["harness_command"] = full_cmd
         _prev_meta = dict(_smeta_in) if isinstance(_smeta_in, dict) else None
-        rid = record_preview_run(
-            run_key or str(result.get("key", "")) or (f"msg:{_msg_id}" if _msg_id else fallback_dir),
+        _prev_key = run_key or str(result.get("key", "")) or (f"msg:{_msg_id}" if _msg_id else fallback_dir)
+        _prev_cmd, _prev_args = _resolve_run_command_args(
             str(result.get("command", harness_name)),
+            _prev_key,
+            harness_name=harness_name,
+            model=model,
+            effort=effort,
+            terminal=False,
+            acp=acp,
+            launch=launch,
+            fix_comments=bool(result.get("fix_comments")),
+        )
+        rid = record_preview_run(
+            _prev_key,
+            _prev_cmd,
             prompt, harness_name, f"harness command: {full_cmd}",
+            args=_prev_args,
             metadata=_prev_meta,
             session_file=session_file if isinstance(session_file, str) else None,
-            fix_comments=bool(result.get("fix_comments")))
+            fix_comments=bool(result.get("fix_comments")),
+            model_id=model or "",
+            effort=effort or "",
+            session_type=action)
         if rid:
             result["run_id"] = rid
         _print_result(result, json_output)
@@ -627,13 +716,23 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             run_id = None
     elif (run_key or _msg_id) and db.exists():
         try:
-            _run_args = [run_key] if run_key else [f"msg:{_msg_id}"]
+            _run_cmd, _run_args = _resolve_run_command_args(
+                str(result.get("command", harness_name)),
+                run_key or (f"msg:{_msg_id}" if _msg_id else ""),
+                harness_name=harness_name,
+                model=model,
+                effort=effort,
+                terminal=terminal,
+                acp=acp,
+                launch=launch,
+                fix_comments=bool(result.get("fix_comments")),
+            )
             run_id = _sq.insert_run(
-                db, str(result.get("command", harness_name)), _run_args,
+                db, _run_cmd, _run_args,
                 None,
                 worktree_ref=wt_ref,
                 harness_name=harness_name,
-                initiator_command=result.get("command", harness_name),
+                initiator_command=_run_cmd,
                 prompt=prompt, file_path=session_path,
                 session_type=stype,
                 metadata=result.get("session_metadata"),
@@ -1166,7 +1265,10 @@ def record_preview_run(key: str, command: str, prompt: str,
                        args: list[str] | None = None,
                        metadata: dict | None = None,
                        session_file: str | None = None,
-                       fix_comments: bool = False) -> int | None:
+                       fix_comments: bool = False,
+                       model_id: str = "",
+                       effort: str = "",
+                       session_type: str | None = None) -> int | None:
     """Persist a preview (no-launch) invocation as one run row.
 
     None pre-cutover (no state.db). Preview = transcript identity + full
@@ -1201,6 +1303,7 @@ def record_preview_run(key: str, command: str, prompt: str,
         db = _sq.db_path()
         if not db.exists():
             return None
+        orig_key = key
         try:
             from . import store as _store
             if key and key not in _store.load_links(include_inactive=True,
@@ -1214,8 +1317,11 @@ def record_preview_run(key: str, command: str, prompt: str,
         if metadata:
             meta.update(metadata)
         pinned = session_file if isinstance(session_file, str) and session_file else ""
-        run_args = args if args is not None else [key]
-        stype = _sq.derive_session_type(command, fix_comments)
+        if args is not None:
+            run_args = list(args)
+        else:
+            run_args = [orig_key] if orig_key else []
+        stype = session_type if session_type is not None else _sq.derive_session_type(command, fix_comments)
         adopt_id = _ADOPT_RUN_ID.get()
         if adopt_id is not None:
             _ADOPT_RUN_ID.set(None)
@@ -1249,6 +1355,8 @@ def record_preview_run(key: str, command: str, prompt: str,
                     metadata=meta,
                     worktree_ref=key or None,
                     continued_from_run_id=adopt_continued_from,
+                    model_id=model_id or "",
+                    effort=effort or "",
                 )
                 if output:
                     _sq.update_run(db, adopt_id, output=[output], append=True)
@@ -1276,13 +1384,17 @@ def record_preview_run(key: str, command: str, prompt: str,
                     initiator_command=command, prompt=prompt,
                     metadata=meta, state="preview", session_type=stype,
                     continued_from_run_id=int(root["id"]),
-                    output=[output])
+                    output=[output],
+                    model_id=model_id or "",
+                    effort=effort or "")
         return _sq.insert_run(
             db, command, run_args, exit_code,
             worktree_ref=key or None, harness_name=harness_name,
             initiator_command=command, prompt=prompt, file_path=pinned,
             session_type=stype,
-            metadata=meta, state="preview", output=[output])
+            metadata=meta, state="preview", output=[output],
+            model_id=model_id or "",
+            effort=effort or "")
     except Exception as e:
         eprint(f"warning: preview run record failed: {e}")
         return None

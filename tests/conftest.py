@@ -67,6 +67,8 @@ def _isolate_workagent_env(tmp_path, monkeypatch):
     cfg.mkdir(exist_ok=True)
     agy = tmp_path / "antigravity-home"
     agy.mkdir(exist_ok=True)
+    gmd_cfg = tmp_path / "gemdelegate-config"
+    gmd_cfg.mkdir(exist_ok=True)
     # Clear all inherited WORKAGENT_* env vars (e.g. WORKAGENT_RUN_ID,
     # WORKAGENT_RUN_DIR, WORKAGENT_SERVICE when pytest runs inside a workagent
     # session) so host run/service state never leaks into tests.
@@ -75,14 +77,17 @@ def _isolate_workagent_env(tmp_path, monkeypatch):
             monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("WORKAGENT_CONFIG_DIR", str(cfg))
     monkeypatch.setenv("ANTIGRAVITY_HOME", str(agy))
+    monkeypatch.setenv("GEMDELEGATE_CONFIG_DIR", str(gmd_cfg))
     monkeypatch.setenv("WORKAGENT_DISABLE_SYSTEMD_ENV", "1")
     monkeypatch.setenv("WORKAGENT_CACHE_SCHEDULER", "0")
-    from workagent import cache_scheduler as _cs, swr as _swr
+    from workagent import cache_scheduler as _cs, cli_core as _cc, swr as _swr
+    _cc._CLI_ARGV.clear()
     _swr.set_background_enabled(False)
     _cs.set_active_scheduler(None)
     try:
         yield cfg
     finally:
+        _cc._CLI_ARGV.clear()
         _swr.set_background_enabled(False)
         _cs.set_active_scheduler(None)
         os.environ.pop("WORKAGENT_SERVICE", None)

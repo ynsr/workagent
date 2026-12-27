@@ -24,6 +24,7 @@ from .gmd_helpers import (
     VALID_GMD_THINKING_LEVELS,
     cancel_task_best_effort as _cancel_task_best_effort,
     explicit_gmd_timeout_s as _explicit_gmd_timeout_s,
+    find_gmd_session_for_workdir as _find_gmd_session_for_workdir,
     format_done_text as _format_done_text,
     gmd_mode as _gmd_mode,
     gmd_profile as _gmd_profile,
@@ -36,6 +37,8 @@ from .gmd_helpers import (
     read_last_gmd_events as _read_last_gmd_events,
     resolve_chat_url,
     resolve_unfinished_task_id,
+    snapshot_gmd_sessions as _snapshot_gmd_sessions,
+    write_gmd_session_event as _write_gmd_session_event,
 )
 
 
@@ -447,7 +450,71 @@ class GmdHarness(Harness):
                          db: Path, result: dict | None = None,
                          session_file: str = "", launched_at: float = 0.0,
                          stop_event=None) -> None:
-        return None
+        from . import store_sqlite as _sq
+
+        since = launched_at or time.time()
+        snap = _snapshot_gmd_sessions()
+        target_path = session_file or (
+            str(scope_dir / f"{_sq.gen_session_id()}.jsonl")
+            if scope_dir is not None
+            else str(_sq.session_file_path(_sq.gen_session_id(), self.name))
+        )
+        last_chat_url = ""
+
+        def _persist_if_found() -> bool:
+            nonlocal last_chat_url
+            info = _find_gmd_session_for_workdir(workdir, since, snapshot=snap)
+            if not info:
+                return False
+            chat_url = str(info.get("chat_url") or "").strip()
+            if not chat_url or chat_url == last_chat_url:
+                return False
+            wrote = _write_gmd_session_event(target_path, info)
+            meta_update = {"chat_url": chat_url, "conversation_id": chat_url}
+            if result is not None:
+                if wrote:
+                    result["session_file"] = target_path
+                result.setdefault("session_metadata", {}).update(meta_update)
+            db_ok = True
+            if run_id and db and db.exists():
+                try:
+                    _sq.set_run_metadata(db, run_id, meta_update)
+                    if wrote:
+                        _sq.set_run_file_path(db, run_id, target_path)
+                    # Backfill parent web-run wrapper (non-flow) when it has no
+                    # chat_url/file_path yet so both parent and child show buttons.
+                    row = _sq.get_run(db, run_id, include_deleted_worktrees=True)
+                    parent_id = row.get("parent_run_id") if isinstance(row, dict) else None
+                    if parent_id:
+                        prow = _sq.get_run(db, int(parent_id), include_deleted_worktrees=True)
+                        pmeta = (prow or {}).get("metadata") if isinstance(prow, dict) else None
+                        if (
+                            isinstance(prow, dict)
+                            and str(prow.get("command") or "") != "flow"
+                            and isinstance(pmeta, dict)
+                            and pmeta.get("origin") == "web-run"
+                        ):
+                            if not pmeta.get("chat_url"):
+                                _sq.set_run_metadata(db, int(parent_id), meta_update)
+                            if wrote and not str(prow.get("file_path") or ""):
+                                _sq.set_run_file_path(db, int(parent_id), target_path)
+                except Exception:
+                    db_ok = False
+            if wrote and db_ok:
+                last_chat_url = chat_url
+                return True
+            return False
+
+        while stop_event is None or not stop_event.is_set():
+            found = _persist_if_found()
+            if found and stop_event is None:
+                return
+            if stop_event is not None:
+                if stop_event.wait(1.0):
+                    break
+            else:
+                time.sleep(1.0)
+        _persist_if_found()
 
     def extract_last_assistant_text(self, transcript_path: str,
                                     max_chars: int | None = 4000) -> str:
