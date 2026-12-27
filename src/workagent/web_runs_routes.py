@@ -483,6 +483,8 @@ def _open_terminal_watch(worktree: str, session_file: str, run_id: int | None,
     shim_cmd = " ".join(_shlex.quote(a) for a in shim_argv)
     try:
         return _spawn_term(shim_cmd, worktree)
+    except ApiError:
+        raise
     except Exception:
         return _spawn_term(full_cmd, worktree)
 
@@ -1300,7 +1302,8 @@ def register_runs_routes(app, registry) -> None:
                 # never be minted (frontend would offer Resume/Cancel on it).
                 _sq.update_run(db, row_id, exit_code=1,
                                output=[f"terminal spawn failed: {exc}"])
-                _sq.finish_run(db, row_id, "failed")
+                _sq.finish_run(db, row_id, "failed",
+                               exit_code=1, failure_phase="pre_execution")
             raise
         _claim_terminal_lock(worktree, key, pid, overwrite=True, harness_name=harness_name)
         if row_id:

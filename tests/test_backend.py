@@ -641,6 +641,28 @@ def test_watch_and_exec_missing_executable_marks_failed(isolated_config, monkeyp
     assert "failed to execute" in row["output"]
 
 
+def test_write_all_handles_short_writes_and_eintr(monkeypatch):
+    """_write_all retries EINTR and loops through partial os.write calls."""
+    from workagent import cli_harness as ch
+
+    chunks: list[bytes] = []
+    calls = {"n": 0}
+
+    def _fake_write(_fd: int, buf) -> int:
+        calls["n"] += 1
+        raw = bytes(buf)
+        if calls["n"] == 1:
+            raise InterruptedError()
+        take = min(2, len(raw))
+        chunks.append(raw[:take])
+        return take
+
+    monkeypatch.setattr(ch.os, "write", _fake_write)
+    ch._write_all(99, b"abcdef")
+    assert b"".join(chunks) == b"abcdef"
+    assert calls["n"] == 4
+
+
 def test_no_bare_harness_names_outside_owning_class():
     """Static AST guard: no bare "omp"/"agy" literals outside their owning
     harness class (`backend._load_harnesses` uses `ClassName.name` attrs)."""

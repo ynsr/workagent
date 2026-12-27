@@ -7,6 +7,7 @@ names so `cli._run_harness` / `cli._guard_harness` keep working.
 from __future__ import annotations
 
 import contextvars
+import math
 import os
 import re
 import shlex
@@ -109,6 +110,19 @@ def _is_real_tty(stream) -> bool:
         return bool(stream is not None and stream.isatty() and stream.fileno() >= 0)
     except Exception:
         return False
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    """Write all bytes in *data* to *fd*, handling short writes and EINTR."""
+    view = memoryview(data)
+    while view:
+        try:
+            written = os.write(fd, view)
+        except InterruptedError:
+            continue
+        if written <= 0:
+            raise OSError("short write returned 0 bytes")
+        view = view[written:]
 
 
 def spawn_in_terminal(cmd: str, cwd: str = "") -> int | None:
@@ -214,6 +228,8 @@ def spawn_in_terminal(cmd: str, cwd: str = "") -> int | None:
                     )
                 )
             except ValueError:
+                probe_s = _TERMINAL_SPAWN_PROBE_SEC
+            if not math.isfinite(probe_s):
                 probe_s = _TERMINAL_SPAWN_PROBE_SEC
             if probe_s > 0:
                 try:
@@ -641,31 +657,12 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             result["inline_terminal"] = True
             _print_result(result, json_output)
             return
-        try:
-            tpid = spawn_in_terminal(term_cmd, worktree or fallback_dir)
-        except Exception as exc:
-            if rid:
-                try:
-                    _db_spawn = _sq.db_path()
-                    if _db_spawn.exists():
-                        _sq.update_run(
-                            _db_spawn, rid, exit_code=1,
-                            output=[f"terminal spawn failed: {exc}"], append=True,
-                        )
-                        _sq.finish_run(
-                            _db_spawn, rid, "failed",
-                            exit_code=1, failure_phase="pre_execution",
-                        )
-                except Exception:
-                    pass
-            if isinstance(exc, ApiError):
-                raise HarnessError(exc.message, 1, failure_phase="pre_execution") from exc
-            raise
         key_t = run_key or str(result.get("key", "")) or ""
+        claimed_term_lock = False
         if key_t:
             blocker = store.record_harness_run(
                 key_t, harness_name, worktree or fallback_dir,
-                origin="terminal", pid=tpid if isinstance(tpid, int) else None)
+                origin="terminal", pid=None)
             if blocker is not None:
                 msg = (
                     f"worktree {worktree or fallback_dir} already has a live harness "
@@ -683,6 +680,37 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                     except Exception:
                         pass
                 _fail(msg, 1)
+            claimed_term_lock = True
+        try:
+            tpid = spawn_in_terminal(term_cmd, worktree or fallback_dir)
+        except Exception as exc:
+            if claimed_term_lock and key_t:
+                try:
+                    store.clear_harness_run(key_t)
+                except Exception:
+                    pass
+            if rid:
+                try:
+                    _db_spawn = _sq.db_path()
+                    if _db_spawn.exists():
+                        _sq.update_run(
+                            _db_spawn, rid, exit_code=1,
+                            output=[f"terminal spawn failed: {exc}"], append=True,
+                        )
+                        _sq.finish_run(
+                            _db_spawn, rid, "failed",
+                            exit_code=1, failure_phase="pre_execution",
+                        )
+                except Exception:
+                    pass
+            if isinstance(exc, ApiError):
+                raise HarnessError(exc.message, 1, failure_phase="pre_execution") from exc
+            raise
+        if key_t:
+            store.record_harness_run(
+                key_t, harness_name, worktree or fallback_dir,
+                origin="terminal", pid=tpid if isinstance(tpid, int) else None,
+                overwrite=True)
         result["terminal_pid"] = tpid
         eprint(f"terminal agent pid: {tpid}")
         _print_result(result, json_output)
@@ -1332,8 +1360,6 @@ def _watch_minted_transcript(db, scope_dir, before, run_id, result,
     (stops the daemon). Never raises; all DB writes best-effort.
     Only started for blocking headless launches (returning control).
     """
-    import threading
-    import time
     stop = threading.Event()
     if run_id is None:
         return stop
@@ -1635,7 +1661,7 @@ def _run_watch_child_pty(
                 if not chunk:
                     break
                 try:
-                    os.write(stdout_fd, chunk)
+                    _write_all(stdout_fd, chunk)
                 except OSError:
                     pass
                 tail.extend(chunk)
@@ -1650,7 +1676,7 @@ def _run_watch_child_pty(
                     stdin_open = False
                 else:
                     try:
-                        os.write(master_fd, data)
+                        _write_all(master_fd, data)
                     except OSError:
                         break
             if not ready and proc.poll() is not None:
@@ -1660,10 +1686,12 @@ def _run_watch_child_pty(
                         chunk = os.read(master_fd, 4096)
                         if chunk:
                             try:
-                                os.write(stdout_fd, chunk)
+                                _write_all(stdout_fd, chunk)
                             except OSError:
                                 pass
                             tail.extend(chunk)
+                            if len(tail) > tail_limit * 2:
+                                del tail[:-tail_limit]
                             continue
                 except OSError:
                     pass
