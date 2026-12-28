@@ -383,15 +383,13 @@ def _enforce_plan_release_binding(store_key: str, item: dict | None, plan_file: 
     msg = (f"plan/release binding {binding} for {store_key} at {release_sha}: "
            "the working-tree plan differs from the plan at the release SHA "
            "(re-run `prodtest plan`, re-review, and release again)")
+    if binding.startswith("blocked:") and skip_plan_binding:
+        override_msg = f"{msg} (--skip-plan-binding override active)"
+        eprint(f"WARNING: {override_msg}")
+        return override_msg
     if binding.startswith("blocked:") and mode == "fail":
-        if skip_plan_binding:
-            override_msg = f"{msg} (--skip-plan-binding override active)"
-            eprint(f"WARNING: {override_msg}")
-            return override_msg
         _fail(msg, 1)
     eprint(f"WARNING: {msg}")
-    if skip_plan_binding and binding.startswith("blocked:"):
-        return f"{msg} (--skip-plan-binding override active)"
     return None
 
 

@@ -597,15 +597,20 @@ def run_release_prodtests(
                 }
                 if skip_plan_binding:
                     feat_entry["plan_binding_skipped"] = True
-                raw_rr = updated_item.get("run_results")
-                if isinstance(raw_rr, str) and raw_rr.strip():
-                    try:
-                        import json as _json
-                        parsed_rr = _json.loads(raw_rr)
-                        if isinstance(parsed_rr, dict) and parsed_rr.get("plan_binding_warning"):
-                            feat_entry["plan_binding_warning"] = str(parsed_rr["plan_binding_warning"])
-                    except Exception:
-                        pass
+                    if headless and not error_msg:
+                        raw_rr = updated_item.get("run_results")
+                        if isinstance(raw_rr, str) and raw_rr.strip():
+                            try:
+                                parsed_rr = json.loads(raw_rr)
+                                if (
+                                    isinstance(parsed_rr, dict)
+                                    and parsed_rr.get("plan_binding_skipped")
+                                    and parsed_rr.get("plan_binding_warning")
+                                    and str(parsed_rr.get("release_sha") or "") in ("", sha)
+                                ):
+                                    feat_entry["plan_binding_warning"] = str(parsed_rr["plan_binding_warning"])
+                            except Exception:
+                                pass
                 feature_results.append(feat_entry)
 
             if not headless:

@@ -290,6 +290,17 @@ def test_run_release_prodtests_skip_plan_binding_forwarded_and_recorded(tmp_path
     report_md = Path(res["report_file"]).read_text(encoding="utf-8")
     assert "--skip-plan-binding" in report_md
 
+    # Subsequent non-skipped run does not inherit stale plan_binding_warning
+    # even when _run_locked does not overwrite run_results.
+    monkeypatch.setattr(_checks, "_run_locked", lambda *a, **kw: None)
+    res_clean = pr.run_release_prodtests(
+        "svc", release_sha=release_sha, old_tip=old_tip,
+        skip_plan_binding=False,
+    )
+    assert not res_clean.get("plan_binding_skipped")
+    assert all("plan_binding_skipped" not in f for f in res_clean["feature_results"])
+    assert all("plan_binding_warning" not in f for f in res_clean["feature_results"])
+
     # Dry-run via CLI exposes skip_plan_binding for --repo release runs.
     r_dry = runner.invoke(cli.app, [
         "prodtest", "run", "--repo", "svc", "--release-sha", release_sha,

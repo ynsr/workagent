@@ -348,3 +348,24 @@ def test_skip_plan_binding_cli_blocks_by_default_and_overrides_with_flag(
     ])
     assert r_dry.exit_code == 0, r_dry.output
     assert json.loads(r_dry.stdout)["skip_plan_binding"] is True
+
+
+def test_enforce_plan_release_binding_warn_mode_matches_stderr_and_return(tmp_path, monkeypatch, capsys):
+    """Under manifest plan_binding: warn + --skip-plan-binding, stderr and returned warning match."""
+    from workagent import cli_prodtest_checks as cpc
+
+    repo = tmp_path / "repo"
+    (repo / ".workagent").mkdir(parents=True)
+    (repo / ".workagent" / "prodtest.yaml").write_text(
+        "fix_policy:\n  plan_binding: warn\n", encoding="utf-8",
+    )
+    monkeypatch.setattr(cpc, "_plan_release_binding", lambda *a, **k: "blocked:plan-changed-since-release")
+
+    warn = cpc._enforce_plan_release_binding(
+        "IPG-9", item=None, plan_file=None, release_sha="deadbeef",
+        repo=str(repo), checkout=repo, skip_plan_binding=True,
+    )
+    err = capsys.readouterr().err
+    assert warn is not None
+    assert "--skip-plan-binding override active" in warn
+    assert warn in err

@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Add opt-in `--skip-plan-binding` flag to `prodtest run` across CLI, help catalog, web allowlist, and ProdtestLaunch UI [421]
 - Add cross-harness read-only action streaming (`agy`/`omp`/`gmd`) into SQLite `run_events`, Gemini-style collapsible `ActionStreamFeed` UI with opt-in Raw log toggle, and `workagent run watch` / `flow watch` CLI observers [415]
 - Gate invalid prodtest plans in `prodtest plan` before commit/push/upsert and normalize relative vs. absolute `plan_path` in `_plan_stored_divergence` [418]
 - Add harness-aware Open / Resume Orchestrator button to Flow and Pipeline details with Web PTY resume endpoint [414]
