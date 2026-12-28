@@ -99,11 +99,73 @@ def register_pty_routes(
                 run_id=run_id,
                 worktree_ref=str(body.get("worktree_ref") or ""),
                 harness=str(body.get("harness") or ""),
+                orchestrator_uri=str(body.get("orchestrator_uri") or ""),
                 sentinel_path=sentinel_path,
             )
         except OSError as exc:
             raise ApiError("spawn_failed", f"failed to open PTY: {exc}", 500)
         return session.to_dict()
+
+    @app.post("/api/pty/orchestrator-resume")
+    async def resume_orchestrator_pty(body: dict[str, Any]) -> dict[str, Any]:
+        """Spawn or attach a server-managed PTY resuming a TUI orchestrator URI."""
+        from pathlib import Path
+        from . import store as _store
+        from .orchestrator_uri import (
+            OrchestratorUriError,
+            build_orchestrator_resume_command,
+            parse_orchestrator_uri,
+        )
+
+        raw_uri = str(body.get("uri") or "").strip()
+        if not raw_uri:
+            raise ApiError("bad_arg", "uri is required", 400)
+        try:
+            parsed = parse_orchestrator_uri(raw_uri)
+            command = build_orchestrator_resume_command(parsed)
+        except OrchestratorUriError as exc:
+            raise ApiError("bad_arg", str(exc), 400) from exc
+
+        cols_raw = body.get("cols", 120)
+        rows_raw = body.get("rows", 36)
+        try:
+            cols = int(cols_raw)
+            rows = int(rows_raw)
+            flow_id = int(body["flow_id"]) if body.get("flow_id") is not None else None
+        except (TypeError, ValueError):
+            raise ApiError("bad_arg", "cols, rows, and flow_id must be integers", 400)
+
+        existing = pty_manager.find_running_by_orchestrator_uri(parsed.canonical)
+        if existing is not None:
+            return {**existing.to_dict(), "reused": True}
+
+        worktree_ref = str(body.get("worktree_ref") or "").strip()
+        cwd = str(body.get("cwd") or "").strip()
+        if cwd and not Path(cwd).is_dir():
+            cwd = ""
+        if not cwd and worktree_ref:
+            try:
+                entry = (_store.load_links() or {}).get(worktree_ref)
+                wt_path = str(entry.get("worktree") or "").strip() if isinstance(entry, dict) else ""
+                if wt_path and Path(wt_path).is_dir():
+                    cwd = wt_path
+            except Exception:
+                cwd = ""
+
+        try:
+            session = pty_manager.create_session(
+                command=command,
+                cwd=cwd,
+                cols=cols,
+                rows=rows,
+                flow_id=flow_id,
+                worktree_ref=worktree_ref,
+                harness=parsed.scheme,
+                orchestrator_uri=parsed.canonical,
+            )
+        except OSError as exc:
+            raise ApiError("spawn_failed", f"failed to open PTY: {exc}", 500)
+        return {**session.to_dict(), "reused": False}
 
     @app.post("/api/pty/sessions/{pty_id}/resize")
     async def resize_pty_session(pty_id: str, body: dict[str, Any]) -> dict[str, Any]:

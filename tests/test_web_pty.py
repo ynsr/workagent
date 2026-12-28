@@ -494,3 +494,83 @@ def test_web_runs_spawn_scopes_pty_token_to_flow(monkeypatch, tmp_path: Path) ->
     assert "WORKAGENT_SERVE_URL" not in seen_envs["start"]
     assert seen_envs["flow"]["WORKAGENT_PTY_INTERNAL_TOKEN"] == "secret-internal-token"
     assert seen_envs["flow"]["WORKAGENT_SERVE_URL"] == "http://127.0.0.1:3344"
+
+
+def test_pty_orchestrator_resume_spawns_reuses_and_validates(monkeypatch, tmp_path: Path) -> None:
+    from workagent import orchestrator_uri as ou
+
+    orig_build = ou.build_orchestrator_resume_argv
+
+    def _fake_build(parsed):
+        orig_build(parsed)  # exercise real validation (rejects gmd:// etc.)
+        return ["bash", "-lc", f"echo RESUMED:{parsed.scheme}:{parsed.target}; sleep 5"]
+
+    monkeypatch.setattr(ou, "build_orchestrator_resume_argv", _fake_build)
+
+    app = _make_app(tmp_path)
+    with TestClient(app, base_url="http://localhost") as client:
+        # Reject missing / invalid / non-TUI web URIs
+        assert client.post("/api/pty/orchestrator-resume", json={}).status_code == 400
+        assert (
+            client.post(
+                "/api/pty/orchestrator-resume",
+                json={"uri": "gmd://chat/https://gemini.google.com/app/abc"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/pty/orchestrator-resume",
+                json={"uri": "gmd://chat/http://insecure.example/x"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/pty/orchestrator-resume",
+                json={"uri": "omp://file//tmp/bad\x00path.jsonl"},
+            ).status_code
+            == 400
+        )
+
+        # Spawn agy orchestrator resume PTY
+        r1 = client.post(
+            "/api/pty/orchestrator-resume",
+            json={
+                "uri": "agy://conversation/conv-123",
+                "cwd": str(tmp_path),
+                "flow_id": 7,
+            },
+        )
+        assert r1.status_code == 200
+        d1 = r1.json()
+        assert d1["reused"] is False
+        assert d1["state"] == "running"
+        assert d1["harness"] == "agy"
+        assert d1["flow_id"] == 7
+        assert d1["orchestrator_uri"] == "agy://conversation/conv-123"
+
+        # Second call for same running URI attaches/reuses existing PTY
+        r2 = client.post(
+            "/api/pty/orchestrator-resume",
+            json={"uri": "agy://conversation/conv-123"},
+        )
+        assert r2.status_code == 200
+        d2 = r2.json()
+        assert d2["reused"] is True
+        assert d2["pty_id"] == d1["pty_id"]
+
+        # Spawn omp://session PTY
+        r3 = client.post(
+            "/api/pty/orchestrator-resume",
+            json={"uri": "omp://session/sess-99", "cwd": str(tmp_path)},
+        )
+        assert r3.status_code == 200
+        d3 = r3.json()
+        assert d3["reused"] is False
+        assert d3["harness"] == "omp"
+        assert d3["orchestrator_uri"] == "omp://session/sess-99"
+
+        # Stop spawned PTYs cleanly
+        client.post(f"/api/pty/sessions/{d1['pty_id']}/stop")
+        client.post(f"/api/pty/sessions/{d3['pty_id']}/stop")

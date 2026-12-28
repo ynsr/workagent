@@ -62,6 +62,7 @@ class PtySession:
         run_id: int | None = None,
         worktree_ref: str = "",
         harness: str = "",
+        orchestrator_uri: str = "",
         sentinel_path: str = "",
         log_path: Path | None = None,
     ) -> None:
@@ -74,6 +75,7 @@ class PtySession:
         self.run_id = run_id
         self.worktree_ref = worktree_ref
         self.harness = harness
+        self.orchestrator_uri = orchestrator_uri
         self.sentinel_path = sentinel_path
         self.log_path = log_path
         self.state = "running"
@@ -415,6 +417,7 @@ class PtySession:
                 "run_id": self.run_id,
                 "worktree_ref": self.worktree_ref,
                 "harness": self.harness,
+                "orchestrator_uri": self.orchestrator_uri,
                 "created_at": self.created_at,
                 "finished_at": self.finished_at,
                 "subscriber_count": len(self._subscribers),
@@ -453,6 +456,7 @@ class PtyManager:
         run_id: int | None = None,
         worktree_ref: str = "",
         harness: str = "",
+        orchestrator_uri: str = "",
         sentinel_path: str = "",
     ) -> PtySession:
         pty_id = secrets.token_hex(6)
@@ -471,6 +475,7 @@ class PtyManager:
             run_id=run_id,
             worktree_ref=worktree_ref,
             harness=harness,
+            orchestrator_uri=orchestrator_uri,
             sentinel_path=sentinel_path,
             log_path=log_path,
         )
@@ -483,6 +488,21 @@ class PtyManager:
     def get(self, pty_id: str) -> PtySession | None:
         with self._lock:
             return self._sessions.get(pty_id)
+
+    def find_running_by_orchestrator_uri(self, uri: str) -> PtySession | None:
+        target = (uri or "").strip()
+        if not target:
+            return None
+        with self._lock:
+            matches = [
+                s
+                for s in self._sessions.values()
+                if s.state == "running" and s.orchestrator_uri == target
+            ]
+        if not matches:
+            return None
+        matches.sort(key=lambda s: s.created_at, reverse=True)
+        return matches[0]
 
     def list_sessions(self) -> list[dict[str, Any]]:
         with self._lock:

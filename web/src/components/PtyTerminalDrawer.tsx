@@ -19,6 +19,11 @@ type ConnState = "connecting" | "connected" | "reconnecting" | "disconnected" | 
 
 function sessionTitle(session: PtySession | null, ptyId: string): string {
   if (!session) return `Terminal ${ptyId}`
+  if (session.orchestrator_uri) {
+    const h = session.harness ? ` (${session.harness})` : ""
+    if (session.flow_id != null) return `Orchestrator${h} · Flow #${session.flow_id}`
+    return `Orchestrator${h}`
+  }
   if (session.flow_id != null) {
     const stepPart = session.step_index != null ? ` · step ${session.step_index}` : ""
     const wtPart = session.worktree_ref ? ` · ${session.worktree_ref}` : ""
@@ -249,8 +254,9 @@ export function PtyTerminalDrawer() {
     if (!activePtyId || stopMut.isPending) return
     const ok = await confirm({
       title: `Stop session ${title}`,
-      description:
-        "This terminates the running terminal process and pauses the flow step. You can resume it later.",
+      description: session?.orchestrator_uri
+        ? "This terminates the running orchestrator terminal session. You can resume it later."
+        : "This terminates the running terminal process and pauses the flow step. You can resume it later.",
       destructive: true,
       confirmLabel: "Stop Session",
     })
@@ -310,7 +316,7 @@ export function PtyTerminalDrawer() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {isRunning && session?.flow_id != null ? (
+            {isRunning && session?.flow_id != null && !session?.orchestrator_uri ? (
               <Button
                 size="sm"
                 onClick={() => void handleFinish()}

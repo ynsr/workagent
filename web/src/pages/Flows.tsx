@@ -6,6 +6,7 @@ import { getVerbose } from "@/lib/settings"
 import { PageHeader } from "@/components/PageHeader"
 import { ActionDialog } from "@/components/LinkDialogs"
 import { FlowStepper } from "@/components/FlowStepper"
+import { OrchestratorLinkButton } from "@/components/OrchestratorLinkButton"
 import { SearchableSelect } from "@/components/SearchableSelect"
 import {
   EmptyState,
@@ -78,7 +79,7 @@ export function Flows() {
   const activePtyByFlow = useMemo(() => {
     const map = new Map<number, string>()
     for (const s of ptyData?.sessions ?? []) {
-      if (s.state === "running" && s.flow_id != null && !map.has(s.flow_id)) {
+      if (s.state === "running" && s.flow_id != null && !s.orchestrator_uri && !map.has(s.flow_id)) {
         map.set(s.flow_id, s.pty_id)
       }
     }
@@ -341,6 +342,16 @@ export function Flows() {
                   Open terminal
                 </Button>
               ) : null}
+              <OrchestratorLinkButton
+                uri={
+                  detail.notify_orchestrator_uri
+                    ? detail.notify_orchestrator_uri
+                    : detail.repo_snapshot?.notify_orchestrator_uri
+                }
+                orchestrator={detail.orchestrator}
+                flowId={detail.id}
+                worktreeRef={detail.worktree_ref}
+              />
               {isResumeSession ? (
                 <>
                   <input

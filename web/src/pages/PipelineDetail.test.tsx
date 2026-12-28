@@ -15,7 +15,13 @@ const mockDeleteMut = vi.fn()
 const mockPauseMut = vi.fn()
 const mockResumeMut = vi.fn()
 const mockAutoFixBugMut = vi.fn()
+const mockResumeOrchestratorPty = vi.fn()
+const mockOpenPty = vi.fn()
 const mockConfirm = vi.fn()
+
+vi.mock("@/lib/ptyDrawer", () => ({
+  usePtyDrawer: () => ({ activePtyId: null, openPty: mockOpenPty, closePty: vi.fn() }),
+}))
 
 vi.mock("@/lib/queries", () => ({
   usePipeline: (...args: unknown[]): unknown => mockUsePipeline(...args),
@@ -29,6 +35,7 @@ vi.mock("@/lib/queries", () => ({
   useApprovePipelineGate: () => ({ mutateAsync: mockApproveMut, isPending: false }),
   useDeletePipeline: () => ({ mutateAsync: mockDeleteMut, isPending: false }),
   useTriggerToolBugAutoFix: () => ({ mutateAsync: mockAutoFixBugMut, isPending: false, variables: undefined }),
+  useResumeOrchestratorPty: () => ({ mutateAsync: mockResumeOrchestratorPty, isPending: false }),
 }))
 
 vi.mock("@/lib/confirm", () => ({
@@ -389,5 +396,64 @@ describe("PipelineDetail page", () => {
 
     renderDetail()
     expect(screen.getByRole("button", { name: /^Cancel$/i })).toBeInTheDocument()
+  })
+
+  it("renders Open Orchestrator link in header for gmd://chat/https://... (#414)", () => {
+    mockUsePipeline.mockReturnValue({
+      isPending: false,
+      isFetching: false,
+      error: null,
+      data: {
+        pipeline: sampleDetail({
+          notify_orchestrator_uri: "gmd://chat/https://gemini.google.com/app/pipe1",
+        }),
+      },
+    })
+
+    renderDetail()
+    const link = screen.getByRole("link", { name: /^Open Orchestrator$/i })
+    expect(link).toHaveAttribute("href", "https://gemini.google.com/app/pipe1")
+    expect(link).toHaveAttribute("target", "_blank")
+  })
+
+  it("renders Resume Orchestrator button in header for omp:// URI and opens PTY drawer (#414)", async () => {
+    mockResumeOrchestratorPty.mockResolvedValue({ pty_id: "pty-pipe-1", state: "running" })
+    mockUsePipeline.mockReturnValue({
+      isPending: false,
+      isFetching: false,
+      error: null,
+      data: {
+        pipeline: sampleDetail({
+          notify_orchestrator_uri: "omp://session/orch-pipe-1",
+        }),
+      },
+    })
+
+    renderDetail()
+    fireEvent.click(screen.getByRole("button", { name: /Resume Orchestrator/i }))
+    await waitFor(() => {
+      expect(mockResumeOrchestratorPty).toHaveBeenCalledWith({
+        uri: "omp://session/orch-pipe-1",
+      })
+      expect(mockOpenPty).toHaveBeenCalledWith("pty-pipe-1")
+    })
+    expect(screen.getByRole("button", { name: /Copy orchestrator resume command/i })).toBeInTheDocument()
+  })
+
+  it("omits orchestrator button when notify_orchestrator_uri is missing or non-https (#414)", () => {
+    mockUsePipeline.mockReturnValue({
+      isPending: false,
+      isFetching: false,
+      error: null,
+      data: {
+        pipeline: sampleDetail({
+          notify_orchestrator_uri: "gmd://chat/http://insecure.example/x",
+        }),
+      },
+    })
+
+    renderDetail()
+    expect(screen.queryByRole("link", { name: /^Open Orchestrator$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^Resume Orchestrator$/i })).not.toBeInTheDocument()
   })
 })
