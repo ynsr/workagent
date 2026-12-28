@@ -220,16 +220,15 @@ def _finish_plan(key: str, issue_number: str | None, worktree: str, repo: str,
         risk = str(payload["risk"].get("level", "") or "")
 
     manifest = Path(worktree) / ".workagent" / "prodtest.yaml"
-    validation: dict = {"valid": True, "errors": [], "warnings": []}
     if plan_file.exists():
         try:
             validation = _ps.run_validate(str(plan_file), str(manifest) if manifest.exists() else None)
         except Exception as e:
-            validation = {"valid": False, "errors": [str(e)], "warnings": []}
-            eprint(f"warning: plan validation failed: {e}")
+            _fail(f"plan validation failed: {e}", 1)
         if not validation.get("valid"):
             for err in validation.get("errors", []):
-                eprint(f"warning: plan invalid: {err}")
+                eprint(f"plan invalid: {err}")
+            _fail(f"plan {plan_file} invalid; refusing to commit/push (fix the plan and re-run)", 1)
 
     try:
         rels = []

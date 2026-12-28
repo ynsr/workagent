@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Gate invalid prodtest plans in `prodtest plan` before commit/push/upsert and normalize relative vs. absolute `plan_path` in `_plan_stored_divergence` [418]
 - Add harness-aware Open / Resume Orchestrator button to Flow and Pipeline details with Web PTY resume endpoint [414]
 - Prevent `flow run --resume` from short-circuiting composite steps (`cleanup`, `release`, `prodtest_run`, `rollback`, `install`) via session resume and restore `reviewed` markers after resumed review/fix-comments steps [409]
 - Preserve repo_snapshot keys on flow resume/start backfill and discover existing orchestrator URIs before auto-minting [408]

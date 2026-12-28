@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+import os
+from collections.abc import Sequence
+from pathlib import Path, PurePosixPath
 from typing import Optional
 
 from . import store, worktrees
@@ -10,7 +12,109 @@ from .cli_core import _fail, eprint
 from .cli_harness import _run_harness, append_extra_prompt, is_exec_mode
 from .errors import HarnessError
 
-def _plan_stored_divergence(item: dict | None, plan_file: Path | None) -> str | None:
+_CANONICAL_PLAN_PARTS = (".workagent", "prodtest", "plans")
+
+
+def _canonical_plan_rel(path: Path) -> str | None:
+    """Return canonical '.workagent/prodtest/plans/...' POSIX path if present."""
+    norm = PurePosixPath(os.path.normpath(str(path).replace("\\", "/")))
+    parts = norm.parts
+    n = len(_CANONICAL_PLAN_PARTS)
+    for i in range(len(parts) - n):
+        if parts[i:i + n] == _CANONICAL_PLAN_PARTS:
+            rest = parts[i + n:]
+            if rest and ".." not in rest:
+                return "/".join((*_CANONICAL_PLAN_PARTS, *rest))
+    return None
+
+
+def _plan_paths_match(
+    stored_path: str,
+    plan_file: Path,
+    roots: Sequence[Path | str] | None = None,
+) -> bool:
+    """Return True if stored_path and plan_file refer to the same plan file."""
+    raw_stored = stored_path.strip().replace("\\", "/")
+    if not raw_stored:
+        return True
+    stored = Path(raw_stored)
+    actual = Path(str(plan_file))
+    if stored == actual:
+        return True
+
+    if not stored.is_absolute() and not actual.is_absolute():
+        if os.path.normpath(raw_stored) == os.path.normpath(str(actual).replace("\\", "/")):
+            return True
+
+    if stored.is_absolute() and actual.is_absolute():
+        try:
+            if stored.resolve() == actual.resolve():
+                return True
+        except OSError:
+            pass
+
+    resolved_roots: list[Path] = []
+    for r in roots or ():
+        if not r:
+            continue
+        try:
+            resolved_roots.append(Path(str(r)).expanduser().resolve())
+        except OSError:
+            continue
+
+    if resolved_roots:
+        try:
+            actual_resolved = actual.resolve() if actual.is_absolute() else None
+        except OSError:
+            actual_resolved = None
+        try:
+            stored_resolved = stored.resolve() if stored.is_absolute() else None
+        except OSError:
+            stored_resolved = None
+
+        if not stored.is_absolute() and actual_resolved is not None:
+            for root in resolved_roots:
+                try:
+                    if (root / stored).resolve() == actual_resolved:
+                        return True
+                except OSError:
+                    continue
+        elif stored_resolved is not None and not actual.is_absolute():
+            for root in resolved_roots:
+                try:
+                    if stored_resolved == (root / actual).resolve():
+                        return True
+                except OSError:
+                    continue
+        elif stored_resolved is not None and actual_resolved is not None:
+            stored_rels: set[str] = set()
+            actual_rels: set[str] = set()
+            for root in resolved_roots:
+                try:
+                    stored_rels.add(stored_resolved.relative_to(root).as_posix())
+                except ValueError:
+                    pass
+                try:
+                    actual_rels.add(actual_resolved.relative_to(root).as_posix())
+                except ValueError:
+                    pass
+            if stored_rels & actual_rels:
+                return True
+
+    stored_canon = _canonical_plan_rel(stored)
+    actual_canon = _canonical_plan_rel(actual)
+    if stored_canon is not None and actual_canon is not None:
+        return stored_canon == actual_canon
+
+    return False
+
+
+def _plan_stored_divergence(
+    item: dict | None,
+    plan_file: Path | None,
+    *,
+    roots: Sequence[Path | str] | None = None,
+) -> str | None:
     """None = stored row matches disk; else a human-readable mismatch.
 
     Compares the stored ``plan_revision``/``plan_path`` row against the
@@ -23,7 +127,7 @@ def _plan_stored_divergence(item: dict | None, plan_file: Path | None) -> str | 
         return None
     try:
         stored_path = str(item.get("plan_path", "") or "")
-        if stored_path and Path(stored_path) != Path(str(plan_file)):
+        if stored_path and not _plan_paths_match(stored_path, plan_file, roots=roots):
             return f"stored plan_path {stored_path} != run plan {plan_file}"
         stored_rev = item.get("plan_revision")
         if stored_rev not in (None, ""):
@@ -107,7 +211,8 @@ def _run_locked(store_key: str, entry: dict, plan_file: Path | None, release_sha
                     plan_file = cand
                     break
         _enforce_plan_release_binding(store_key, item=item, plan_file=plan_file, release_sha=release_sha, repo=repo, checkout=checkout)
-        divergence = _plan_stored_divergence(item, plan_file)
+        roots = [p for p in (checkout, entry.get("worktree"), repo) if p]
+        divergence = _plan_stored_divergence(item, plan_file, roots=roots)
         if divergence:
             eprint(f"WARNING: stored plan metadata diverged for {store_key}: {divergence}")
         _run_validated(store_key, entry, plan_file, release_sha, issue_url,
