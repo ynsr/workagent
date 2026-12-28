@@ -1,7 +1,8 @@
-import { useRef, useState } from "react"
+import { Fragment, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { Copy, Download, FolderGit2, Plus, RotateCcw, Settings2, Trash2 } from "@/components/ui/icon"
+import { ChevronDown, ChevronRight, Copy, Download, FolderGit2, Plus, RotateCcw, Settings2, Trash2 } from "@/components/ui/icon"
+import { ActivityList } from "@/components/ActivityList"
 import { CopyCell } from "@/components/CopyCell"
 import { OverlayButtonsDialog } from "@/components/OverlayButtonsDialog"
 import { PageHeader } from "@/components/PageHeader"
@@ -64,6 +65,10 @@ export function Repos() {
   const [overlayRepo, setOverlayRepo] = useState<Repo | null>(null)
   const [rollbackRepo, setRollbackRepo] = useState<Repo | null>(null)
   const [togglingWatcher, setTogglingWatcher] = useState<string | null>(null)
+  const [expandedRepos, setExpandedRepos] = useState<Record<string, boolean>>({})
+  function toggleRepoExpanded(repoName: string) {
+    setExpandedRepos((prev) => ({ ...prev, [repoName]: !prev[repoName] }))
+  }
   const { data: flowData } = useFlowTemplates()
   const { data: actionData } = useActions()
   const editDefaultRef = useRef("")
@@ -504,14 +509,32 @@ export function Repos() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {repos.map((r) => (
-                        <TableRow key={r.name}>
-                          <TableCell className="max-w-48 font-medium">
-                            <span className="flex items-center gap-1.5">
-                              <span className="min-w-0 flex-1"><CopyCell text={r.name} /></span>
-                              <ReleasingDot repo={r.name} />
-                            </span>
-                          </TableCell>
+                      {repos.map((r) => {
+                        const isExpanded = Boolean(expandedRepos[r.name])
+                        return (
+                          <Fragment key={r.name}>
+                            <TableRow>
+                              <TableCell className="max-w-48 font-medium">
+                                <span className="flex items-center gap-1.5">
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    type="button"
+                                    aria-label={`Toggle activity for ${r.name}`}
+                                    aria-expanded={isExpanded}
+                                    onClick={() => toggleRepoExpanded(r.name)}
+                                    className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronDown aria-hidden className="size-3.5" />
+                                    ) : (
+                                      <ChevronRight aria-hidden className="size-3.5" />
+                                    )}
+                                  </Button>
+                                  <span className="min-w-0 flex-1"><CopyCell text={r.name} /></span>
+                                  <ReleasingDot repo={r.name} />
+                                </span>
+                              </TableCell>
                           <TableCell className="max-w-72 font-mono text-[13px]">
                             <CopyCell text={r.path} />
                           </TableCell>
@@ -644,32 +667,62 @@ export function Repos() {
                               ) : null}
                             </span>
                           </TableCell>
-                          <TableCell>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              aria-label={`Remove repo ${r.name}`}
-                              title={`Remove repo ${r.name}`}
-                              onClick={() => void handleRemove(r)}
-                              className="size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                            >
-                              <Trash2 aria-hidden />
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))}
+                              <TableCell>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  aria-label={`Remove repo ${r.name}`}
+                                  title={`Remove repo ${r.name}`}
+                                  onClick={() => void handleRemove(r)}
+                                  className="size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                >
+                                  <Trash2 aria-hidden />
+                                </Button>
+                              </TableCell>
+                            </TableRow>
+                            {isExpanded ? (
+                              <TableRow data-testid={`repo-activity-${r.name}`}>
+                                <TableCell colSpan={11} className="bg-muted/20 p-3">
+                                  <ActivityList
+                                    repo={r.name}
+                                    compact
+                                    emptyText="No repo-scoped activity yet."
+                                  />
+                                </TableCell>
+                              </TableRow>
+                            ) : null}
+                          </Fragment>
+                        )
+                      })}
                     </TableBody>
                   </Table>
                 </div>
                 {/* Cards <sm */}
                 <div className="space-y-3 sm:hidden">
-                  {repos.map((r) => (
-                    <div key={r.name} className="rounded-xl border bg-card p-4">
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="flex items-center gap-1.5">
-                          <p className="font-medium">{r.name}</p>
-                          <ReleasingDot repo={r.name} />
-                        </span>
+                  {repos.map((r) => {
+                    const isExpanded = Boolean(expandedRepos[r.name])
+                    return (
+                      <div key={r.name} className="rounded-xl border bg-card p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="flex items-center gap-1.5">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              type="button"
+                              aria-label={`Toggle activity for ${r.name}`}
+                              aria-expanded={isExpanded}
+                              onClick={() => toggleRepoExpanded(r.name)}
+                              className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+                            >
+                              {isExpanded ? (
+                                <ChevronDown aria-hidden className="size-3.5" />
+                              ) : (
+                                <ChevronRight aria-hidden className="size-3.5" />
+                              )}
+                            </Button>
+                            <p className="font-medium">{r.name}</p>
+                            <ReleasingDot repo={r.name} />
+                          </span>
                         {typeof r.tracker === "string" && r.tracker ? (
                           <Badge variant="secondary" className="font-mono">
                             {r.tracker}
@@ -750,8 +803,18 @@ export function Repos() {
                           </Button>
                         </span>
                       </div>
+                      {isExpanded ? (
+                        <div className="mt-3 border-t pt-3" data-testid={`repo-activity-card-${r.name}`}>
+                          <ActivityList
+                            repo={r.name}
+                            compact
+                            emptyText="No repo-scoped activity yet."
+                          />
+                        </div>
+                      ) : null}
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
               </div>
             )}

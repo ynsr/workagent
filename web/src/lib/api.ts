@@ -703,6 +703,70 @@ export interface OrchestratorMetadata {
 
 export interface FlowRow { id: number; template_label: string; worktree_ref: string; repo_snapshot: { repo?: string; launch_ref?: string; default_branch?: string; release_branch?: string; notify_orchestrator_uri?: string }; notify_orchestrator_uri?: string; orchestrator?: OrchestratorMetadata | null; status: string; current_step: number; step_results: FlowStepResult[]; effective_steps?: FlowStep[] | null; step_run_ids?: Record<string, string>; step_attempts?: Record<string, FlowStepAttempt[]>; recovery?: FlowRecovery | null; latest_run_id?: string | null; latest_run_at?: string | null; created_at: string; modified_at: string }
 
+export interface ActivityFlowItem {
+  kind: "flow"
+  id: string
+  flow_id: number
+  status: string
+  created_at: string
+  updated_at: string
+  sort_at: string
+  worktree_ref: string
+  repo: string
+  title: string
+  flow: FlowRow
+}
+
+export interface ActivityRunItem {
+  kind: "run"
+  id: string
+  run_id: string
+  status: string
+  created_at: string
+  updated_at: string
+  sort_at: string
+  worktree_ref: string
+  repo: string
+  title: string
+  run: Run
+}
+
+export type ActivityItem = ActivityFlowItem | ActivityRunItem
+
+export interface ActivityResponse {
+  items: ActivityItem[]
+  total: number
+  active_count: number
+}
+
+export interface ActivityQueryOpts {
+  worktree?: string
+  message?: string
+  repo?: string
+  scope?: "active" | "global" | "sidebar" | "all"
+  includeDeleted?: boolean
+  limit?: number
+}
+
+export interface FlowEventRow {
+  id: number
+  run_id: number | null
+  flow_id: number | null
+  step_run_id: number | null
+  seq: number
+  stream: string
+  kind: string
+  payload: string
+  created_at: number
+}
+
+export interface FlowEventsResponse {
+  flow_id: number
+  status: string
+  events: FlowEventRow[]
+  last_id: number
+}
+
 /** Display label for a PR/MR URL: "PR #33" (GitHub) or "MR #42" (GitLab);
  * falls back to the raw URL when the kind cannot be determined. */
 export function prLabel(prUrl: string | undefined): string {
@@ -891,6 +955,32 @@ export const api = {
       `/api/flows${qs({
         worktree,
         include_deleted: opts?.includeDeleted ? "true" : undefined,
+      })}`,
+    ),
+  /** GET /api/flows/{id}/events — persisted flow-level and step run_events. */
+  flowEvents: (flowId: number, opts?: { afterId?: number; limit?: number; flowOnly?: boolean }) =>
+    request<FlowEventsResponse>(
+      `/api/flows/${flowId}/events${qs({
+        after_id: opts?.afterId ? String(opts.afterId) : undefined,
+        limit: opts?.limit ? String(opts.limit) : undefined,
+        flow_only: opts?.flowOnly ? "true" : undefined,
+      })}`,
+    ),
+  /** POST /api/flows/{id}/cancel — cancel a running flow. */
+  cancelFlow: (flowId: number) =>
+    request<{ flow_id: number; state: string }>(`/api/flows/${flowId}/cancel`, {
+      method: "POST",
+    }),
+  /** GET /api/activity — unified 2-level projection of flows + standalone runs. */
+  activity: (opts?: ActivityQueryOpts) =>
+    request<ActivityResponse>(
+      `/api/activity${qs({
+        worktree: opts?.worktree,
+        message: opts?.message,
+        repo: opts?.repo,
+        scope: opts?.scope,
+        include_deleted: opts?.includeDeleted ? "true" : undefined,
+        limit: opts?.limit !== undefined ? String(opts.limit) : undefined,
       })}`,
     ),
   /** GET /api/messages — registered chat messages (Messages page source). */

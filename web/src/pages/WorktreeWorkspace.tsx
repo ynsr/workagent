@@ -17,9 +17,9 @@ import {
 import { AcpTranscript } from "@/components/AcpTranscript"
 import { ActionStreamFeed } from "@/components/ActionStreamFeed"
 import { hasActionEvents } from "@/lib/actionStream"
+import { ActivityList } from "@/components/ActivityList"
 import { ArtifactList } from "@/components/ArtifactList"
 import { ArtifactReaderDialog } from "@/components/ArtifactReaderDialog"
-import { FlowStepper } from "@/components/FlowStepper"
 import { SpawnedWorkersCard } from "@/components/SpawnedWorkersCard"
 import { WorktreeWatcherOverrides } from "@/components/WorktreeWatcherOverrides"
 import { HarnessPicker } from "@/components/HarnessPicker"
@@ -32,12 +32,12 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { mergeLines, useRunEvents } from "@/hooks/useRunEvents"
 import { api, prLabel, prUrl, type Artifact, type Run } from "@/lib/api"
-import { relativeTime, shortId } from "@/lib/format"
+import { shortId } from "@/lib/format"
 import { hasAcpStructuredEvents } from "@/lib/harness"
 import { annotateValidationLines, logLineClassName } from "@/lib/runs"
 import type { RunMode } from "@/lib/launchConfig"
 import { isFailingCheck, resolveFixCiPrompt } from "@/lib/fixCiPrompt"
-import { queryKeys, useArtifacts, useFlows, useRun, useRuns, useStatusAll, useWorktreeTimeline } from "@/lib/queries"
+import { queryKeys, useArtifacts, useRun, useRuns, useStatusAll, useWorktreeTimeline } from "@/lib/queries"
 
 type InspectorTab = "summary" | "flows" | "prodtest" | "artifacts"
 
@@ -68,7 +68,6 @@ export function WorktreeWorkspace() {
   const qc = useQueryClient()
   const statusQ = useStatusAll()
   const runsQ = useRuns()
-  const flowsQ = useFlows(refKey)
   const artifactsQ = useArtifacts({ worktree_ref: refKey }, Boolean(refKey))
   const artifactCount = artifactsQ.data?.artifacts.length ?? 0
   const [activeArtifact, setActiveArtifact] = useState<Artifact | null>(null)
@@ -83,11 +82,6 @@ export function WorktreeWorkspace() {
       .filter((r) => runBelongsToWorktree(r, refKey, worktreePath))
       .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))
   }, [runsQ.data, refKey, worktreePath])
-
-  const worktreeFlows = useMemo(() => {
-    const all = flowsQ.data?.flows ?? []
-    return all.filter((f) => f.worktree_ref === refKey)
-  }, [flowsQ.data, refKey])
 
   const activeRefKeyRef = useRef(refKey)
   activeRefKeyRef.current = refKey
@@ -462,7 +456,7 @@ export function WorktreeWorkspace() {
               {(
                 [
                   { id: "summary", label: "Summary", icon: Info },
-                  { id: "flows", label: "Flows", icon: Workflow },
+                  { id: "flows", label: "Activity", icon: Workflow },
                   { id: "prodtest", label: "Prodtest", icon: FlaskConical },
                   { id: "artifacts", label: "Artifacts", icon: FileText },
                 ] as const
@@ -555,47 +549,13 @@ export function WorktreeWorkspace() {
 
             {inspectorTab === "flows" ? (
               <div className="space-y-3 text-xs" data-testid="inspector-flows">
-                <div>
-                  <h2 className="mb-1.5 font-medium text-foreground">Flows ({worktreeFlows.length})</h2>
-                  {worktreeFlows.length === 0 ? (
-                    <p className="text-muted-foreground">No flows for this worktree.</p>
-                  ) : (
-                    <ul className="space-y-1.5">
-                      {worktreeFlows.map((f) => (
-                        <li key={f.id} className="space-y-1 rounded border p-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="truncate font-medium">{f.template_label}</span>
-                            <Badge variant="outline">{f.status}</Badge>
-                          </div>
-                          <FlowStepper flow={f} compact />
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-                <div className="border-t pt-2">
-                  <h2 className="mb-1.5 font-medium text-foreground">Runs ({worktreeRuns.length})</h2>
-                  {worktreeRuns.length === 0 ? (
-                    <p className="text-muted-foreground">No runs for this worktree.</p>
-                  ) : (
-                    <ul className="space-y-1.5">
-                      {worktreeRuns.map((r) => (
-                        <li key={r.id} className="flex items-center justify-between gap-2">
-                          <Button variant="ghost"
-                            type="button"
-                            onClick={() => setSelectedRunId(r.id)}
-                            className="truncate text-left font-mono hover:underline"
-                          >
-                            {r.command} · {shortId(r.id)}
-                          </Button>
-                          <span className="shrink-0 text-muted-foreground">
-                            {r.created ? relativeTime(r.created) : ""}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
+                <ActivityList
+                  worktree={refKey}
+                  includeDeleted
+                  compact
+                  emptyText="No flows or runs for this worktree."
+                  onRunCreated={(runId) => setSelectedRunId(runId)}
+                />
               </div>
             ) : null}
 

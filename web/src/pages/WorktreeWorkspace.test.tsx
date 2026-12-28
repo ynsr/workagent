@@ -100,8 +100,8 @@ describe("WorktreeWorkspace", () => {
     expect(await screen.findByText("Done implementing.")).toBeTruthy()
     expect(screen.getByTestId("inspector-summary")).toBeTruthy()
 
-    // Switch inspector tab to Flows
-    fireEvent.click(screen.getByRole("tab", { name: /Flows/i }))
+    // Switch inspector tab to Activity
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/i }))
     expect(screen.getByTestId("inspector-flows")).toBeTruthy()
 
     // Switch inspector tab to Artifacts

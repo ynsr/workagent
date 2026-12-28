@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { Link, useNavigate, useSearchParams } from "react-router-dom"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import { useListHotkeys } from "@/hooks/useHotkeys"
 import { ChevronDown, ChevronRight, Copy, Download, MessageSquare, Plus } from "@/components/ui/icon"
 import { LaunchDrawer } from "@/components/LaunchDrawer"
@@ -313,9 +313,16 @@ function MessageTable({ rows, expanded, setExpanded, focusedId, onDelete, onRefe
               </TableCell>
               <TableCell>
                 {(m.run_count ?? 0) > 0 ? (
-                  <Link to={`/runs?message=${encodeURIComponent(m.message_id)}`} title={`View ${m.run_count} linked session(s)`}>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    type="button"
+                    className="h-auto p-0"
+                    title={`View ${m.run_count} linked session(s)`}
+                    onClick={() => setExpanded(expanded === m.id ? null : m.id)}
+                  >
                     <Badge variant="secondary">{m.run_count}</Badge>
-                  </Link>
+                  </Button>
                 ) : (
                   <span className="text-xs text-muted-foreground">—</span>
                 )}

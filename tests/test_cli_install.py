@@ -351,4 +351,4 @@ def test_flow_install_empty_timeout_and_deferred_restart_after_finalization(tmp_
     monkeypatch.setattr(cli_install, "_schedule_deferred_service_restart", _fake_schedule)
     res = runner.invoke(cli.app, ["flow", "run", "flow_defer_install", "flow-defer", "--json"])
     assert res.exit_code == 0, res.output
-    assert observed == [("done", {"flow": "finished", "install": "finished"})]
+    assert observed == [("done", {"install": "finished"})]

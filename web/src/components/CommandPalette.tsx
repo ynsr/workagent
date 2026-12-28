@@ -21,6 +21,7 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command"
+import { useActivityDrawer } from "@/components/ActivityDrawer"
 import { useHotkeys } from "@/hooks/useHotkeys"
 import { shortId } from "@/lib/format"
 import {
@@ -61,8 +62,6 @@ const NAV_ROUTES = [
   { to: "/pipelines", label: "Pipelines", keywords: "waves dag orchestration batch" },
   { to: "/pipelines/new", label: "New Pipeline", keywords: "create launch builder wave dag" },
   { to: "/library?tab=pipeline-templates", label: "Pipeline Templates", keywords: "templates pipelines yaml" },
-  { to: "/flows", label: "Flows", keywords: "pipelines chains" },
-  { to: "/runs?tab=runs", label: "Runs", keywords: "history logs transcripts" },
   { to: "/prodtests", label: "Prodtests", keywords: "production verification" },
   { to: "/prodtest-launch", label: "Prodtest Launch", keywords: "plan run" },
   { to: "/flow-templates", label: "Flow Templates", keywords: "templates workflows" },
@@ -150,6 +149,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
 function CommandPaletteContent({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate()
+  const { setOpen: setActivityOpen } = useActivityDrawer()
   const { resolved, setTheme } = useTheme()
   const [query, setQuery] = useState("")
 
@@ -179,6 +179,16 @@ function CommandPaletteContent({ onOpenChange }: { onOpenChange: (open: boolean)
         onSelect: () => {
           setTheme(resolved === "dark" ? "light" : "dark")
           onOpenChange(false)
+        },
+      },
+      {
+        id: "quick:activity",
+        category: "Quick actions",
+        label: "Open Activity drawer",
+        keywords: "activity runs flows live global logs",
+        onSelect: () => {
+          onOpenChange(false)
+          setActivityOpen(true)
         },
       },
       {

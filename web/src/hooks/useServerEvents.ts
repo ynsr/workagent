@@ -85,6 +85,7 @@ export function useServerEvents(): void {
         void qc.invalidateQueries({ queryKey: queryKeys.links })
         void qc.invalidateQueries({ queryKey: queryKeys.runs })
         void qc.invalidateQueries({ queryKey: ["flows"] })
+        void qc.invalidateQueries({ queryKey: ["activity"] })
         void qc.invalidateQueries({ queryKey: queryKeys.schedules })
         void qc.invalidateQueries({ queryKey: ["messages"] })
         void qc.invalidateQueries({ queryKey: queryKeys.prodtests })
@@ -170,6 +171,7 @@ export function useServerEvents(): void {
           break
         case "runs":
           scheduleInvalidate(queryKeys.runs)
+          scheduleInvalidate(["activity"])
           scheduleInvalidate(queryKeys.statusAll)
           scheduleInvalidate(["messages"], MESSAGES_FROM_RUNS_DEBOUNCE_MS)
           if (payload.row_key) {
@@ -179,6 +181,7 @@ export function useServerEvents(): void {
           break
         case "flows":
           scheduleInvalidate(["flows"])
+          scheduleInvalidate(["activity"])
           scheduleInvalidate(queryKeys.statusAll)
           break
         case "schedules":

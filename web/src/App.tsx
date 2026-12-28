@@ -13,7 +13,6 @@ import { Pipelines } from "@/pages/Pipelines"
 import { Prodtests } from "@/pages/Prodtests"
 import { ReposAndTrackers } from "@/pages/ReposAndTrackers"
 import { RunDetail } from "@/pages/RunDetail"
-import { RunsAndFlows } from "@/pages/RunsAndFlows"
 import { SettingsHub } from "@/pages/SettingsHub"
 import { WorktreeWorkspace } from "@/pages/WorktreeWorkspace"
 import { onUnauthorized } from "@/lib/api"
@@ -68,10 +67,10 @@ export default function App() {
         <Route path="pipelines/new" element={<PipelineBuilder />} />
         <Route path="pipelines/:pipelineId" element={<PipelineDetail />} />
         <Route path="pipeline-templates" element={<LegacyTabRedirect to="/library" tab="pipeline-templates" />} />
-        <Route path="runs" element={<RunsAndFlows />} />
+        <Route path="runs" element={<Navigate to="/" replace />} />
         <Route path="runs/:runId" element={<RunDetail />} />
         <Route path="worktrees/:ref" element={<WorktreeWorkspace />} />
-        <Route path="flows" element={<LegacyTabRedirect to="/runs" tab="flows" />} />
+        <Route path="flows" element={<Navigate to="/" replace />} />
         <Route path="library" element={<AutomationLibrary />} />
         <Route path="flow-templates" element={<LegacyTabRedirect to="/library" tab="templates" />} />
         <Route path="actions" element={<LegacyTabRedirect to="/library" tab="actions" />} />
@@ -83,8 +82,8 @@ export default function App() {
         <Route path="doctor" element={<LegacyTabRedirect to="/settings" tab="doctor" />} />
         {/* Runs own the transcripts; the removed Sessions paths keep working
             as in-app redirects (no server shim). */}
-        <Route path="sessions" element={<Navigate to="/runs?tab=runs" replace />} />
-        <Route path="sessions/:sessionId" element={<Navigate to="/runs?tab=runs" replace />} />
+        <Route path="sessions" element={<Navigate to="/" replace />} />
+        <Route path="sessions/:sessionId" element={<Navigate to="/" replace />} />
         <Route path="*" element={<NotFound />} />
         </Route>
       </Route>

@@ -250,7 +250,9 @@ def test_paused_step_run_finishes_not_failed(tmp_path, monkeypatch, isolated_con
     res = runner.invoke(cli_mod.app, ["flow", "run", "p", "jira:X-1"])
     assert res.exit_code == 0, res.output
     rows = sq.list_runs(db, limit=100, include_deleted_worktrees=True)
-    steps = [r for r in rows if r["session_type"] == "flow"]
+    # 2-level model (#413): no synthetic command='flow' wrapper; only the step run exists.
+    assert [r for r in rows if r["command"] == "flow"] == []
+    steps = [r for r in rows if r["flow_id"] is not None]
     assert len(steps) == 1
     assert steps[0]["exit_code"] == 2
     assert steps[0]["state"] == "finished"
@@ -1794,12 +1796,12 @@ def test_flow_sync_no_harness_adopts_step_run_without_duplicate(tmp_path, monkey
     res = runner.invoke(cli_mod.app, ["flow", "run", "sync197", "jira:X-197"])
     assert res.exit_code == 0, res.output
     rows = sq.list_runs(db, limit=100, include_deleted_worktrees=True)
-    # 1 parent flow run + 1 adopted sync step run (no duplicate preview row).
-    assert len(rows) == 2
-    by_cmd = {r["command"]: r for r in rows}
-    assert set(by_cmd) == {"flow", "sync"}
-    assert by_cmd["sync"]["parent_run_id"] == by_cmd["flow"]["id"]
-    assert by_cmd["sync"]["exit_code"] == 0
+    # 2-level model (#413): 1 adopted sync step run, no synthetic flow wrapper row.
+    assert len(rows) == 1
+    assert rows[0]["command"] == "sync"
+    assert rows[0]["parent_run_id"] is None
+    assert rows[0]["flow_id"] is not None
+    assert rows[0]["exit_code"] == 0
 
 
 def test_run_events_writer_classify_line_and_parent_propagation(tmp_path, monkeypatch, isolated_config):

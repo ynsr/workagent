@@ -190,7 +190,13 @@ def _precreate_run_row(run: Run, registry: Registry | None = None) -> None:
     The row id is stashed on the Run (`db_run_id`) and promotes `run.id` to the
     canonical `db-<id>` identifier (updating registry maps atomically) so URLs
     stay invariant before, during, and after `serve` restarts. Never raises.
+
+    In the 2-level Flow/Run model (#413), `command == "flow"` does not create a
+    synthetic parent wrapper row in `runs`; the `flows` row and its step `runs`
+    rows own the DB state while the live registry tracks the process for cancel/SSE.
     """
+    if run.command == "flow":
+        return
     try:
         from . import store as _store
         from . import store_sqlite as _sq
@@ -962,6 +968,7 @@ def _persisted_summary(
             "last_seq": last_seq,
             "parent_run_id": (f"db-{row['parent_run_id']}"
                               if row.get("parent_run_id") is not None else None),
+            "flow_id": row.get("flow_id"),
             "step_index": row.get("step_index"),
             "retry_of_run_id": (f"db-{row['retry_of_run_id']}"
                                 if row.get("retry_of_run_id") is not None else None),
@@ -1702,7 +1709,68 @@ def cancel_persisted_run(row: dict, registry: Registry) -> str:
     # `running` with no live process of its own behind it. Nothing is
     # signalled (a harness lock on the worktree may belong to an unrelated
     # CLI/terminal run), so the rows close as failed rather than cancelled.
+    # In the 2-level model (#413), a flow step has no parent_run_id; delegate
+    # to cancel_flow when row.flow_id is set so the flow runner is signalled.
+    if row.get("flow_id"):
+        return cancel_flow(int(row["flow_id"]), registry)
     return _close_stuck_rows(chain)
+
+
+def cancel_flow(flow_id: int, registry: Registry) -> str:
+    """Cancel a running flow by signalling its web/CLI runner process group.
+
+    Returns ``cancelled`` if a live process was signalled, or ``failed`` if no
+    live process remained and stuck running step/flow rows were reconciled.
+    """
+    from . import run_store as _rs
+    from . import store as _store
+    from . import store_flows as _sf
+    from . import store_sqlite as _sq
+
+    db = _sq.db_path()
+    flow = _sf.get_flow(db, int(flow_id), include_deleted_worktrees=True) if db.exists() else None
+    snap = (flow.get("repo_snapshot") if isinstance(flow, dict) else None) or {}
+    if not isinstance(snap, dict):
+        snap = {}
+    web_run_id = str(snap.get("web_run_id") or "").strip()
+    if web_run_id:
+        with registry.lock:
+            live = registry.runs.get(web_run_id)
+        if live is not None:
+            is_running = False
+            with live.lock:
+                is_running = live.state == "running"
+            if is_running:
+                _cancel(live)
+                _sq.reconcile_failed_flow(db, int(flow_id), None)
+                with live.lock:
+                    return live.state
+        d = _rs.runs_root() / web_run_id
+        pid, ticks = _rs.read_pid(d)
+        if pid is not None and _store._pid_alive(pid):
+            if ticks is None or _store._proc_start_ticks(pid) in (None, ticks):
+                transient = _run_from_meta(d, _rs.read_meta(d), 0)
+                _cancel(transient)
+                _sq.reconcile_failed_flow(db, int(flow_id), None)
+                with transient.lock:
+                    return transient.state
+    runner_pid = snap.get("runner_pid")
+    if isinstance(runner_pid, int) and not isinstance(runner_pid, bool) and runner_pid > 0:
+        runner_ticks = snap.get("runner_pid_ticks")
+        if _store._pid_alive(runner_pid) and (
+            runner_ticks is None or _store._proc_start_ticks(runner_pid) in (None, runner_ticks)
+        ):
+            try:
+                os.killpg(runner_pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                try:
+                    os.kill(runner_pid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            _sq.reconcile_failed_flow(db, int(flow_id), None)
+            return "cancelled"
+    _sq.reconcile_failed_flow(db, int(flow_id), None)
+    return "failed"
 
 
 def _resume_shell_command(worktree: str, session_file: str,

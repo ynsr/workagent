@@ -39,6 +39,8 @@ from .web_runs import (
     _summary,
     _transcript_ready,
     _worktree_for_target,
+    active_web_run_ids,
+    cancel_flow,
     cancel_persisted_run,
 )
 
@@ -801,6 +803,269 @@ def register_runs_routes(app, registry) -> None:
                 summary["parent_run_id"] = live_by_db_id[pid]
             persisted.append(summary)
         return live + persisted
+
+    @app.get("/api/activity")
+    def list_activity(
+        worktree: str = "",
+        message: str = "",
+        repo: str = "",
+        scope: str = "",
+        include_deleted: bool = False,
+        limit: int = 50,
+    ) -> dict:
+        """Unified 2-level Activity projection: merged flows + standalone runs.
+
+        Scoped by ``worktree``, ``message``, ``repo``, or ``scope``
+        (``active`` | ``global`` | ``sidebar`` | ``all``).
+        """
+        from datetime import datetime, timezone
+        from . import store as _store
+        from . import store_flows as _sf
+        from . import store_messages as _sm
+        from . import store_sqlite as _sq
+
+        wt_filter = (worktree or "").strip()
+        msg_filter = (message or "").strip()
+        repo_filter = (repo or "").strip()
+        scope_val = (scope or "").strip().lower()
+        if wt_filter.startswith("msg:") and not msg_filter:
+            msg_filter = wt_filter[4:].strip()
+            wt_filter = ""
+        if msg_filter:
+            msg_filter = _sm.extract_message_id(msg_filter)
+        show_deleted = bool(include_deleted or wt_filter)
+        max_items = max(1, min(int(limit or 50), 200))
+
+        db = _sq.db_path()
+        active_ids = active_web_run_ids(registry)
+        try:
+            _sq.reconcile_stale_flows(db, active_web_ids=active_ids)
+        except Exception:
+            pass
+
+        repos_map = _store.load_repos()
+        repo_path = str((repos_map.get(repo_filter) or {}).get("path") or "") if repo_filter else ""
+        links_map = _store.load_links(include_inactive=True, include_deleted=True)
+
+        # 1. Load enriched flows
+        raw_flows: list[dict] = []
+        if not msg_filter:
+            try:
+                raw_flows = _sf.enrich_flows_with_runs(
+                    db,
+                    _store.list_flows(
+                        worktree=wt_filter,
+                        include_deleted_worktrees=show_deleted,
+                    ),
+                )
+            except Exception:
+                raw_flows = []
+
+        # 2. Load runs (live + persisted) and keep standalone runs only (flow_id IS NULL)
+        all_runs = list_runs(
+            worktree=wt_filter or None,
+            message=msg_filter or None,
+            include_deleted=show_deleted,
+        )
+        # Filter out flow step runs (flow_id set) and synthetic/live command='flow' wrappers
+        # when a flow row already represents them; also filter child runs of standalone parents
+        # unless message-scoped (message runs are surfaced directly).
+        live_flow_web_ids = {
+            str((f.get("repo_snapshot") or {}).get("web_run_id") or "")
+            for f in raw_flows
+            if isinstance(f.get("repo_snapshot"), dict)
+        }
+        standalone_runs: list[dict] = []
+        for r in all_runs:
+            if r.get("flow_id") is not None:
+                continue
+            if r.get("command") == "flow":
+                rid_s = str(r.get("id") or "")
+                if rid_s in live_flow_web_ids or r.get("session_type") in ("flow", "flow_pre_execution", "flow_post_execution"):
+                    continue
+            if not msg_filter and r.get("parent_run_id"):
+                continue
+            standalone_runs.append(r)
+
+        def _iso_from_created(val: object) -> str:
+            if isinstance(val, (int, float)) and val > 0:
+                return datetime.fromtimestamp(float(val), tz=timezone.utc).isoformat()
+            return str(val or "")
+
+        def _run_repo(r: dict) -> str:
+            wt_ref = str(r.get("worktree_ref") or "")
+            if wt_ref and wt_ref in links_map:
+                rp = str((links_map[wt_ref] or {}).get("repo") or "")
+                if rp:
+                    return rp
+            meta = r.get("metadata") if isinstance(r.get("metadata"), dict) else {}
+            if meta.get("repo"):
+                return str(meta["repo"])
+            target = str(r.get("target") or "")
+            args = r.get("args") if isinstance(r.get("args"), list) else []
+            for rname, rinfo in repos_map.items():
+                if target == rname or target.endswith(f":{rname}") or rname in args:
+                    return rname
+                rpath = str((rinfo or {}).get("path") or "")
+                if rpath and str(r.get("worktree") or "") == rpath:
+                    return rname
+            return ""
+
+        def _matches_repo_run(r: dict) -> bool:
+            if not repo_filter:
+                return True
+            if str(r.get("worktree_ref") or ""):
+                return False
+            if _run_repo(r) == repo_filter:
+                return True
+            if repo_path and str(r.get("worktree") or "") == repo_path:
+                return True
+            return False
+
+        def _matches_repo_flow(f: dict) -> bool:
+            if not repo_filter:
+                return True
+            if str(f.get("worktree_ref") or ""):
+                return False
+            snap = f.get("repo_snapshot") if isinstance(f.get("repo_snapshot"), dict) else {}
+            return str(snap.get("repo") or "") == repo_filter
+
+        def _is_global_flow(f: dict) -> bool:
+            if str(f.get("worktree_ref") or ""):
+                return False
+            snap = f.get("repo_snapshot") if isinstance(f.get("repo_snapshot"), dict) else {}
+            if str(snap.get("repo") or ""):
+                return False
+            return True
+
+        def _is_global_run(r: dict) -> bool:
+            if str(r.get("worktree_ref") or ""):
+                return False
+            if str(r.get("message_id") or ""):
+                return False
+            if r.get("command") in ("release", "install", "rollback", "prodtest") and _run_repo(r):
+                return False
+            return True
+
+        items: list[dict] = []
+        active_count = 0
+
+        for f in raw_flows:
+            f_status = str(f.get("status") or "")
+            is_active = f_status == "running"
+            if repo_filter and not _matches_repo_flow(f):
+                continue
+            if scope_val == "active" and not is_active:
+                continue
+            if scope_val == "global" and not _is_global_flow(f):
+                continue
+            if scope_val == "sidebar" and not (is_active or _is_global_flow(f)):
+                continue
+            if is_active:
+                active_count += 1
+            snap = f.get("repo_snapshot") if isinstance(f.get("repo_snapshot"), dict) else {}
+            sort_at = str(f.get("latest_run_at") or f.get("modified_at") or f.get("created_at") or "")
+            items.append({
+                "kind": "flow",
+                "id": f"flow-{f['id']}",
+                "flow_id": int(f["id"]),
+                "status": f_status,
+                "created_at": str(f.get("created_at") or ""),
+                "updated_at": str(f.get("modified_at") or f.get("created_at") or ""),
+                "sort_at": sort_at,
+                "worktree_ref": str(f.get("worktree_ref") or ""),
+                "repo": str(snap.get("repo") or ""),
+                "title": str(f.get("template_label") or f"Flow #{f['id']}"),
+                "flow": f,
+            })
+
+        for r in standalone_runs:
+            r_state = str(r.get("state") or "")
+            is_active = r_state == "running"
+            if repo_filter and not _matches_repo_run(r):
+                continue
+            if scope_val == "active" and not is_active:
+                continue
+            if scope_val == "global" and not _is_global_run(r):
+                continue
+            if scope_val == "sidebar" and not (is_active or _is_global_run(r)):
+                continue
+            if is_active:
+                active_count += 1
+            created_iso = _iso_from_created(r.get("created"))
+            updated_iso = str(r.get("finished_at") or created_iso)
+            items.append({
+                "kind": "run",
+                "id": str(r.get("id") or ""),
+                "run_id": str(r.get("id") or ""),
+                "status": r_state,
+                "created_at": created_iso,
+                "updated_at": updated_iso,
+                "sort_at": created_iso or updated_iso,
+                "worktree_ref": str(r.get("worktree_ref") or ""),
+                "repo": _run_repo(r),
+                "title": str(r.get("command") or "run"),
+                "run": r,
+            })
+
+        items.sort(
+            key=lambda it: (
+                1 if it["status"] == "running" else 0,
+                str(it.get("sort_at") or ""),
+                str(it.get("id") or ""),
+            ),
+            reverse=True,
+        )
+        return {
+            "items": items[:max_items],
+            "total": len(items),
+            "active_count": active_count,
+        }
+
+    @app.get("/api/flows/{flow_id}/events")
+    def get_flow_events(
+        flow_id: int,
+        after_id: int = 0,
+        limit: int = 1000,
+        flow_only: bool = False,
+    ) -> dict:
+        """Return persisted run_events attached to *flow_id*."""
+        from . import store_flows as _sf
+        from . import store_sqlite as _sq
+
+        db = _sq.db_path()
+        flow = _sf.get_flow(db, int(flow_id), include_deleted_worktrees=True) if db.exists() else None
+        if flow is None:
+            raise HTTPException(status_code=404, detail=f"unknown flow id: {flow_id}")
+        evs = _sq.list_flow_events(
+            db,
+            int(flow_id),
+            after_id=max(0, int(after_id or 0)),
+            limit=max(1, min(int(limit or 1000), 5000)),
+            flow_only=bool(flow_only),
+        )
+        last_id = int(evs[-1]["id"]) if evs else int(after_id or 0)
+        return {
+            "flow_id": int(flow_id),
+            "status": str(flow.get("status") or ""),
+            "events": evs,
+            "last_id": last_id,
+        }
+
+    @app.post("/api/flows/{flow_id}/cancel")
+    async def cancel_flow_route(flow_id: int) -> dict:
+        """Cancel a running flow by signalling its runner process group."""
+        from . import store_flows as _sf
+        from . import store_sqlite as _sq
+
+        db = _sq.db_path()
+        flow = _sf.get_flow(db, int(flow_id), include_deleted_worktrees=True) if db.exists() else None
+        if flow is None:
+            raise HTTPException(status_code=404, detail=f"unknown flow id: {flow_id}")
+        if str(flow.get("status") or "") != "running":
+            raise ApiError("conflict", f"flow {flow_id} is not running", 409)
+        state = cancel_flow(int(flow_id), registry)
+        return {"flow_id": int(flow_id), "state": state}
     def _is_gmd_harness(name: object) -> bool:
         from .gmd_harness import GmdHarness
         return name == GmdHarness.name

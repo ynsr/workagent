@@ -215,16 +215,16 @@ CREATE TABLE IF NOT EXISTS worktree_events (
 CREATE INDEX IF NOT EXISTS idx_worktree_events_worktree ON worktree_events(worktree_ref, created_at);
 CREATE TABLE IF NOT EXISTS run_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  run_id INTEGER REFERENCES runs(id) ON DELETE CASCADE,
+  flow_id INTEGER REFERENCES flows(id) ON DELETE CASCADE,
   step_run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,
   seq INTEGER NOT NULL,
   stream TEXT NOT NULL DEFAULT 'stdout',
   kind TEXT NOT NULL DEFAULT 'log',
   payload TEXT NOT NULL,
-  created_at REAL NOT NULL,
-  UNIQUE (run_id, seq));
+  created_at REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_run_events_run_seq
-  ON run_events(run_id, seq);
+  ON run_events(run_id, seq) WHERE run_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_run_events_step_seq
   ON run_events(step_run_id, seq) WHERE step_run_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS change_log (
@@ -577,21 +577,183 @@ def _migrate_run_events(conn) -> None:
     conn.execute("""
         CREATE TABLE IF NOT EXISTS run_events (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
-          run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+          run_id INTEGER REFERENCES runs(id) ON DELETE CASCADE,
+          flow_id INTEGER REFERENCES flows(id) ON DELETE CASCADE,
           step_run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,
           seq INTEGER NOT NULL,
           stream TEXT NOT NULL DEFAULT 'stdout',
           kind TEXT NOT NULL DEFAULT 'log',
           payload TEXT NOT NULL,
-          created_at REAL NOT NULL,
-          UNIQUE (run_id, seq))
+          created_at REAL NOT NULL)
     """)
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_run_events_run_seq"
-        " ON run_events(run_id, seq)")
+        " ON run_events(run_id, seq) WHERE run_id IS NOT NULL")
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_run_events_step_seq"
         " ON run_events(step_run_id, seq) WHERE step_run_id IS NOT NULL")
+
+
+def _migrate_flow_two_level_model(conn) -> None:
+    """Schema v33: 2-level Flow/Run model (issue #413).
+
+    1. Rebuild ``run_events`` if ``flow_id`` is missing or ``run_id`` is NOT NULL.
+    2. Backfill ``run_events.flow_id`` from legacy synthetic ``command='flow'``
+       wrapper rows, moving step events' ``run_id`` to ``step_run_id`` and
+       flow-level events' ``run_id`` to ``NULL`` so deleting wrapper rows never
+       cascade-deletes logs.
+    3. Preserve legacy wrapper ``runs.output`` as flow-level ``run_events`` when
+       a wrapper row had no ``run_events`` rows yet.
+    4. Clear ``parent_run_id`` on flow step child rows and delete synthetic
+       ``command='flow'`` wrapper rows (preserving ``flow_pre_execution`` and
+       ``flow_post_execution`` hook runs).
+    5. Backfill ``run_events.flow_id`` for step events missing it.
+    """
+    info = list(conn.execute("PRAGMA table_info(run_events)"))
+    cols = {r[1] for r in info}
+    run_id_notnull = any(r[1] == "run_id" and int(r[3] or 0) != 0 for r in info)
+    if "flow_id" not in cols or run_id_notnull:
+        conn.execute("DROP TABLE IF EXISTS run_events_new")
+        conn.execute("""
+            CREATE TABLE run_events_new (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              run_id INTEGER REFERENCES runs(id) ON DELETE CASCADE,
+              flow_id INTEGER REFERENCES flows(id) ON DELETE CASCADE,
+              step_run_id INTEGER REFERENCES runs(id) ON DELETE SET NULL,
+              seq INTEGER NOT NULL,
+              stream TEXT NOT NULL DEFAULT 'stdout',
+              kind TEXT NOT NULL DEFAULT 'log',
+              payload TEXT NOT NULL,
+              created_at REAL NOT NULL)
+        """)
+        if "flow_id" in cols:
+            conn.execute(
+                "INSERT INTO run_events_new"
+                " (id, run_id, flow_id, step_run_id, seq, stream, kind, payload, created_at)"
+                " SELECT id, run_id, flow_id, step_run_id, seq, stream, kind, payload, created_at"
+                " FROM run_events"
+            )
+        else:
+            conn.execute(
+                "INSERT INTO run_events_new"
+                " (id, run_id, flow_id, step_run_id, seq, stream, kind, payload, created_at)"
+                " SELECT id, run_id, NULL, step_run_id, seq, stream, kind, payload, created_at"
+                " FROM run_events"
+            )
+        conn.execute("DROP TABLE run_events")
+        conn.execute("ALTER TABLE run_events_new RENAME TO run_events")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_run_events_run_seq"
+        " ON run_events(run_id, seq) WHERE run_id IS NOT NULL")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_run_events_flow_seq"
+        " ON run_events(flow_id, seq) WHERE flow_id IS NOT NULL")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_run_events_step_seq"
+        " ON run_events(step_run_id, seq) WHERE step_run_id IS NOT NULL")
+
+    # Find synthetic command='flow' wrapper rows (exclude hook runs and unlinked failed commands).
+    wrapper_rows = conn.execute(
+        "SELECT id, flow_id, metadata, output, created_at FROM runs"
+        " WHERE command = 'flow'"
+        "   AND COALESCE(session_type, '') NOT IN ('flow_pre_execution', 'flow_post_execution')"
+        "   AND COALESCE(metadata, '') NOT LIKE '%\"flow-hook\"%'"
+        "   AND step_index IS NULL"
+    ).fetchall()
+    if wrapper_rows:
+        import time as _time
+        from .run_events_writer import classify_line, strip_ansi
+        existing_flow_ids = {
+            int(r[0]) for r in conn.execute("SELECT id FROM flows").fetchall()
+        }
+        for wid, w_fid, w_meta_raw, w_output, _w_created in wrapper_rows:
+            wid_i = int(wid)
+            fid_i: int | None = int(w_fid) if w_fid is not None else None
+            if fid_i is None:
+                try:
+                    meta_obj = json.loads(w_meta_raw or "{}")
+                    if isinstance(meta_obj, dict) and meta_obj.get("flow_id"):
+                        fid_i = int(meta_obj["flow_id"])
+                except Exception:
+                    fid_i = None
+            if fid_i is None:
+                child_row = conn.execute(
+                    "SELECT flow_id FROM runs WHERE parent_run_id = ? AND flow_id IS NOT NULL LIMIT 1",
+                    (wid_i,),
+                ).fetchone()
+                if child_row and child_row[0] is not None:
+                    fid_i = int(child_row[0])
+            if fid_i is None or fid_i not in existing_flow_ids:
+                continue
+            # 1. Backfill flow_id on all run_events belonging to this wrapper row.
+            conn.execute(
+                "UPDATE run_events SET flow_id = ? WHERE run_id = ? AND flow_id IS NULL",
+                (fid_i, wid_i),
+            )
+            # 2. Re-home step-attributed events to their step_run_id so wrapper deletion won't cascade.
+            conn.execute(
+                "UPDATE run_events SET run_id = step_run_id"
+                " WHERE run_id = ? AND step_run_id IS NOT NULL"
+                "   AND EXISTS (SELECT 1 FROM runs r WHERE r.id = run_events.step_run_id)",
+                (wid_i,),
+            )
+            # 3. Detach remaining flow-level events from wrapper run_id (keep under flow_id).
+            conn.execute(
+                "UPDATE run_events SET run_id = NULL, step_run_id = NULL WHERE run_id = ?",
+                (wid_i,),
+            )
+            # 4. If wrapper had legacy runs.output text and no flow-level events exist yet, preserve it.
+            if w_output and str(w_output).strip():
+                has_ev = conn.execute(
+                    "SELECT 1 FROM run_events WHERE flow_id = ? AND run_id IS NULL LIMIT 1",
+                    (fid_i,),
+                ).fetchone()
+                if has_ev is None:
+                    max_seq_row = conn.execute(
+                        "SELECT COALESCE(MAX(seq), -1) FROM run_events WHERE flow_id = ? AND run_id IS NULL",
+                        (fid_i,),
+                    ).fetchone()
+                    next_seq = (int(max_seq_row[0]) if max_seq_row else -1) + 1
+                    now_ts = _time.time()
+                    lines_to_save = str(w_output).splitlines()
+                    ev_rows = []
+                    for ln in lines_to_save:
+                        clean = strip_ansi(ln)
+                        stream, kind = classify_line(clean)
+                        ev_rows.append((None, fid_i, None, next_seq, stream, kind, clean, now_ts))
+                        next_seq += 1
+                    if ev_rows:
+                        conn.executemany(
+                            "INSERT INTO run_events"
+                            " (run_id, flow_id, step_run_id, seq, stream, kind, payload, created_at)"
+                            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                            ev_rows,
+                        )
+            # 5. Clear parent_run_id on child step/hook runs and ensure their flow_id is populated.
+            conn.execute(
+                "UPDATE runs SET flow_id = COALESCE(flow_id, ?), parent_run_id = NULL"
+                " WHERE parent_run_id = ?",
+                (fid_i, wid_i),
+            )
+            # 6. Delete the synthetic wrapper row.
+            conn.execute("DELETE FROM runs WHERE id = ?", (wid_i,))
+
+    # Ensure no remaining flow step rows still point parent_run_id at a missing/wrapper row.
+    conn.execute(
+        "UPDATE runs SET parent_run_id = NULL"
+        " WHERE flow_id IS NOT NULL AND parent_run_id IS NOT NULL"
+        "   AND (NOT EXISTS (SELECT 1 FROM runs p WHERE p.id = runs.parent_run_id)"
+        "        OR EXISTS (SELECT 1 FROM runs p WHERE p.id = runs.parent_run_id"
+        "                   AND p.command = 'flow'"
+        "                   AND COALESCE(p.session_type, '') NOT IN ('flow_pre_execution', 'flow_post_execution')))"
+    )
+    # Backfill run_events.flow_id from runs.flow_id where missing.
+    conn.execute(
+        "UPDATE run_events SET flow_id = ("
+        "  SELECT r.flow_id FROM runs r WHERE r.id = run_events.run_id"
+        ") WHERE flow_id IS NULL AND run_id IS NOT NULL"
+        "  AND EXISTS (SELECT 1 FROM runs r WHERE r.id = run_events.run_id AND r.flow_id IS NOT NULL)"
+    )
 
 
 def _migrate_schedules(conn) -> None:
@@ -1920,7 +2082,7 @@ def insert_run(path: Path, command: str, args: list[str],
     truncated = bool(truncated) or len(out_lines) > len(lines)
     import os as _os
     env_parent = False
-    if parent_run_id is None:
+    if parent_run_id is None and flow_id is None:
         # WORKAGENT_PARENT_RUN_ID is the explicit propagation channel
         # (harness sessions set it for descendant work; see cli_harness).
         # WORKAGENT_RUN_ID is the web supervisor's spawn identity
@@ -2170,16 +2332,19 @@ def set_run_validation(path: Path, run_id: int, validation: dict) -> None:
                      (json.dumps(validation or {}), run_id))
 
 
-def append_run_events(path: Path, run_id: int, events: list[dict], *,
+def append_run_events(path: Path, run_id: int | None, events: list[dict], *,
+                      flow_id: int | None = None,
                       max_events: int = MAX_RUN_OUTPUT_LINES) -> int:
-    """Batch-insert events for *run_id* in a single transaction.
+    """Batch-insert events for *run_id* and/or *flow_id* in a single transaction.
 
     Assigns monotonic `seq` starting from `COALESCE(MAX(seq), -1) + 1`.
     When total events exceed `max_events`, drops oldest rows (head-truncation)
-    to keep the newest `max_events` rows and sets `runs.truncated = 1`.
+    to keep the newest `max_events` rows and sets `runs.truncated = 1` (when run_id is set).
     Never raises; returns number of rows inserted.
     """
-    if not events or not run_id or max_events <= 0 or not path.exists():
+    rid = int(run_id) if (run_id and int(run_id) > 0) else None
+    fid = int(flow_id) if (flow_id and int(flow_id) > 0) else None
+    if not events or (rid is None and fid is None) or max_events <= 0 or not path.exists():
         return 0
     try:
         import time as _time
@@ -2187,13 +2352,14 @@ def append_run_events(path: Path, run_id: int, events: list[dict], *,
         with connect(path) as conn:
             conn.execute("BEGIN IMMEDIATE")
             to_insert, next_seq, hit_cap = prepare_head_truncation(
-                conn, run_id, events, max_events
+                conn, rid, events, max_events, flow_id=fid
             )
             now = _time.time()
             rows_data = []
             for ev in to_insert:
                 rows_data.append((
-                    run_id,
+                    rid,
+                    ev.get("flow_id") if ev.get("flow_id") is not None else fid,
                     ev.get("step_run_id"),
                     next_seq,
                     str(ev.get("stream") or "stdout"),
@@ -2204,13 +2370,13 @@ def append_run_events(path: Path, run_id: int, events: list[dict], *,
                 next_seq += 1
             conn.executemany(
                 "INSERT INTO run_events"
-                " (run_id, step_run_id, seq, stream, kind, payload, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                " (run_id, flow_id, step_run_id, seq, stream, kind, payload, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 rows_data,
             )
-            if hit_cap:
+            if hit_cap and rid is not None:
                 conn.execute("UPDATE runs SET truncated = 1 WHERE id = ? AND truncated = 0",
-                             (run_id,))
+                             (rid,))
             return len(rows_data)
     except Exception:
         return 0
@@ -2248,12 +2414,44 @@ def list_run_events(path: Path, run_id: int, *, after_id: int = 0,
         with connect(path) as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
-                "SELECT id, run_id, step_run_id, seq, stream, kind, payload, created_at"
+                "SELECT id, run_id, flow_id, step_run_id, seq, stream, kind, payload, created_at"
                 " FROM run_events"
                 " WHERE (run_id = ? OR step_run_id = ?) AND id > ?"
                 " ORDER BY id ASC LIMIT ?",
                 (run_id, run_id, after_id, limit),
             ).fetchall()
+        return [dict(r) for r in rows]
+    except Exception:
+        return []
+
+
+def list_flow_events(path: Path, flow_id: int, *, after_id: int = 0,
+                     limit: int = 1000, flow_only: bool = False) -> list[dict]:
+    """Return run_events attached to *flow_id* (optionally excluding step-scoped events)."""
+    if not flow_id or not path.exists():
+        return []
+    try:
+        with connect(path) as conn:
+            conn.row_factory = sqlite3.Row
+            if flow_only:
+                rows = conn.execute(
+                    "SELECT id, run_id, flow_id, step_run_id, seq, stream, kind, payload, created_at"
+                    " FROM run_events"
+                    " WHERE flow_id = ? AND run_id IS NULL AND step_run_id IS NULL AND id > ?"
+                    " ORDER BY id ASC LIMIT ?",
+                    (int(flow_id), after_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, run_id, flow_id, step_run_id, seq, stream, kind, payload, created_at"
+                    " FROM run_events"
+                    " WHERE (flow_id = ?"
+                    "        OR run_id IN (SELECT id FROM runs WHERE flow_id = ?)"
+                    "        OR step_run_id IN (SELECT id FROM runs WHERE flow_id = ?))"
+                    "   AND id > ?"
+                    " ORDER BY id ASC LIMIT ?",
+                    (int(flow_id), int(flow_id), int(flow_id), after_id, limit),
+                ).fetchall()
         return [dict(r) for r in rows]
     except Exception:
         return []
@@ -2589,6 +2787,50 @@ def find_web_run(path: Path, web_run_id: str) -> dict | None:
     return None
 
 
+def reconcile_failed_flow(path: Path, flow_id: int, exit_code: int | None = None) -> None:
+    """Best-effort: when a flow process exits non-zero or is orphaned, mark any
+    still-running step runs (and their descendants) and the flow itself as failed.
+    Never raises.
+    """
+    if not path.exists() or not flow_id:
+        return
+    try:
+        from . import store_flows as _sf
+        fid = int(flow_id)
+        to_fail: list[int] = []
+        seen_ids: set[int] = set()
+        with connect(path) as conn:
+            step_rows = conn.execute(
+                "SELECT id, state FROM runs WHERE flow_id = ?", (fid,)
+            ).fetchall()
+            pending: list[int] = []
+            for rid, rstate in step_rows:
+                rid_i = int(rid)
+                seen_ids.add(rid_i)
+                pending.append(rid_i)
+                if str(rstate or "") == "running":
+                    to_fail.append(rid_i)
+            while pending:
+                cur_id = pending.pop()
+                for child_id, child_state in conn.execute(
+                    "SELECT id, state FROM runs WHERE parent_run_id = ?",
+                    (cur_id,),
+                ).fetchall():
+                    cid = int(child_id)
+                    if cid not in seen_ids:
+                        seen_ids.add(cid)
+                        pending.append(cid)
+                        if str(child_state or "") == "running":
+                            to_fail.append(cid)
+        for rid_i in to_fail:
+            finish_run(path, rid_i, "failed", exit_code=exit_code)
+        flow = _sf.get_flow(path, fid, include_deleted_worktrees=True)
+        if flow is not None and flow.get("status") == "running":
+            _sf.update_flow(path, fid, status="failed")
+    except Exception:
+        pass
+
+
 def reconcile_failed_flow_run(path: Path, parent_rid: int, exit_code: int | None = None) -> None:
     """Best-effort: when a flow run exits non-zero or is orphaned, mark any
     still-running descendant runs and linked running flows as failed.
@@ -2900,17 +3142,23 @@ def reconcile_stale_flows(
             if fid is not None and fid not in reconciled_flows:
                 reconciled_flows.append(fid)
 
-        # Pass 3: flows rows stuck in status='running' with no live backing run.
+        # Pass 3: flows rows stuck in status='running' with no live backing run/runner.
         with connect(path) as conn:
             conn.row_factory = sqlite3.Row
             running_flows = conn.execute(
-                "SELECT id, modified_at, created_at, step_results "
+                "SELECT id, modified_at, created_at, step_results, repo_snapshot "
                 "FROM flows WHERE status = 'running'"
             ).fetchall()
-            flow_checks: list[tuple[int, str, list[dict]]] = []
+            flow_checks: list[tuple[int, str, dict, list[dict]]] = []
             for frow in running_flows:
                 fid = int(frow["id"])
                 ts = str(frow["modified_at"] or frow["created_at"] or "")
+                try:
+                    snap = json.loads(frow["repo_snapshot"] or "{}")
+                    if not isinstance(snap, dict):
+                        snap = {}
+                except Exception:
+                    snap = {}
                 linked_by_id: dict[int, dict] = {}
                 for r in conn.execute(
                     "SELECT id, state, exit_code, parent_run_id, metadata "
@@ -2947,11 +3195,28 @@ def reconcile_stale_flows(
                         list(extra_ids),
                     ).fetchall():
                         linked_by_id[int(r["id"])] = dict(r)
-                flow_checks.append((fid, ts, list(linked_by_id.values())))
+                flow_checks.append((fid, ts, snap, list(linked_by_id.values())))
 
-        for fid, ts, linked in flow_checks:
+        for fid, ts, snap, linked in flow_checks:
             has_live = False
             orphaned_web_rids: list[int] = []
+            dead_step_rids: list[int] = []
+            # Check flow-level runner liveness (2-level model: recorded in repo_snapshot).
+            runner_web_id = str(snap.get("web_run_id") or "")
+            if runner_web_id:
+                if active_web_ids is not None and runner_web_id in active_web_ids:
+                    has_live = True
+                elif _is_live_web_run_dir(runner_web_id):
+                    has_live = True
+            runner_pid = snap.get("runner_pid")
+            if not has_live and isinstance(runner_pid, int) and not isinstance(runner_pid, bool) and runner_pid > 0:
+                runner_ticks = snap.get("runner_pid_ticks")
+                if _store._pid_alive(runner_pid) and (
+                    runner_ticks is None or _store._proc_start_ticks(runner_pid) in (None, runner_ticks)
+                ):
+                    has_live = True
+            if has_live:
+                continue
             for r in linked:
                 rid = int(r["id"])
                 rstate = str(r.get("state") or "")
@@ -2978,6 +3243,11 @@ def reconcile_stale_flows(
                             has_live = True
                             break
                         orphaned_web_rids.append(rid)
+                    elif isinstance(meta.get("pid"), int) and not isinstance(meta.get("pid"), bool) and meta.get("pid") > 0:
+                        if _meta_pid_alive(meta):
+                            has_live = True
+                            break
+                        dead_step_rids.append(rid)
                     else:
                         has_live = True
                         break
@@ -2986,10 +3256,11 @@ def reconcile_stale_flows(
             for rid in orphaned_web_rids:
                 finish_run(path, rid, "failed", exit_code=-1)
                 reconcile_failed_flow_run(path, rid, -1)
-            if linked:
-                cur_flow = _sf.get_flow(path, fid, include_deleted_worktrees=True)
-                if cur_flow is not None and cur_flow.get("status") == "running":
-                    _sf.update_flow(path, fid, status="failed")
+            for rid in dead_step_rids:
+                finish_run(path, rid, "failed", exit_code=-1)
+                reconcile_failed_flow_run(path, rid, -1)
+            if linked or (isinstance(runner_pid, int) and runner_pid > 0) or runner_web_id:
+                reconcile_failed_flow(path, fid, -1)
                 reconciled_flows.append(fid)
             else:
                 if not ts:
@@ -3414,6 +3685,12 @@ def _schema_current(path: Path) -> bool:
             "timeout_kind",
         } <= pi_cols:
             return False
+        re_info = list(conn.execute("PRAGMA table_info(run_events)"))
+        re_cols = {r[1] for r in re_info}
+        if "flow_id" not in re_cols:
+            return False
+        if any(r[1] == "run_id" and int(r[3] or 0) != 0 for r in re_info):
+            return False
         triggers = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'trigger'")}
         if not (_CDC_TRIGGER_NAMES <= triggers):
@@ -3539,6 +3816,7 @@ def init_db(path: Path, defer_backfill: bool = False) -> Path:
                 _migrate_tool_bugs(conn)
                 _migrate_change_log(conn)
                 _migrate_run_events(conn)
+                _migrate_flow_two_level_model(conn)
                 _migrate_backfill_parent_worktree_ref(conn)
                 _migrate_runs_retry_lineage(conn)
         except sqlite3.OperationalError as e:

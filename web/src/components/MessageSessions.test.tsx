@@ -6,13 +6,14 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { ConfirmProvider } from "@/lib/confirm"
 import { MessageRowActions } from "./MessageRowActions"
 import { MessageDetail } from "./MessageDetail"
-import { api, type MessageRow, type Run } from "@/lib/api"
+import { api, type ActivityResponse, type MessageRow, type Run, type RunDetail } from "@/lib/api"
 import type * as QueriesModule from "@/lib/queries"
 
 const mockCreateRun = vi.fn().mockResolvedValue({ run_id: "db-99" })
 const mockResumeRun = vi.fn().mockResolvedValue({ id: "db-42", session_file: "/tmp/s.jsonl", worktree: "/tmp/r1" })
 const mockFollowUpRun = vi.fn().mockResolvedValue({ run_id: "db-99", continued_from_run_id: 42, worktree_ref: "" })
-let mockMessageRunsData: { message_id: string; runs: Run[] } = { message_id: "p1", runs: [] }
+let mockActivityData: ActivityResponse = { items: [], active_count: 0, total: 0 }
+let mockRunDetail: RunDetail | undefined = undefined
 
 vi.mock("@/lib/queries", async () => {
   const actual = await vi.importActual<typeof QueriesModule>("@/lib/queries")
@@ -30,9 +31,13 @@ vi.mock("@/lib/queries", async () => {
     useFlowTemplates: settled({ templates: [] }),
     useConfig: settled({ default_harness: "omp", supported_harnesses: ["omp", "agy", "gmd"], harnesses: [] }),
     useHarnessOptions: settled({ models: [], efforts: [], supports_acp: false }),
-    useCreateRun: () => ({ mutateAsync: mockCreateRun, isPending: false }),
+    useCreateRun: () => ({ mutateAsync: mockCreateRun, mutate: vi.fn(), isPending: false }),
+    useCancelRun: () => ({ mutate: vi.fn(), isPending: false }),
+    useCancelFlow: () => ({ mutate: vi.fn(), isPending: false }),
     useResumeRun: () => ({ mutateAsync: mockResumeRun, isPending: false }),
-    useMessageRuns: () => ({ data: mockMessageRunsData, isPending: false }),
+    useActivity: () => ({ data: mockActivityData, isPending: false, isError: false, error: null, refetch: vi.fn() }),
+    useRun: () => ({ data: mockRunDetail, isPending: false, isError: false, error: null }),
+    useFlowEvents: () => ({ data: { flow_id: 0, events: [] }, isPending: false }),
   }
 })
 
@@ -41,7 +46,8 @@ afterEach(() => {
   mockCreateRun.mockClear()
   mockResumeRun.mockClear()
   mockFollowUpRun.mockClear()
-  mockMessageRunsData = { message_id: "p1", runs: [] }
+  mockActivityData = { items: [], active_count: 0, total: 0 }
+  mockRunDetail = undefined
 })
 
 function wrap(ui: React.ReactElement) {
@@ -155,42 +161,61 @@ describe("MessageRowActions sessions & resume", () => {
   })
 })
 
-describe("MessageDetail Sessions / Runs list", () => {
-  it("lists linked runs and submits follow-up with --continue-run", async () => {
+describe("MessageDetail Activity list", () => {
+  it("lists linked runs in ActivityList and submits follow-up", async () => {
     const user = userEvent.setup()
-    mockMessageRunsData = {
-      message_id: "p1",
-      runs: [
+    const runRow: Run = {
+      id: "db-42",
+      command: "message",
+      args: ["custom-prompt", "p1"],
+      state: "succeeded",
+      exit_code: 0,
+      truncated: false,
+      created: 1766743500,
+      target: "message:p1",
+      session_file: "/tmp/s.jsonl",
+      transcript_ready: true,
+      session_type: null,
+      worktree: "/tmp/r1",
+      workdir: "/tmp/r1",
+      harness_name: "omp",
+      model_id: "sonnet",
+      resume_command: "cd /tmp/r1 && omp --resume /tmp/s.jsonl",
+      last_seq: 1,
+    }
+    mockActivityData = {
+      active_count: 0,
+      total: 1,
+      items: [
         {
+          kind: "run",
           id: "db-42",
-          command: "message",
-          args: ["custom-prompt", "p1"],
-          state: "succeeded",
-          exit_code: 0,
-          truncated: false,
-          created: 1766743500,
-          target: "message:p1",
-          session_file: "/tmp/s.jsonl",
-          transcript_ready: true,
-          session_type: null,
-          worktree: "/tmp/r1",
-          workdir: "/tmp/r1",
-          harness_name: "omp",
-          model_id: "sonnet",
-          resume_command: "cd /tmp/r1 && omp --resume /tmp/s.jsonl",
-          last_seq: 1,
+          run_id: "db-42",
+          status: "succeeded",
+          created_at: "2026-12-26T10:05:00Z",
+          updated_at: "2026-12-26T10:05:00Z",
+          sort_at: "2026-12-26T10:05:00Z",
+          worktree_ref: "",
+          repo: "",
+          title: "message custom-prompt",
+          run: runRow,
         },
       ],
     }
+    mockRunDetail = { ...runRow, lines: [] }
 
     const spy = vi.spyOn(api, "followUpRun").mockImplementation(mockFollowUpRun)
     wrap(<MessageDetail row={{ ...BASE_ROW, run_count: 1 }} />)
-    expect(screen.getByText("Sessions / Runs")).toBeInTheDocument()
-    expect(screen.getByText("db-42")).toBeInTheDocument()
-    expect(screen.getByRole("link", { name: /View transcript/i })).toHaveAttribute("href", "/runs/db-42")
+    expect(screen.getByText("Activity")).toBeInTheDocument()
+    const rowEl = screen.getByTestId("activity-row-db-42")
+    expect(rowEl).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: /Open run db-42/i })).toHaveAttribute("href", "/runs/db-42")
 
+    // Expand the ActivityList row inline
+    const toggle = rowEl.querySelector('[role="button"]')!
+    await user.click(toggle)
     await user.click(screen.getByRole("button", { name: /Follow-up/i }))
-    await user.type(screen.getByPlaceholderText(/Follow-up prompt continuing db-42/i), "check metrics too")
+    await user.type(screen.getByPlaceholderText(/Send a follow-up instruction/i), "check metrics too")
     await user.click(screen.getByRole("button", { name: /Send/i }))
 
     expect(spy).toHaveBeenCalledWith("db-42", {

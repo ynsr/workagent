@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   SquareTerminal,
 } from "@/components/ui/icon"
+import { ActivityDrawer, ActivityDrawerProvider, ActivitySidebarTrigger } from "@/components/ActivityDrawer"
 import { CacheStatusDialog, CacheStatusTrigger } from "@/components/CacheStatusDialog"
 import { CommandPalette } from "@/components/CommandPalette"
 import { PtyTerminalDrawer } from "@/components/PtyTerminalDrawer"
@@ -34,7 +35,6 @@ const NAV_TOP_GROUPS = [
     { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
     { to: "/messages", label: "Messages", icon: MessageSquare },
     { to: "/pipelines", label: "Pipelines", icon: Layers },
-    { to: "/runs", label: "Runs & Flows", icon: SquareTerminal },
     { to: "/prodtests", label: "Prodtests", icon: FlaskConical },
     { to: "/library", label: "Automation Library", icon: Library },
   ],
@@ -152,6 +152,7 @@ function Sidebar({
         </Button>
         <RepoScopeTrigger collapsed={collapsed} />
         <CacheStatusTrigger collapsed={collapsed} onOpen={onOpenCaches} />
+        <ActivitySidebarTrigger collapsed={collapsed} />
         <ActivePtySidebarTrigger collapsed={collapsed} />
       </div>
       <nav className="flex-1 space-y-3 overflow-y-auto px-3 py-2" aria-label="Primary">
@@ -259,12 +260,10 @@ function SidebarMeta() {
     </div>
   )
 }
-/** Mobile bottom bar: curated 6-item subset — one full grid row (all
- * NAV_ITEMS would spill onto a third row and cover page content). */
+/** Mobile bottom bar: curated 5-item subset — one full grid row. */
 const BOTTOM_NAV_ITEMS = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/messages", label: "Messages", icon: MessageSquare },
-  { to: "/runs", label: "Runs", icon: SquareTerminal },
   { to: "/prodtests", label: "Prodtests", icon: FlaskConical },
   { to: "/library", label: "Library", icon: Library },
   { to: "/repos", label: "Repos", icon: FolderGit2 },
@@ -277,7 +276,7 @@ function BottomNav() {
       aria-label="Primary"
       className="fixed inset-x-0 bottom-0 z-40 border-t bg-background lg:hidden"
     >
-      <div className="grid grid-cols-6 pb-[env(safe-area-inset-bottom)]">
+      <div className="grid grid-cols-5 pb-[env(safe-area-inset-bottom)]">
         {BOTTOM_NAV_ITEMS.map((item) => (
           <NavLink
             key={item.to}
@@ -326,6 +325,7 @@ function MobileHeader({
         </Button>
         <RepoScopeTrigger compact />
         <CacheStatusTrigger compact onOpen={onOpenCaches} />
+        <ActivitySidebarTrigger compact />
         <NavLink
           to="/settings"
           aria-label="Settings"
@@ -397,30 +397,33 @@ export function AppLayout() {
   return (
     <ActiveRepoProvider>
       <PtyDrawerProvider>
-        <div className="min-h-svh bg-background">
-          <RunWatcher />
-          <PtyTerminalDrawer />
-          <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
-          <CacheStatusDialog open={cachesOpen} onOpenChange={setCachesOpen} />
-          <Sidebar
-            collapsed={collapsed}
-            onToggle={toggle}
-            onOpenPalette={() => setPaletteOpen(true)}
-            onOpenCaches={() => setCachesOpen(true)}
-          />
-          <div className={cn("flex min-h-svh flex-col", collapsed ? "lg:pl-16" : "lg:pl-64")}>
-            <MobileHeader
+        <ActivityDrawerProvider>
+          <div className="min-h-svh bg-background">
+            <RunWatcher />
+            <PtyTerminalDrawer />
+            <ActivityDrawer />
+            <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+            <CacheStatusDialog open={cachesOpen} onOpenChange={setCachesOpen} />
+            <Sidebar
+              collapsed={collapsed}
+              onToggle={toggle}
               onOpenPalette={() => setPaletteOpen(true)}
               onOpenCaches={() => setCachesOpen(true)}
             />
-            <NetworkBanner />
-            <main className="w-full max-w-none flex-1 min-w-0 overflow-x-clip px-4 pt-6 pb-28 lg:px-8 lg:pb-8">
-              <Outlet />
-            </main>
-            <Footer />
+            <div className={cn("flex min-h-svh flex-col", collapsed ? "lg:pl-16" : "lg:pl-64")}>
+              <MobileHeader
+                onOpenPalette={() => setPaletteOpen(true)}
+                onOpenCaches={() => setCachesOpen(true)}
+              />
+              <NetworkBanner />
+              <main className="w-full max-w-none flex-1 min-w-0 overflow-x-clip px-4 pt-6 pb-28 lg:px-8 lg:pb-8">
+                <Outlet />
+              </main>
+              <Footer />
+            </div>
+            <BottomNav />
           </div>
-          <BottomNav />
-        </div>
+        </ActivityDrawerProvider>
       </PtyDrawerProvider>
     </ActiveRepoProvider>
   )
