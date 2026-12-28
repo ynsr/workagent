@@ -513,3 +513,77 @@ describe("RunDetail duration copy and live elapsed timer (issue #308)", () => {
     expect(screen.getByText("harness")).toBeInTheDocument()
   })
 })
+
+describe("RunDetail ActionStreamFeed and Raw log toggle (issue #415)", () => {
+  afterEach(() => cleanup())
+
+  it("renders ActionStreamFeed by default and switches to raw log on toggle", () => {
+    mockRunData.current = {
+      id: "db-415",
+      command: "start",
+      args: ["415"],
+      state: "succeeded",
+      exit_code: 0,
+      truncated: false,
+      created: 1_760_000_000,
+      finished: 1_760_000_042,
+      duration_ms: 42_000,
+      target: "start:415",
+      session_file: "",
+      transcript_ready: false,
+      session_type: "start",
+      worktree: "/tmp/wt",
+      harness_name: "agy",
+      last_seq: 3,
+      lines: [
+        {
+          seq: 1,
+          kind: "action",
+          stream: "action",
+          text: JSON.stringify({
+            id: "a1",
+            type: "tool_call",
+            title: "read_file",
+            subtitle: "src/app.py",
+            status: "done",
+            detail: "ok",
+            ts: "2026-01-01T00:00:01Z",
+          }),
+        },
+        {
+          seq: 2,
+          kind: "action",
+          stream: "action",
+          text: JSON.stringify({
+            id: "a2",
+            type: "response",
+            title: "Response ready",
+            subtitle: "",
+            status: "done",
+            detail: "Implemented action feed.",
+            ts: "2026-01-01T00:00:05Z",
+          }),
+        },
+        {
+          seq: 3,
+          kind: "log",
+          stream: "stdout",
+          text: "raw stdout line 415",
+        },
+      ],
+    }
+
+    renderRunDetail("db-415")
+
+    expect(screen.getByTestId("action-stream-feed")).toBeInTheDocument()
+    expect(screen.getByText("Implemented action feed.")).toBeInTheDocument()
+    expect(screen.queryByText("raw stdout line 415")).not.toBeInTheDocument()
+
+    const toggle = screen.getByTestId("toggle-raw-log")
+    fireEvent.click(toggle)
+    expect(screen.getByText("raw stdout line 415")).toBeInTheDocument()
+
+    fireEvent.click(toggle)
+    expect(screen.queryByText("raw stdout line 415")).not.toBeInTheDocument()
+  })
+})

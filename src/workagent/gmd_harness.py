@@ -218,6 +218,11 @@ class GmdHarness(Harness):
         extras = list(extra_args or [])
         if workdir and not _has_flag(extras, "--repo") and not _has_flag(extras, "--no-prefix"):
             extras = ["--repo", workdir, *extras]
+        if session_file and not _has_flag(extras, "--events-file"):
+            from .action_stream import actions_file_for_session
+            ef = actions_file_for_session(session_file)
+            if ef:
+                extras = [*extras, "--events-file", ef]
 
         if not no_tty:
             argv = self.command_argv(prompt, no_tty=False, extra_args=extras, model=model, effort=effort)

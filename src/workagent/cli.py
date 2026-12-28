@@ -97,6 +97,7 @@ shlex = _shlex
 subprocess = _subprocess
 
 from . import cli_start  # noqa: F401  (registers `start`)
+from . import cli_run  # noqa: F401  (registers `run`)
 from . import cli_watch  # noqa: F401  (registers `watch`)
 from . import cli_rollback  # noqa: F401  (registers `rollback`)
 from . import cli_tool_bug  # noqa: F401  (registers `tool-bug`)
