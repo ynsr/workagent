@@ -263,3 +263,87 @@ def test_api_attach_and_read_endpoints_expose_inherited_orchestrator(isolated_en
         "/api/orchestrator/attach",
         json={"owner_type": "run", "owner_id": f"db-{standalone_run_id}", "harness": "invalid"},
     ).status_code == 200  # already_existed short-circuits before harness check
+
+
+def test_concurrent_attach_same_owner_mints_only_once(isolated_env, monkeypatch):
+    import threading
+
+    db = isolated_env
+    flow = store_flows.create_flow(db, template_label="race-flow", worktree_ref="", repo_snapshot={"repo": "repo-a"})
+    store_flows.update_flow(db, flow["id"], status="failed")
+    run_id = sq.insert_run(
+        db,
+        command="review",
+        args=["github:o/r#77"],
+        exit_code=1,
+        output=["boom"],
+        flow_id=flow["id"],
+        step_index=0,
+        state="failed",
+    )
+    pipe = _seed_pipeline(db, flow_id=flow["id"], run_id=run_id)
+
+    mint_started = threading.Event()
+    release_mint = threading.Event()
+    mint_calls = 0
+
+    def slow_mint(harness, **kwargs):
+        nonlocal mint_calls
+        mint_calls += 1
+        mint_started.set()
+        release_mint.wait(timeout=5)
+        return "gmd://chat/https://gemini.google.com/app/concurrent-once"
+
+    monkeypatch.setattr(store, "auto_orchestrator_harness", lambda: "gmd")
+    monkeypatch.setattr(notify_service, "mint_orchestrator_uri", slow_mint)
+
+    results: list[dict] = []
+    errors: list[BaseException] = []
+
+    def worker(otype: str, oid: str):
+        try:
+            results.append(initiate_and_attach_orchestrator(otype, oid, db=db))
+        except BaseException as exc:  # pragma: no cover
+            errors.append(exc)
+
+    t1 = threading.Thread(target=worker, args=("run", f"db-{run_id}"))
+    t2 = threading.Thread(target=worker, args=("flow", str(flow["id"])))
+    t1.start()
+    assert mint_started.wait(timeout=5)
+    t2.start()
+    # Give t2 time to block on the per-owner lock before releasing t1.
+    threading.Event().wait(0.05)
+    release_mint.set()
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+
+    assert not errors
+    assert mint_calls == 1
+    assert len(results) == 2
+    assert {r["already_existed"] for r in results} == {False, True}
+    assert all(r["resolved_owner_type"] == "pipeline" for r in results)
+    assert all(r["resolved_owner_id"] == pipe["id"] for r in results)
+    assert all(r["uri"] == "gmd://chat/https://gemini.google.com/app/concurrent-once" for r in results)
+
+
+def test_persist_flow_uri_preserves_concurrent_repo_snapshot_updates(isolated_env, monkeypatch):
+    db = isolated_env
+    flow = store_flows.create_flow(db, template_label="snap-flow", worktree_ref="", repo_snapshot={"repo": "repo-a"})
+    store_flows.update_flow(db, flow["id"], status="failed")
+
+    def mint_with_concurrent_snapshot_update(harness, **kwargs):
+        # Simulate another writer updating repo_snapshot while minting is in flight.
+        fresh = store_flows.get_flow(db, flow["id"], include_deleted_worktrees=True)
+        snap = dict(fresh["repo_snapshot"])
+        snap["concurrent_marker"] = "preserved"
+        store_flows.update_flow(db, flow["id"], repo_snapshot=snap)
+        return "gmd://chat/https://gemini.google.com/app/snap-safe"
+
+    monkeypatch.setattr(store, "auto_orchestrator_harness", lambda: "gmd")
+    monkeypatch.setattr(notify_service, "mint_orchestrator_uri", mint_with_concurrent_snapshot_update)
+
+    res = initiate_and_attach_orchestrator("flow", str(flow["id"]), db=db)
+    assert res["uri"] == "gmd://chat/https://gemini.google.com/app/snap-safe"
+    reloaded = store_flows.get_flow(db, flow["id"], include_deleted_worktrees=True)
+    assert reloaded["repo_snapshot"]["concurrent_marker"] == "preserved"
+    assert reloaded["repo_snapshot"]["notify_orchestrator_uri"] == "gmd://chat/https://gemini.google.com/app/snap-safe"

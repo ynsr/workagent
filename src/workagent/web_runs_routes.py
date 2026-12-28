@@ -781,7 +781,16 @@ def register_runs_routes(app, registry) -> None:
             retried_map = _sq.retried_by_map(db, all_ids)
             for dr in db_rows:
                 live_db_rows_by_id[int(dr["id"])] = dr
-            orch_ctx = resolve_runs_orchestrator_context(db, db_rows)
+            orch_rows = list(db_rows)
+            for r_obj in runs:
+                if r_obj.db_run_id:
+                    did = int(r_obj.db_run_id)
+                    if did not in live_db_rows_by_id:
+                        extra = _sq.get_run(db, did, include_deleted_worktrees=True)
+                        if isinstance(extra, dict):
+                            live_db_rows_by_id[did] = extra
+                            orch_rows.append(extra)
+            orch_ctx = resolve_runs_orchestrator_context(db, orch_rows)
         except Exception:
             db_rows = []
             retried_map = {}

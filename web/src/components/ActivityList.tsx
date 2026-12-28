@@ -623,7 +623,9 @@ function ExpandedFlowBody({
             <OrchestratorLinkButton
               size="xs"
               uri={
-                flow.notify_orchestrator_uri ?? flow.repo_snapshot?.notify_orchestrator_uri
+                flow.notify_orchestrator_uri?.trim()
+                  ? flow.notify_orchestrator_uri
+                  : flow.repo_snapshot?.notify_orchestrator_uri
               }
               orchestrator={flow.orchestrator}
               ownerType="flow"
@@ -742,7 +744,9 @@ function ActivityRow({
             <OrchestratorLinkButton
               size="xs"
               uri={
-                item.flow.notify_orchestrator_uri ?? item.flow.repo_snapshot?.notify_orchestrator_uri
+                item.flow.notify_orchestrator_uri?.trim()
+                  ? item.flow.notify_orchestrator_uri
+                  : item.flow.repo_snapshot?.notify_orchestrator_uri
               }
               orchestrator={item.flow.orchestrator}
               ownerType="flow"

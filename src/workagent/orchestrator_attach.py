@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any, Callable
 
@@ -12,6 +13,9 @@ from . import store
 from . import store_flows
 from . import store_pipelines
 from . import store_sqlite as sq
+from .acp_harness import OmpAcpHarness
+from .agy_harness import AgyAcpHarness
+from .gmd_harness import GmdHarness
 from .orchestrator_uri import (
     OrchestratorUriError,
     describe_orchestrator_uri,
@@ -19,7 +23,22 @@ from .orchestrator_uri import (
 )
 
 VALID_OWNER_TYPES: frozenset[str] = frozenset({"pipeline", "flow", "run"})
-VALID_ORCHESTRATOR_HARNESSES: frozenset[str] = frozenset({"gmd", "agy", "omp"})
+VALID_ORCHESTRATOR_HARNESSES: frozenset[str] = frozenset(
+    {GmdHarness.name, AgyAcpHarness.name, OmpAcpHarness.name}
+)
+
+_OWNER_LOCKS_GUARD = threading.Lock()
+_OWNER_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+
+
+def _owner_lock(owner_type: str, owner_id: str) -> threading.Lock:
+    key = (owner_type, owner_id)
+    with _OWNER_LOCKS_GUARD:
+        lock = _OWNER_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _OWNER_LOCKS[key] = lock
+        return lock
 
 _MAX_TAIL_LINES = 25
 _MAX_TAIL_CHARS = 1500
@@ -612,7 +631,7 @@ def _persist_owner_uri(
         return
     if otype == "flow":
         fid = int(resolved["resolved_numeric_id"])
-        flow = resolved.get("flow") or store_flows.get_flow(db, fid, include_deleted_worktrees=True) or {}
+        flow = store_flows.get_flow(db, fid, include_deleted_worktrees=True) or resolved.get("flow") or {}
         snap = _parse_json_dict(flow.get("repo_snapshot"))
         snap["notify_orchestrator_uri"] = canonical_uri
         store_flows.update_flow(db, fid, repo_snapshot=snap)
@@ -647,64 +666,81 @@ def initiate_and_attach_orchestrator(
                 "already_existed": True,
             }
 
-    eff_harness = str(harness or "").strip().lower()
-    if eff_harness:
-        if eff_harness not in VALID_ORCHESTRATOR_HARNESSES:
-            raise OrchestratorAttachError(
-                "bad_arg",
-                f"harness must be one of {sorted(VALID_ORCHESTRATOR_HARNESSES)} (got {harness!r})",
-                400,
-            )
-    else:
-        eff_harness = (store.auto_orchestrator_harness() or "").strip().lower() or "gmd"
-        if eff_harness not in VALID_ORCHESTRATOR_HARNESSES:
-            eff_harness = "gmd"
-
-    repo_entries, workspace = _resolve_repo_and_workspace(resolved)
-    triage_prompt = build_owner_triage_prompt(
-        eff_harness,
-        resolved,
-        db=path,
-        repo_entries=repo_entries,
-        workspace=workspace,
-    )
-
     otype = str(resolved["resolved_owner_type"])
     oid = str(resolved["resolved_owner_id"])
-    scope = f"{otype}-{oid}"
+    with _owner_lock(otype, oid):
+        # Re-read inside the per-owner lock so concurrent callers do not double-mint.
+        resolved = resolve_biggest_owner(owner_type, owner_id, db=path)
+        existing_uri = str(resolved.get("existing_uri") or "").strip()
+        if existing_uri:
+            existing_desc = describe_orchestrator_uri(existing_uri)
+            if existing_desc is not None:
+                return {
+                    "uri": existing_desc["uri"],
+                    "orchestrator": existing_desc,
+                    "resolved_owner_type": resolved["resolved_owner_type"],
+                    "resolved_owner_id": resolved["resolved_owner_id"],
+                    "already_existed": True,
+                }
 
-    fn = mint_fn or notify_service.mint_orchestrator_uri
-    raw_uri = fn(
-        eff_harness,
-        scope=scope,
-        bootstrap_prompt=triage_prompt,
-        repo_entries=repo_entries,
-        workspace=workspace,
-    )
-    if not raw_uri or not str(raw_uri).strip():
-        raise OrchestratorAttachError(
-            "mint_failed",
-            f"failed to initiate {eff_harness} orchestrator for {otype} {oid}",
-            502,
+        eff_harness = str(harness or "").strip().lower()
+        if eff_harness:
+            if eff_harness not in VALID_ORCHESTRATOR_HARNESSES:
+                raise OrchestratorAttachError(
+                    "bad_arg",
+                    f"harness must be one of {sorted(VALID_ORCHESTRATOR_HARNESSES)} (got {harness!r})",
+                    400,
+                )
+        else:
+            eff_harness = (store.auto_orchestrator_harness() or "").strip().lower() or GmdHarness.name
+            if eff_harness not in VALID_ORCHESTRATOR_HARNESSES:
+                eff_harness = GmdHarness.name
+
+        repo_entries, workspace = _resolve_repo_and_workspace(resolved)
+        triage_prompt = build_owner_triage_prompt(
+            eff_harness,
+            resolved,
+            db=path,
+            repo_entries=repo_entries,
+            workspace=workspace,
         )
-    try:
-        canonical = parse_orchestrator_uri(str(raw_uri)).canonical
-    except OrchestratorUriError as exc:
-        raise OrchestratorAttachError("mint_failed", f"invalid minted URI: {exc}", 502) from exc
 
-    desc = describe_orchestrator_uri(canonical)
-    if desc is None:
-        raise OrchestratorAttachError(
-            "mint_failed",
-            f"unsupported minted orchestrator URI: {canonical}",
-            502,
+        otype = str(resolved["resolved_owner_type"])
+        oid = str(resolved["resolved_owner_id"])
+        scope = f"{otype}-{oid}"
+
+        fn = mint_fn or notify_service.mint_orchestrator_uri
+        raw_uri = fn(
+            eff_harness,
+            scope=scope,
+            bootstrap_prompt=triage_prompt,
+            repo_entries=repo_entries,
+            workspace=workspace,
         )
+        if not raw_uri or not str(raw_uri).strip():
+            raise OrchestratorAttachError(
+                "mint_failed",
+                f"failed to initiate {eff_harness} orchestrator for {otype} {oid}",
+                502,
+            )
+        try:
+            canonical = parse_orchestrator_uri(str(raw_uri)).canonical
+        except OrchestratorUriError as exc:
+            raise OrchestratorAttachError("mint_failed", f"invalid minted URI: {exc}", 502) from exc
 
-    _persist_owner_uri(resolved, canonical, db=path)
-    return {
-        "uri": canonical,
-        "orchestrator": desc,
-        "resolved_owner_type": otype,
-        "resolved_owner_id": oid,
-        "already_existed": False,
-    }
+        desc = describe_orchestrator_uri(canonical)
+        if desc is None:
+            raise OrchestratorAttachError(
+                "mint_failed",
+                f"unsupported minted orchestrator URI: {canonical}",
+                502,
+            )
+
+        _persist_owner_uri(resolved, canonical, db=path)
+        return {
+            "uri": canonical,
+            "orchestrator": desc,
+            "resolved_owner_type": otype,
+            "resolved_owner_id": oid,
+            "already_existed": False,
+        }
