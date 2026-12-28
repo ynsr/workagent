@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -1889,3 +1890,111 @@ def flow_show(
            "step_run_ids": flow.get("step_run_ids") or {},
            "recovery": flow.get("recovery")}
     _print_result(out, json_output)
+
+
+@flow_app.command("watch")
+@_catch_harness_errors
+def flow_watch(
+    flow_id: int = typer.Argument(..., help="Flow id."),
+    interval: float = typer.Option(
+        0.5,
+        "--interval",
+        help="Polling interval in seconds.",
+    ),
+    raw: bool = typer.Option(
+        False,
+        "--raw",
+        help="Also print raw log/command lines in addition to action updates.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Stream normalized action events as NDJSON on stdout.",
+    ),
+) -> None:
+    """Stream read-only live action updates for a flow run."""
+    from . import store_sqlite as _sq
+    from .cli_run import _emit_event_row
+
+    flow = store.get_flow(flow_id, include_deleted_worktrees=True)
+    if flow is None:
+        _fail(f"unknown flow id: {flow_id!r}", EXIT_USAGE)
+    db = _sq.db_path()
+    poll = max(0.05, float(interval or 0.5))
+    after_ids: dict[int, int] = {}
+
+    def _resolve_watched_runs(cur_flow: dict) -> tuple[list[int], dict[int, int]]:
+        enriched = sf.enrich_flows_with_runs(db, [cur_flow])[0]
+        step_map: dict[int, int] = {}
+        run_ids: list[int] = []
+
+        def _parse_rid(val: object) -> int | None:
+            s = str(val or "").strip()
+            if s.startswith("db-"):
+                s = s[3:]
+            try:
+                n = int(s)
+                return n if n > 0 else None
+            except (TypeError, ValueError):
+                return None
+
+        parent_rid = _parse_rid(enriched.get("run_id"))
+        if parent_rid:
+            run_ids.append(parent_rid)
+        raw_smap = enriched.get("step_run_ids") or {}
+        if isinstance(raw_smap, dict):
+            for k, v in raw_smap.items():
+                try:
+                    idx = int(k)
+                except (TypeError, ValueError):
+                    continue
+                rid = _parse_rid(v)
+                if rid is None:
+                    continue
+                step_map[rid] = idx
+                if not parent_rid and rid not in run_ids:
+                    run_ids.append(rid)
+        step_results = cur_flow.get("step_results")
+        if isinstance(step_results, list):
+            for idx, sr in enumerate(step_results):
+                if not isinstance(sr, dict):
+                    continue
+                rid = _parse_rid(sr.get("run_id"))
+                if rid is None:
+                    continue
+                step_map.setdefault(rid, idx)
+                if not parent_rid and rid not in run_ids:
+                    run_ids.append(rid)
+        return run_ids, step_map
+
+    def _drain(cur_flow: dict) -> None:
+        run_ids, step_map = _resolve_watched_runs(cur_flow)
+        for rid in run_ids:
+            last_id = after_ids.get(rid, 0)
+            while True:
+                evs = _sq.list_run_events(db, rid, after_id=last_id, limit=500)
+                for ev in evs:
+                    last_id = int(ev["id"])
+                    srid = ev.get("step_run_id") or rid
+                    pref = f"[step {step_map[int(srid)]}] " if srid and int(srid) in step_map else ""
+                    _emit_event_row(ev, json_output=json_output, include_raw=raw, prefix=pref)
+                after_ids[rid] = last_id
+                if len(evs) < 500:
+                    break
+
+    try:
+        while True:
+            cur_flow = store.get_flow(flow_id, include_deleted_worktrees=True)
+            if cur_flow is None:
+                return
+            _drain(cur_flow)
+            status = str(cur_flow.get("status") or "")
+            if status != "running":
+                if not json_output:
+                    eprint(f"flow {flow_id}: {status or 'finished'}")
+                return
+            time.sleep(poll)
+    except KeyboardInterrupt:
+        if not json_output:
+            eprint("watch: stopped.")
+        raise typer.Exit(130)

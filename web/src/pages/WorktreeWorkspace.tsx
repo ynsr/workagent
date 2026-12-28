@@ -15,6 +15,8 @@ import {
   Workflow,
 } from "@/components/ui/icon"
 import { AcpTranscript } from "@/components/AcpTranscript"
+import { ActionStreamFeed } from "@/components/ActionStreamFeed"
+import { hasActionEvents } from "@/lib/actionStream"
 import { ArtifactList } from "@/components/ArtifactList"
 import { ArtifactReaderDialog } from "@/components/ArtifactReaderDialog"
 import { FlowStepper } from "@/components/FlowStepper"
@@ -115,6 +117,11 @@ export function WorktreeWorkspace() {
     [runQ.data?.lines, events.lines],
   )
   const hasAcp = useMemo(() => hasAcpStructuredEvents(mergedLines), [mergedLines])
+  const hasActions = useMemo(() => hasActionEvents(mergedLines), [mergedLines])
+  const [showRawLog, setShowRawLog] = useState(false)
+  useEffect(() => {
+    setShowRawLog(false)
+  }, [activeRunId])
 
   const [inspectorOpen, setInspectorOpen] = useState(true)
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("summary")
@@ -256,10 +263,53 @@ export function WorktreeWorkspace() {
             {!activeRunId ? (
               <EmptyState
                 title="No agent runs on this worktree yet"
-                description="Send a follow-up prompt below to start an ACP session on this worktree."
+                description="Send a follow-up prompt below to start a session on this worktree."
               />
             ) : hasAcp ? (
               <AcpTranscript lines={mergedLines} spawnedRuns={runQ.data?.spawned_runs} />
+            ) : hasActions ? (
+              <div className="space-y-2">
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={showRawLog ? "default" : "outline"}
+                    aria-pressed={showRawLog}
+                    onClick={() => setShowRawLog((v) => !v)}
+                  >
+                    Raw log
+                  </Button>
+                </div>
+                {showRawLog ? (
+                  <div className="log-shell overflow-hidden rounded-lg border">
+                    <div className="flex items-center justify-between border-b border-white/10 px-3 py-2 text-xs text-white/70">
+                      <span>{isRunning ? "Live" : "Finished"}</span>
+                      <span>{mergedLines.length} lines</span>
+                    </div>
+                    <div className="log-scroll max-h-[50vh] overflow-auto px-3 py-2.5 font-mono text-xs leading-relaxed">
+                      {annotateValidationLines(mergedLines).map(({ line: ln, inValidation }) => (
+                        <div key={ln.seq} className={logLineClassName(ln, { inValidation })}>
+                          {ln.text || "\u00a0"}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <ActionStreamFeed
+                    key={activeRunId}
+                    lines={mergedLines}
+                    isRunning={Boolean(isRunning)}
+                    spawnedRuns={runQ.data?.spawned_runs}
+                    fallbackResponse={runQ.data?.gmd_result?.summary}
+                    runMeta={{
+                      created: runQ.data?.created,
+                      finished: runQ.data?.finished,
+                      duration_ms: runQ.data?.duration_ms,
+                      state: runQ.data?.state,
+                    }}
+                  />
+                )}
+              </div>
             ) : (
               <div className="space-y-3">
                 {runQ.data?.spawned_runs && runQ.data.spawned_runs.length > 0 ? (

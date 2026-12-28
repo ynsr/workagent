@@ -7,9 +7,9 @@ from .cli_help_subcommands import SUBCOMMAND_HELP_META
 WORKFLOWS: tuple[tuple[str, str], ...] = (
     ("Issue to Release", "candidates -> start <ref> -L --yes -> review <ref> -L -> sync <ref> --yes -> cleanup <ref> --yes -> release <repo> --yes"),
     ("Local Install", "start <ref> -L --yes -> cleanup <ref> --yes -> install <repo> --yes"),
-    ("Flow", "flow template list -> flow run <tpl> <ref> --dry-run -> flow run <tpl> <ref> --json"),
+    ("Flow", "flow template list -> flow run <tpl> <ref> --dry-run -> flow run <tpl> <ref> --json | flow watch <id>"),
     ("Adopt Worktree", "register <path> --issue <KEY> -> status <ref> -> adhoc <ref> --prompt \"...\" --launch"),
-    ("Watch & Prodtest", "watch --once | prodtest plan <ref> -L -> release <repo> --yes -> prodtest run <ref> -L"),
+    ("Watch & Prodtest", "watch --once | run watch <id> | prodtest plan <ref> -L -> release <repo> --yes -> prodtest run <ref> -L"),
     ("Setup", "repo add --name <n> --path <p> -> tracker add <t> -> link set <t> <n> -> doctor"),
     ("Chat Triage", "message add --message-id <id> ... -> message verify-jira <msg> / message draft-reply <msg>"),
 )
@@ -22,10 +22,8 @@ PANEL_ORDER: tuple[str, ...] = (
 )
 
 CONTRACT_GOTCHAS: tuple[tuple[str, str], ...] = (
-    ("I/O & Refs:", "stdout=data only (--json/--csv); logs->stderr. Refs: URL, OWNER/REPO#NUM, Jira key, branch, worktree."),
-    ("Config & Harness:", "Flag > WORKAGENT_* > config.json > default. Raw harness args after `--`. -h full, -hc compact, --help-json."),
-    ("Safety:", "Preview mutating ops (cleanup, release, install, link destroy-deleted) with --dry-run."),
-    ("Exit codes:", "0=ok | 1=error | 2=usage / WAITING_USER_RESPONSE | 130=interrupted."),
+    ("I/O, Config & Safety:", "stdout=data (--json/--csv); logs->stderr; Flag>WORKAGENT_*>config.json; `--` passes harness args; preview mutations with --dry-run."),
+    ("Exit codes:", "0=ok | 1=error | 2=usage / WAITING_USER_RESPONSE | 130=interrupted. (-h full, -hc compact, --help-json)"),
 )
 
 GROUP_META: dict[str, GroupMeta] = {
@@ -41,7 +39,8 @@ GROUP_META: dict[str, GroupMeta] = {
     "action": GroupMeta("Manage and run custom actions.", "action list -> action run <label> <ref>"),
     "prodtest": GroupMeta("Generate and run post-release production test plans.", "prodtest plan <ref> -> release <repo> -> prodtest run <ref>"),
     "rollback": GroupMeta("Trigger and inspect branchless release rollbacks via gitsmith.", "rollback refs <repo> -> rollback apply <repo> <ref> --dry-run -> rollback status <repo>"),
-    "flow": GroupMeta("Chain actions Start -> ... -> Cleanup -> Release.", "flow template list -> flow run <template> <ref> -> flow show <id>"),
+    "flow": GroupMeta("Chain actions Start -> ... -> Cleanup -> Release.", "flow template list -> flow run <template> <ref> -> flow show <id> / flow watch <id>"),
+    "run": GroupMeta("Inspect and watch agent runs read-only.", "run watch <id>"),
     "flow template": GroupMeta("Manage flow templates.", "flow template list -> flow template add / clone / compose"),
     "pipeline": GroupMeta("Orchestrate multi-wave flows and actions across repos.", "pipeline validate -> pipeline run --detach -> pipeline show <id>"),
     "pipeline template": GroupMeta("Manage reusable pipeline templates.", "pipeline template list -> pipeline template add / update / delete"),

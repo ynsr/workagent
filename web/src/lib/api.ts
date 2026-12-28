@@ -577,8 +577,8 @@ export interface Run {
 export interface RunLine {
   seq: number
   text: string
-  kind?: "command" | "log" | "acp" | "response" | "validation" | "state" | "step"
-  stream?: "stdout" | "stderr" | "acp" | "system"
+  kind?: "command" | "log" | "acp" | "action" | "response" | "validation" | "state" | "step"
+  stream?: "stdout" | "stderr" | "acp" | "action" | "system"
   step_run_id?: number | null
 }
 

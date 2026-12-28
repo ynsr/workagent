@@ -549,6 +549,7 @@ def test_specs_mirror_cli_flags():
             "_notify-deliver",  # hidden detach shim for `notify --detach`
             "notify",  # CLI-only worker/manual notification primitive
             "quick-review",  # CLI-only stateless fast review (no Web UI in v1)
+            "run", "run watch", "flow watch",  # CLI-only read-only live action observers
             "message adhoc", "message validate",  # hidden deprecated aliases (normalized in web_args)
             "repo", "link", "tracker", "action", "backup"}  # bare groups never invoked; subcommands covered
     for path, (b, v) in sorted(inv.items()):

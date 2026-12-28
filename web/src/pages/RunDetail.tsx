@@ -60,6 +60,8 @@ import { FlowWizard } from "@/components/FlowWizard"
 import { RunResumeActions } from "@/components/RunActions"
 import { RunRerunMenu } from "@/components/RunRerunMenu"
 import { AcpTranscript } from "@/components/AcpTranscript"
+import { ActionStreamFeed } from "@/components/ActionStreamFeed"
+import { hasActionEvents } from "@/lib/actionStream"
 import { SpawnedWorkersCard } from "@/components/SpawnedWorkersCard"
 import { LinkedPipelinesCard } from "@/components/LinkedPipelinesCard"
 import { GmdSummaryCard } from "@/components/GmdSummaryCard"
@@ -174,8 +176,10 @@ export function RunDetail() {
   )
   const acpBlocks = useMemo(() => parseAcpBlocks(lines), [lines])
   const hasAcp = useMemo(() => acpBlocks.some((b) => b.kind !== "raw"), [acpBlocks])
+  const hasActions = useMemo(() => hasActionEvents(lines), [lines])
   const hasTurnEnd = useMemo(() => acpBlocks.some((b) => b.kind === "turn_end"), [acpBlocks])
   const [viewMode, setViewMode] = useState<"structured" | "raw">("structured")
+  const [showRawLog, setShowRawLog] = useState(false)
   const [finishedAt, setFinishedAt] = useState<number | null>(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [detailsOpen, setDetailsOpen] = useState(false)
@@ -199,6 +203,7 @@ export function RunDetail() {
   useEffect(() => {
     setFinishedAt(null)
     setDetailsOpen(false)
+    setShowRawLog(false)
     wasRunningRef.current = false
   }, [runId])
   // A terminal SSE event updates the cached run so lists stay in sync.
@@ -647,6 +652,18 @@ export function RunDetail() {
             Raw
           </Button>
         </div>
+      ) : hasActions ? (
+        <div className="mb-2 flex items-center justify-end gap-2">
+          <Button
+            size="sm"
+            variant={showRawLog ? "default" : "outline"}
+            aria-pressed={showRawLog}
+            data-testid="toggle-raw-log"
+            onClick={() => setShowRawLog((v) => !v)}
+          >
+            Raw log
+          </Button>
+        </div>
       ) : null}
 
       <LinkedPipelinesCard runId={run.id} />
@@ -660,6 +677,20 @@ export function RunDetail() {
             finished: resolvedFinished,
             state,
             args: run.args,
+          }}
+        />
+      ) : hasActions && !showRawLog ? (
+        <ActionStreamFeed
+          key={run.id}
+          lines={lines}
+          isRunning={isRunning}
+          spawnedRuns={run.spawned_runs}
+          fallbackResponse={run.gmd_result?.summary}
+          runMeta={{
+            created: run.created,
+            finished: resolvedFinished,
+            duration_ms: run.duration_ms,
+            state,
           }}
         />
       ) : (

@@ -544,7 +544,14 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             return harness.session_file_flag(p) if p else []
 
     preview_extra = _sflag(session_file or "")
-    preview_args = _HARNESS_ARGS + preview_extra if preview_extra else _HARNESS_ARGS
+    preview_args = _HARNESS_ARGS + preview_extra if preview_extra else list(_HARNESS_ARGS)
+    if terminal and session_file:
+        from .gmd_harness import GmdHarness as _GmdH_term
+        if harness_name == _GmdH_term.name and "--events-file" not in preview_args:
+            from .action_stream import actions_file_for_session as _term_actions_file
+            _term_ef = _term_actions_file(session_file)
+            if _term_ef:
+                preview_args = [*preview_args, "--events-file", _term_ef]
     preview_no_tty = no_tty and launch
     preview_cmd = " ".join(shlex.quote(a) for a in
                            harness.command_argv(prompt, preview_no_tty, preview_args,
@@ -1071,8 +1078,43 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                             "transcript_path": current_path}
                 flags = _sflag(current_path or "")
 
+                from .action_stream import (
+                    ActionStreamTailer as _ActionStreamTailer,
+                    actions_file_for_session as _actions_file_for_session,
+                    format_action_cli_line as _format_action_cli_line,
+                )
+
+                _cli_progress = (
+                    not json_output
+                    and not (os.environ.get("WORKAGENT_RUN_DIR") or "").strip()
+                    and not (os.environ.get("WORKAGENT_RUN_ID") or "").strip()
+                )
+
+                def _on_action_cli(ev: dict[str, str]) -> None:
+                    eprint(_format_action_cli_line(ev))
+
+                from .gmd_harness import GmdHarness as _GmdH_as
+
+                action_tailer = _ActionStreamTailer(
+                    harness_name,
+                    db_path=db if db.exists() else None,
+                    run_id=run_id,
+                    workdir=worktree or fallback_dir,
+                    session_file=current_path or "",
+                    scope_dir=scope_dir,
+                    before=before,
+                    events_file=(
+                        _actions_file_for_session(current_path)
+                        if harness_name == _GmdH_as.name and current_path
+                        else ""
+                    ),
+                    metadata=result.get("session_metadata") if isinstance(result.get("session_metadata"), dict) else None,
+                    on_event=_on_action_cli if _cli_progress else None,
+                )
+
                 def on_cid(cid: str) -> None:
                     nonlocal _set_orch_env
+                    action_tailer.set_conversation_id(cid)
                     meta_update = {"conversation_id": cid}
                     if isinstance(cid, str) and cid.startswith(("http://", "https://")):
                         meta_update["chat_url"] = cid
@@ -1107,15 +1149,22 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                             pass
                     result["session_file"] = current_path
 
-                code = backend.launch(harness_name, attempt_prompt, worktree or fallback_dir,
-                                      True, _HARNESS_ARGS + flags,
-                                      env_file=str(env_path) if env_path else None,
-                                      watch=None,
-                                      session_file=current_path,
-                                      on_conversation_id=on_cid,
-                                      model=model, effort=effort,
-                                      resolved=True,
-                                      **_launch_kw)
+                action_tailer.start()
+                try:
+                    code = backend.launch(harness_name, attempt_prompt, worktree or fallback_dir,
+                                          True, _HARNESS_ARGS + flags,
+                                          env_file=str(env_path) if env_path else None,
+                                          watch=None,
+                                          session_file=current_path,
+                                          on_conversation_id=on_cid,
+                                          model=model, effort=effort,
+                                          resolved=True,
+                                          **_launch_kw)
+                finally:
+                    minted_post = _sq.newest_transcript(scope_dir) if scope_dir is not None else None
+                    if minted_post is not None and minted_post != before:
+                        action_tailer.set_session_file(str(minted_post))
+                    action_tailer.stop()
                 minted = _sq.newest_transcript(scope_dir) if scope_dir is not None else None
                 if minted is not None and minted != before:
                     current_path = str(minted)
@@ -1839,6 +1888,7 @@ def watch_and_exec(
 
     stop_event = threading.Event()
     watcher_holder: list[threading.Thread | None] = [None]
+    action_tailer_holder: list[object | None] = [None]
 
     def _start_watcher() -> None:
         if watcher_holder[0] is not None:
@@ -1858,6 +1908,43 @@ def watch_and_exec(
         t = threading.Thread(target=_watch, name="workagent-watch-thread", daemon=True)
         watcher_holder[0] = t
         t.start()
+
+        if run_id and run_id > 0 and db.exists():
+            try:
+                from .action_stream import (
+                    ActionStreamTailer as _ActionStreamTailer,
+                    actions_file_for_session as _actions_file_for_session,
+                )
+                row_meta: dict | None = None
+                try:
+                    row = _sq.get_run(db, run_id, include_deleted_worktrees=True)
+                    if isinstance((row or {}).get("metadata"), dict):
+                        row_meta = row["metadata"]
+                except Exception:
+                    row_meta = None
+                from .gmd_harness import GmdHarness as _GmdH_wae
+
+                at = _ActionStreamTailer(
+                    harness_name,
+                    db_path=db,
+                    run_id=run_id,
+                    workdir=w_dir,
+                    session_file=session_file,
+                    scope_dir=scope,
+                    before=before_p,
+                    events_file=(
+                        _actions_file_for_session(session_file)
+                        if harness_name == _GmdH_wae.name and session_file
+                        else ""
+                    ),
+                    metadata=row_meta,
+                    launched_at=launched_at,
+                    on_event=None,  # Never write to interactive terminal TTY.
+                )
+                at.start()
+                action_tailer_holder[0] = at
+            except Exception:
+                pass
 
     rc = 1
     captured_tail = b""
@@ -1882,6 +1969,12 @@ def watch_and_exec(
         wt = watcher_holder[0]
         if wt is not None:
             wt.join(timeout=1.0)
+        at = action_tailer_holder[0]
+        if at is not None:
+            try:
+                at.stop(timeout=1.5)  # type: ignore[union-attr]
+            except Exception:
+                pass
         if run_id and run_id > 0 and db.exists():
             try:
                 if rc != 0:
