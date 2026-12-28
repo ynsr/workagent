@@ -22,6 +22,7 @@ Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, deco
   - **MUST be delegated to worker runs (`workagent pipeline run` / `workagent flow run` / `workagent start` / `workagent adhoc`):**
     - All issue/feature implementations, multi-file refactors, non-trivial bug fixes, PR review fixes, and CI fixes.
     - Never bypass worker delegation just because you have filesystem access to a repo or worktree — spawn a worker run so work stays isolated, audited, and linked via `WORKAGENT_PARENT_RUN_ID`.
+- **Always chain all waves into one multi-wave pipeline:** Whenever a goal spans 2+ dependent waves (e.g., Wave 1 → Wave 2 → Wave 3), **MUST** dispatch all waves together in a **single** chained `workagent pipeline run --detach --yes --json` (using repeatable `--wave "flow:<template>:<ref>,..."` flags or a multi-wave `--file` spec) rather than launching only Wave 1 and waiting to manually dispatch later waves. If human sign-off is needed between waves, use a pipeline wave approval gate rather than splitting into separate pipelines (only dispatch a single wave when the user explicitly asks to run only that wave).
 - `WORKAGENT_PARENT_RUN_ID` is set in the environment so every worker run spawned via `workagent` is automatically linked back to this orchestrator run.
 - `WORKAGENT_ORCHESTRATOR_URI` is exported alongside `WORKAGENT_PARENT_RUN_ID` so `workagent pipeline run` and standalone `workagent flow run` automatically send zero-polling `source=engine` lifecycle notifications (`done`, `waiting_approval`, blocking `failed`, `timeout`) back to this orchestrator session (when no orchestrator URI already exists, lazy auto-minting only triggers on actionable events `failed`, `timeout`, `item_failed`, `waiting_approval` — clean `done` completions never spawn a new orchestrator thread).
 - Always pass `--json` when parsing CLI output (stdout = JSON/data only; logs and errors go to stderr) and `--yes` / `--no-tty` for non-interactive execution.
@@ -84,7 +85,7 @@ workagent flow run --resume <flow_id> [--from-step <N>] [--steps '<json>'] [--ma
 ```
 
 **Launching & resuming flows safely:**
-- `workagent flow run` runs in the **foreground** until the chain finishes. For multi-wave orchestration, prefer `workagent pipeline run --detach --yes --json` (detached coordinator); when launching a standalone `workagent flow run` from a timeout-capped shell (e.g., GemBridge `shell_exec`), start it via a persistent process manager (`proc_manage(action="start")`) rather than `nohup ... &` inside a short-lived shell call.
+- `workagent flow run` runs in the **foreground** until the chain finishes. For multi-wave orchestration, **always** chain all dependent waves in a single `workagent pipeline run --detach --yes --json` using repeatable `--wave "flow:<template>:<ref>,..."` flags (or `--file <spec>`) rather than dispatching Wave 1 alone; when launching a standalone single-item `workagent flow run` from a timeout-capped shell (e.g., GemBridge `shell_exec`), start it via a persistent process manager (`proc_manage(action="start")`) rather than `nohup ... &` inside a short-lived shell call.
 - **Default flow template selection by repo:**
   - **Personal repos and `workagent` repo issues:** dispatch via `workagent_start_to_cleanup` (`start` → `review` → `cleanup` → `install` with `skip_if_unconfigured: true`), unless the user requests another flow.
   - **All other repos (e.g., work/team repos):** dispatch via `issue_start_review_fix` (`start` → `review` → `fix_comments`), unless the user requests another flow.
@@ -145,7 +146,7 @@ On `cleanup` steps, `run_tests`, `auto_fix_tests`, and `auto_sync` default to `t
 - For the `agy` harness, stay within `neon`/`helium` models (`gemini-4-neon`, `gemini-helium`) and avoid `high` effort (`low`/`medium` only) unless explicitly requested.
 - Avoid passing `--effort` to models that do not support effort levels (check ACP/config capabilities first).
 - Use `plan: true` + `run_mode: "terminal"` on `start` for architectural issues that require interactive brainstorming/grilling so the spec & plan PR is approved and merged before launching the implementation wave.
-- Group independent issues into parallel waves, and fast-forward `main` (`git pull --ff-only` / `workagent repo pull`) before launching dependent downstream waves.
+- Group independent issues into parallel waves inside **one** chained multi-wave `workagent pipeline run` (fast-forward `main` via `workagent repo pull` before launching the pipeline; `cleanup` + `install` at the end of each wave prepares downstream waves automatically).
 
 ## 5. Triaging Worker Open Risks & Next Steps
 
