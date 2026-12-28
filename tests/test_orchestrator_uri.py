@@ -39,6 +39,8 @@ def test_omp_file_normalization_and_traversal_rejected():
     for bad in (
         "omp://file/relative/path.jsonl",
         "omp://file//tmp/../etc/passwd",
+        "omp://file//tmp/bad\x00path.jsonl",
+        "omp://file//tmp/bad\npath.jsonl",
         "omp://session/has spaces",
         "agy://session/wrong-kind",
         "unknown://foo/bar",

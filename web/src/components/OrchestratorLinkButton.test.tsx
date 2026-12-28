@@ -57,6 +57,9 @@ describe("OrchestratorLinkButton", () => {
       "gmd://chat/javascript:alert(1)",
       "gmd://chat/data:text/html,hi",
       "http://example.com/chat",
+      "https://example.com/not-gemini",
+      "omp://file//tmp/bad\x00path.jsonl",
+      "omp://file//tmp/bad\npath.jsonl",
       "unknown://foo/bar",
     ]) {
       const { container } = render(<OrchestratorLinkButton uri={bad} />)
@@ -111,5 +114,23 @@ describe("OrchestratorLinkButton", () => {
         "omp --approval-mode=yolo --resume /tmp/orch/session.jsonl",
       )
     })
+  })
+
+  it("falls back to orchestrator metadata when uri prop is empty string", () => {
+    render(
+      <OrchestratorLinkButton
+        uri=""
+        orchestrator={{
+          uri: "gmd://chat/https://gemini.google.com/app/meta-only",
+          harness: "gmd",
+          kind: "chat",
+          mode: "web",
+          url: "https://gemini.google.com/app/meta-only",
+          resume_command: "",
+        }}
+      />,
+    )
+    const link = screen.getByRole("link", { name: /Open Orchestrator/i })
+    expect(link).toHaveAttribute("href", "https://gemini.google.com/app/meta-only")
   })
 })

@@ -254,8 +254,9 @@ export function PtyTerminalDrawer() {
     if (!activePtyId || stopMut.isPending) return
     const ok = await confirm({
       title: `Stop session ${title}`,
-      description:
-        "This terminates the running terminal process and pauses the flow step. You can resume it later.",
+      description: session?.orchestrator_uri
+        ? "This terminates the running orchestrator terminal session. You can resume it later."
+        : "This terminates the running terminal process and pauses the flow step. You can resume it later.",
       destructive: true,
       confirmLabel: "Stop Session",
     })
@@ -315,7 +316,7 @@ export function PtyTerminalDrawer() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {isRunning && session?.flow_id != null ? (
+            {isRunning && session?.flow_id != null && !session?.orchestrator_uri ? (
               <Button
                 size="sm"
                 onClick={() => void handleFinish()}

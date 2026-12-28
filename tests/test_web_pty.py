@@ -525,6 +525,13 @@ def test_pty_orchestrator_resume_spawns_reuses_and_validates(monkeypatch, tmp_pa
             ).status_code
             == 400
         )
+        assert (
+            client.post(
+                "/api/pty/orchestrator-resume",
+                json={"uri": "omp://file//tmp/bad\x00path.jsonl"},
+            ).status_code
+            == 400
+        )
 
         # Spawn agy orchestrator resume PTY
         r1 = client.post(

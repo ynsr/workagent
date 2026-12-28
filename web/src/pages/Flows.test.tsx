@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { FlowRow } from "@/lib/api"
 import { Flows } from "@/pages/Flows"
 
-const { mockCreateRun, mockFlowsData, mockResumeOrchestratorPty, mockOpenPty } = vi.hoisted(() => ({
+const { mockCreateRun, mockFlowsData, mockPtySessions, mockResumeOrchestratorPty, mockOpenPty } = vi.hoisted(() => ({
   mockCreateRun: vi.fn(),
   mockFlowsData: { current: [] as FlowRow[] },
+  mockPtySessions: { current: [] as { pty_id: string; state: string; flow_id: number | null; orchestrator_uri?: string }[] },
   mockResumeOrchestratorPty: vi.fn(),
   mockOpenPty: vi.fn(),
 }))
@@ -30,6 +31,7 @@ vi.mock("@/lib/queries", async () => {
     }),
     useStatusDeleted: () => ({ data: {} }),
     useRepos: () => ({ data: [] }),
+    usePtySessions: () => ({ data: { sessions: mockPtySessions.current } }),
     useCreateRun: () => ({ mutateAsync: mockCreateRun, isPending: false }),
     useResumeOrchestratorPty: () => ({ mutateAsync: mockResumeOrchestratorPty, isPending: false }),
   }
@@ -218,6 +220,9 @@ describe("Flows recovery dialog (#364)", () => {
   })
 
   it("omits orchestrator button in Flow detail when URI is missing or non-https (#414)", () => {
+    mockPtySessions.current = [
+      { pty_id: "pty-orch-83", state: "running", flow_id: 83, orchestrator_uri: "agy://conversation/c83" },
+    ]
     mockFlowsData.current = [
       {
         id: 83,
@@ -239,5 +244,8 @@ describe("Flows recovery dialog (#364)", () => {
     fireEvent.click(screen.getByRole("button", { name: "#83" }))
     expect(screen.queryByRole("link", { name: /Open Orchestrator/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /Resume Orchestrator/i })).not.toBeInTheDocument()
+    // Orchestrator PTY with flow_id must not trigger the flow-step "Open terminal" button
+    expect(screen.queryByRole("button", { name: /Open terminal/i })).not.toBeInTheDocument()
+    mockPtySessions.current = []
   })
 })

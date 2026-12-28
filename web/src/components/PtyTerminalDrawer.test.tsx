@@ -215,4 +215,36 @@ describe("PtyTerminalDrawer", () => {
     })
     expect(wsInstances.length).toBe(countBefore)
   })
+
+  it("hides Finish Planning & Continue Flow for orchestrator PTY sessions with flow_id", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, "listPtySessions").mockResolvedValue({
+      sessions: [
+        {
+          pty_id: "pty-orch",
+          state: "running",
+          pid: 4321,
+          exit_code: null,
+          cols: 120,
+          rows: 36,
+          cwd: "/tmp/wt",
+          flow_id: 7,
+          step_index: null,
+          run_id: null,
+          worktree_ref: "github:o/r#7",
+          harness: "agy",
+          orchestrator_uri: "agy://conversation/conv-7",
+          created_at: "2026-12-25T12:00:00+00:00",
+          finished_at: null,
+          subscriber_count: 1,
+        },
+      ],
+    })
+
+    renderDrawer("pty-orch")
+    await user.click(screen.getByRole("button", { name: "open-pty" }))
+    expect(await screen.findByText(/Orchestrator \(agy\) · Flow #7/)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Finish Planning & Continue Flow/i })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Stop Session" })).toBeInTheDocument()
+  })
 })

@@ -77,6 +77,8 @@ def parse_orchestrator_uri(raw: str) -> OrchestratorUri:
         raise OrchestratorUriError(f"empty target in orchestrator URI: {text!r}")
 
     if scheme == _OMP and kind == "file":
+        if "\x00" in target or "\r" in target or "\n" in target:
+            raise OrchestratorUriError(f"omp://file path contains control characters: {text!r}")
         norm = target
         while norm.startswith("//"):
             norm = norm[1:]

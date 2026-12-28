@@ -38,6 +38,7 @@ function isSafeHttpsUrl(raw: string): string | null {
 }
 
 function normalizePosixAbsPath(raw: string): string | null {
+  if (/[\0\r\n]/.test(raw)) return null
   let norm = raw
   while (norm.startsWith("//")) {
     norm = norm.slice(1)
@@ -57,7 +58,7 @@ export function parseOrchestratorUri(raw: string | null | undefined): ResolvedOr
 
   if (text.startsWith("https://")) {
     const safeUrl = isSafeHttpsUrl(text)
-    if (!safeUrl) return null
+    if (!safeUrl || new URL(safeUrl).hostname !== "gemini.google.com") return null
     return {
       mode: "web",
       harness: "gmd",
@@ -152,7 +153,8 @@ export function resolveOrchestratorTarget(
   uri?: string | null,
   meta?: OrchestratorMetadata | null,
 ): ResolvedOrchestrator | null {
-  const effectiveUri = (uri ?? meta?.uri ?? "").trim()
+  const trimmedUri = (uri ?? "").trim()
+  const effectiveUri = trimmedUri.length > 0 ? trimmedUri : (meta?.uri ?? "").trim()
   const parsed = parseOrchestratorUri(effectiveUri)
   if (!parsed) return null
   if (parsed.mode === "pty" && meta?.mode === "pty" && meta.resume_command?.trim()) {

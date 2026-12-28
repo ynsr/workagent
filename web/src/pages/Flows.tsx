@@ -79,7 +79,7 @@ export function Flows() {
   const activePtyByFlow = useMemo(() => {
     const map = new Map<number, string>()
     for (const s of ptyData?.sessions ?? []) {
-      if (s.state === "running" && s.flow_id != null && !map.has(s.flow_id)) {
+      if (s.state === "running" && s.flow_id != null && !s.orchestrator_uri && !map.has(s.flow_id)) {
         map.set(s.flow_id, s.pty_id)
       }
     }
@@ -343,7 +343,11 @@ export function Flows() {
                 </Button>
               ) : null}
               <OrchestratorLinkButton
-                uri={detail.notify_orchestrator_uri ?? detail.repo_snapshot?.notify_orchestrator_uri}
+                uri={
+                  detail.notify_orchestrator_uri
+                    ? detail.notify_orchestrator_uri
+                    : detail.repo_snapshot?.notify_orchestrator_uri
+                }
                 orchestrator={detail.orchestrator}
                 flowId={detail.id}
                 worktreeRef={detail.worktree_ref}
