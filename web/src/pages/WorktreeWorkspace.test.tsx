@@ -117,7 +117,7 @@ describe("WorktreeWorkspace", () => {
         "r1",
         expect.objectContaining({
           prompt: "Run the test suite and report any failures.",
-          run_mode: "acp",
+          run_mode: "headless",
         }),
       )
     })

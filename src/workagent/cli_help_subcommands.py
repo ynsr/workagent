@@ -110,7 +110,7 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         panel="Automation & Flows",
         safety=("mutates-local", "invokes-harness"),
         required="<label> <ref>",
-        key_flags="--launch, --terminal, --harness, --acp, --run-mode, --dry-run, --yes",
+        key_flags="--launch, --terminal, --harness, --run-mode, --dry-run, --yes",
         constraints="--launch and --terminal are mutually exclusive; preview with --dry-run.",
         examples=("workagent action run fix-lint PROJ-123 --launch --yes",),
     ),
@@ -186,12 +186,12 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         panel="Automation & Flows",
         safety=("mutates-local", "mutates-remote", "invokes-harness"),
         required="<template> <ref> (or --resume <flow_id>)",
-        key_flags="--resume, --from-step, --mark-step-done, --prompt, --fresh-retry, --steps, --dry-run, --json, --harness, --acp, --notify-orchestrator, --notify-on, --step-timeout",
+        key_flags="--resume, --from-step, --mark-step-done, --prompt, --fresh-retry, --steps, --dry-run, --json, --harness, --notify-orchestrator, --notify-on, --step-timeout",
         constraints="Preview with --dry-run; --resume continues harness session by default (--mark-step-done advances past a paused step; --prompt or --fresh-retry customize retry; --from-step N restarts at step N).",
         env_vars="WORKAGENT_ORCHESTRATOR_URI, WORKAGENT_PIPELINE_ID",
         input_shape=(
             "--steps: [{kind: 'start|review|fix_comments|sync|action|prodtest_plan|fix_ci|cleanup|release|prodtest_run', "
-            "execution_mode?: 'sequential|parallel', action_label?: '<str>', config?: {repo, related_repo, use_flow_default, model, effort, harness, acp, ...}}]\n"
+            "execution_mode?: 'sequential|parallel', action_label?: '<str>', config?: {repo, related_repo, use_flow_default, model, effort, harness, ...}}]\n"
             "Discover values: repo list --json, action list --json, config show --json, ACP harness session (model/effort) | Full schema: workagent flow schema --json"
         ),
         examples=(

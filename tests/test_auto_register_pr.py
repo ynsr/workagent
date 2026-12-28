@@ -353,7 +353,7 @@ def test_interactive_action_and_adhoc_prompt_once_on_auto_register(isolated_conf
     monkeypatch.setattr(_sys, "stdin", _FakeTTY("y\n"))
     _ca.action_run(
         label="prev", ref=MR_URL, launch=False, terminal=False, harness=None,
-        acp=False, run_mode=None, model=None, effort=None, extra_prompt=None,
+        run_mode=None, model=None, effort=None, extra_prompt=None,
         env_file=None, session_file=None, dry_run=False, yes=False,
         json_output=False, no_auto_register=False,
     )
@@ -366,7 +366,7 @@ def test_interactive_action_and_adhoc_prompt_once_on_auto_register(isolated_conf
     monkeypatch.setattr(_sys, "stdin", _FakeTTY("y\n"))
     _cad.adhoc(
         refs=[MR_URL], prompt="hi", launch=False, terminal=False, harness=None,
-        acp=False, run_mode=None, model=None, effort=None, extra_prompt=None,
+        run_mode=None, model=None, effort=None, extra_prompt=None,
         env_file=None, session_file=None, continue_run=None, follow_up=False,
         dry_run=False, yes=False, json_output=False, no_auto_register=False,
     )

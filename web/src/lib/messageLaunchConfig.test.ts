@@ -48,11 +48,11 @@ describe("buildMessageArgs", () => {
       buildMessageArgs("validate", {
         ref: "p1",
         prompt: "  ",
-        runMode: "preview",
+        runMode: "headless",
         refOverride: "",
         repo: "",
       }),
-    ).toEqual(["verify-jira", "p1", "--yes"])
+    ).toEqual(["verify-jira", "p1", "--launch", "--yes"])
   })
 
   it("builds action run argv with terminal mode and ref override", () => {
@@ -90,16 +90,16 @@ describe("buildMessageArgs", () => {
     ).toEqual(["custom-prompt", "p1", "--prompt", "hi", "--terminal", "--yes"])
   })
 
-  it("builds action argv with preview mode and no run flag", () => {
+  it("builds action argv with headless mode and --launch flag", () => {
     expect(
       buildMessageArgs("action", {
         ref: "p1",
         label: "triage",
-        runMode: "preview",
+        runMode: "headless",
         refOverride: "",
         repo: "",
       }),
-    ).toEqual(["action", "run", "triage", "p1", "--yes"])
+    ).toEqual(["action", "run", "triage", "p1", "--launch", "--yes"])
   })
 
   it("forwards extra prompt on the draft-reply tab", () => {

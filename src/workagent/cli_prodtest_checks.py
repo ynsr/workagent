@@ -81,7 +81,7 @@ def _run_locked(store_key: str, entry: dict, plan_file: Path | None, release_sha
         else:
             eprint(f"warning: no repo checkout for {store_key}; skipping ephemeral checkout")
 
-    headless = bool(is_exec_mode(launch, acp, run_mode) and no_tty and not terminal)
+    headless = bool(is_exec_mode(launch, acp, run_mode, harness=harness, terminal=terminal) and no_tty and not terminal)
     if headless:
         try:
             store.upsert_prodtest(store_key, status="running",

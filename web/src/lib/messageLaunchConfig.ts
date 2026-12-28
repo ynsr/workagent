@@ -84,12 +84,10 @@ export const MESSAGE_LAUNCH_INITIAL: MessageLaunchForm = {
 }
 
 /** Run-mode flags for the agent-spawning tabs (adhoc/validate/action).
- * The server appends `--yes`; preview emits no run flag. */
+ * The server appends `--yes`. */
 export function messageRunModeArgs(mode: RunMode): string[] {
-  if (mode === "headless") return ["--launch"]
   if (mode === "terminal") return ["--terminal"]
-  if (mode === "acp") return ["--acp"]
-  return []
+  return ["--launch"]
 }
 
 /** Extra argv shared by every tab: worktree override, single `--repo` pin, `--harness`, `--model`, `--effort`. */

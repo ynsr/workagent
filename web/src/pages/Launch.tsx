@@ -332,9 +332,6 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
     const initialMode: Mode = modeKnown && modeParam !== null ? (modeParam as Mode) : "start"
     const stored = loadLaunchPrefs()
     const base: LaunchForm = { ...INITIAL, ...prefsForMode(stored, initialMode) }
-    // Adhoc has no meaningful preview-per-row (backend defaults to headless):
-    // a stored "preview" from other tabs never smears into the adhoc tab.
-    if (initialMode === "adhoc" && base.runMode === "preview") base.runMode = "headless"
     base.ref = modeKnown ? refParam : ""
     if (!refParam && activeRepo && activeRepo !== "(other)") {
       base.repo = activeRepo
@@ -417,7 +414,6 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
     const stored = loadLaunchPrefs()
     setForm((f) => {
       const merged: LaunchForm = { ...f, ...prefsForMode(stored, next) }
-      if (next === "adhoc" && merged.runMode === "preview") merged.runMode = "headless"
       if (next === "review" && urlForcedFix.current) {
         merged.reviewAction = f.reviewAction
         merged.fixComments = f.fixComments
@@ -554,12 +550,11 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
           form.model.trim() ? `--model ${form.model.trim()}` : null,
           form.effort.trim() ? `--effort ${form.effort.trim()}` : null,
           form.runMode === "terminal" ? "--terminal (open the agent in the OS terminal)"
-            : form.runMode === "acp" ? "--acp (stream structured events to the Run page)"
             : "--launch (run the agent now)",
           extra ? `--extra-prompt ${extra}` : null,
         ].filter((v): v is string => v !== null)
     : [
-        form.runMode === "headless" ? "headless (--no-tty)" : form.runMode === "terminal" ? "terminal (--terminal)" : form.runMode === "acp" ? "acp (--acp)" : "tty preview (no --no-tty)",
+        form.runMode === "terminal" ? "terminal (--terminal)" : "headless (--no-tty)",
         mode === "start" ? (form.startAction === "plan" ? "--plan (plan only, no implementation)" : "implement") : null,
         mode === "review" && form.reviewAction === "fix" ? "--fix-comments (fix open review comments)" : null,
         mode === "review" && form.reviewAction === "review" && form.thenFixComments ? "--then-fix-comments (append fix prompt after review)" : null,
@@ -569,10 +564,8 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
         harnessFlag ? `--harness ${harnessFlag}` : null,
         form.model.trim() ? `--model ${form.model.trim()}` : null,
         form.effort.trim() ? `--effort ${form.effort.trim()}` : null,
-        form.runMode === "headless" ? "--launch (run the agent now)"
-          : form.runMode === "terminal" ? "--terminal (open the agent in the OS terminal)"
-          : form.runMode === "acp" ? "--acp (stream structured events to the Run page)"
-          : "preview (print command, no run)",
+        form.runMode === "terminal" ? "--terminal (open the agent in the OS terminal)"
+          : "--launch (run the agent now)",
         extra ? `--extra-prompt ${extra}` : null,
       ].filter((v): v is string => v !== null)
   async function handleSubmit() {
@@ -681,22 +674,12 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
           <>
           <div className="flex flex-wrap gap-x-6 gap-y-3">
             {(mode === "review" || mode === "adhoc") ? (
-              mode === "adhoc" ? (
-                <RunModeSelect
-                  idPrefix="launch"
-                  value={form.runMode === "preview" ? "headless" : form.runMode}
-                  onChange={(v) => update("runMode", v)}
-                  hidePreview
-                  harness={form.harness}
-                />
-              ) : (
-                <RunModeSelect
-                  idPrefix="launch"
-                  value={form.runMode}
-                  onChange={(v) => update("runMode", v)}
-                  harness={form.harness}
-                />
-              )
+              <RunModeSelect
+                idPrefix="launch"
+                value={form.runMode}
+                onChange={(v) => update("runMode", v)}
+                harness={form.harness}
+              />
             ) : null}
             {mode === "review" ? (
               <ReviewActionSelect
@@ -804,24 +787,11 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
                     </span>
                     ), so the agent can commit, push and open MRs/PRs on its own.
                   </>
-                ) : form.runMode === "terminal" ? (
+                ) : (
                   <>
                     The web server opens an OS terminal running the agent command
                     (<span className="font-mono text-[13px]">--terminal</span>); the
                     agent runs with your desktop's environment.
-                  </>
-                ) : form.runMode === "acp" ? (
-                  <>
-                    The web server runs the agent with{" "}
-                    <span className="font-mono text-[13px]">--acp</span>; structured
-                    events stream to the Run page.
-                  </>
-                ) : (
-                  <>
-                    Preview only: prints the TTY harness command (no{" "}
-                    <span className="font-mono text-[13px]">-p</span> flag) without running the agent.
-                    Pick “Headless” to run now with{" "}
-                    <span className="font-mono text-[13px]">--no-tty</span>.
                   </>
                 )}
               </span>

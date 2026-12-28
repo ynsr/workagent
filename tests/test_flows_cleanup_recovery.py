@@ -16,12 +16,12 @@ def test_cleanup_flags_keep_merge_only_first_and_include_recovery() -> None:
         "harness",
         "model",
         "effort",
-        "acp",
         "run_mode",
         "env_file",
         "extra_prompt",
     ):
         assert expected in names
+    assert "acp" not in names
 
 
 def test_validate_template_accepts_cleanup_recovery_options() -> None:

@@ -171,6 +171,7 @@ def test_preview_and_headless_child_runs_preserve_full_args_and_subcommands(tmp_
         result=prev_result,
         json_output=True,
         run_key="projectx",
+        run_mode="preview",
         model="Neon",
     )
     prev_row = sq.get_run(db, prev_result["run_id"], include_deleted_worktrees=True)

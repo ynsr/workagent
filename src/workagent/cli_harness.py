@@ -43,11 +43,31 @@ def append_extra_prompt(prompt: str, extra_prompt: str | None) -> str:
     return prompt if not extra else f"{prompt}\n\n{extra}"
 
 
+def default_run_mode_for_harness(harness_name: str | None = None) -> str:
+    """Default run mode for *harness_name*: 'headless' for Web AI harnesses
+    (``supports_bare_terminal = False``), else 'preview'."""
+    try:
+        h = backend.get_harness(harness_name or store.default_harness())
+        if not getattr(h, "supports_bare_terminal", True):
+            return "headless"
+    except Exception:
+        pass
+    return "preview"
+
+
 def is_exec_mode(launch: bool, acp: bool = False,
-                 run_mode: str | None = None) -> bool:
-    """True when flags select an executing harness mode (headless or ACP)."""
+                 run_mode: str | None = None,
+                 *, harness: str | None = None,
+                 terminal: bool = False) -> bool:
+    """True when flags select an executing harness mode (headless, or default headless for Web AI harnesses)."""
     mode = (run_mode or "").strip().lower() if isinstance(run_mode, str) else ""
-    return bool(launch or acp or mode in ("headless", "acp"))
+    if mode in ("preview", "terminal") or terminal:
+        return False
+    if launch or acp or mode in ("headless", "acp"):
+        return True
+    if not mode and harness is not None:
+        return default_run_mode_for_harness(harness) == "headless"
+    return False
 
 
 def _guard_harness(key: str | None, worktree: str) -> None:
@@ -440,20 +460,9 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
         from .cli_core import _fail as _fail_mode, EXIT_USAGE as _EXIT_USAGE
         _fail_mode("--acp cannot be used with --launch/--terminal (pick one run mode)", _EXIT_USAGE)
     mode = (run_mode or "").strip().lower() if isinstance(run_mode, str) else ""
-    if mode and mode not in ("preview", "headless", "acp", "terminal"):
+    if mode and mode not in ("preview", "headless", "terminal"):
         from .cli_core import _fail as _fail_mode, EXIT_USAGE as _EXIT_USAGE
-        _fail_mode(f"bad --run-mode {run_mode!r}: use preview, headless, acp, or terminal", _EXIT_USAGE)
-    if not mode:
-        mode = "acp" if acp else ("terminal" if terminal else ("headless" if launch else "preview"))
-    elif mode == "acp":
-        acp = True
-    elif mode == "terminal":
-        terminal = True
-    elif mode == "headless":
-        launch = True
-    if mode in ("preview", "terminal"):
-        no_tty = False
-    is_exec = bool(launch or mode == "acp")
+        _fail_mode(f"bad --run-mode {run_mode!r}: use preview, headless, or terminal", _EXIT_USAGE)
     from . import env as _env
     # Env file for every launch path (preview included): explicit
     # --env-file wins, else the configured default (auto-created with
@@ -462,6 +471,26 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
     # the preview shows the exact same wrapped command.
     env_path = _env.ensure_env_file(env_file)
     harness = backend.get_harness(harness_name)
+    if not mode:
+        if acp:
+            mode = "acp"
+        elif terminal:
+            mode = "terminal"
+        elif launch:
+            mode = "headless"
+        elif not getattr(harness, "supports_bare_terminal", True):
+            mode = "headless"
+            launch = True
+            no_tty = True
+        else:
+            mode = "preview"
+    elif mode == "terminal":
+        terminal = True
+    elif mode == "headless":
+        launch = True
+    if mode in ("preview", "terminal"):
+        no_tty = False
+    is_exec = bool(launch or mode == "acp")
     model, effort = backend.resolve_model_effort(harness_name, model, effort)
     if model and effort:
         supported_efforts = store.cached_model_efforts(harness.name, model)

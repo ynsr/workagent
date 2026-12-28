@@ -20,8 +20,7 @@ def fix_ci(
     ref: str = typer.Argument(..., autocompletion=_complete_refs, help="Worktree ref (key/branch/path)."),
     launch: bool = typer.Option(False, "--launch", "-L", help="Run headless."),
     terminal: bool = typer.Option(False, "--terminal", help="Run in OS terminal (XOR --launch)."),
-    acp: bool = typer.Option(False, "--acp", help="Run via ACP stdio."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="preview|headless|acp|terminal."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="preview|headless|terminal."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Harness to run."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level."),
@@ -34,14 +33,14 @@ def fix_ci(
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
 ) -> Optional[dict]:
     """Wait for CI on the branch's PR/MR; if it failed, run the Fix CI prompt. Skips when green/no PR/no CI."""
-    if sum(bool(x) for x in (launch, terminal, acp)) > 1:
-        _fail("--launch, --terminal, and --acp are mutually exclusive", EXIT_USAGE)
+    if launch and terminal:
+        _fail("--launch and --terminal are mutually exclusive", EXIT_USAGE)
     timeout_s = parse_duration(ci_timeout)
     rm = (run_mode or "").strip().lower()
-    if rm and rm not in ("preview", "headless", "acp", "terminal"):
-        _fail(f"invalid --run-mode {run_mode!r} (expected preview|headless|acp|terminal)", EXIT_USAGE)
-    mode = rm or (
-        "acp" if acp else ("terminal" if terminal else ("headless" if launch else "preview")))
+    if rm and rm not in ("preview", "headless", "terminal"):
+        _fail(f"invalid --run-mode {run_mode!r} (expected preview|headless|terminal)", EXIT_USAGE)
+    from .cli_harness import default_run_mode_for_harness
+    mode = rm or ("terminal" if terminal else ("headless" if launch else default_run_mode_for_harness(harness)))
     try:
         key, entry, _ = worktrees.resolve_any(ref, store.load_links())
     except worktrees.NoLinkedState as e:
@@ -73,6 +72,6 @@ def fix_ci(
                  {"command": "fix-ci", "key": key, "branch": str(entry.get("branch", "") or ""),
                   "session_metadata": {"action": "fix_ci", "mode": mode}},
                  json_output, run_key=key, session_file=session_file,
-                 terminal=mode == "terminal", env_file=env_file, acp=mode == "acp",
+                 terminal=mode == "terminal", env_file=env_file,
                  run_mode=run_mode, model=model, effort=effort)
     return {"key": key, "status": "ok"}

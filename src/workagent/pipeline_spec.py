@@ -15,7 +15,7 @@ INTERP_RE = re.compile(r"\{\{items\.([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_]+)\}\}")
 
 VALID_ON_FAILURE = frozenset({"continue-independent", "fail-fast"})
 VALID_KINDS = frozenset({"flow", "action"})
-VALID_RUN_MODES = frozenset({"headless", "acp", "terminal"})
+VALID_RUN_MODES = frozenset({"headless", "terminal"})
 VALID_OUTPUT_FIELDS = frozenset({
     "status", "flow_id", "run_id", "worktree_ref", "branch",
     "pr_url", "merged_sha", "artifact_ids",

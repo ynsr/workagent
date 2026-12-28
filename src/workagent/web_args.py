@@ -125,12 +125,12 @@ SPECS: dict[str, dict[str, Any]] = {
 }
 
 BOOL_FLAGS: dict[str, tuple[str, ...]] = {
-    "start": ("-L", "--no-tty", "--launch", "--terminal", "--acp", "--dry-run",
+    "start": ("-L", "--no-tty", "--launch", "--terminal", "--dry-run",
               "--yes", "--json", "--no-status", "--no-review", "--plan", "--register-only"),
-    "review": ("-L", "--no-tty", "--launch", "--terminal", "--acp", "--dry-run",
+    "review": ("-L", "--no-tty", "--launch", "--terminal", "--dry-run",
                "--yes", "--json", "--fix-comments", "--then-fix-comments", "--use-review-session", "--no-status"),
-    "cleanup": ("--force", "--yes", "--dry-run", "--json", "--merged", "--released", "--no-squash", "--hard-delete", "--merge-only", "--create-prodtest", "--run-tests", "--no-run-tests", "--auto-sync", "--no-auto-sync", "--auto-fix-tests", "--no-auto-fix-tests", "--acp"),
-    "release": ("--yes", "--dry-run", "--json", "--no-status", "--acp", "--run-prodtest", "--no-run-prodtest", "--skip-version-gate"),
+    "cleanup": ("--force", "--yes", "--dry-run", "--json", "--merged", "--released", "--no-squash", "--hard-delete", "--merge-only", "--create-prodtest", "--run-tests", "--no-run-tests", "--auto-sync", "--no-auto-sync", "--auto-fix-tests", "--no-auto-fix-tests"),
+    "release": ("--yes", "--dry-run", "--json", "--no-status", "--run-prodtest", "--no-run-prodtest", "--skip-version-gate"),
     "install": ("--no-pull", "--dry-run", "--yes", "-y", "--json"),
     "rollback": (),
     "rollback apply": ("--raw", "--wait", "--no-wait", "--dry-run", "--yes", "-y", "--json"),
@@ -138,7 +138,7 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
     "rollback status": ("--json",),
     "open": (),
     "sync": ("-m", "--merge", "--rebase", "--yes", "--force",
-             "-y", "--dry-run", "--json", "--acp", "--no-auto-register"),
+             "-y", "--dry-run", "--json", "--no-auto-register"),
     "register": ("--yes", "-y", "--force", "--json"),
     "repo add": ("--json", "--fetch", "--no-fetch"),
     "repo list": ("--json", "--csv"),
@@ -165,7 +165,7 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
                    "--run-immediately", "--no-run-immediately"),
     "action list": ("--json", "--csv"),
     "action show": ("--json",),
-    "action run": ("--launch", "--terminal", "--acp", "--dry-run", "--yes", "--json", "--no-auto-register"),
+    "action run": ("--launch", "--terminal", "--dry-run", "--yes", "--json", "--no-auto-register"),
     "action suggest-icon": ("--yes", "--json"),
     "action update": ("--json", "--yes", "--protected", "--no-protected",
                       "--dedicated-top-bar", "--no-dedicated-top-bar",
@@ -191,32 +191,32 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
     "flow list": ("--json", "--csv"),
     "flow show": ("--json",),
     "flow schema": ("--json",),
-    "flow run": ("--dry-run", "--json", "--acp", "--no-auto-register", "--fresh-retry", "--mark-step-done"),
+    "flow run": ("--dry-run", "--json", "--no-auto-register", "--fresh-retry", "--mark-step-done"),
     "backup export": ("--json",),
     "backup import": ("--yes", "--json"),
     "backup run-scheduled": ("--json",),
     "prodtest": (),
-    "prodtest plan": ("--update", "-L", "--launch", "--terminal", "--acp", "--no-tty", "--dry-run", "--yes", "--json"),
-    "prodtest run": ("--skip-version-gate", "-L", "--launch", "--terminal", "--acp", "--no-tty", "--dry-run", "--yes", "--json"),
+    "prodtest plan": ("--update", "-L", "--launch", "--terminal", "--no-tty", "--dry-run", "--yes", "--json"),
+    "prodtest run": ("--skip-version-gate", "-L", "--launch", "--terminal", "--no-tty", "--dry-run", "--yes", "--json"),
     "prodtest list": ("--json",),
     "prodtest status": ("--json",),
     "prodtest delete": ("--json",),
     "prodtest cleanup": ("--json", "--yes", "--dry-run"),
     "prodtest sync": ("--local-only", "--json"),
-    "fix-ci": ("--launch", "-L", "--terminal", "--acp", "--dry-run", "--yes", "--json"),
-    "adhoc": ("--launch", "--terminal", "--acp", "--follow-up", "--dry-run", "--yes", "--json", "--no-auto-register"),
-    "orchestrate": ("--acp", "--launch", "--terminal", "--dry-run", "--yes", "--json"),
+    "fix-ci": ("--launch", "-L", "--terminal", "--dry-run", "--yes", "--json"),
+    "adhoc": ("--launch", "--terminal", "--follow-up", "--dry-run", "--yes", "--json", "--no-auto-register"),
+    "orchestrate": ("--launch", "--terminal", "--dry-run", "--yes", "--json"),
     "message add": ("--fetch", "--json",),
     "message list": ("--json", "--csv"),
     "message show": ("--json",),
     "message update": ("--json",),
     "message remove": ("--yes", "--json"),
-    "message custom-prompt": ("--launch", "--terminal", "--acp", "--dry-run", "--yes", "--json"),
-    "message verify-jira": ("--launch", "--terminal", "--acp", "--dry-run", "--yes", "--json"),
-    "message draft-reply": ("--launch", "--terminal", "--acp", "--dry-run", "--yes", "--json"),
-    "message resume": ("--launch", "--terminal", "--acp", "--dry-run", "--yes", "--json"),
-    "message action run": ("--launch", "--terminal", "--acp", "--dry-run", "--yes", "--json"),
-    "message flow run": ("--dry-run", "--yes", "--json", "--acp"),
+    "message custom-prompt": ("--launch", "--terminal", "--dry-run", "--yes", "--json"),
+    "message verify-jira": ("--launch", "--terminal", "--dry-run", "--yes", "--json"),
+    "message draft-reply": ("--launch", "--terminal", "--dry-run", "--yes", "--json"),
+    "message resume": ("--launch", "--terminal", "--dry-run", "--yes", "--json"),
+    "message action run": ("--launch", "--terminal", "--dry-run", "--yes", "--json"),
+    "message flow run": ("--dry-run", "--yes", "--json"),
     "message": (),
     "message action": (),
     "message flow": (),
@@ -477,39 +477,15 @@ def _validate_args(command: str, args: list[str], body_force: bool = False) -> N
             raise ApiError("bad_arg", f"unknown option for {sub}: {a!r}{hint}", 400)
         else:
             i += 1
-    if "--acp" in rest and ("--launch" in rest or "-L" in rest or "--terminal" in rest):
-        raise ApiError("bad_arg",
-                       "--acp cannot be used with --launch/-L/--terminal "
-                       "(it selects the ACP run mode itself)", 400)
     _run_mode = ""
     for _i, _a in enumerate(rest):
         if _a == "--run-mode" and _i + 1 < len(rest):
             _run_mode = rest[_i + 1]
         elif _a.startswith("--run-mode="):
             _run_mode = _a.split("=", 1)[1]
-    if _run_mode and _run_mode not in ("preview", "headless", "acp", "terminal"):
+    if _run_mode and _run_mode not in ("preview", "headless", "terminal"):
         raise ApiError("bad_arg",
-                       f"bad --run-mode {_run_mode!r}: use preview, headless, acp, or terminal", 400)
-    if "--acp" in rest and _run_mode and _run_mode != "acp":
-        raise ApiError("bad_arg",
-                       f"--acp conflicts with --run-mode {_run_mode!r}", 400)
-    if "--acp" in rest or _run_mode == "acp":
-        _harness_arg = ""
-        for _i, _a in enumerate(rest):
-            if _a in ("--harness", "-H") and _i + 1 < len(rest):
-                _harness_arg = rest[_i + 1]
-            elif _a.startswith("--harness="):
-                _harness_arg = _a.split("=", 1)[1]
-        from . import backend as _backend, store as _store
-        _eff_h_name = _harness_arg or _store.default_harness()
-        try:
-            _eff_h = _backend.get_harness(_eff_h_name)
-            if not getattr(_eff_h, "supports_acp", False):
-                raise ApiError("bad_arg", f"harness {_eff_h_name!r} does not support ACP", 400)
-        except ApiError:
-            raise
-        except Exception:
-            pass
+                       f"bad --run-mode {_run_mode!r}: use preview, headless, or terminal", 400)
     if sub == "flow run":
         has_resume = has_prompt = has_fresh = False
         _fi = 0

@@ -36,8 +36,7 @@ def prodtest_plan(
     yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompts."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Harness to run (default: configured)."),
-    acp: bool = typer.Option(False, "--acp", help="Run this step via ACP stdio (JSON-RPC) instead of CLI argv."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal (default: derived from --launch/--terminal/--acp)."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|terminal (default: derived from --launch/--terminal; Web AI harnesses default to headless)."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered; non-ACP harnesses pass --model through when supported)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered; non-ACP harnesses pass --effort through when supported)."),
     env_file: Optional[str] = typer.Option(None, "--env-file", help="Shell script sourced before harness commands."),
@@ -167,18 +166,18 @@ def prodtest_plan(
                      no_tty, launch, result, json_output,
                      run_key=(link_key or None), session_file=session_file,
                      terminal=terminal, env_file=env_file,
-                     acp=acp, run_mode=run_mode, model=model, effort=effort)
+                     run_mode=run_mode, model=model, effort=effort)
     finally:
         if store_key:
             if _prev_pt_env is None:
                 _os.environ.pop("WORKAGENT_PRODTEST_REF", None)
             else:
                 _os.environ["WORKAGENT_PRODTEST_REF"] = _prev_pt_env
-    if is_exec_mode(launch, acp, run_mode) and not no_tty and not terminal:
+    if is_exec_mode(launch, False, run_mode, harness=harness_name, terminal=terminal) and not no_tty and not terminal:
         eprint(f"warning: plan file updated but NOT persisted ({plan_file}): "
                "commit/push/DB upsert only run with --no-tty. "
                "Re-run `workagent prodtest plan " + (issue_number or store_key) + " --launch --no-tty`.")
-    if is_exec_mode(launch, acp, run_mode) and no_tty:
+    if is_exec_mode(launch, False, run_mode, harness=harness_name, terminal=terminal) and no_tty:
         _finish_plan(link_key or store_key, issue_number, work_dir, repo, branch, plan_file,
                      issue_url, result, store_key=store_key, linked=linked)
 

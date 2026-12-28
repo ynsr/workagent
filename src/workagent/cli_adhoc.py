@@ -19,8 +19,7 @@ def adhoc(
     launch: bool = typer.Option(False, "--launch", help="Run headless (default when neither --launch nor --terminal)."),
     terminal: bool = typer.Option(False, "--terminal", help="Run in OS terminal (XOR --launch)."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Harness to run."),
-    acp: bool = typer.Option(False, "--acp", help="Run this step via ACP stdio (JSON-RPC) instead of CLI argv."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal (default: derived from --launch/--terminal/--acp)."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|terminal (default: headless)."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered; non-ACP harnesses pass --model through when supported)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered; non-ACP harnesses pass --effort through when supported)."),
     extra_prompt: Optional[str] = typer.Option(None, "--extra-prompt", help="Extra instructions appended to the prompt."),
@@ -38,14 +37,13 @@ def adhoc(
         _fail("at least one worktree ref is required", EXIT_USAGE)
     if not (prompt or "").strip():
         _fail("--prompt is required and must not be blank", EXIT_USAGE)
-    if sum(bool(x) for x in (launch, terminal, acp)) > 1:
-        _fail("--launch, --terminal, and --acp are mutually exclusive", EXIT_USAGE)
+    if launch and terminal:
+        _fail("--launch and --terminal are mutually exclusive", EXIT_USAGE)
     rm = (run_mode or "").strip().lower() if isinstance(run_mode, str) else ""
-    mode = rm if rm in ("preview", "headless", "acp", "terminal") else (
-        "acp" if acp else ("terminal" if terminal else "headless")
-    )
+    if rm and rm not in ("preview", "headless", "terminal"):
+        _fail(f"bad --run-mode {run_mode!r}: use preview, headless, or terminal", EXIT_USAGE)
+    mode = rm if rm else ("terminal" if terminal else "headless")
     use_launch = mode == "headless"
-    use_acp = mode == "acp"
     use_terminal = mode == "terminal"
     links = store.load_links()
     rows: list[dict] = []
@@ -149,7 +147,7 @@ def adhoc(
                      json_output, run_key=key,
                      session_file=session_file if isinstance(session_file, str) else None,
                      terminal=use_terminal, env_file=env_file,
-                     acp=use_acp, run_mode=run_mode, model=model, effort=effort)
+                     run_mode=run_mode, model=model, effort=effort)
         rows.append({"key": key, "worktree": wt, "mode": mode})
     _print_result({"results": rows}, json_output)
     if failed:

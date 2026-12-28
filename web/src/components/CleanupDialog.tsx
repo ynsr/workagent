@@ -16,7 +16,6 @@ import { Label } from "@/components/ui/label"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { CheckRow } from "@/components/FieldHelp"
 import { HarnessPicker } from "@/components/HarnessPicker"
-import { Button } from "@/components/ui/button"
 
 const LONG_LIVED_SOURCES = ["dev", "develop", "main", "master"] as const
 
@@ -39,7 +38,7 @@ export interface CleanupRecoveryOptions {
   harness?: string
   model?: string
   effort?: string
-  runMode?: "headless" | "acp"
+  runMode?: "headless"
 }
 
 export type CleanupDialogResult =
@@ -76,7 +75,7 @@ export function CleanupDialog({
   const [harness, setHarness] = useState("")
   const [model, setModel] = useState("")
   const [effort, setEffort] = useState("")
-  const [runMode, setRunMode] = useState<"headless" | "acp">("headless")
+  const runMode = "headless" as const
   const [maxSyncRetries, setMaxSyncRetries] = useState(2)
   const [maxFixRetries, setMaxFixRetries] = useState(2)
   const [testTimeout, setTestTimeout] = useState("10m")
@@ -282,22 +281,6 @@ export function CleanupDialog({
                       allowDefault
                       compact
                     />
-                    <div className="flex items-center gap-1 rounded-md border border-border/60 p-0.5 text-xs">
-                      <Button variant="ghost"
-                        type="button"
-                        onClick={() => setRunMode("headless")}
-                        className={`rounded px-2 py-1 ${runMode === "headless" ? "bg-muted font-medium text-foreground" : "text-muted-foreground"}`}
-                      >
-                        Headless
-                      </Button>
-                      <Button variant="ghost"
-                        type="button"
-                        onClick={() => setRunMode("acp")}
-                        className={`rounded px-2 py-1 ${runMode === "acp" ? "bg-muted font-medium text-foreground" : "text-muted-foreground"}`}
-                      >
-                        ACP
-                      </Button>
-                    </div>
                   </div>
 
                   <Accordion type="single" collapsible>

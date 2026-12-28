@@ -389,7 +389,6 @@ export function PipelineWaveEditor({
                             <SelectContent>
                               <SelectItem value="default">Default run mode</SelectItem>
                               <SelectItem value="headless">Headless</SelectItem>
-                              <SelectItem value="acp">ACP</SelectItem>
                               <SelectItem value="terminal">Terminal</SelectItem>
                             </SelectContent>
                           </Select>

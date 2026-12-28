@@ -165,10 +165,10 @@ def run_start_step(ref: str, key: str, config: dict,
         return manual("start", [target, *extra])
     # Pass the original issue ref: start resolves links itself and adopts
     # the existing worktree (pre-resolving to a key breaks parse_ref).
-    out = _call(_mod.start.__wrapped__, target, yes=True, launch=not bool(config.get("acp")),
+    out = _call(_mod.start.__wrapped__, target, yes=True, launch=True,
                 no_tty=True, json_output=json_output,
                 **pick(config, "repo", "related_repo", "depth",
-                       "base", "harness", "acp", "model", "effort",
+                       "base", "harness", "model", "effort",
                        "no_tty", "session_file",
                        "env_file", "extra_prompt", "no_status",
                        "no_review", "plan"))
@@ -277,9 +277,9 @@ def run_review_step(key: str, config: dict, fix_comments: bool,
     if not (bool(config.get("launch", True))
             and not any(config.get(k) for k in ("preview", "dry_run", "terminal"))):
         return manual("review", [key, *fix_argv, *extra])
-    _call(_mod.review.__wrapped__, key, yes=True, launch=not bool(config.get("acp")), no_tty=True,
+    _call(_mod.review.__wrapped__, key, yes=True, launch=True, no_tty=True,
           json_output=json_output, fix_comments=fix,
-          **pick(config, "repo", "depth", "harness", "acp", "model", "effort",
+          **pick(config, "repo", "depth", "harness", "model", "effort",
                  "no_tty",
                  "then_fix_comments", "use_review_session", "session_file",
                  "env_file", "extra_prompt", "no_status"))
@@ -303,7 +303,7 @@ def run_sync_step(key: str, config: dict, json_output: bool,
             and not any(config.get(k) for k in ("preview", "dry_run", "terminal"))):
         return manual("sync", [key, *extra])
     _call(_mod.sync_cmd.__wrapped__, key, yes=True, json_output=json_output,
-          **pick(config, "merge", "rebase", "harness", "acp", "model", "effort",
+          **pick(config, "merge", "rebase", "harness", "model", "effort",
                  "session_file", "env_file",
                  "extra_prompt"))
     return {"key": key, "status": "synced"}
@@ -332,8 +332,8 @@ def run_action_step(key: str, action_label: str, config: dict,
         return manual("action", ["run", action_label, key, *extra])
     try:
         out = _call(_mod.action_run.__wrapped__, action_label, key,
-                    launch=not bool(config.get("acp")), yes=True, json_output=json_output,
-                    **pick(config, "harness", "acp", "model", "effort",
+                    launch=True, yes=True, json_output=json_output,
+                    **pick(config, "harness", "model", "effort",
                            "extra_prompt", "env_file",
                            "session_file"))
     except _gates.SkippedGate as e:
@@ -362,9 +362,9 @@ def run_prodtest_plan_step(key: str, config: dict, json_output: bool,
     if not (bool(config.get("launch", True))
             and not any(config.get(k) for k in ("preview", "dry_run", "terminal"))):
         return manual("prodtest", ["plan", key, *extra])
-    _call(_mod.prodtest_plan.__wrapped__, key, yes=True, launch=not bool(config.get("acp")),
+    _call(_mod.prodtest_plan.__wrapped__, key, yes=True, launch=True,
           no_tty=True, json_output=json_output,
-          **pick(config, "update", "harness", "acp", "model", "effort",
+          **pick(config, "update", "harness", "model", "effort",
                  "env_file",
                  "session_file", "extra_prompt"))
     return {"key": key, "status": "prodtest-planned"}
@@ -386,9 +386,9 @@ def run_fix_ci_step(key: str, config: dict, json_output: bool,
     if not (bool(config.get("launch", True))
             and not any(config.get(k) for k in ("preview", "dry_run", "terminal"))):
         return manual("fix-ci", [key, *extra])
-    out = _call(_mod.fix_ci.__wrapped__, key, yes=True, launch=not bool(config.get("acp")),
+    out = _call(_mod.fix_ci.__wrapped__, key, yes=True, launch=True,
                 json_output=json_output,
-                **pick(config, "ci_timeout", "harness", "acp", "model", "effort",
+                **pick(config, "ci_timeout", "harness", "model", "effort",
                        "env_file", "session_file", "extra_prompt"))
     if isinstance(out, dict) and out.get("status") == "skipped":
         return {"key": key, "status": "skipped", "detail": str(out.get("detail") or "ci-green")}
@@ -433,7 +433,7 @@ def run_cleanup_step(key: str, config: dict, json_output: bool,
             harness=cfg.get("harness") or None,
             model=cfg.get("model") or None,
             effort=cfg.get("effort") or None,
-            run_mode="acp" if (cfg.get("acp") or cfg.get("run_mode") == "acp") else "headless",
+            run_mode="headless",
             env_file=cfg.get("env_file") or None,
             extra_prompt=cfg.get("extra_prompt") or None,
             json_output=json_output,
@@ -576,11 +576,11 @@ def run_prodtest_run_step(repo_snapshot: dict, config: dict, json_output: bool,
         release_sha=release_sha,
         old_tip=old_tip,
         mr_url=mr_url,
-        launch=not bool(config.get("acp")),
+        launch=True,
         no_tty=True,
         json_output=json_output,
         **pick(config, "fix_mode", "deploy_timeout", "skip_version_gate",
-               "harness", "acp", "model", "effort",
+               "harness", "model", "effort",
                "env_file", "session_file", "extra_prompt"),
     )
     status = str((out or {}).get("status") or "").lower()

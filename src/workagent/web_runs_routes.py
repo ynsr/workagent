@@ -60,7 +60,7 @@ def _needs_no_tty(command: str, args: list[str]) -> bool:
     that default --launch to interactive exec_tty (start, review, prodtest
     plan/run) crash inside bubbletea with 'open /dev/tty: no such device'.
     """
-    if "--no-tty" in args or "--terminal" in args or "--acp" in args or "--dry-run" in args:
+    if "--no-tty" in args or "--terminal" in args or "--dry-run" in args:
         return False
     is_headless = (
         "--launch" in args
@@ -1456,20 +1456,12 @@ def register_runs_routes(app, registry) -> None:
         if not worktree_ref and not message_id:
             raise ApiError("no_worktree", f"no worktree associated with run {run_id!r}", 404)
 
-        from . import backend as _backend, store as _store
+        from . import store as _store
         harness = str(raw_body.get("harness") or default_harness or "").strip()
-        eff_harness_name = harness or _store.default_harness()
-        try:
-            eff_harness = _backend.get_harness(eff_harness_name)
-            acp_ok = bool(getattr(eff_harness, "supports_acp", False))
-        except Exception:
-            acp_ok = True
         raw_mode = str(raw_body.get("run_mode") or "").strip().lower()
-        run_mode = raw_mode or ("acp" if acp_ok else "headless")
-        if run_mode not in ("preview", "headless", "acp", "terminal"):
-            raise ApiError("bad_arg", f"bad run_mode {run_mode!r}: use preview, headless, acp, or terminal", 400)
-        if run_mode == "acp" and not acp_ok:
-            raise ApiError("bad_arg", f"harness {eff_harness_name!r} does not support ACP", 400)
+        run_mode = raw_mode or "headless"
+        if run_mode not in ("preview", "headless", "terminal"):
+            raise ApiError("bad_arg", f"bad run_mode {run_mode!r}: use preview, headless, or terminal", 400)
         model = str(raw_body.get("model") or "").strip()
         effort = str(raw_body.get("effort") or "").strip()
 

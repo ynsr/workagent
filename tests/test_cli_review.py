@@ -187,7 +187,7 @@ def test_review_preview_tty_lands_shell_in_worktree(isolated_config, tmp_path, m
         cli.review(ref="https://github.com/o/r/pull/33", repo=None, depth=7, harness=None,
                    no_tty=False, launch=False, dry_run=False, yes=False, json_output=False,
                    fix_comments=False, then_fix_comments=False, use_review_session=False,
-                   acp=False, run_mode=None, terminal=False)
+                   run_mode=None, terminal=False)
     assert excinfo.value.args[0] == "/bin/zsh"
     assert excinfo.value.args[2] == str(worktree)
 

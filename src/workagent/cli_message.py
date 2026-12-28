@@ -295,12 +295,15 @@ def _run_prompt(msg: dict, prompt: str, ref_opt: str, repo_opt: str, launch: boo
                 subcommand: str = "message",
                 continue_run: Optional[int] = None) -> None:
     """Shared adhoc/validate runner: message-header + prompt → harness."""
-    from .cli_harness import _guard_harness, _run_harness, append_extra_prompt
+    from .cli_harness import _guard_harness, _run_harness, append_extra_prompt, default_run_mode_for_harness
     if sum(bool(x) for x in (launch, terminal, acp)) > 1:
-        _fail("--launch, --terminal, and --acp are mutually exclusive", EXIT_USAGE)
+        _fail("--launch and --terminal are mutually exclusive", EXIT_USAGE)
     rm = (run_mode or "").strip().lower() if isinstance(run_mode, str) else ""
-    mode = rm if rm in ("preview", "headless", "acp", "terminal") else (
-        "acp" if acp else ("terminal" if terminal else ("headless" if launch else "preview"))
+    if rm and rm not in ("preview", "headless", "terminal"):
+        _fail(f"bad --run-mode {run_mode!r}: use preview, headless, or terminal", EXIT_USAGE)
+    harness_name = harness or store.default_harness()
+    mode = rm if rm else (
+        "terminal" if terminal else ("headless" if launch else default_run_mode_for_harness(harness_name))
     )
     if not (prompt or "").strip() and not extra_prompt:
         _fail("--prompt is required and must not be blank", EXIT_USAGE)
@@ -326,10 +329,8 @@ def _run_prompt(msg: dict, prompt: str, ref_opt: str, repo_opt: str, launch: boo
     if mode != "preview":
         _guard_harness(key or None, workdir)
     use_launch = mode == "headless"
-    use_acp = mode == "acp"
     use_terminal = mode == "terminal"
-    no_tty_flag = mode in ("headless", "acp")
-    harness_name = harness or store.default_harness()
+    no_tty_flag = mode == "headless"
     run_meta: dict = {
         "action": subcommand,
         "subcommand": subcommand,
@@ -391,7 +392,7 @@ def _run_prompt(msg: dict, prompt: str, ref_opt: str, repo_opt: str, launch: boo
                  run_result,
                  json_output, run_key=key or None, session_file=session_file,
                  terminal=use_terminal, env_file=env_file,
-                 acp=use_acp, run_mode=run_mode, model=model, effort=effort)
+                 run_mode=run_mode, model=model, effort=effort)
     _print_result({"message": msg.get("message_id"), "workdir": workdir,
                    "key": key, "mode": mode}, json_output)
 
@@ -404,8 +405,7 @@ def message_draft_reply(
     launch: bool = typer.Option(False, "--launch", help="Run headless (default: preview)."),
     terminal: bool = typer.Option(False, "--terminal", help="Run in OS terminal (XOR --launch)."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Harness to run (default: configured)."),
-    acp: bool = typer.Option(False, "--acp", help="Run via ACP stdio (JSON-RPC) instead of CLI argv."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|terminal."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered)."),
     extra_prompt: Optional[str] = typer.Option(None, "--extra-prompt", help="Extra instructions."),
@@ -427,7 +427,7 @@ def message_draft_reply(
     prompt_body = build_draft_reply_prompt(harness or store.default_harness())
     _run_prompt(row, prompt_body, ref, repo, launch, terminal, harness, extra_prompt,
                 env_file, session_file, dry_run, yes, json_output,
-                acp=acp, run_mode=run_mode, model=model, effort=effort,
+                run_mode=run_mode, model=model, effort=effort,
                 subcommand="draft-reply", continue_run=continue_run)
 
 
@@ -442,8 +442,7 @@ def message_adhoc(
     launch: bool = typer.Option(False, "--launch", help="Run headless."),
     terminal: bool = typer.Option(False, "--terminal", help="Run in OS terminal."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Harness to run."),
-    acp: bool = typer.Option(False, "--acp", help="Run via ACP stdio (JSON-RPC) instead of CLI argv."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|terminal."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered)."),
     extra_prompt: Optional[str] = typer.Option(None, "--extra-prompt", help="Extra instructions."),
@@ -458,7 +457,7 @@ def message_adhoc(
     row = _resolve_or_fetch(msg, repo, ref)
     _run_prompt(row, prompt, ref, repo, launch, terminal, harness, extra_prompt,
                 env_file, session_file, dry_run, yes, json_output,
-                acp=acp, run_mode=run_mode, model=model, effort=effort,
+                run_mode=run_mode, model=model, effort=effort,
                 subcommand="custom-prompt", continue_run=continue_run)
 
 
@@ -473,8 +472,7 @@ def message_validate(
     launch: bool = typer.Option(False, "--launch", help="Run headless (default: preview)."),
     terminal: bool = typer.Option(False, "--terminal", help="Run in OS terminal (XOR --launch)."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Harness to run (default: configured)."),
-    acp: bool = typer.Option(False, "--acp", help="Run via ACP stdio (JSON-RPC) instead of CLI argv."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|terminal."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered)."),
     continue_run: Optional[int] = typer.Option(None, "--continue-run", help="Continue from a previous run id."),
@@ -485,7 +483,7 @@ def message_validate(
     """Validate the claimed issues in the message content and generate Jira issues if issue(s) confirmed."""
     row = _resolve_or_fetch(msg, repo, ref)
     default = ("Validate the claimed issues in the message and generate Jira issues if issue(s) confirmed. Investigate each claimed issue: read the message and mentioned repos, and attempt reproduction (if non-destructive). If the issue(s) approved, use the create-jira-issue skill to file the jira issue(s).")
-    _run_prompt(row, (prompt or "").strip() or default, ref, repo, launch, terminal, harness, None, None, None, dry_run, yes, json_output, acp=acp, run_mode=run_mode, model=model, effort=effort, subcommand="verify-jira", continue_run=continue_run)
+    _run_prompt(row, (prompt or "").strip() or default, ref, repo, launch, terminal, harness, None, None, None, dry_run, yes, json_output, run_mode=run_mode, model=model, effort=effort, subcommand="verify-jira", continue_run=continue_run)
 
 
 @message_app.command("resume")
@@ -493,11 +491,10 @@ def message_validate(
 def message_resume(
     msg: str = typer.Argument(..., help="Message id/message_id/thread/permalink."),
     run_id: Optional[str] = typer.Option(None, "--run", help="Specific run id (e.g. 42 or db-42); defaults to latest resumable run."),
-    prompt: str = typer.Option("", "--prompt", help="Continuation prompt (used with --launch/--acp)."),
+    prompt: str = typer.Option("", "--prompt", help="Continuation prompt (used with --launch)."),
     launch: bool = typer.Option(False, "--launch", help="Continue headlessly as a follow-up turn."),
     terminal: bool = typer.Option(False, "--terminal", help="Resume transcript in OS terminal (XOR --launch)."),
-    acp: bool = typer.Option(False, "--acp", help="Continue via ACP stdio (JSON-RPC)."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|terminal."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Override harness name."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level."),
@@ -508,11 +505,14 @@ def message_resume(
     """Resume an AI harness session linked to a registered message."""
     from . import store_sqlite as _sq
     from .store_messages import _is_resumable_summary, message_run_summary
-    if sum(bool(x) for x in (launch, terminal, acp)) > 1:
-        _fail("--launch, --terminal, and --acp are mutually exclusive", EXIT_USAGE)
+    if launch and terminal:
+        _fail("--launch and --terminal are mutually exclusive", EXIT_USAGE)
     rm = (run_mode or "").strip().lower() if isinstance(run_mode, str) else ""
-    mode = rm if rm in ("preview", "headless", "acp", "terminal") else (
-        "acp" if acp else ("terminal" if terminal else ("headless" if launch else "preview"))
+    if rm and rm not in ("preview", "headless", "terminal"):
+        _fail(f"bad --run-mode {run_mode!r}: use preview, headless, or terminal", EXIT_USAGE)
+    from .cli_harness import default_run_mode_for_harness
+    mode = rm if rm else (
+        "terminal" if terminal else ("headless" if launch else default_run_mode_for_harness(harness))
     )
     row = store.resolve_message(msg)
     mid = str(row["message_id"])
@@ -587,16 +587,16 @@ def message_resume(
             eprint(f"terminal resume pid: {tpid}")
         _print_result({**out_info, "terminal_pid": tpid}, json_output)
         return
-    if mode in ("headless", "acp"):
+    if mode == "headless":
         from .store_messages import repo_name_for_workdir
         cont_prompt = (prompt or "").strip() or "Continue the previous session and provide the next update."
         pinned_repo = repo_name_for_workdir(workdir, row.get("repos"))
         _run_prompt(
             row, cont_prompt,
             str(target_row.get("worktree_ref") or ""), pinned_repo,
-            mode == "headless", False, hname, None, None,
+            True, False, hname, None, None,
             session_file or None, False, yes, json_output,
-            acp=(mode == "acp"), run_mode=mode, model=model, effort=effort,
+            run_mode=mode, model=model, effort=effort,
             subcommand="resume", continue_run=int(target_row["id"]),
         )
         return
@@ -620,8 +620,7 @@ def message_action_run(
     launch: bool = typer.Option(False, "--launch", help="Run headless."),
     terminal: bool = typer.Option(False, "--terminal", help="Run in OS terminal."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Harness to run."),
-    acp: bool = typer.Option(False, "--acp", help="Run via ACP stdio (JSON-RPC) instead of CLI argv."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|terminal."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered)."),
     extra_prompt: Optional[str] = typer.Option(None, "--extra-prompt", help="Extra instructions."),
@@ -661,7 +660,7 @@ def message_action_run(
     _mid_token = _MESSAGE_ID.set(str(row.get("message_id") or ""))
     try:
         _action_run(label, found, launch=launch, terminal=terminal, harness=harness,
-                    acp=acp, run_mode=run_mode, model=model, effort=effort,
+                    run_mode=run_mode, model=model, effort=effort,
                     extra_prompt=header_extra or None,
                     env_file=env_file, session_file=session_file, dry_run=dry_run,
                     yes=yes, json_output=json_output)
@@ -683,8 +682,7 @@ def message_flow_run(
     yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompts."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Coding harness name (e.g. agy; default: configured default)."),
-    acp: bool = typer.Option(False, "--acp", help="Run via ACP stdio (JSON-RPC) instead of CLI argv."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|terminal."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered)."),
 ) -> None:
@@ -732,6 +730,6 @@ def message_flow_run(
     from .cli_harness import _MESSAGE_ID
     _mid_token = _MESSAGE_ID.set(str(row.get("message_id") or ""))
     try:
-        _cfr.flow_run(label, ref_opt, resume_id=None, from_step=None, steps_override=None, dry_run=dry_run, json_output=json_output, harness=harness, acp=acp, run_mode=run_mode, model=model, effort=effort, no_auto_register=False, prompt=None, fresh_retry=False)
+        _cfr.flow_run(label, ref_opt, resume_id=None, from_step=None, steps_override=None, dry_run=dry_run, json_output=json_output, harness=harness, run_mode=run_mode, model=model, effort=effort, no_auto_register=False, prompt=None, fresh_retry=False)
     finally:
         _MESSAGE_ID.reset(_mid_token)

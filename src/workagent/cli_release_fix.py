@@ -29,12 +29,12 @@ from .cli_core import (
     _print_result,
     eprint,
 )
-from .cli_harness import _run_harness, append_extra_prompt
+from .cli_harness import _run_harness, append_extra_prompt, default_run_mode_for_harness
 from .errors import HarnessError, run_cmd
 from .release_util import validate_unique_repo_names
 
 #: Run modes shared with the rest of the CLI (preview prints, never executes).
-RUN_MODES = ("preview", "headless", "acp", "terminal")
+RUN_MODES = ("preview", "headless", "terminal")
 #: Tail of the failing job log injected into the CI prompt (chars).
 CI_LOG_CHARS = 4000
 
@@ -304,18 +304,20 @@ def run_fix_default(name: str, *, action: str, run_mode: str = "preview",
                     dry_run: bool = False, json_output: bool = False,
                     env_file: Optional[str] = None,
                     harness: Optional[str] = None,
-                    acp: bool = False, model: Optional[str] = None,
+                    model: Optional[str] = None,
                     effort: Optional[str] = None) -> None:
     """Execute (or preview) the fix-default plan for one repo."""
-    if run_mode not in RUN_MODES:
-        _fail(f"bad --run-mode {run_mode!r}: use "
+    harness_name = harness or store.default_harness()
+    eff_mode = run_mode if run_mode is not None else default_run_mode_for_harness(harness_name)
+    if eff_mode not in RUN_MODES:
+        _fail(f"bad --run-mode {eff_mode!r}: use "
               f"{', '.join(RUN_MODES)}", EXIT_USAGE)
     if not isinstance(extra_prompt, str):
         extra_prompt = None
     result = plan_fix_default(name, action)
     ctx = _repo_ctx(name)
     result["command"] = "release"
-    result["run_mode"] = run_mode
+    result["run_mode"] = eff_mode
     # Branch-scoped session dir: the branch this fix rewrites is the default.
     result["branch"] = ctx["default_branch"]
     rebase_wanted = action in ("rebase", "both") and result["behind"] > 0
@@ -327,12 +329,11 @@ def run_fix_default(name: str, *, action: str, run_mode: str = "preview",
                    f"ci={result['ci']}, release_ci={result.get('release_ci', 'unknown')})")
         _print_result(result, json_output)
         return
-    if run_mode != "preview":
+    if eff_mode != "preview":
         _confirm_fix(ctx, yes)
-    harness_name = harness or store.default_harness()
     prompts: list[str] = []
     if rebase_wanted:
-        rebase_prompt = _rebase_step(ctx, result, run_mode, harness=harness_name)
+        rebase_prompt = _rebase_step(ctx, result, eff_mode, harness=harness_name)
         if rebase_prompt:
             prompts.append(rebase_prompt)
     if ci_wanted:
@@ -344,12 +345,11 @@ def run_fix_default(name: str, *, action: str, run_mode: str = "preview",
         return
     prompt = append_extra_prompt("\n\n".join(prompts), extra_prompt)
     result["harness_prompt"] = prompt
-    eff_mode = "acp" if acp else run_mode
     _run_harness(harness_name, prompt, ctx["path"], ctx["path"],
-                 eff_mode in ("headless", "acp"),
+                 eff_mode == "headless",
                  eff_mode == "headless", result, json_output,
                  terminal=(eff_mode == "terminal"), env_file=env_file,
-                 acp=(eff_mode == "acp"), run_mode=eff_mode,
+                 run_mode=eff_mode,
                  model=model, effort=effort)
 
 

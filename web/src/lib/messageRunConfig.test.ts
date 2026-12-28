@@ -27,10 +27,12 @@ describe("messageRunConfig category filtering", () => {
 })
 
 describe("actionRunModeOf", () => {
-  it("falls back to preview for unknown run modes", () => {
+  it("falls back to headless for unknown or legacy run modes", () => {
     expect(actionRunModeOf({ default_options: { run_mode: "headless" } })).toBe("headless")
-    expect(actionRunModeOf({ default_options: { run_mode: "bogus" } })).toBe("preview")
-    expect(actionRunModeOf({})).toBe("preview")
+    expect(actionRunModeOf({ default_options: { run_mode: "preview" } })).toBe("headless")
+    expect(actionRunModeOf({ default_options: { run_mode: "acp" } })).toBe("headless")
+    expect(actionRunModeOf({ default_options: { run_mode: "bogus" } })).toBe("headless")
+    expect(actionRunModeOf({})).toBe("headless")
   })
 })
 
@@ -154,11 +156,11 @@ describe("immediate run args", () => {
       buildMessageArgs("validate", {
         ref: "p1",
         prompt: VALIDATE_CLAIMED_ISSUES_PROMPT,
-        runMode: "preview",
+        runMode: "headless",
         refOverride: "",
         repo: "",
       }),
-    ).toEqual(["verify-jira", "p1", "--prompt", VALIDATE_CLAIMED_ISSUES_PROMPT, "--yes"])
+    ).toEqual(["verify-jira", "p1", "--prompt", VALIDATE_CLAIMED_ISSUES_PROMPT, "--launch", "--yes"])
   })
 })
 
@@ -171,7 +173,7 @@ describe("worktree-scope immediate run args", () => {
       ["run", "triage", "jira:X", "--terminal", "--yes"],
     )
     expect(buildImmediateActionArgs("triage", "jira:X", "preview")).toEqual(
-      ["run", "triage", "jira:X", "--yes"],
+      ["run", "triage", "jira:X", "--launch", "--yes"],
     )
   })
 

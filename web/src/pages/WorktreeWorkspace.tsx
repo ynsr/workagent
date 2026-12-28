@@ -122,7 +122,7 @@ export function WorktreeWorkspace() {
   // Follow-up composer state
   const [prompt, setPrompt] = useState("")
   const [harness, setHarness] = useState("")
-  const [runMode, setRunMode] = useState<RunMode>("acp")
+  const [runMode, setRunMode] = useState<RunMode>("headless")
   const [model, setModel] = useState("")
   const [effort, setEffort] = useState("")
 
