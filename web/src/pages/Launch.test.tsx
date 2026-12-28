@@ -271,7 +271,6 @@ describe("Launch Orchestrate mode", () => {
     expect(startOrchestratorAsync).toHaveBeenCalledWith({
       goal: "Ship #426",
       repos: ["workagent"],
-      harness: "gmd",
     })
 
     resolveStart({

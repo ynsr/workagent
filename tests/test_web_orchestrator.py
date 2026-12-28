@@ -179,7 +179,12 @@ def test_start_orchestrator_omp_spawns_pty(tmp_path: Path, monkeypatch) -> None:
     with TestClient(app, base_url="http://localhost") as client:
         resp = client.post(
             "/api/orchestrator/start",
-            json={"harness": "omp", "goal": "Triage open PRs"},
+            json={
+                "harness": "omp",
+                "goal": "Triage open PRs",
+                "model": "claude-sonnet-4-6",
+                "effort": "high",
+            },
         )
         assert resp.status_code == 200, resp.text
         data = resp.json()
@@ -190,6 +195,10 @@ def test_start_orchestrator_omp_spawns_pty(tmp_path: Path, monkeypatch) -> None:
         assert data["pty_id"] == "pty-omp-1"
         assert spawned["harness"] == "omp"
         assert "--resume" in spawned["command"]
+        assert "--model=claude-sonnet-4-6" in spawned["command"]
+        assert "--thinking=high" in spawned["command"]
+        assert "Triage open PRs" in spawned["command"]
+        assert "workagent-orchestrate" in spawned["command"]
 
         db_id = int(data["run_id"].removeprefix("db-"))
         assert resolve_orchestrator_uri_from_run(db_id) == data["uri"]
@@ -206,6 +215,10 @@ def test_start_orchestrator_validation_and_mint_failure(
         r_bad_repo = client.post("/api/orchestrator/start", json={"repos": ["nonexistent-repo"]})
         assert r_bad_repo.status_code == 400
 
+        # Arbitrary local filesystem paths must not bypass registered repos.
+        r_unregistered_dir = client.post("/api/orchestrator/start", json={"repos": [str(tmp_path)]})
+        assert r_unregistered_dir.status_code == 400
+
         r_bad_repos_type = client.post("/api/orchestrator/start", json={"repos": "alpha"})
         assert r_bad_repos_type.status_code == 400
 
@@ -213,3 +226,27 @@ def test_start_orchestrator_validation_and_mint_failure(
         r_fail = client.post("/api/orchestrator/start", json={"harness": "gmd"})
         assert r_fail.status_code == 500
         assert r_fail.json()["error"]["code"] == "orchestrator_start_failed"
+
+
+def test_start_orchestrator_marks_run_failed_on_pty_spawn_error(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from workagent import store_sqlite as sq
+
+    app = _make_app(tmp_path)
+
+    def _boom(**kwargs):
+        raise OSError("pty unavailable")
+
+    monkeypatch.setattr(app.state.pty_manager, "create_session", _boom)
+
+    with TestClient(app, base_url="http://localhost") as client:
+        resp = client.post("/api/orchestrator/start", json={"harness": "omp"})
+        assert resp.status_code == 500
+        assert resp.json()["error"]["code"] == "spawn_failed"
+
+    runs = sq.list_runs(sq.db_path(), limit=5)
+    assert runs
+    assert runs[0]["command"] == "orchestrate"
+    assert runs[0]["state"] == "failed"
+    assert runs[0]["exit_code"] == 1

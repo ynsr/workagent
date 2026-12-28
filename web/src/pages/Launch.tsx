@@ -656,7 +656,7 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
       const res = await startOrchestrator.mutateAsync({
         ...(goal ? { goal } : {}),
         ...(selectedRepos.length > 0 ? { repos: selectedRepos } : {}),
-        harness: effectiveOrchestrateHarness,
+        ...(harnessFlag ? { harness: harnessFlag } : {}),
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
       })

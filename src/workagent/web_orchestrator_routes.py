@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import shlex
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,7 +30,7 @@ def _resolve_requested_repos(raw_repos: Any) -> list[tuple[str, str]]:
     if raw_repos is None:
         return []
     if not isinstance(raw_repos, list):
-        raise ApiError("bad_arg", "repos must be a list of repository names or paths", 400)
+        raise ApiError("bad_arg", "repos must be a list of repository names", 400)
     try:
         loaded = store.load_repos()
         reg = loaded if isinstance(loaded, dict) else {}
@@ -46,10 +47,6 @@ def _resolve_requested_repos(raw_repos: Any) -> list[tuple[str, str]]:
         if isinstance(info, dict):
             path_str = str(info.get("path") or "").strip()
             resolved.append((name, path_str))
-            continue
-        p = Path(name).expanduser()
-        if p.is_dir():
-            resolved.append((name, str(p.resolve())))
             continue
         raise ApiError("bad_arg", f"unknown repository: {name!r}", 400)
     return resolved
@@ -187,7 +184,18 @@ def register_orchestrator_routes(
                 pty_id = existing.pty_id
             else:
                 try:
-                    command = build_orchestrator_resume_command(parsed)
+                    if parsed.scheme == OmpAcpHarness.name:
+                        command = shlex.join(
+                            OmpAcpHarness().command_argv(
+                                bootstrap_prompt,
+                                no_tty=False,
+                                extra_args=["--resume", parsed.target],
+                                model=model or None,
+                                effort=effort or None,
+                            )
+                        )
+                    else:
+                        command = build_orchestrator_resume_command(parsed)
                     session = pty_manager.create_session(
                         command=command,
                         cwd=workspace,
@@ -199,6 +207,13 @@ def register_orchestrator_routes(
                     )
                     pty_id = session.pty_id
                 except (OrchestratorUriError, OSError) as exc:
+                    sq.finish_run(
+                        sq.db_path(),
+                        db_run_id,
+                        "failed",
+                        exit_code=1,
+                        failure_phase="harness",
+                    )
                     raise ApiError("spawn_failed", f"failed to open PTY: {exc}", 500) from exc
 
         result: dict[str, Any] = {
