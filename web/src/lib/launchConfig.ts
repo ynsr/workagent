@@ -1,10 +1,10 @@
-export type Mode = "start" | "register" | "review" | "sync" | "adhoc" | "flow"
+export type Mode = "start" | "register" | "review" | "sync" | "adhoc" | "flow" | "orchestrate"
 
 /** Issue #26: Launch never defaults to the serve CWD. The backend
  * `GET /api/default-repo?ref=` returns the linked-worktree repo for the
  * typed ref, else the single-linked repo — else no default. */
 
-export const MODES: readonly Mode[] = ["start", "register", "review", "sync", "adhoc", "flow"]
+export const MODES: readonly Mode[] = ["start", "register", "review", "sync", "adhoc", "flow", "orchestrate"]
 
 export const COPY: Record<
   Mode,
@@ -67,6 +67,14 @@ export const COPY: Record<
     refPlaceholder: "jira:IPG-932@proj",
     confirmDesc: "Runs the adhoc prompt on each linked worktree (non-TTY; deactivated/invalid rows are skipped).",
   },
+  orchestrate: {
+    label: "Orchestrate",
+    title: "Start an orchestrator session",
+    description: "Launch an interactive multi-worktree orchestrator session via Gemini Web or TUI PTY.",
+    refHint: "Optional goal and target repositories — leave goal blank for a standby orchestrator session.",
+    refPlaceholder: "",
+    confirmDesc: "Starts a new orchestrator session and opens it automatically.",
+  },
 }
 
 /** Start-tab action selector: Implement (normal start) vs Plan (plan mode). */
@@ -107,6 +115,8 @@ export interface LaunchForm {
   relatedRepos: string[]
   prodtestAction: ProdtestAction
   adhocPrompt: string
+  orchestrateGoal: string
+  orchestrateRepos: string[]
   harness: string
   /** Harness model override (empty = default); all 4 modes (issue #112). */
   model: string
@@ -131,6 +141,8 @@ export const INITIAL: LaunchForm = {
   relatedRepos: [],
   prodtestAction: "run",
   adhocPrompt: "",
+  orchestrateGoal: "",
+  orchestrateRepos: [],
   harness: "",
   model: "",
   effort: "",

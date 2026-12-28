@@ -74,6 +74,7 @@ from .web_artifacts_routes import register_artifacts_routes  # noqa: E402
 from .web_pipelines_routes import register_pipelines_routes  # noqa: E402
 from .web_pty import PtyManager  # noqa: E402
 from .web_pty_routes import register_pty_routes  # noqa: E402
+from .web_orchestrator_routes import register_orchestrator_routes  # noqa: E402
 from .web_tool_bugs_routes import register_tool_bugs_routes  # noqa: E402
 from .web_runs import (  # noqa: F401  (test compatibility)
     CANCEL_GRACE,
@@ -1482,6 +1483,7 @@ def create_app(static_dir: Path, host: str, port: int,
         allowed_hosts=allowed,
         network_exposed=network_exposed,
     )
+    register_orchestrator_routes(app, pty_manager)
     register_tool_bugs_routes(app)
 
     @app.exception_handler(ApiError)

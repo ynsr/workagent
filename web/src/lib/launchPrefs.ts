@@ -57,12 +57,19 @@ export interface LaunchAdhocPrefs {
   effort: string
 }
 
+export interface LaunchOrchestratePrefs {
+  harness: string
+  model: string
+  effort: string
+}
+
 export interface LaunchPrefs {
   start: LaunchStartPrefs
   review: LaunchReviewPrefs
   prodtest: LaunchProdtestPrefs
   sync: LaunchSyncPrefs
   adhoc: LaunchAdhocPrefs
+  orchestrate: LaunchOrchestratePrefs
 }
 const KEY = "launch.prefs.v1"
 const START_BY_REPO_KEY = "launch.startByRepo.v1"
@@ -143,6 +150,7 @@ export function loadLaunchPrefs(): LaunchPrefs {
     prodtest: { runMode: "headless", prodtestAction: "run", harness: "", model: "", effort: "" },
     sync: { merge: false, harness: "", model: "", effort: "" },
     adhoc: { runMode: "headless", harness: "", model: "", effort: "" },
+    orchestrate: { harness: "", model: "", effort: "" },
   }
   try {
     const raw = localStorage.getItem(KEY)
@@ -153,6 +161,7 @@ export function loadLaunchPrefs(): LaunchPrefs {
       prodtest?: { runMode?: unknown; prodtestAction?: unknown; harness?: unknown; model?: unknown; effort?: unknown }
       sync?: { merge?: unknown; harness?: unknown; model?: unknown; effort?: unknown }
       adhoc?: { runMode?: unknown; harness?: unknown; model?: unknown; effort?: unknown }
+      orchestrate?: { harness?: unknown; model?: unknown; effort?: unknown }
     }
     return {
       start: {
@@ -196,6 +205,11 @@ export function loadLaunchPrefs(): LaunchPrefs {
         harness: typeof p.adhoc?.harness === "string" ? p.adhoc.harness : "",
         model: typeof p.adhoc?.model === "string" ? p.adhoc.model : "",
         effort: typeof p.adhoc?.effort === "string" ? p.adhoc.effort : "",
+      },
+      orchestrate: {
+        harness: typeof p.orchestrate?.harness === "string" ? p.orchestrate.harness : "",
+        model: typeof p.orchestrate?.model === "string" ? p.orchestrate.model : "",
+        effort: typeof p.orchestrate?.effort === "string" ? p.orchestrate.effort : "",
       },
     }
   } catch {

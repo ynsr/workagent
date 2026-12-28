@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { RefreshCw, Rocket, ShieldAlert, Workflow } from "@/components/ui/icon"
+import { Loader2, RefreshCw, Rocket, ShieldAlert, Workflow } from "@/components/ui/icon"
 import { PageHeader } from "@/components/PageHeader"
 import { FlowWizard } from "@/components/FlowWizard"
 import { ActionDialog } from "@/components/LinkDialogs"
@@ -16,11 +16,13 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useConfirm } from "@/lib/confirm"
 import { errorText } from "@/components/StatusFeedback"
 import { useActiveRepo } from "@/lib/activeRepo"
-import { queryKeys, useConfig, useCreateRun, useFlowTemplates, useLinks, useRepos } from "@/lib/queries"
+import { queryKeys, useConfig, useCreateRun, useFlowTemplates, useLinks, useRepos, useResumeOrchestratorPty, useStartOrchestrator } from "@/lib/queries"
 import { api, type FlowTemplateRow } from "@/lib/api"
+import { resolveOrchestratorTarget } from "@/lib/orchestratorUri"
+import { usePtyDrawer } from "@/lib/ptyDrawer"
 
 import { CheckRow, FieldHelp } from "@/components/FieldHelp"
-import { HarnessPicker } from "@/components/HarnessPicker"
+import { HarnessPicker, NO_EFFORT_ID, NO_MODEL_ID } from "@/components/HarnessPicker"
 import { ReviewActionSelect, RunModeSelect, StartFormFields, SyncActionSelect, buildRegisterArgs, buildReviewArgs, buildStartArgs, registerFlagList } from "@/components/StartForm"
 import { COPY, INITIAL, MODES, adhocArgs, extraPromptArgs, isPrShaped, runModeArgs, splitAdhocRefs } from "@/lib/launchConfig"
 import type { LaunchForm, Mode } from "@/lib/launchConfig"
@@ -92,6 +94,9 @@ function prefsForMode(p: LaunchPrefs, mode: Mode): Partial<LaunchForm> {
   if (mode === "adhoc") {
     return { runMode: p.adhoc.runMode as LaunchForm["runMode"], harness: p.adhoc.harness, model: p.adhoc.model, effort: p.adhoc.effort }
   }
+  if (mode === "orchestrate") {
+    return { harness: p.orchestrate.harness, model: p.orchestrate.model, effort: p.orchestrate.effort }
+  }
   return {
     runMode: p.start.runMode as LaunchForm["runMode"],
     startAction: p.start.startAction as LaunchForm["startAction"],
@@ -142,6 +147,72 @@ function LaunchOtherFields({ mode, form, onChange, copy, repoNames }: {
         value={form.merge ? "merge" : "rebase"}
         onChange={(v) => onChange("merge", v === "merge")}
       />
+    )
+  }
+  if (mode === "orchestrate") {
+    const sortedRepos = [...repoNames].sort((a, b) => a.localeCompare(b))
+    const selected = form.orchestrateRepos ?? []
+    const toggleRepo = (name: string) => {
+      onChange(
+        "orchestrateRepos",
+        selected.includes(name) ? selected.filter((r) => r !== name) : [...selected, name],
+      )
+    }
+    return (
+      <>
+        <div className="grid gap-2">
+          <Label htmlFor="launch-orchestrate-goal">Goal / Prompt (optional)</Label>
+          <textarea
+            id="launch-orchestrate-goal"
+            value={form.orchestrateGoal}
+            onChange={(e) => onChange("orchestrateGoal", e.target.value)}
+            placeholder="Describe a multi-part goal, paste a thread, or leave blank for a standby orchestrator session…"
+            autoComplete="off"
+            spellCheck={false}
+            rows={4}
+            className="min-h-24 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]"
+          />
+        </div>
+        <div className="grid gap-2">
+          <Label id="launch-orchestrate-repos">Target repos (optional)</Label>
+          {sortedRepos.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              No registered repositories yet. Leave blank to orchestrate generally.
+            </p>
+          ) : (
+            <>
+              <div
+                role="group"
+                aria-labelledby="launch-orchestrate-repos"
+                className="flex flex-wrap gap-2"
+              >
+                {sortedRepos.map((name) => {
+                  const checked = selected.includes(name)
+                  return (
+                    <Button
+                      variant="ghost"
+                      key={name}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={checked}
+                      title={checked ? `Remove ${name}` : `Include ${name}`}
+                      onClick={() => toggleRepo(name)}
+                      className={checked
+                        ? "rounded-md border border-primary bg-primary/10 px-2.5 py-1 text-sm font-medium"
+                        : "rounded-md border px-2.5 py-1 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"}
+                    >
+                      {checked ? `✓ ${name}` : name}
+                    </Button>
+                  )
+                })}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Leave unselected to orchestrate across any repository.
+              </p>
+            </>
+          )}
+        </div>
+      </>
     )
   }
   if (mode === "adhoc") {
@@ -312,6 +383,9 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
   const [params] = useSearchParams()
   const confirm = useConfirm()
   const createRun = useCreateRun()
+  const startOrchestrator = useStartOrchestrator()
+  const resumeOrchestratorPty = useResumeOrchestratorPty()
+  const { openPty } = usePtyDrawer()
   const qc = useQueryClient()
   const { data: links } = useLinks()
   const { data: repos } = useRepos()
@@ -497,6 +571,8 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
       saveLaunchPrefs({ ...prev, adhoc: { runMode: form.runMode, harness: form.harness, model: form.model, effort: form.effort } })
     } else if (mode === "sync") {
       saveLaunchPrefs({ ...prev, sync: { merge: form.merge, harness: form.harness, model: form.model, effort: form.effort } })
+    } else if (mode === "orchestrate") {
+      saveLaunchPrefs({ ...prev, orchestrate: { harness: form.harness, model: form.model, effort: form.effort } })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, form.runMode, form.startAction, form.base, form.reviewAction, form.thenFixComments, form.useReviewSession, form.merge, form.harness, form.model, form.effort])
@@ -540,6 +616,8 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
   const extra = form.extraPrompt.trim()
   const harnessFlag = form.harness.trim()
   const effectiveHarness = harnessFlag || cfg?.default_harness || "agy"
+  const defaultOrchestrateHarness = (cfg?.auto_orchestrator_harness ?? "").trim() || "gmd"
+  const effectiveOrchestrateHarness = harnessFlag || defaultOrchestrateHarness
   const adhocRefs = splitAdhocRefs(form.ref)
   const flagList = mode === "sync"
     ? [form.merge ? "--merge (local merge)" : "remote rebase (default)", harnessFlag ? `--harness ${harnessFlag}` : null, form.model.trim() ? `--model ${form.model.trim()}` : null, form.effort.trim() ? `--effort ${form.effort.trim()}` : null, extra ? `--extra-prompt ${extra}` : null].filter((v): v is string => v !== null)
@@ -568,7 +646,53 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
           : "--launch (run the agent now)",
         extra ? `--extra-prompt ${extra}` : null,
       ].filter((v): v is string => v !== null)
+  async function handleStartOrchestrator() {
+    setSubmitting(true)
+    try {
+      const goal = form.orchestrateGoal.trim()
+      const selectedRepos = (form.orchestrateRepos ?? []).filter((r) => r.trim().length > 0)
+      const model = form.model.trim() && form.model !== NO_MODEL_ID ? form.model.trim() : ""
+      const effort = form.effort.trim() && form.effort !== NO_EFFORT_ID ? form.effort.trim() : ""
+      const res = await startOrchestrator.mutateAsync({
+        ...(goal ? { goal } : {}),
+        ...(selectedRepos.length > 0 ? { repos: selectedRepos } : {}),
+        harness: effectiveOrchestrateHarness,
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+      })
+      const resolved = resolveOrchestratorTarget(res.uri, res.orchestrator)
+      if (resolved?.mode === "web") {
+        window.open(resolved.url, "_blank", "noopener,noreferrer")
+        toast.success("Orchestrator session started", {
+          action: {
+            label: "Open Orchestrator",
+            onClick: () => {
+              window.open(resolved.url, "_blank", "noopener,noreferrer")
+            },
+          },
+        })
+      } else if (resolved?.mode === "pty") {
+        if (res.pty_id) {
+          openPty(res.pty_id)
+        } else {
+          const session = await resumeOrchestratorPty.mutateAsync({ uri: resolved.uri })
+          openPty(session.pty_id)
+        }
+        toast.success("Orchestrator session started")
+      } else {
+        toast.success("Orchestrator session started")
+      }
+    } catch (err) {
+      toast.error(errorText(err))
+    } finally {
+      setSubmitting(false)
+    }
+  }
   async function handleSubmit() {
+    if (mode === "orchestrate") {
+      await handleStartOrchestrator()
+      return
+    }
     if (!refValue && adhocRefs.length === 0) return
     if (mode === "adhoc") {
       if (adhocRefs.length === 0) {
@@ -716,6 +840,7 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
               <HarnessPicker
                 idPrefix="launch"
                 harness={form.harness}
+                defaultHarness={mode === "orchestrate" ? defaultOrchestrateHarness : undefined}
                 model={form.model}
                 effort={form.effort}
                 onHarnessChange={(v) => { update("harness", v); update("model", ""); update("effort", "") }}
@@ -759,7 +884,19 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
             <p className="flex items-start gap-2">
               <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
               <span>
-                {mode === "register" ? (
+                {mode === "orchestrate" ? (
+                  effectiveOrchestrateHarness === "gmd" ? (
+                    <>
+                      Starts a new <span className="font-mono text-[13px]">gmd</span> orchestrator session
+                      and opens it in a new browser tab (with a toast link if popups are blocked).
+                    </>
+                  ) : (
+                    <>
+                      Starts a new <span className="font-mono text-[13px]">{effectiveOrchestrateHarness}</span>{" "}
+                      orchestrator session and opens it in the Web PTY terminal drawer.
+                    </>
+                  )
+                ) : mode === "register" ? (
                   <>
                     Register only: checks preconditions and creates/registers the worktree without
                     launching any AI harness (<span className="font-mono text-[13px]">--register-only</span>).
@@ -799,39 +936,55 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void handleRefreshIssues()}
-                disabled={refreshingIssues}
-              >
-                <RefreshCw className={refreshingIssues ? "animate-spin" : undefined} aria-hidden />
-                Refresh issues
-              </Button>
-              {refValue ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setTemplatePicker(true)}
-                >
-                  <Workflow aria-hidden />
-                  Run a flow…
-                </Button>
-              ) : null}
+              {mode === "orchestrate" ? null : (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleRefreshIssues()}
+                    disabled={refreshingIssues}
+                  >
+                    <RefreshCw className={refreshingIssues ? "animate-spin" : undefined} aria-hidden />
+                    Refresh issues
+                  </Button>
+                  {refValue ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setTemplatePicker(true)}
+                    >
+                      <Workflow aria-hidden />
+                      Run a flow…
+                    </Button>
+                  ) : null}
+                </>
+              )}
             </div>
             <Button
               type="button"
               onClick={() => void handleSubmit()}
-              disabled={mode === "adhoc" ? adhocRefs.length === 0 || !form.adhocPrompt.trim() || submitting : !refValue || submitting || (mode !== "sync" && !repoValue)}
+              disabled={
+                mode === "orchestrate"
+                  ? submitting
+                  : mode === "adhoc"
+                    ? adhocRefs.length === 0 || !form.adhocPrompt.trim() || submitting
+                    : !refValue || submitting || (mode !== "sync" && !repoValue)
+              }
               title={
-                mode !== "sync" && mode !== "adhoc" && refValue && !repoValue
+                mode !== "sync" && mode !== "adhoc" && mode !== "orchestrate" && refValue && !repoValue
                   ? "Pick a repo — none matches this ref"
                   : undefined
               }
             >
+              {mode === "orchestrate" && submitting ? (
+                <Loader2 className="animate-spin" aria-hidden />
+              ) : (
                 <Rocket aria-hidden />
-                {submitting ? "Launching…" : mode === "register" ? "Register" : `Launch ${copy.label}`}
-              </Button>
+              )}
+              {mode === "orchestrate"
+                ? (submitting ? "Starting orchestrator…" : "Start Orchestrator")
+                : (submitting ? "Launching…" : mode === "register" ? "Register" : `Launch ${copy.label}`)}
+            </Button>
           </div>
           </>
           )}

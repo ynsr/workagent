@@ -513,13 +513,15 @@ def build_orchestrator_bootstrap_prompt(
     scope: str,
     repo_entries: list[tuple[str, str]] | None = None,
     workspace: str = "",
+    goal: str = "",
 ) -> str:
-    """Build a harness-aware standby bootstrap prompt for auto-minted orchestrators."""
+    """Build a harness-aware bootstrap prompt for minted orchestrators."""
     from . import prompts as _prompts
 
     safe_scope = re.sub(r"[^A-Za-z0-9._-]+", "-", (scope or "orchestrator").strip()).strip("-") or "orchestrator"
     entries = _normalize_repo_entries(repo_entries)
     ws = (workspace or "").strip() or next((p for _, p in entries if p), "")
+    clean_goal = (goal or "").strip()
     orch_skill = _prompts.skill_ref("workagent-orchestrate", harness_name)
 
     if _prompts.is_gmd_harness(harness_name):
@@ -535,10 +537,19 @@ def build_orchestrator_bootstrap_prompt(
             lines.append("Target repositories:")
             for name, path in entries:
                 lines.append(f"- {name}: {path}" if (name and path) else f"- {name or path}")
-        lines.extend([
-            "",
-            "Standby only: do not start work or call/wait on gmd__report_task_done. Reply READY and wait for notifications.",
-        ])
+        if clean_goal:
+            lines.extend([
+                "",
+                "Goal:",
+                clean_goal,
+                "",
+                "Interactive orchestrator session: do not call/wait on gmd__report_task_done.",
+            ])
+        else:
+            lines.extend([
+                "",
+                "Standby only: do not start work or call/wait on gmd__report_task_done. Reply READY and wait for notifications.",
+            ])
         return "\n".join(lines)
 
     lines = [
@@ -552,10 +563,17 @@ def build_orchestrator_bootstrap_prompt(
         lines.append("Target repositories:")
         for name, path in entries:
             lines.append(f"- {name}: {path}" if (name and path) else f"- {name or path}")
-    lines.extend([
-        "",
-        "Standby only: reply READY and wait for notifications.",
-    ])
+    if clean_goal:
+        lines.extend([
+            "",
+            "Goal:",
+            clean_goal,
+        ])
+    else:
+        lines.extend([
+            "",
+            "Standby only: reply READY and wait for notifications.",
+        ])
     return "\n".join(lines)
 
 
@@ -597,11 +615,20 @@ def mint_orchestrator_uri(
     bootstrap_prompt: str = "",
     repo_entries: list[tuple[str, str]] | None = None,
     workspace: str = "",
+    goal: str = "",
+    model: str = "",
+    effort: str = "",
     runner: Callable[..., Any] | None = None,
 ) -> str:
     """Mint a dedicated orchestrator session URI for *harness_name* and *scope*."""
     harness = (harness_name or "").strip().lower()
     safe_scope = re.sub(r"[^A-Za-z0-9._-]+", "-", (scope or "orchestrator").strip()).strip("-") or "orchestrator"
+    clean_model = (model or "").strip()
+    if clean_model.lower() == "no-model":
+        clean_model = ""
+    clean_effort = (effort or "").strip()
+    if clean_effort.lower() == "no-effort":
+        clean_effort = ""
     if harness == OmpAcpHarness.name:
         from . import store_sqlite as sq
 
@@ -623,11 +650,18 @@ def mint_orchestrator_uri(
             scope=safe_scope,
             repo_entries=repo_entries,
             workspace=workspace,
+            goal=goal,
         )
         run_fn = runner or subprocess.run
+        argv = [binary, "--dangerously-skip-permissions", "--output-format", "stream-json"]
+        if clean_model:
+            argv.extend(["--model", clean_model])
+        if clean_effort:
+            argv.extend(["--effort", clean_effort])
+        argv.append(f"-p={prompt}")
         try:
             proc = run_fn(
-                [binary, "--dangerously-skip-permissions", "--output-format", "stream-json", f"-p={prompt}"],
+                argv,
                 capture_output=True,
                 text=True,
                 timeout=60,
@@ -667,11 +701,16 @@ def mint_orchestrator_uri(
             scope=safe_scope,
             repo_entries=repo_entries,
             workspace=workspace,
+            goal=goal,
         )
         run_fn = runner or subprocess.run
+        argv = [binary, "ask", "--stream", "--json", "--headless", "--no-prefix"]
+        if clean_model:
+            argv.extend(["--model", clean_model])
+        argv.append(prompt)
         try:
             proc = run_fn(
-                [binary, "ask", "--stream", "--json", "--headless", "--no-prefix", prompt],
+                argv,
                 capture_output=True,
                 text=True,
                 timeout=60,
