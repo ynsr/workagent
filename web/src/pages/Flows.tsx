@@ -349,6 +349,9 @@ export function Flows() {
                     : detail.repo_snapshot?.notify_orchestrator_uri
                 }
                 orchestrator={detail.orchestrator}
+                ownerType="flow"
+                ownerId={detail.id}
+                status={detail.status}
                 flowId={detail.id}
                 worktreeRef={detail.worktree_ref}
               />

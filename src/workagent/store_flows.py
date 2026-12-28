@@ -761,12 +761,19 @@ def _derive_flow_recovery(flow: dict, attempts: dict[str, list[dict]]) -> dict |
     }
 
 
-def _flow_orchestrator_fields(flow: dict) -> dict[str, Any]:
+def _flow_orchestrator_fields(
+    flow: dict,
+    *,
+    parent_pipeline_id: str | None = None,
+    parent_uri: str = "",
+) -> dict[str, Any]:
     from .orchestrator_uri import describe_orchestrator_uri
 
     snap = flow.get("repo_snapshot")
-    uri = str(snap.get("notify_orchestrator_uri") or "").strip() if isinstance(snap, dict) else ""
+    own_uri = str(snap.get("notify_orchestrator_uri") or "").strip() if isinstance(snap, dict) else ""
+    uri = (parent_uri or "").strip() or own_uri
     return {
+        "pipeline_id": parent_pipeline_id or None,
         "notify_orchestrator_uri": uri,
         "orchestrator": describe_orchestrator_uri(uri),
     }
@@ -774,7 +781,7 @@ def _flow_orchestrator_fields(flow: dict) -> dict[str, Any]:
 
 def enrich_flows_with_runs(db: Path, flows: list[dict]) -> list[dict]:
     """Attach ``step_run_ids``, ``step_attempts``, ``recovery``, ``latest_run_id``, ``latest_run_at``,
-    ``notify_orchestrator_uri``, and ``orchestrator``.
+    ``pipeline_id``, ``notify_orchestrator_uri``, and ``orchestrator``.
 
     Does not mutate *flows* in place; returns a shallow-copied list.
     """
@@ -795,6 +802,7 @@ def enrich_flows_with_runs(db: Path, flows: list[dict]) -> list[dict]:
     step_map: dict[int, dict[str, str]] = {}
     attempts_map: dict[int, dict[str, list[dict]]] = {}
     latest_map: dict[int, tuple[str, str]] = {}
+    pipeline_map: dict[int, tuple[str, str]] = {}
     with _connect(db) as conn:
         for row in conn.execute(
             f"SELECT id, flow_id, step_index, session_type, state, exit_code,"
@@ -833,6 +841,19 @@ def enrich_flows_with_runs(db: Path, flows: list[dict]) -> list[dict]:
                 "finished_at": str(finished_at or ""),
                 "resumable": has_resumable_session({"file_path": fpath, "metadata": meta}),
             })
+        try:
+            for prow in conn.execute(
+                f"SELECT pi.flow_id, pi.pipeline_id, p.notify_orchestrator_uri"
+                f" FROM pipeline_items pi"
+                f" LEFT JOIN pipelines p ON p.id = pi.pipeline_id"
+                f" WHERE pi.flow_id IN ({placeholders}) ORDER BY pi.id ASC",
+                flow_ids,
+            ):
+                pfid, ppid, puri = prow
+                if pfid is not None and ppid:
+                    pipeline_map[int(pfid)] = (str(ppid).strip(), str(puri or "").strip())
+        except sqlite3.OperationalError:
+            pass
     out: list[dict] = []
     for f in flows:
         copy = dict(f)
@@ -844,6 +865,13 @@ def enrich_flows_with_runs(db: Path, flows: list[dict]) -> list[dict]:
         latest = latest_map.get(fid) if fid is not None else None
         copy["latest_run_id"] = latest[0] if latest else None
         copy["latest_run_at"] = latest[1] if (latest and latest[1]) else None
-        copy.update(_flow_orchestrator_fields(copy))
+        p_info = pipeline_map.get(fid) if fid is not None else None
+        copy.update(
+            _flow_orchestrator_fields(
+                copy,
+                parent_pipeline_id=p_info[0] if p_info else None,
+                parent_uri=p_info[1] if p_info else "",
+            )
+        )
         out.append(copy)
     return out

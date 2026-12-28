@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 
 from .web_args import (
     SPECS,
@@ -761,9 +762,12 @@ def register_runs_routes(app, registry) -> None:
         show_deleted = bool(include_deleted or wt_filter)
         runs = sorted(registry.runs.values(), key=lambda r: r.created)
         retried_map: dict[int, int] = {}
+        orch_ctx: dict[int, dict[str, Any]] = {}
+        live_db_rows_by_id: dict[int, dict[str, Any]] = {}
         try:
             from . import store_sqlite as _sq
             from . import store_messages as _sm
+            from .orchestrator_attach import resolve_runs_orchestrator_context
             db = _sq.db_path()
             if msg_filter:
                 db_rows = _sm.runs_for_message(db, msg_filter, limit=200)
@@ -775,10 +779,35 @@ def register_runs_routes(app, registry) -> None:
                 )
             all_ids = [int(r.db_run_id) for r in runs if r.db_run_id] + [int(r["id"]) for r in db_rows]
             retried_map = _sq.retried_by_map(db, all_ids)
+            for dr in db_rows:
+                live_db_rows_by_id[int(dr["id"])] = dr
+            orch_rows = list(db_rows)
+            for r_obj in runs:
+                if r_obj.db_run_id:
+                    did = int(r_obj.db_run_id)
+                    if did not in live_db_rows_by_id:
+                        extra = _sq.get_run(db, did, include_deleted_worktrees=True)
+                        if isinstance(extra, dict):
+                            live_db_rows_by_id[did] = extra
+                            orch_rows.append(extra)
+            orch_ctx = resolve_runs_orchestrator_context(db, orch_rows)
         except Exception:
             db_rows = []
             retried_map = {}
+            orch_ctx = {}
+            live_db_rows_by_id = {}
         live = [_summary(r, retried_by=retried_map) for r in runs]
+        for r_obj, r_sum in zip(runs, live):
+            if r_obj.db_run_id:
+                did = int(r_obj.db_run_id)
+                dr = live_db_rows_by_id.get(did)
+                if dr is not None and r_sum.get("flow_id") is None:
+                    r_sum["flow_id"] = dr.get("flow_id")
+                oi = orch_ctx.get(did)
+                if oi:
+                    r_sum["pipeline_id"] = oi.get("pipeline_id")
+                    r_sum["notify_orchestrator_uri"] = str(oi.get("notify_orchestrator_uri") or "")
+                    r_sum["orchestrator"] = oi.get("orchestrator")
         if wt_filter:
             live = [r for r in live if r.get("worktree_ref") == wt_filter]
         if msg_filter:
@@ -797,6 +826,7 @@ def register_runs_routes(app, registry) -> None:
                 row,
                 live_running_db_ids=live_running_db_ids,
                 retried_by=retried_map,
+                orch_context=orch_ctx,
             )
             pid = summary.get("parent_run_id")
             if pid and pid in live_by_db_id:
@@ -1127,11 +1157,19 @@ def register_runs_routes(app, registry) -> None:
         if db_id:
             try:
                 from . import store_sqlite as _sq
+                from .orchestrator_attach import resolve_runs_orchestrator_context
                 db = _sq.db_path()
                 if db.exists():
-                    if _is_gmd_harness(out.get("harness_name")):
-                        db_row = _sq.get_run(db, db_id, include_deleted_worktrees=True)
-                        if isinstance(db_row, dict):
+                    db_row = _sq.get_run(db, db_id, include_deleted_worktrees=True)
+                    if isinstance(db_row, dict):
+                        if out.get("flow_id") is None:
+                            out["flow_id"] = db_row.get("flow_id")
+                        oi = resolve_runs_orchestrator_context(db, [db_row]).get(int(db_id))
+                        if oi:
+                            out["pipeline_id"] = oi.get("pipeline_id")
+                            out["notify_orchestrator_uri"] = str(oi.get("notify_orchestrator_uri") or "")
+                            out["orchestrator"] = oi.get("orchestrator")
+                        if _is_gmd_harness(out.get("harness_name")):
                             if isinstance(db_row.get("metadata"), dict):
                                 live_meta = db_row["metadata"]
                             cur_sf = str(out.get("session_file") or "")
@@ -1159,6 +1197,41 @@ def register_runs_routes(app, registry) -> None:
         out["spawned_runs"] = _spawned_runs_for(db_id, registry)
         _attach_gmd_details(out, live_meta)
         return out
+
+    @app.post("/api/orchestrator/attach")
+    async def attach_orchestrator(body: dict[str, Any]) -> dict[str, Any]:
+        """Initiate or reuse an orchestrator URI bound to the biggest owner (pipeline -> flow -> run)."""
+        from .orchestrator_attach import (
+            OrchestratorAttachError,
+            initiate_and_attach_orchestrator,
+        )
+
+        if not isinstance(body, dict):
+            raise ApiError("bad_arg", "JSON body must be an object", 400)
+        owner_type = str(body.get("owner_type") or "").strip().lower()
+        raw_owner_id = body.get("owner_id")
+        owner_id = str(raw_owner_id).strip() if raw_owner_id is not None else ""
+        harness_raw = body.get("harness")
+        harness = str(harness_raw).strip() if harness_raw is not None else None
+
+        if owner_type == "run" and owner_id:
+            # Resolve live in-memory web run IDs to their persisted db-<id> when present.
+            try:
+                live_run = registry.get(owner_id)
+                if live_run is not None and live_run.db_run_id:
+                    owner_id = f"db-{int(live_run.db_run_id)}"
+            except ApiError:
+                pass
+
+        try:
+            return await run_in_threadpool(
+                initiate_and_attach_orchestrator,
+                owner_type,
+                owner_id,
+                harness=harness,
+            )
+        except OrchestratorAttachError as exc:
+            raise ApiError(exc.code, exc.message, exc.status_code) from exc
 
     @app.get("/api/runs/{run_id}/events")
     async def events(run_id: str, request: Request) -> StreamingResponse:

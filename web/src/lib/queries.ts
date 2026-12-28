@@ -6,6 +6,7 @@ import {
   type ArtifactFilters,
   type CreatePipelineInput,
   type CreateRunInput,
+  type OrchestratorOwnerType,
   type PipelineFilters,
   type StartOrchestratorRequest,
   type WorktreeEntry,
@@ -907,6 +908,23 @@ export function useStartOrchestrator() {
       void qc.invalidateQueries({ queryKey: queryKeys.runs })
       void qc.invalidateQueries({ queryKey: ["activity"] })
       void qc.invalidateQueries({ queryKey: queryKeys.ptyList })
+    },
+  })
+}
+
+export function useAttachOrchestrator() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: {
+      owner_type: OrchestratorOwnerType
+      owner_id: string
+      harness?: string
+    }) => api.attachOrchestrator(body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["pipelines"] })
+      void qc.invalidateQueries({ queryKey: ["flows"] })
+      void qc.invalidateQueries({ queryKey: ["activity"] })
+      void qc.invalidateQueries({ queryKey: queryKeys.runs })
     },
   })
 }

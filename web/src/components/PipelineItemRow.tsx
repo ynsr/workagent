@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Link } from "react-router-dom"
 import { FlowStepper } from "@/components/FlowStepper"
+import { OrchestratorLinkButton } from "@/components/OrchestratorLinkButton"
 import { StatusLabel } from "@/components/StatusGlyph"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -14,17 +15,21 @@ import {
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip } from "@/components/ui/tooltip"
-import type { PipelineItem, PipelineStatus } from "@/lib/api"
+import type { OrchestratorMetadata, PipelineItem, PipelineStatus } from "@/lib/api"
 import { formatPipelineElapsed, pipelineStatusMeta } from "@/lib/pipelines"
 import { cn } from "@/lib/utils"
 
 const SKIPPABLE_ITEM_STATUSES = new Set(["pending", "failed", "paused"])
 const BLOCKED_RETRY_PIPELINE_STATUSES = new Set(["running", "pausing", "done", "waiting_approval"])
 const RETRYABLE_ITEM_STATUSES = new Set(["failed", "paused"])
+const ORCHESTRATOR_ITEM_STATUSES = new Set(["failed", "stopped", "cancelled"])
 
 export interface PipelineItemRowProps {
   item: PipelineItem
+  pipelineId?: string
   pipelineStatus: PipelineStatus
+  pipelineOrchestratorUri?: string
+  pipelineOrchestrator?: OrchestratorMetadata | null
   upstreamIds: string[]
   onRetry: (item: PipelineItem) => void
   onSkip: (item: PipelineItem, reason: string) => Promise<boolean>
@@ -43,7 +48,10 @@ const AUTO_FIX_BLOCKED_STATUSES = new Set([
 
 export function PipelineItemRow({
   item,
+  pipelineId,
   pipelineStatus,
+  pipelineOrchestratorUri,
+  pipelineOrchestrator,
   upstreamIds,
   onRetry,
   onSkip,
@@ -156,6 +164,29 @@ export function PipelineItemRow({
                 </Link>
               </Button>
             </Tooltip>
+          ) : null}
+
+          {ORCHESTRATOR_ITEM_STATUSES.has(item.status) ? (
+            <OrchestratorLinkButton
+              size="xs"
+              uri={pipelineOrchestratorUri}
+              orchestrator={pipelineOrchestrator}
+              ownerType={
+                item.flow_id != null
+                  ? "flow"
+                  : runId !== null
+                    ? "run"
+                    : pipelineId
+                      ? "pipeline"
+                      : undefined
+              }
+              ownerId={
+                item.flow_id ?? (runId !== null ? `db-${runId}` : (pipelineId ?? null))
+              }
+              status={item.status}
+              flowId={item.flow_id ?? undefined}
+              worktreeRef={outWorktree || undefined}
+            />
           ) : null}
 
           {canRetry ? (

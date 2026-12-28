@@ -573,6 +573,14 @@ export interface Run {
   cached_tokens?: number | null
   /** Aggregated USD cost across turns (null when unreported). */
   cost_usd?: number | null
+  /** Parent flow ID when this run is a flow step. */
+  flow_id?: number | null
+  /** Parent pipeline ID when this run (or its parent flow) belongs to a pipeline. */
+  pipeline_id?: string | null
+  /** Effective orchestrator URI (own or inherited from parent flow/pipeline). */
+  notify_orchestrator_uri?: string
+  /** Resolved orchestrator metadata for `notify_orchestrator_uri`. */
+  orchestrator?: OrchestratorMetadata | null
 }
 
 export interface RunLine {
@@ -693,6 +701,8 @@ export interface FlowRecovery {
   failed_run_id: string | null
   can_fresh_retry: boolean
 }
+export type OrchestratorOwnerType = "pipeline" | "flow" | "run"
+
 export interface OrchestratorMetadata {
   uri: string
   harness: string
@@ -702,7 +712,15 @@ export interface OrchestratorMetadata {
   resume_command: string
 }
 
-export interface FlowRow { id: number; template_label: string; worktree_ref: string; repo_snapshot: { repo?: string; launch_ref?: string; default_branch?: string; release_branch?: string; notify_orchestrator_uri?: string }; notify_orchestrator_uri?: string; orchestrator?: OrchestratorMetadata | null; status: string; current_step: number; step_results: FlowStepResult[]; effective_steps?: FlowStep[] | null; step_run_ids?: Record<string, string>; step_attempts?: Record<string, FlowStepAttempt[]>; recovery?: FlowRecovery | null; latest_run_id?: string | null; latest_run_at?: string | null; created_at: string; modified_at: string }
+export interface AttachOrchestratorResponse {
+  uri: string
+  orchestrator: OrchestratorMetadata | null
+  resolved_owner_type: OrchestratorOwnerType
+  resolved_owner_id: string
+  already_existed: boolean
+}
+
+export interface FlowRow { id: number; template_label: string; worktree_ref: string; repo_snapshot: { repo?: string; launch_ref?: string; default_branch?: string; release_branch?: string; notify_orchestrator_uri?: string }; pipeline_id?: string | null; notify_orchestrator_uri?: string; orchestrator?: OrchestratorMetadata | null; status: string; current_step: number; step_results: FlowStepResult[]; effective_steps?: FlowStep[] | null; step_run_ids?: Record<string, string>; step_attempts?: Record<string, FlowStepAttempt[]>; recovery?: FlowRecovery | null; latest_run_id?: string | null; latest_run_at?: string | null; created_at: string; modified_at: string }
 
 export interface ActivityFlowItem {
   kind: "flow"
@@ -1413,6 +1431,17 @@ export const api = {
   /** POST /api/orchestrator/start */
   startOrchestrator: (body: StartOrchestratorRequest) =>
     request<StartOrchestratorResponse>("/api/orchestrator/start", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  /** POST /api/orchestrator/attach */
+  attachOrchestrator: (body: {
+    owner_type: OrchestratorOwnerType
+    owner_id: string
+    harness?: string
+  }) =>
+    request<AttachOrchestratorResponse>("/api/orchestrator/attach", {
       method: "POST",
       body: JSON.stringify(body),
     }),

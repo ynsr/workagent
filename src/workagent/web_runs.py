@@ -802,6 +802,7 @@ def _persisted_summary(
     max_event_ids: dict[int, int] | None = None,
     live_running_db_ids: set[int] | None = None,
     retried_by: dict[int, int] | None = None,
+    orch_context: dict[int, dict[str, Any]] | None = None,
 ) -> dict:
     """Map a runs-table row to the live Run summary shape (log included)."""
     import json
@@ -953,6 +954,19 @@ def _persisted_summary(
     duration_ms = row.get("duration_ms")
     if duration_ms is None and finished is not None and created > 0:
         duration_ms = max(0, int((finished - created) * 1000))
+    orch_info: dict[str, Any] = {"pipeline_id": None, "notify_orchestrator_uri": "", "orchestrator": None}
+    if rid_val is not None:
+        rid_i = int(rid_val)
+        if orch_context is not None:
+            orch_info = orch_context.get(rid_i, orch_info)
+        else:
+            try:
+                from . import store_sqlite as _sq
+                from .orchestrator_attach import resolve_runs_orchestrator_context
+
+                orch_info = resolve_runs_orchestrator_context(_sq.db_path(), [row]).get(rid_i, orch_info)
+            except Exception:
+                pass
     return {"id": f"db-{row.get('id')}", "command": cmd,
             "args": argv, "state": state,
             "exit_code": exit_code, "truncated": bool(row.get("truncated")),
@@ -969,6 +983,9 @@ def _persisted_summary(
             "parent_run_id": (f"db-{row['parent_run_id']}"
                               if row.get("parent_run_id") is not None else None),
             "flow_id": row.get("flow_id"),
+            "pipeline_id": orch_info.get("pipeline_id"),
+            "notify_orchestrator_uri": str(orch_info.get("notify_orchestrator_uri") or ""),
+            "orchestrator": orch_info.get("orchestrator"),
             "step_index": row.get("step_index"),
             "retry_of_run_id": (f"db-{row['retry_of_run_id']}"
                                 if row.get("retry_of_run_id") is not None else None),

@@ -19,6 +19,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ActionStreamFeed } from "@/components/ActionStreamFeed"
+import { OrchestratorLinkButton } from "@/components/OrchestratorLinkButton"
 import { RunResumeActions } from "@/components/RunActions"
 import { errorText } from "@/components/StatusFeedback"
 import {
@@ -280,6 +281,20 @@ function InlineRunBody({
               <Square aria-hidden className="size-3" />
               Cancel
             </Button>
+          )}
+
+          {runDetail && (
+            <OrchestratorLinkButton
+              size="xs"
+              uri={runDetail.notify_orchestrator_uri}
+              orchestrator={runDetail.orchestrator}
+              ownerType="run"
+              ownerId={runDetail.id}
+              status={runDetail.state}
+              flowId={runDetail.flow_id ?? undefined}
+              worktreeRef={runDetail.worktree_ref ?? undefined}
+              cwd={runDetail.workdir ?? (runDetail.worktree || undefined)}
+            />
           )}
 
           {runDetail && (
@@ -605,6 +620,20 @@ function ExpandedFlowBody({
               : "No logs recorded for this step yet."}
           </pre>
           <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border/50">
+            <OrchestratorLinkButton
+              size="xs"
+              uri={
+                flow.notify_orchestrator_uri?.trim()
+                  ? flow.notify_orchestrator_uri
+                  : flow.repo_snapshot?.notify_orchestrator_uri
+              }
+              orchestrator={flow.orchestrator}
+              ownerType="flow"
+              ownerId={flow.id}
+              status={flow.status}
+              flowId={flow.id}
+              worktreeRef={flow.worktree_ref || undefined}
+            />
             {flowControls}
           </div>
         </div>
@@ -711,6 +740,34 @@ function ActivityRow({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          {isFlow ? (
+            <OrchestratorLinkButton
+              size="xs"
+              uri={
+                item.flow.notify_orchestrator_uri?.trim()
+                  ? item.flow.notify_orchestrator_uri
+                  : item.flow.repo_snapshot?.notify_orchestrator_uri
+              }
+              orchestrator={item.flow.orchestrator}
+              ownerType="flow"
+              ownerId={item.flow.id}
+              status={item.status}
+              flowId={item.flow.id}
+              worktreeRef={item.flow.worktree_ref || undefined}
+            />
+          ) : (
+            <OrchestratorLinkButton
+              size="xs"
+              uri={item.run.notify_orchestrator_uri}
+              orchestrator={item.run.orchestrator}
+              ownerType="run"
+              ownerId={item.run_id}
+              status={item.status}
+              flowId={item.run.flow_id ?? undefined}
+              worktreeRef={item.run.worktree_ref ?? undefined}
+              cwd={item.run.workdir ?? (item.run.worktree || undefined)}
+            />
+          )}
           <Badge variant={statusBadgeVariant(item.status)} className="text-[10px]">
             {item.status}
           </Badge>

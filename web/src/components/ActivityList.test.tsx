@@ -280,4 +280,70 @@ describe("ActivityList", () => {
     await user.click(screen.getByRole("button", { name: "Close activity drawer" }))
     expect(screen.queryByTestId("activity-drawer")).toBeNull()
   })
+
+  it("renders Start Orchestrator on failed flow/run rows and Open Orchestrator when attached (#424)", () => {
+    mockActivityData = {
+      active_count: 0,
+      total: 2,
+      items: [
+        {
+          kind: "flow",
+          id: "flow-99",
+          flow_id: 99,
+          status: "failed",
+          created_at: "2026-12-27T10:00:00Z",
+          updated_at: "2026-12-27T10:05:00Z",
+          sort_at: "2026-12-27T10:05:00Z",
+          worktree_ref: "wt-a",
+          repo: "workagent",
+          title: "broken-flow",
+          flow: {
+            id: 99,
+            template_label: "broken-flow",
+            worktree_ref: "wt-a",
+            repo_snapshot: { repo: "workagent" },
+            status: "failed",
+            current_step: 0,
+            step_results: [],
+            effective_steps: [{ kind: "start" }],
+            created_at: "2026-12-27T10:00:00Z",
+            modified_at: "2026-12-27T10:05:00Z",
+          },
+        },
+        {
+          kind: "run",
+          id: "db-88",
+          run_id: "db-88",
+          status: "failed",
+          created_at: "2026-12-27T10:06:00Z",
+          updated_at: "2026-12-27T10:06:00Z",
+          sort_at: "2026-12-27T10:06:00Z",
+          worktree_ref: "wt-a",
+          repo: "workagent",
+          title: "sync",
+          run: {
+            id: "db-88",
+            command: "sync",
+            args: [],
+            state: "failed",
+            exit_code: 1,
+            truncated: false,
+            created: 1766829900,
+            target: "",
+            session_file: "",
+            transcript_ready: false,
+            session_type: null,
+            worktree: "",
+            last_seq: 0,
+            notify_orchestrator_uri: "gmd://chat/https://gemini.google.com/app/attached-run",
+          },
+        },
+      ],
+    }
+
+    wrap(<ActivityList />)
+    expect(screen.getByRole("button", { name: /^Start Orchestrator$/i })).toBeInTheDocument()
+    const openLink = screen.getByRole("link", { name: /^Open Orchestrator$/i })
+    expect(openLink).toHaveAttribute("href", "https://gemini.google.com/app/attached-run")
+  })
 })
