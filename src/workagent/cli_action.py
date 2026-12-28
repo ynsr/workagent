@@ -82,25 +82,29 @@ def build_action_prompt(action: dict, entry: dict, key: str,
 
 
 def _resolve_mode(action: dict, launch: bool, terminal: bool,
-                  acp: bool = False, run_mode: str | None = None) -> str:
-    """CLI flags win, then default_options.run_mode, then preview."""
-    if sum(bool(x) for x in (launch, terminal, acp)) > 1:
-        _fail("--launch, --terminal, and --acp are mutually exclusive", EXIT_USAGE)
+                  run_mode: str | None = None,
+                  harness_name: str | None = None) -> str:
+    """CLI flags win, then default_options.run_mode, then harness default."""
+    if launch and terminal:
+        _fail("--launch and --terminal are mutually exclusive", EXIT_USAGE)
     explicit = (run_mode or "").strip().lower() if isinstance(run_mode, str) else ""
     if explicit:
-        if explicit not in ("preview", "headless", "acp", "terminal"):
+        if explicit not in ("preview", "headless", "terminal"):
             _fail(f"unknown run_mode {run_mode!r}", EXIT_USAGE)
         return explicit
-    if acp:
-        return "acp"
     if launch:
         return "headless"
     if terminal:
         return "terminal"
-    mode = ((action.get("default_options") or {}).get("run_mode") or "preview")
-    if mode not in ("preview", "headless", "acp", "terminal"):
-        _fail(f"unknown run_mode {mode!r} in default_options", EXIT_USAGE)
-    return mode
+    raw_default = ((action.get("default_options") or {}).get("run_mode") or "").strip().lower()
+    if raw_default == "acp":
+        return "headless"
+    if not raw_default:
+        from .cli_harness import default_run_mode_for_harness
+        return default_run_mode_for_harness(harness_name)
+    if raw_default not in ("preview", "headless", "terminal"):
+        _fail(f"unknown run_mode {raw_default!r} in default_options", EXIT_USAGE)
+    return raw_default
 
 
 @action_app.command("add")
@@ -291,8 +295,7 @@ def action_run(
     launch: bool = typer.Option(False, "--launch", help="Run headless (default: preview)."),
     terminal: bool = typer.Option(False, "--terminal", help="Run in OS terminal (XOR --launch)."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Harness to run (default: configured or action default)."),
-    acp: bool = typer.Option(False, "--acp", help="Run this step via ACP stdio (JSON-RPC) instead of CLI argv."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal (default: derived from --launch/--terminal/--acp)."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|terminal (default: derived from --launch/--terminal; Web AI harnesses default to headless)."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered; non-ACP harnesses pass --model through when supported)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered; non-ACP harnesses pass --effort through when supported)."),
     extra_prompt: Optional[str] = typer.Option(None, "--extra-prompt", help="Extra instructions appended to the prompt."),
@@ -338,12 +341,11 @@ def action_run(
     wt = str(entry.get("worktree", ""))
     if not worktrees.is_valid_worktree(wt):
         _fail(f"{key}: invalid worktree {wt}", EXIT_USAGE)
-    mode = _resolve_mode(action, launch, terminal, acp=acp, run_mode=run_mode)
-    no_tty = mode in ("headless", "acp")
-    use_launch = mode == "headless"
-    use_acp = mode == "acp"
-    use_terminal = mode == "terminal"
     harness_name = harness or (action.get("default_options") or {}).get("harness") or None
+    mode = _resolve_mode(action, launch, terminal, run_mode=run_mode, harness_name=harness_name)
+    no_tty = mode == "headless"
+    use_launch = mode == "headless"
+    use_terminal = mode == "terminal"
     if dry_run:
         _print_result({"label": label, "key": key, "worktree": wt,
                        "mode": mode,
@@ -371,7 +373,7 @@ def action_run(
             from . import cli_harness as _h
             _h.record_headless_attempt(
                 key, "action",
-                [label, key] if mode == "preview" else [label, key] + (["--acp"] if mode == "acp" else ["--launch"]),
+                [label, key] if mode == "preview" else [label, key, "--launch"],
                 f"harness command: skipped: {e.reason}",
                 exit_code=10 if mode != "preview" else 0,
                 harness_name=harness_name or "",
@@ -384,7 +386,7 @@ def action_run(
             from . import cli_harness as _h
             _h.record_headless_attempt(
                 key, "action",
-                [label, key] if mode == "preview" else [label, key] + (["--acp"] if mode == "acp" else ["--launch"]),
+                [label, key] if mode == "preview" else [label, key, "--launch"],
                 f"harness command: pre-execution failed: {e}",
                 exit_code=1, harness_name=harness_name or "",
                 metadata={"action": label, "mode": mode})
@@ -398,13 +400,13 @@ def action_run(
         from . import cli_harness as _h
         _h.record_headless_attempt(
             key, "action",
-            [label, key] if mode == "preview" else [label, key] + (["--acp"] if mode == "acp" else ["--launch"]),
+            [label, key] if mode == "preview" else [label, key, "--launch"],
             "harness command: skipped: empty prompt",
             exit_code=0 if mode == "preview" else 10,
             harness_name=harness_name or "",
             metadata={"action": label, "mode": mode})
     else:
-        if mode in ("headless", "acp"):
+        if mode == "headless":
             _guard_harness(key, wt)
         harness_name = harness_name or store.default_harness()
         prompt = build_action_prompt(action, entry, key, links)
@@ -417,7 +419,7 @@ def action_run(
                      no_tty, use_launch, {"command": "action"}, json_output, run_key=key,
                      session_file=session_file if isinstance(session_file, str) else None,
                      terminal=use_terminal, env_file=env_file,
-                     acp=use_acp, run_mode=run_mode, model=model, effort=effort)
+                     run_mode=mode, model=model, effort=effort)
         if mode in ("preview", "terminal"):
             # Preview/terminal never run post (which gates on harness
             # success): preview prints no command side effects and terminal

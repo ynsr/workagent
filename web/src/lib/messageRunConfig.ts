@@ -69,13 +69,13 @@ export function buildActionUpsertArgs(editingLabel: string | null, f: ActionUpse
   ]
 }
 
-const RUN_MODES = ["preview", "headless", "acp", "terminal"] as const
+const RUN_MODES = ["headless", "terminal"] as const
 
-/** Row's default run mode (default_options.run_mode, preview fallback). */
+/** Row's default run mode (default_options.run_mode; coerces legacy preview/acp to headless). */
 export function actionRunModeOf(row: { default_options?: unknown }): string {
   const opts = row.default_options
   const m = opts && typeof opts === "object" ? (opts as Record<string, unknown>).run_mode : undefined
-  return typeof m === "string" && (RUN_MODES as readonly string[]).includes(m) ? m : "preview"
+  return typeof m === "string" && (RUN_MODES as readonly string[]).includes(m) ? m : "headless"
 }
 
 /** Row's default AI harness (default_options.harness, "" when unset). */
@@ -228,9 +228,8 @@ export function buildImmediateFlowArgs(label: string, messageId: string, worktre
 /** CLI argv (after `command: "action"`) for a worktree-scope immediate run. */
 export function buildImmediateActionArgs(label: string, ref: string, runMode: string, harness = "", model = "", effort = ""): string[] {
   const args = ["run", label, ref]
-  if (runMode === "headless") args.push("--launch")
-  else if (runMode === "terminal") args.push("--terminal")
-  else if (runMode === "acp") args.push("--acp")
+  if (runMode === "terminal") args.push("--terminal")
+  else args.push("--launch")
   const h = harness.trim()
   if (h) args.push("--harness", h)
   const m = model.trim()

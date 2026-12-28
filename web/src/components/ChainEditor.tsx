@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from "react"
+import { Fragment, useEffect, useRef, useState } from "react"
 import { arrayMove } from "@dnd-kit/sortable"
 import { ChevronDown, GripVertical, Plus, Trash2 } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
@@ -17,7 +17,8 @@ import {
 } from "@/lib/flowExecution"
 import { cn } from "@/lib/utils"
 import type { ConfigInfo, FlowStep } from "@/lib/api"
-import { isAcpSupported, resolveEffectiveHarness } from "@/lib/harness"
+import { isBareTerminalSupported } from "@/lib/harness"
+import { coerceRunMode } from "@/lib/launchConfig"
 import { useConfig, useRepos } from "@/lib/queries"
 
 export const STEP_KINDS = [
@@ -108,7 +109,7 @@ function formatFlowDefaultHint(flowDefaults?: FlowDefaults): string | undefined 
  * before the first cleanup. */
 export function validateChain(
   steps: FlowStep[],
-  opts?: { flowDefaults?: FlowDefaults; cfg?: ConfigInfo },
+  _opts?: { flowDefaults?: FlowDefaults; cfg?: ConfigInfo },
 ): string[] {
   const errors: string[] = []
   if (steps.length === 0) {
@@ -220,18 +221,6 @@ export function validateChain(
     if (step.kind === "cleanup" && /hard_delete|hard-delete|no_squash|no-squash/.test(cfg)) {
       errors.push(`Step ${i + 1}: cleanup is fixed to squash + soft-delete — hard-delete/no-squash overrides are rejected.`)
     }
-    if (opts?.cfg) {
-      const stepCfg = step.config ?? {}
-      const rm = typeof stepCfg.run_mode === "string" ? stepCfg.run_mode.trim().toLowerCase() : ""
-      if (rm === "acp") {
-        const useFlowDef = isStepFlowDefault(stepCfg)
-        const rawHarness = typeof stepCfg.harness === "string" ? stepCfg.harness : ""
-        const effH = useFlowDef ? (opts.flowDefaults?.harness ?? "") : rawHarness
-        if (!isAcpSupported(opts.cfg, effH)) {
-          errors.push(`Step ${i + 1}: harness '${resolveEffectiveHarness(opts.cfg, effH)}' does not support ACP run mode.`)
-        }
-      }
-    }
     const mode = effectiveExecutionMode(step)
     if (!(EXECUTION_MODES as readonly string[]).includes(mode)) {
       errors.push(`Step ${i + 1}: invalid execution mode ${JSON.stringify(mode)} (expected sequential | parallel).`)
@@ -301,7 +290,7 @@ function StepConfigForm({
   flowDefaults?: FlowDefaults
 }) {
   const [advanced, setAdvanced] = useState(false)
-  const hintRunMode = typeof hints?.run_mode === "string" ? String(hints.run_mode) : "headless"
+  const hintRunMode = coerceRunMode(hints?.run_mode)
   const runMode = typeof config.run_mode === "string" ? config.run_mode : hintRunMode
   const flags = typeof config["extra-flags"] === "string" ? String(config["extra-flags"]) : ""
   const hintFlags = typeof hints?.["extra-flags"] === "string" ? String(hints["extra-flags"]) : ""
@@ -354,6 +343,18 @@ function StepConfigForm({
     kind === "fix_ci"
   const harness = typeof config.harness === "string" ? config.harness : ""
   const hintHarness = typeof hints?.harness === "string" ? hints.harness : ""
+  const rawRunMode = typeof config.run_mode === "string" ? config.run_mode.trim().toLowerCase() : ""
+  const effHarnessForRunMode = isStepFlowDefault(config) ? (flowDefaults?.harness ?? "") : (harness || hintHarness)
+  const bareTerminalSupported = isBareTerminalSupported(cfg, effHarnessForRunMode)
+  useEffect(() => {
+    if (!rawRunMode) return
+    if (rawRunMode === "acp" || rawRunMode === "preview" || (rawRunMode === "terminal" && !bareTerminalSupported)) {
+      const next = { ...config }
+      if (hints && hintRunMode === "headless") delete next.run_mode
+      else next.run_mode = "headless"
+      onChange(next)
+    }
+  }, [rawRunMode, bareTerminalSupported, config, hints, hintRunMode, onChange])
   const releaseChecks = typeof config.checks === "string"
     ? config.checks
     : (typeof hints?.checks === "string" ? hints.checks : "local")
@@ -843,12 +844,11 @@ function StepConfigForm({
                 delete next.harness
                 delete next.model
                 delete next.effort
-                if (
-                  typeof next.run_mode === "string"
-                  && next.run_mode.trim().toLowerCase() === "acp"
-                  && !isAcpSupported(cfg, flowDefaults?.harness ?? "")
-                ) {
-                  next.run_mode = "headless"
+                if (typeof next.run_mode === "string") {
+                  const rm = next.run_mode.trim().toLowerCase()
+                  if (rm === "acp" || rm === "preview" || (rm === "terminal" && !isBareTerminalSupported(cfg, flowDefaults?.harness ?? ""))) {
+                    next.run_mode = "headless"
+                  }
                 }
                 onChange(next)
               }}
@@ -866,12 +866,11 @@ function StepConfigForm({
                 }
                 delete next.model
                 delete next.effort
-                if (
-                  typeof next.run_mode === "string"
-                  && next.run_mode.trim().toLowerCase() === "acp"
-                  && !isAcpSupported(cfg, v)
-                ) {
-                  next.run_mode = "headless"
+                if (typeof next.run_mode === "string") {
+                  const rm = next.run_mode.trim().toLowerCase()
+                  if (rm === "acp" || rm === "preview" || (rm === "terminal" && !isBareTerminalSupported(cfg, v))) {
+                    next.run_mode = "headless"
+                  }
                 }
                 onChange(next)
               }}
@@ -933,22 +932,18 @@ function StepConfigForm({
             <div className="grid gap-1.5">
               <Label htmlFor={`${idPrefix}-run-mode`}>Run mode{hints ? ` (template: ${hintRunMode})` : ""}</Label>
               {(() => {
-                const useFlowDefault = isStepFlowDefault(config)
-                const effHarness = useFlowDefault ? (flowDefaults?.harness ?? "") : (harness || hintHarness)
-                const acpSupported = isAcpSupported(cfg, effHarness)
+                const effectiveRunMode = runMode === "terminal" && bareTerminalSupported ? "terminal" : "headless"
                 return (
                   <select
                     id={`${idPrefix}-run-mode`}
-                    value={runMode}
+                    value={effectiveRunMode}
                     onChange={(e) => patch("run_mode", e.target.value)}
                     className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring"
                   >
                     <option value="headless">headless</option>
-                    <option value="preview">preview</option>
-                    <option value="acp" disabled={!acpSupported}>
-                      {acpSupported ? "acp" : "acp (unsupported)"}
+                    <option value="terminal" disabled={!bareTerminalSupported}>
+                      {bareTerminalSupported ? "terminal" : "terminal (unsupported)"}
                     </option>
-                    <option value="terminal">terminal</option>
                   </select>
                 )
               })()}

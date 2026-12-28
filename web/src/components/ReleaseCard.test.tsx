@@ -101,7 +101,7 @@ describe("FixDefaultDialog harness", () => {
 
     expect(mutateAsync).toHaveBeenCalledWith({
       command: "release",
-      args: ["fix-default", "proj", "--action", "both", "--run-mode", "preview", "--harness", "omp"],
+      args: ["fix-default", "proj", "--action", "both", "--run-mode", "headless", "--harness", "omp"],
       confirm: true,
     })
   })
@@ -328,7 +328,7 @@ describe("ReleaseRow Fix CI button", () => {
 
     expect(mutateAsync).toHaveBeenCalledWith({
       command: "release",
-      args: ["fix-default", "ap-ipg", "--action", "ci", "--run-mode", "preview"],
+      args: ["fix-default", "ap-ipg", "--action", "ci", "--run-mode", "headless"],
       confirm: true,
     })
   })

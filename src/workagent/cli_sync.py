@@ -39,8 +39,7 @@ def sync_cmd(
     merge: bool = typer.Option(False, "-m", "--merge", help="Merge locally in the worktree instead of the default remote rebase. The branch is pushed to origin afterwards."),
     rebase: bool = typer.Option(False, "--rebase", help="Rebase via remote host (default). Mutually exclusive with -m/--merge."),
     harness: Optional[str] = typer.Option(None, "--harness", help="On unresolvable conflicts, launch the coding harness in the worktree."),
-    acp: bool = typer.Option(False, "--acp", help="Run this step via ACP stdio (JSON-RPC) instead of CLI argv."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal (default: derived from --launch/--terminal/--acp)."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|terminal."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered; non-ACP harnesses pass --model through when supported)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered; non-ACP harnesses pass --effort through when supported)."),
     yes: bool = typer.Option(False, "--yes", "--force", "-y", help="Skip confirmations."),
@@ -106,7 +105,7 @@ def sync_cmd(
                                  harness=harness, yes=yes,
                                  dry_run=dry_run, json_output=json_output,
                                  session_file=session_file, extra_prompt=extra_prompt,
-                                 env_file=env_file, acp=acp, run_mode=run_mode,
+                                 env_file=env_file, run_mode=run_mode,
                                  model=model, effort=effort))
     if json_output:
         out = results[0] if len(results) == 1 and ref else results
@@ -392,15 +391,14 @@ def _handle_merge_conflict(key: str, wt: str, branch: str, db: str,
         prompt = _sync_conflict_prompt(branch, db, conflicts, merge=merge,
                                        extra_prompt=extra_prompt,
                                        harness=selected_harness)
-        use_acp = bool(acp or (run_mode or "").strip().lower() == "acp")
         _cli._guard_harness(key, wt)
         try:
             _cli._run_harness(selected_harness, prompt, wt, wt,
                          no_tty=bool(yes),
-                         launch=not use_acp,
+                         launch=True,
                          result=result, json_output=json_output, run_key=key,
                          session_file=session_file, env_file=env_file,
-                         acp=use_acp, run_mode=run_mode, model=model, effort=effort)
+                         run_mode=run_mode, model=model, effort=effort)
         except HarnessError as e:
             if not e.failure_phase:
                 raise HarnessError(str(e), exit_code=e.exit_code,

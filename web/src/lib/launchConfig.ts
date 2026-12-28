@@ -118,9 +118,8 @@ export const INITIAL: LaunchForm = {
   repo: "",
   depth: "7",
   base: "",
-  // Issue #24: Start/Review launches default to printing the harness
-  // command for manual execution (Preview); running is opt-in per run mode.
-  runMode: "preview",
+  // Issue #412: Web UI hides Preview and ACP and defaults to Headless.
+  runMode: "headless",
   startAction: "implement",
   reviewAction: "review",
   fixComments: false,
@@ -163,19 +162,20 @@ export function adhocArgs(form: Pick<LaunchForm, "adhocPrompt" | "extraPrompt"> 
   const e = (form.effort ?? "").trim()
   return [`--prompt=${prompt}`, ...(m ? ["--model", m] : []), ...(e ? ["--effort", e] : []), ...extraPromptArgs(form)]
 }
-/** CLI args for the selected run mode (Preview emits none: no -p flag). */
+/** Coerce any legacy/unknown run mode (including "preview" or "acp") to "headless". */
+export function coerceRunMode(raw: unknown): RunMode {
+  return raw === "terminal" ? "terminal" : "headless"
+}
+
+/** CLI args for the selected run mode. */
 export function runModeArgs(mode: RunMode): string[] {
-  if (mode === "headless") return ["--launch"]
   if (mode === "terminal") return ["--terminal"]
-  if (mode === "acp") return ["--acp"]
-  return []
+  return ["--launch"]
 }
 
 /** Options for the run-mode segmented control (Launch + StartDialog). */
 export const RUN_MODE_OPTIONS: readonly { value: RunMode; label: string; hint: string }[] = [
-  { value: "preview", label: "Preview", hint: "print the harness command (no -p flag), don't run" },
   { value: "headless", label: "Headless", hint: "--launch — run now with auto-approve (--no-tty)" },
-  { value: "acp", label: "ACP", hint: "--acp — stream structured ACP events to the Run page" },
   { value: "terminal", label: "In terminal", hint: "--terminal — open the command in the OS terminal" },
 ]
 
@@ -193,5 +193,5 @@ export function isPrShaped(ref: string): boolean {
   return /\/pull\/\d+\/*$/.test(t) || /\/-\/merge_requests\/\d+\/*$/.test(t) || /^[^/\s]+\/[^/\s#]+#\d+$/.test(t)
 }
 
-export type RunMode = "preview" | "headless" | "acp" | "terminal"
+export type RunMode = "headless" | "terminal"
 

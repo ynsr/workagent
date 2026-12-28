@@ -47,7 +47,7 @@ def test_orchestrate_dry_run_json(isolated_config, tmp_path):
     assert res.exit_code == 0, res.output
     data = json.loads(res.stdout)
     assert data["command"] == "orchestrate"
-    assert data["mode"] == "acp"
+    assert data["mode"] == "headless"
     assert data["repos"] == ["repo-a"]
     assert data["dry_run"] is True
     assert data["prompt_chars"] > 0
@@ -72,11 +72,12 @@ def test_orchestrate_launches_acp_and_propagates_parent_run_id(isolated_config, 
             return []
 
         def command_argv(self, prompt, no_tty, extra_args=None, model=None, effort=None):
-            return ["omp", "--acp"]
+            return ["omp", "-p"]
 
-        def launch_acp(self, prompt, workdir, **kwargs):
+        def launch(self, prompt, workdir, no_tty, extra_args=None, **kwargs):
             seen["prompt"] = prompt
             seen["workdir"] = workdir
+            seen["no_tty"] = no_tty
             seen["parent_env"] = os.environ.get("WORKAGENT_PARENT_RUN_ID")
             seen["model"] = kwargs.get("model")
             seen["effort"] = kwargs.get("effort")

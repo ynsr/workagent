@@ -122,8 +122,7 @@ def cleanup(
     harness: Optional[str] = typer.Option(None, "--harness", help="AI harness for recovery runs."),
     model: Optional[str] = typer.Option(None, "--model", help="Model override for recovery runs."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort override for recovery runs."),
-    acp: bool = typer.Option(False, "--acp", help="Run recovery harness over ACP."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Recovery run mode: headless or acp."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Recovery run mode: headless."),
     env_file: Optional[str] = typer.Option(None, "--env-file", help="Env file for recovery harness runs."),
     extra_prompt: Optional[str] = typer.Option(None, "--extra-prompt", help="Extra instructions for recovery prompts."),
 ) -> None:
@@ -172,11 +171,9 @@ def cleanup(
         ci_timeout_s = _parse_dur(ci_timeout or "15m")
     except Exception as e:
         _fail(f"invalid --ci-timeout {ci_timeout!r}: {e}", EXIT_USAGE)
-    if run_mode is not None and run_mode not in ("headless", "acp"):
-        _fail(f"invalid --run-mode {run_mode!r}: expected 'headless' or 'acp'.", EXIT_USAGE)
-    if acp and run_mode == "headless":
-        _fail("--acp cannot be combined with --run-mode headless.", EXIT_USAGE)
-    effective_run_mode = "acp" if (acp or run_mode == "acp") else "headless"
+    if run_mode is not None and run_mode != "headless":
+        _fail(f"invalid --run-mode {run_mode!r}: expected 'headless'.", EXIT_USAGE)
+    effective_run_mode = "headless"
     if merge_only and not ref:
         _fail("--merge-only takes a ref (per-worktree merge, no teardown).", EXIT_USAGE)
     if not ref and not merged and not released and not merge_only:

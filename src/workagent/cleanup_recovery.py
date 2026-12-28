@@ -134,7 +134,7 @@ def _default_harness_invoke(key: str, entry: dict, cfg: RecoveryConfig, prompt: 
     repo = str(entry.get("repo", wt) or wt)
     branch = str(entry.get("branch", "") or "")
     _guard_harness(key, wt)
-    mode = "acp" if cfg.run_mode == "acp" else "headless"
+    mode = "headless"
     try:
         _run_harness(
             cfg.harness or store.default_harness(),
@@ -142,7 +142,7 @@ def _default_harness_invoke(key: str, entry: dict, cfg: RecoveryConfig, prompt: 
             wt,
             repo,
             True,
-            mode == "headless",
+            True,
             {
                 "command": "cleanup",
                 "key": key,
@@ -152,7 +152,6 @@ def _default_harness_invoke(key: str, entry: dict, cfg: RecoveryConfig, prompt: 
             cfg.json_output,
             run_key=key,
             env_file=cfg.env_file,
-            acp=(mode == "acp"),
             run_mode=mode,
             model=cfg.model,
             effort=cfg.effort,
@@ -319,7 +318,7 @@ def run_merge_with_autosync(
     _sync = sync_fn or (lambda ep: _cs._sync_one(
         key, dict(entry), merge=False, harness=cfg.harness, yes=True,
         dry_run=False, json_output=False, extra_prompt=ep, env_file=cfg.env_file,
-        acp=(cfg.run_mode == "acp"), run_mode=cfg.run_mode,
+        run_mode="headless",
         model=cfg.model, effort=cfg.effort,
     ))
     _settle = settle_fn or (lambda: wait_post_push_settle(

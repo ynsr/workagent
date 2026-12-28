@@ -132,8 +132,7 @@ def start(
     depth: int = typer.Option(7, "--depth", help="Clone depth for repo URLs."),
     base: Optional[str] = typer.Option(None, "--base", autocompletion=_complete_branches, help="Base branch (default: repo default). A non-default branch runs on that branch instead of creating a new one."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Harness to run (default: configured)."),
-    acp: bool = typer.Option(False, "--acp", help="Run this step via ACP stdio (JSON-RPC) instead of CLI argv."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal (default: derived from --launch/--terminal/--acp)."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|terminal (default: derived from --launch/--terminal; Web AI harnesses default to headless)."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered; non-ACP harnesses pass --model through when supported)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered; non-ACP harnesses pass --effort through when supported)."),
     no_tty: bool = typer.Option(False, "--no-tty", help="Run harness non-interactively (auto commit/push/MR prompt suffix)."),
@@ -195,7 +194,7 @@ def start(
             return _start_from_pr(ref, parsed, repo, depth, harness, no_tty,
                                   launch, dry_run, yes, json_output,
                                   session_file, extra_prompt, terminal=terminal,
-                                  env_file=env_file, acp=acp, run_mode=run_mode,
+                                  env_file=env_file, run_mode=run_mode,
                                   model=model, effort=effort,
                                   register_only=register_only is True)
         bare = refs.issue_key(parsed)
@@ -266,9 +265,9 @@ def start(
         _launch_in_worktree(key, existing, harness, no_tty, launch,
                             session_file, json_output, extra_prompt,
                             terminal=terminal, env_file=env_file, plan=plan,
-                            acp=acp, run_mode=run_mode, model=model, effort=effort)
+                            run_mode=run_mode, model=model, effort=effort)
         if _reuse_ref:
-            _start_post_status(_reuse_ref, launch, terminal, no_status, no_review, acp=acp, run_mode=run_mode)
+            _start_post_status(_reuse_ref, launch, terminal, no_status, no_review, run_mode=run_mode, harness=harness)
         return
     r, detected_default, tid, outcome = trackers.resolve_repo_for_ref(
         parsed, repo, Path.cwd(), depth=depth,
@@ -385,14 +384,15 @@ def start(
     if issue.get("title"):
         result["issue_title"] = str(issue["title"])
     prompt = append_extra_prompt(prompt, extra_prompt)
-    if is_exec_mode(launch, acp, run_mode):
+    if is_exec_mode(launch, False, run_mode, harness=harness_name, terminal=terminal):
         _guard_harness(key, worktree)
     _run_harness(harness_name, prompt, worktree, str(r), no_tty, launch,
                  result, json_output, run_key=key, session_file=session_file,
                  terminal=terminal, env_file=env_file,
-                 acp=acp, run_mode=run_mode, model=model, effort=effort)
+                 run_mode=run_mode, model=model, effort=effort)
     _start_post_status(link_url or ref, launch, terminal, no_status, no_review,
-                       pr_url=_discover_branch_pr(str(r), branch), acp=acp, run_mode=run_mode)
+                       pr_url=_discover_branch_pr(str(r), branch), run_mode=run_mode,
+                       harness=harness_name)
 
 
 def _discover_branch_pr(repo: str, branch: str) -> str:
@@ -417,13 +417,14 @@ def _discover_branch_pr(repo: str, branch: str) -> str:
 
 def _start_post_status(issue_ref: str, launch: bool, terminal: bool,
                        no_status: bool, no_review: bool, pr_url: str = "",
-                       acp: bool = False, run_mode: "str | None" = None) -> None:
+                       acp: bool = False, run_mode: "str | None" = None,
+                       harness: "str | None" = None) -> None:
     """Post-start transition after headless harness success (best effort).
 
     Done-branch: `code review` when a PR/MR exists (or one is expected via
     no_review=False), else `done`. Opt-out via --no-status.
     """
-    if no_status or not is_exec_mode(launch, acp, run_mode) or terminal:
+    if no_status or not is_exec_mode(launch, acp, run_mode, harness=harness, terminal=terminal) or terminal:
         return
     from . import issue_status as _st
     if no_review:
@@ -547,7 +548,7 @@ def _start_from_pr(ref: str, parsed: dict, repo: str | None, depth: int,
                                       harness=harness_name, pr_url=pr_url,
                                       pr_title=str(info.get("title", "") or ""))
     prompt = append_extra_prompt(prompt, extra_prompt)
-    if is_exec_mode(launch, acp, run_mode):
+    if is_exec_mode(launch, acp, run_mode, harness=harness_name, terminal=terminal):
         _guard_harness(key, worktree)
     _run_harness(harness_name, prompt, worktree, str(repo_dir), no_tty,
                  launch, result, json_output, run_key=key,

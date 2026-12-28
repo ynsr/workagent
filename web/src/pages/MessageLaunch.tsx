@@ -36,7 +36,7 @@ function messageScoped<T extends { category?: string }>(rows: T[]): T[] {
 const CONFIRM_COPY: Record<MessageLaunchMode, { title: string; description: string }> = {
   adhoc: {
     title: "Launch custom prompt",
-    description: "The agent runs now with auto-approve — headless (--launch), ACP (--acp), or in an OS terminal (--terminal). The server appends --yes.",
+    description: "The agent runs now with auto-approve — headless (--launch) or in an OS terminal (--terminal). The server appends --yes.",
   },
   validate: {
     title: "Launch verify & file Jira",

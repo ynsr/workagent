@@ -188,7 +188,11 @@ export function specToBuilder(raw: Record<string, unknown>): BuilderState {
           ref: asStr(it.ref),
           depends_on: deps,
           depends_on_explicit: hasExplicitDeps && (it.depends_on as unknown[]).length === 0 ? true : undefined,
-          run_mode: asStr(it.run_mode),
+          run_mode: (() => {
+            const rawMode = asStr(it.run_mode)
+            if (rawMode === "acp" || rawMode === "preview") return "headless"
+            return rawMode
+          })(),
           extra_prompt: asStr(it.extra_prompt),
           extra_fields: Object.keys(extraFields).length > 0 ? extraFields : undefined,
         }

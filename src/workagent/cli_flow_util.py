@@ -9,7 +9,7 @@ import shlex
 
 
 #: run_mode values the wizard emits → backend manual-mode flags.
-_RUN_MODES = ("preview", "dry_run", "terminal", "acp")
+_RUN_MODES = ("preview", "dry_run", "terminal")
 
 
 def _coerce(value: str) -> object:
@@ -28,7 +28,6 @@ START_FLAGS = (("repo", "--repo", "str"),
                ("depth", "--depth", "str"),
                ("base", "--base", "str"),
                ("harness", "--harness", "str"),
-               ("acp", "--acp", "bool"),
                ("model", "--model", "str"),
                ("effort", "--effort", "str"),
                ("no_tty", "--no-tty", "bool"),
@@ -43,7 +42,6 @@ START_FLAGS = (("repo", "--repo", "str"),
 REVIEW_FLAGS = (("repo", "--repo", "str"),
                 ("depth", "--depth", "str"),
                 ("harness", "--harness", "str"),
-                ("acp", "--acp", "bool"),
                 ("model", "--model", "str"),
                 ("effort", "--effort", "str"),
                 ("no_tty", "--no-tty", "bool"),
@@ -58,7 +56,6 @@ REVIEW_FLAGS = (("repo", "--repo", "str"),
 SYNC_FLAGS = (("merge", "--merge", "bool"),
               ("rebase", "--rebase", "bool"),
               ("harness", "--harness", "str"),
-              ("acp", "--acp", "bool"),
               ("model", "--model", "str"),
               ("effort", "--effort", "str"),
               ("session_file", "--session-file", "str"),
@@ -67,7 +64,6 @@ SYNC_FLAGS = (("merge", "--merge", "bool"),
 
 #: custom-action config keys for the terminal/manual handoff.
 ACTION_FLAGS = (("harness", "--harness", "str"),
-                ("acp", "--acp", "bool"),
                 ("model", "--model", "str"),
                 ("effort", "--effort", "str"),
                 ("extra_prompt", "--extra-prompt", "str"),
@@ -77,7 +73,6 @@ ACTION_FLAGS = (("harness", "--harness", "str"),
 #: prodtest-plan step config keys for the terminal/manual handoff.
 PRODTEST_PLAN_FLAGS = (("update", "--update", "bool"),
                        ("harness", "--harness", "str"),
-                       ("acp", "--acp", "bool"),
                        ("model", "--model", "str"),
                        ("effort", "--effort", "str"),
                        ("session_file", "--session-file", "str"),
@@ -89,7 +84,6 @@ PRODTEST_RUN_FLAGS = (("fix_mode", "--fix-mode", "str"),
                       ("deploy_timeout", "--deploy-timeout", "str"),
                       ("skip_version_gate", "--skip-version-gate", "bool"),
                       ("harness", "--harness", "str"),
-                      ("acp", "--acp", "bool"),
                       ("model", "--model", "str"),
                       ("effort", "--effort", "str"),
                       ("session_file", "--session-file", "str"),
@@ -99,7 +93,6 @@ PRODTEST_RUN_FLAGS = (("fix_mode", "--fix-mode", "str"),
 #: fix-ci step config keys for the terminal/manual handoff.
 FIX_CI_FLAGS = (("ci_timeout", "--ci-timeout", "str"),
                 ("harness", "--harness", "str"),
-                ("acp", "--acp", "bool"),
                 ("model", "--model", "str"),
                 ("effort", "--effort", "str"),
                 ("session_file", "--session-file", "str"),
@@ -120,7 +113,6 @@ CLEANUP_FLAGS = (("merge_only", "--merge-only", "bool"),
                  ("harness", "--harness", "str"),
                  ("model", "--model", "str"),
                  ("effort", "--effort", "str"),
-                 ("acp", "--acp", "bool"),
                  ("run_mode", "--run-mode", "str"),
                  ("env_file", "--env-file", "str"),
                  ("extra_prompt", "--extra-prompt", "str"))
@@ -131,7 +123,6 @@ RELEASE_FLAGS = (("checks", "--checks", "str"),
                  ("pre_release_timeout", "--pre-release-timeout", "str"),
                  ("ci_timeout", "--ci-timeout", "str"),
                  ("env_file", "--env-file", "str"),
-                 ("acp", "--acp", "bool"),
                  ("model", "--model", "str"),
                  ("effort", "--effort", "str"),
                  ("no_status", "--no-status", "bool"))
@@ -223,6 +214,7 @@ def normalize_config(config: object) -> dict:
     if not isinstance(config, dict):
         return {}
     out = dict(config)
+    out.pop("acp", None)
     mode = out.pop("run_mode", None)
     if isinstance(mode, str) and mode:
         for m in _RUN_MODES:
@@ -231,9 +223,7 @@ def normalize_config(config: object) -> dict:
             out["preview" if mode == "preview" else "dry_run"] = True
         elif mode == "terminal":
             out["terminal"] = True
-        elif mode == "acp":
-            out["acp"] = True
-        # "headless" (or unknown): manual flags already stripped above.
+        # "headless" / legacy "acp" (or unknown): manual flags already stripped above.
     raw_flags = out.pop("extra-flags", None)
     if raw_flags is None:
         raw_flags = out.pop("extra_flags", None)

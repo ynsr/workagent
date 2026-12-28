@@ -34,8 +34,7 @@ def prodtest_run(
     yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompts."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Harness to run (default: configured)."),
-    acp: bool = typer.Option(False, "--acp", help="Run this step via ACP stdio (JSON-RPC) instead of CLI argv."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal (default: derived from --launch/--terminal/--acp)."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|terminal (default: derived from --launch/--terminal; Web AI harnesses default to headless)."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered; non-ACP harnesses pass --model through when supported)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered; non-ACP harnesses pass --effort through when supported)."),
     env_file: Optional[str] = typer.Option(None, "--env-file", help="Shell script sourced before harness commands."),
@@ -71,7 +70,6 @@ def prodtest_run(
             dry_run=dry_run,
             json_output=json_output,
             harness=harness,
-            acp=acp,
             run_mode=run_mode,
             model=model,
             effort=effort,
@@ -93,7 +91,7 @@ def prodtest_run(
     _run_one(ref, fix_mode, skip_version_gate, run_dir, launch, terminal,
              no_tty, dry_run, yes, json_output, harness, env_file,
              extra_prompt, session_file,
-             acp=acp, run_mode=run_mode, model=model, effort=effort)
+             run_mode=run_mode, model=model, effort=effort)
 
 
 def _prodtest_eligibility(links: dict) -> tuple[list[tuple[str, dict, str, Path | None]], list[dict]]:

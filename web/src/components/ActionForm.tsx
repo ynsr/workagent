@@ -12,7 +12,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useConfig, useCreateRun } from "@/lib/queries"
-import { getHarnessInfo, isAcpSupported, resolveEffectiveHarness } from "@/lib/harness"
+import { getHarnessInfo, isBareTerminalSupported, resolveEffectiveHarness } from "@/lib/harness"
+import { coerceRunMode } from "@/lib/launchConfig"
 import { ACTION_PRESETS } from "@/lib/actionPresets"
 import {
   ROW_CATEGORIES,
@@ -27,7 +28,7 @@ import {
 } from "@/lib/messageRunConfig"
 import type { ActionRow } from "@/lib/api"
 
-const RUN_MODES = ["preview", "headless", "acp", "terminal"] as const
+const RUN_MODES = ["headless", "terminal"] as const
 
 function slug(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").replace(/_{2,}/g, "_")
@@ -52,7 +53,7 @@ export function ActionFormCard({ editing, onDone, onCancel, usedIcons }: {
   const [prompt, setPrompt] = useState(editing?.prompt ?? "")
   const [pre, setPre] = useState(editing?.pre_execution ?? "")
   const [post, setPost] = useState(editing?.post_execution ?? "")
-  const [mode, setMode] = useState<string>(editing ? actionRunModeOf(editing) : "preview")
+  const [mode, setMode] = useState<string>(editing ? actionRunModeOf(editing) : "headless")
   const [harness, setHarness] = useState<string>(editing ? actionHarnessOf(editing) : "")
   const [model, setModel] = useState<string>(editing ? actionModelOf(editing) : "")
   const [effort, setEffort] = useState<string>(editing ? actionEffortOf(editing) : "")
@@ -60,13 +61,13 @@ export function ActionFormCard({ editing, onDone, onCancel, usedIcons }: {
     (editing?.category as RowCategory | undefined) ?? "worktree",
   )
   const { data: cfg } = useConfig()
-  const acpSupported = isAcpSupported(cfg, harness)
+  const bareTerminalSupported = isBareTerminalSupported(cfg, harness)
   const harnessLabel = getHarnessInfo(cfg, harness)?.label ?? resolveEffectiveHarness(cfg, harness)
   useEffect(() => {
-    if (!acpSupported && mode === "acp") {
+    if (!bareTerminalSupported && mode === "terminal") {
       setMode("headless")
     }
-  }, [acpSupported, mode])
+  }, [bareTerminalSupported, mode])
   const [runImmediately, setRunImmediately] = useState(
     editing ? isRunImmediateAction(editing) : false,
   )
@@ -93,7 +94,7 @@ export function ActionFormCard({ editing, onDone, onCancel, usedIcons }: {
     setPrompt(preset.prompt)
     setPre(preset.pre_execution)
     setPost(preset.post_execution)
-    setMode(preset.run_mode)
+    setMode(coerceRunMode(preset.run_mode))
   }
 
   async function handleSave() {
@@ -210,12 +211,10 @@ export function ActionFormCard({ editing, onDone, onCancel, usedIcons }: {
           idPrefix="action-mode"
           label="Default run mode"
           options={[
-            { value: "preview", label: "Preview", hint: "Print the harness command without running" },
             { value: "headless", label: "Headless", hint: "Run the agent now with auto-approve" },
-            { value: "acp", label: "ACP", hint: "Stream structured ACP events to the Run page", disabled: !acpSupported, title: !acpSupported ? `ACP is not supported by ${harnessLabel}` : undefined },
-            { value: "terminal", label: "Terminal", hint: "Open the agent in the OS terminal" },
+            { value: "terminal", label: "Terminal", hint: "Open the agent in the OS terminal", disabled: !bareTerminalSupported, title: !bareTerminalSupported ? `Terminal is not supported by ${harnessLabel}` : undefined },
           ]}
-          value={RUN_MODES.includes(mode as (typeof RUN_MODES)[number]) ? mode as (typeof RUN_MODES)[number] : "preview"}
+          value={RUN_MODES.includes(mode as (typeof RUN_MODES)[number]) ? mode as (typeof RUN_MODES)[number] : "headless"}
           onChange={setMode}
         />
         <HarnessPicker

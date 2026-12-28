@@ -68,17 +68,26 @@ const KEY = "launch.prefs.v1"
 const START_BY_REPO_KEY = "launch.startByRepo.v1"
 
 const RUN_MODES: readonly string[] = RUN_MODE_OPTIONS.map((o) => o.value)
+const LEGACY_RUN_MODES: readonly string[] = ["preview", "acp"]
 const FIX_ACTIONS: readonly string[] = REVIEW_ACTION_OPTIONS.map((o) => o.value)
 const PRODTEST_ACTIONS: readonly string[] = PRODTEST_ACTION_OPTIONS.map((o) => o.value)
 const START_ACTIONS: readonly string[] = START_ACTION_OPTIONS.map((o) => o.value)
 
+function coerceStoredRunMode(raw: unknown): RunMode | null {
+  if (typeof raw !== "string") return null
+  if (RUN_MODES.includes(raw)) return raw as RunMode
+  if (LEGACY_RUN_MODES.includes(raw)) return "headless"
+  return null
+}
+
 function cleanStartRepoEntry(raw: unknown): LaunchStartRepoPrefs | null {
   if (typeof raw !== "object" || raw === null) return null
   const r = raw as { runMode?: unknown; startAction?: unknown; base?: unknown }
-  if (typeof r.runMode !== "string" || !RUN_MODES.includes(r.runMode)) return null
+  const runMode = coerceStoredRunMode(r.runMode)
+  if (!runMode) return null
   if (typeof r.startAction !== "string" || !START_ACTIONS.includes(r.startAction)) return null
   if (typeof r.base !== "string") return null
-  return { runMode: r.runMode as RunMode, startAction: r.startAction as StartAction, base: r.base }
+  return { runMode, startAction: r.startAction as StartAction, base: r.base }
 }
 
 /** Last-used Start base/action/run-mode per repo name. */
@@ -129,9 +138,9 @@ export function saveStartPrefsForRepo(repo: string, prefs: LaunchStartRepoPrefs)
 
 export function loadLaunchPrefs(): LaunchPrefs {
   const fallback: LaunchPrefs = {
-    start: { runMode: "preview", startAction: "implement", base: "", harness: "", model: "", effort: "" },
-    review: { runMode: "preview", thenFix: true, fixAction: "review", useReviewSession: false, harness: "", model: "", effort: "" },
-    prodtest: { runMode: "preview", prodtestAction: "run", harness: "", model: "", effort: "" },
+    start: { runMode: "headless", startAction: "implement", base: "", harness: "", model: "", effort: "" },
+    review: { runMode: "headless", thenFix: true, fixAction: "review", useReviewSession: false, harness: "", model: "", effort: "" },
+    prodtest: { runMode: "headless", prodtestAction: "run", harness: "", model: "", effort: "" },
     sync: { merge: false, harness: "", model: "", effort: "" },
     adhoc: { runMode: "headless", harness: "", model: "", effort: "" },
   }
@@ -147,9 +156,7 @@ export function loadLaunchPrefs(): LaunchPrefs {
     }
     return {
       start: {
-        runMode: typeof p.start?.runMode === "string" && RUN_MODES.includes(p.start.runMode)
-          ? (p.start.runMode as RunMode)
-          : "preview",
+        runMode: coerceStoredRunMode(p.start?.runMode) ?? "headless",
         startAction: typeof p.start?.startAction === "string" && START_ACTIONS.includes(p.start.startAction)
           ? (p.start.startAction as StartAction)
           : "implement",
@@ -159,9 +166,7 @@ export function loadLaunchPrefs(): LaunchPrefs {
         effort: typeof p.start?.effort === "string" ? p.start.effort : "",
       },
       review: {
-        runMode: typeof p.review?.runMode === "string" && RUN_MODES.includes(p.review.runMode)
-          ? (p.review.runMode as RunMode)
-          : "preview",
+        runMode: coerceStoredRunMode(p.review?.runMode) ?? "headless",
         thenFix: p.review?.thenFix === undefined ? true : p.review.thenFix === true,
         fixAction: typeof p.review?.fixAction === "string" && FIX_ACTIONS.includes(p.review.fixAction)
           ? (p.review.fixAction as ReviewAction)
@@ -172,9 +177,7 @@ export function loadLaunchPrefs(): LaunchPrefs {
         effort: typeof p.review?.effort === "string" ? p.review.effort : "",
       },
       prodtest: {
-        runMode: typeof p.prodtest?.runMode === "string" && RUN_MODES.includes(p.prodtest.runMode)
-          ? (p.prodtest.runMode as RunMode)
-          : "preview",
+        runMode: coerceStoredRunMode(p.prodtest?.runMode) ?? "headless",
         prodtestAction: typeof p.prodtest?.prodtestAction === "string" && PRODTEST_ACTIONS.includes(p.prodtest.prodtestAction)
           ? (p.prodtest.prodtestAction as ProdtestAction)
           : "run",
@@ -189,9 +192,7 @@ export function loadLaunchPrefs(): LaunchPrefs {
         effort: typeof p.sync?.effort === "string" ? p.sync.effort : "",
       },
       adhoc: {
-        runMode: typeof p.adhoc?.runMode === "string" && RUN_MODES.includes(p.adhoc.runMode)
-          ? (p.adhoc.runMode as RunMode)
-          : "headless",
+        runMode: coerceStoredRunMode(p.adhoc?.runMode) ?? "headless",
         harness: typeof p.adhoc?.harness === "string" ? p.adhoc.harness : "",
         model: typeof p.adhoc?.model === "string" ? p.adhoc.model : "",
         effort: typeof p.adhoc?.effort === "string" ? p.adhoc.effort : "",

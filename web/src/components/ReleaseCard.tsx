@@ -360,7 +360,7 @@ const FIX_ACTION_OPTIONS: readonly { value: FixAction; label: string; hint: stri
 export function FixDefaultDialog({ status, onClose }: { status: ReleaseStatus; onClose: () => void }) {
   const runConfirmed = useConfirmedRun()
   const [action, setAction] = useState<FixAction>((status.behind ?? 0) > 0 ? "both" : "ci")
-  const [runMode, setRunMode] = useState<RunMode>("preview")
+  const [runMode, setRunMode] = useState<RunMode>("headless")
   const [harness, setHarness] = useState("")
   const [model, setModel] = useState("")
   const [effort, setEffort] = useState("")

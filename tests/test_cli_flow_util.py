@@ -16,20 +16,20 @@ def test_normalize_run_mode_acp_stays_headless():
     from workagent import cli_flow_util as u
     out = u.normalize_config({"run_mode": "acp", "acp": True,
                               "model": "m1", "effort": "high"})
-    assert out.get("acp") is True
+    assert "acp" not in out
+    assert "run_mode" not in out
     assert out.get("model") == "m1"
     assert out.get("effort") == "high"
     assert "terminal" not in out and "preview" not in out
 
 
-def test_flag_tables_include_acp_model_effort():
+def test_flag_tables_include_model_effort_and_omit_acp():
     from workagent import cli_flow_util as u
     for table in (u.START_FLAGS, u.REVIEW_FLAGS, u.SYNC_FLAGS,
                   u.ACTION_FLAGS, u.PRODTEST_PLAN_FLAGS, u.RELEASE_FLAGS):
         keys = {k for k, _, _ in table}
-        assert {"acp", "model", "effort"} <= keys
-        kinds = {k: kind for k, _, kind in table}
-        assert kinds["acp"] == "bool"
+        assert {"model", "effort"} <= keys
+        assert "acp" not in keys
 
 
 def test_normalize_extra_flags_parses_kv_and_boolean():
@@ -264,21 +264,22 @@ def test_run_sync_step_forwards_harness_and_branch_to_spawn(tmp_path, monkeypatc
 
 
 
-def test_flow_step_acp_does_not_pass_launch_true(monkeypatch):
+def test_flow_step_legacy_acp_coerces_to_headless(monkeypatch):
     from workagent import cli_flow_steps, cli_start
     seen = {}
     monkeypatch.setattr(cli_start.start, "__wrapped__", lambda *a, **kw: seen.update(kw))
     cli_flow_steps.run_start_step("github:o/r#1", "", {"acp": True, "model": "m1"},
                                   json_output=True, spawn=None, manual=None)
-    assert seen["acp"] is True
-    assert seen["launch"] is False
+    assert "acp" not in seen
+    assert seen["launch"] is True
+    assert seen["no_tty"] is True
     assert seen["model"] == "m1"
 
 
-def test_release_fix_default_accepts_acp_model_effort():
+def test_release_fix_default_rejects_acp_and_keeps_model_effort():
     from workagent import cli_release_fix, web_args
-    assert "acp" in cli_release_fix.RUN_MODES
-    assert "--acp" in web_args.BOOL_FLAGS["release"]
+    assert "acp" not in cli_release_fix.RUN_MODES
+    assert "--acp" not in web_args.BOOL_FLAGS["release"]
     assert "--model" in web_args.VAL_FLAGS["release"]
     assert "--effort" in web_args.VAL_FLAGS["release"]
 

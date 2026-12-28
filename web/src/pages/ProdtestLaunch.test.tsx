@@ -61,7 +61,7 @@ describe("ProdtestLaunch harness integration", () => {
 
     expect(mutateAsync).toHaveBeenCalledWith({
       command: "prodtest",
-      args: ["plan", "IPG-10", "--harness", "omp"],
+      args: ["plan", "IPG-10", "--harness", "omp", "--launch", "--no-tty"],
       confirm: true,
     })
   })
@@ -84,7 +84,7 @@ describe("ProdtestLaunch harness integration", () => {
 
     expect(mutateAsync).toHaveBeenCalledWith({
       command: "prodtest",
-      args: ["run", "IPG-10", "--harness", "agy"],
+      args: ["run", "IPG-10", "--harness", "agy", "--launch", "--no-tty"],
       confirm: true,
     })
   })

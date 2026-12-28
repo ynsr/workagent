@@ -381,7 +381,6 @@ def test_orchestrate_continue_run_carries_chat_url_and_pipeline_reads_run_id(iso
         repo=None,
         prompt="continue",
         harness="gmd",
-        acp=False,
         launch=True,
         terminal=False,
         run_mode="headless",

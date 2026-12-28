@@ -73,7 +73,7 @@ describe("ActionFormCard harness", () => {
     expect(call?.command).toBe("action")
     const args = call?.args ?? []
     const idx = args.indexOf("--default-options")
-    expect(JSON.parse(args[idx + 1] ?? "{}")).toEqual({ run_mode: "preview", harness: "omp" })
+    expect(JSON.parse(args[idx + 1] ?? "{}")).toEqual({ run_mode: "headless", harness: "omp" })
   })
 
   it("hydrates default_options.harness when editing an existing action", async () => {

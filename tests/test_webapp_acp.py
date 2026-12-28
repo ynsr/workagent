@@ -513,7 +513,7 @@ def test_run_follow_up_spawns_linked_continuation_run(client, monkeypatch, tmp_p
     assert "--follow-up" in argv
     assert "--continue-run" in argv and str(rid) in argv
     assert "--prompt" in argv and "add unit tests" in argv
-    assert "--run-mode" in argv and "acp" in argv
+    assert "--run-mode" in argv and "headless" in argv
     assert "--model" in argv and "m1" in argv
     assert "--effort" in argv and "high" in argv
 

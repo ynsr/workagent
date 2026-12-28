@@ -190,10 +190,8 @@ def _step_command_info(kind: str, flow_key: str,
             if cfg.get("terminal"):
                 if "--terminal" not in out:
                     out.append("--terminal")
-            elif cfg.get("acp"):
-                pass  # already emitted by flag_argv when in flag_spec
             elif cfg.get("launch", True) and not any(
-                cfg.get(k) for k in ("preview", "dry_run", "terminal", "acp")
+                cfg.get(k) for k in ("preview", "dry_run", "terminal")
             ):
                 if "--launch" not in out:
                     out.append("--launch")
@@ -707,8 +705,7 @@ def flow_run(
     dry_run: bool = typer.Option(False, "--dry-run", help="Print the resolved chain without executing."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Coding harness name (e.g. agy; default: configured default)."),
-    acp: bool = typer.Option(False, "--acp", help="Run this step via ACP stdio (JSON-RPC) instead of CLI argv."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal (default: derived from --launch/--terminal/--acp)."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|terminal (default: derived from --launch/--terminal; Web AI harnesses default to headless)."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered; non-ACP harnesses pass --model through when supported)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered; non-ACP harnesses pass --effort through when supported)."),
     no_auto_register: bool = typer.Option(False, "--no-auto-register", help="Do not auto-register a worktree when ref is an unlinked PR/MR."),
@@ -819,12 +816,15 @@ def flow_run(
         tpl_effort = None
     eff_model = model if model is not None else tpl_model
     eff_effort = effort if effort is not None else tpl_effort
-    _cascade = {"harness": eff_harness, "acp": acp or None,
+    if isinstance(run_mode, str) and run_mode.strip():
+        _rm = run_mode.strip().lower()
+        if _rm not in ("preview", "headless", "terminal"):
+            _fail(f"bad --run-mode {run_mode!r}: use preview, headless, or terminal", EXIT_USAGE)
+        run_mode = _rm
+    _cascade = {"harness": eff_harness,
                 "run_mode": run_mode, "model": eff_model, "effort": eff_effort}
     _cascade = {k: v for k, v in _cascade.items()
                 if v is not None and v is not False}
-    if run_mode == "acp":
-        _cascade["acp"] = True
     _apply_cascade(merged_steps, _cascade, eff_harness or _default_harness)
     for s in merged_steps:
         s["config"] = _futil.normalize_config(s.get("config") or {})
@@ -1316,7 +1316,6 @@ def flow_run(
                                 follow_up=True,
                                 harness=step_harness,
                                 run_mode=str(config.get("run_mode") or "headless"),
-                                acp=bool(config.get("acp")),
                                 model=config.get("model"),
                                 effort=config.get("effort"),
                                 yes=True,

@@ -340,9 +340,10 @@ def _review_status(ref: str, fix_comments: bool,
 
 def _review_post_fix(ref: str, fix_comments: bool, launch: bool,
                      terminal: bool, no_status: bool, acp: bool = False,
-                     run_mode: "str | None" = None) -> None:
+                     run_mode: "str | None" = None,
+                     harness: "str | None" = None) -> None:
     """Post status transition after a headless fix-comments run (best effort)."""
-    if no_status or not ref or not fix_comments or not is_exec_mode(launch, acp, run_mode) or terminal:
+    if no_status or not ref or not fix_comments or not is_exec_mode(launch, acp, run_mode, harness=harness, terminal=terminal) or terminal:
         return
     from . import issue_status as _st
     _st.set_issue_status(ref, "ready to release", dry_run=False)
@@ -350,7 +351,8 @@ def _review_post_fix(ref: str, fix_comments: bool, launch: bool,
 
 def _review_verdict_settle(ref: str, pr_url: str, cwd: str, no_status: bool,
                            fix_comments: bool, launch: bool, terminal: bool,
-                           acp: bool = False, run_mode: "str | None" = None) -> None:
+                           acp: bool = False, run_mode: "str | None" = None,
+                           harness: "str | None" = None) -> None:
     """Post-review verdict transition (best effort).
 
     Only for plain review runs (not --fix-comments) after headless success:
@@ -358,7 +360,7 @@ def _review_verdict_settle(ref: str, pr_url: str, cwd: str, no_status: bool,
     and only when the issue is currently in `code review`. Opt-out via
     --no-status; dry-run/preview/terminal never settle.
     """
-    if no_status or not ref or fix_comments or not is_exec_mode(launch, acp, run_mode) or terminal:
+    if no_status or not ref or fix_comments or not is_exec_mode(launch, acp, run_mode, harness=harness, terminal=terminal) or terminal:
         return
     from . import issue_status as _st
     _st.settle_issue_post_review(ref, _st.pr_review_state(pr_url, cwd=cwd))
@@ -599,8 +601,7 @@ def review(
     repo: Optional[str] = typer.Option(None, "--repo", autocompletion=_complete_repos, help="Registered name, local path, or clone URL."),
     depth: int = typer.Option(7, "--depth", help="Clone depth for repo URLs."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Harness to run (default: configured)."),
-    acp: bool = typer.Option(False, "--acp", help="Run this step via ACP stdio (JSON-RPC) instead of CLI argv."),
-    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|acp|terminal (default: derived from --launch/--terminal/--acp)."),
+    run_mode: Optional[str] = typer.Option(None, "--run-mode", help="Run mode: preview|headless|terminal (default: derived from --launch/--terminal; Web AI harnesses default to headless)."),
     model: Optional[str] = typer.Option(None, "--model", help="Model id (ACP-discovered; non-ACP harnesses pass --model through when supported)."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level (ACP-discovered; non-ACP harnesses pass --effort through when supported)."),
     no_tty: bool = typer.Option(False, "--no-tty", help="Run harness non-interactively."),
@@ -764,7 +765,7 @@ def review(
                       "harness": harness_name, "command": "review",
                       "fix_comments": fix_comments}
             eprint(f"worktree: {worktree}  branch: {branch}")
-            if is_exec_mode(launch, acp, run_mode):
+            if is_exec_mode(launch, run_mode=run_mode, harness=harness_name, terminal=terminal):
                 # Same staleness rule as sync: review a pulled tip, never a
                 # stale local. Fast-forward/merge origin/<branch> first; a
                 # pull conflict aborts loudly (exit 1) instead of launching
@@ -793,16 +794,16 @@ def review(
                              no_tty, launch, result, json_output,
                              run_key=review_key, session_file=result.get("session_file"),
                              terminal=terminal, env_file=env_file,
-                             acp=acp, run_mode=run_mode, model=model, effort=effort)
+                             run_mode=run_mode, model=model, effort=effort)
             except HarnessError:
-                if is_exec_mode(launch, acp, run_mode):
+                if is_exec_mode(launch, False, run_mode, harness=harness_name, terminal=terminal):
                     _clear_reviewed(review_key)
                 raise
             _review_post_fix(_post_status, fix_comments, launch, terminal, no_status,
-                             acp=acp, run_mode=run_mode)
+                             run_mode=run_mode, harness=harness_name)
             _review_verdict_settle(_post_status, pr_url, str(repo_dir), no_status,
                                   fix_comments, launch, terminal,
-                                  acp=acp, run_mode=run_mode)
+                                  run_mode=run_mode, harness=harness_name)
             return
     if not head_ref:
         _fail(f"could not determine the MR head branch for {pr_url}.\n"
@@ -840,7 +841,7 @@ def review(
               "harness": harness_name, "command": "review",
               "fix_comments": fix_comments}
     eprint(f"worktree: {worktree}  branch: {branch}")
-    if is_exec_mode(launch, acp, run_mode):
+    if is_exec_mode(launch, False, run_mode, harness=harness_name, terminal=terminal):
         _guard_harness(review_key, worktree)
         _mark_reviewed(review_key, worktree)
     _apply_fix_session(result, review_key, fix_comments, use_review_session, session_file)
@@ -852,15 +853,15 @@ def review(
                      launch, result, json_output, run_key=review_key,
                      session_file=result.get("session_file"), terminal=terminal,
                      env_file=env_file,
-                     acp=acp, run_mode=run_mode, model=model, effort=effort)
+                     run_mode=run_mode, model=model, effort=effort)
     except HarnessError:
-        if is_exec_mode(launch, acp, run_mode):
+        if is_exec_mode(launch, False, run_mode, harness=harness_name, terminal=terminal):
             _clear_reviewed(review_key)
         raise
     _review_post_fix(_post_ref, fix_comments, launch, terminal, no_status,
-                     acp=acp, run_mode=run_mode)
+                     run_mode=run_mode, harness=harness_name)
     _review_verdict_settle(_post_ref, pr_url, str(repo_dir), no_status,
                            fix_comments, launch, terminal,
-                           acp=acp, run_mode=run_mode)
+                           run_mode=run_mode, harness=harness_name)
 
 

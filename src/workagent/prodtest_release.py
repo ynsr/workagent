@@ -527,7 +527,7 @@ def run_release_prodtests(
                 return summary
 
             # Execute each feature plan sequentially (continue-on-failure)
-            headless = bool(is_exec_mode(launch, acp, run_mode) and no_tty and not terminal)
+            headless = bool(is_exec_mode(launch, acp, run_mode, harness=harness, terminal=terminal) and no_tty and not terminal)
             feature_results: list[dict[str, Any]] = []
             links = store.load_links(include_deleted=True) or {}
             for plan in plans:

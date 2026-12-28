@@ -405,7 +405,7 @@ def run_watch_once(
             prompt = _build_ci_fix_prompt(failing)
             argv = [
                 sys.executable, "-m", "workagent",
-                "adhoc", ref_key, "--acp", "--yes", "--prompt", prompt,
+                "adhoc", ref_key, "--launch", "--yes", "--prompt", prompt,
             ]
             names = [str(c.get("name")) for c in failing if c.get("name")]
             summary = f"Auto-fix CI routed ({', '.join(names) if names else 'CI failure'})"
@@ -413,7 +413,7 @@ def run_watch_once(
             kind = "review_comments"
             argv = [
                 sys.executable, "-m", "workagent",
-                "review", ref_key, "--fix-comments", "--acp", "--yes",
+                "review", ref_key, "--fix-comments", "--launch", "--no-tty", "--yes",
             ]
             summary = f"Auto-fix review comments routed ({len(thread_ids)} unresolved thread(s))"
 

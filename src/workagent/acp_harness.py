@@ -1,5 +1,9 @@
 """Generic ACP (Agent Client Protocol) harness layer (issue #112).
 
+DEPRECATED (issue #412): ACP run mode has been removed from CLI and Web UI
+acceptance. This module is retained as deprecated for reference and internal
+harness option discovery (e.g. ``OmpAcpHarness`` / ``AgyAcpHarness``).
+
 `AcpClient`: stdio JSON-RPC 2.0 transport — line-delimited JSON, id
 correlation, reader thread, notification callback, defensive auto-allow of
 agent→client `session/request_permission`, SIGTERM cleanup (no orphans).

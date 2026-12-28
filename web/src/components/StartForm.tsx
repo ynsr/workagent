@@ -8,7 +8,7 @@ import { errorText } from "@/components/StatusFeedback"
 import { useConfig, useRepos } from "@/lib/queries"
 import { api } from "@/lib/api"
 import { RUN_MODE_OPTIONS, REVIEW_ACTION_OPTIONS, PRODTEST_ACTION_OPTIONS, START_ACTION_OPTIONS, SYNC_ACTION_OPTIONS, INITIAL, extraPromptArgs, runModeArgs } from "@/lib/launchConfig"
-import { getHarnessInfo, isAcpSupported, modelEffortArgs, resolveEffectiveHarness } from "@/lib/harness"
+import { getHarnessInfo, isBareTerminalSupported, modelEffortArgs, resolveEffectiveHarness } from "@/lib/harness"
 import type { LaunchForm, RunMode, ReviewAction, ProdtestAction, StartAction, SyncAction } from "@/lib/launchConfig"
 import { RelatedReposSelect } from "@/components/RelatedReposSelect"
 import { HarnessPicker } from "@/components/HarnessPicker"
@@ -17,35 +17,34 @@ import { FieldHelp } from "@/components/FieldHelp"
 import { Button } from "@/components/ui/button"
 export interface StartFormValue extends LaunchForm {}
 
-/** Four-option segmented run-mode control: Preview prints the command,
- * Headless launches it now, ACP streams structured events to the Run page,
- * Terminal opens it in the OS terminal (workagent --terminal). */
-export function RunModeSelect({ idPrefix, value, onChange, hidePreview = false, harness = "" }: {
+/** Two-option segmented run-mode control: Headless launches the agent now
+ * (--launch), In terminal opens it in the OS terminal (--terminal). */
+export function RunModeSelect({ idPrefix, value, onChange, harness = "" }: {
   idPrefix: string
   value: RunMode
   onChange: (v: RunMode) => void
-  /** Hide the Preview option (adhoc has no meaningful preview-per-row). */
+  /** Kept for caller compatibility; Preview is hidden across the Web UI. */
   hidePreview?: boolean
   /** Effective harness override (empty string = global default_harness). */
   harness?: string
 }) {
   const { data: cfg } = useConfig()
-  const acpSupported = isAcpSupported(cfg, harness)
+  const bareTerminalSupported = isBareTerminalSupported(cfg, harness)
   const harnessLabel = getHarnessInfo(cfg, harness)?.label ?? resolveEffectiveHarness(cfg, harness)
 
   useEffect(() => {
-    if (!acpSupported && value === "acp") {
+    if ((!bareTerminalSupported && value === "terminal") || (value !== "headless" && value !== "terminal")) {
       onChange("headless")
     }
-  }, [acpSupported, value, onChange])
+  }, [bareTerminalSupported, value, onChange])
 
   return (
     <div className="grid gap-1">
       <Label>
         <FieldHelp
           label="Run mode"
-          flag="--acp | --launch | --terminal"
-          description="Preview prints the harness command; Headless launches it now (auto-approve); ACP streams structured events to the Run page; In terminal opens it in the OS terminal."
+          flag="--launch | --terminal"
+          description="Headless launches the agent now (auto-approve); In terminal opens it in the OS terminal."
         />
       </Label>
       <div
@@ -53,8 +52,8 @@ export function RunModeSelect({ idPrefix, value, onChange, hidePreview = false, 
         aria-label="Run mode"
         className="flex w-fit divide-x overflow-hidden rounded-md border text-sm"
       >
-        {(hidePreview ? RUN_MODE_OPTIONS.filter((o) => o.value !== "preview") : RUN_MODE_OPTIONS).map((opt) => {
-          const disabled = opt.value === "acp" && !acpSupported
+        {RUN_MODE_OPTIONS.map((opt) => {
+          const disabled = opt.value === "terminal" && !bareTerminalSupported
           return (
             <Button variant="ghost"
               key={opt.value}
@@ -63,7 +62,7 @@ export function RunModeSelect({ idPrefix, value, onChange, hidePreview = false, 
               role="radio"
               aria-checked={value === opt.value}
               disabled={disabled}
-              title={disabled ? `ACP is not supported by ${harnessLabel}` : opt.hint}
+              title={disabled ? `In terminal is not supported by ${harnessLabel}` : opt.hint}
               onClick={() => { if (!disabled) onChange(opt.value) }}
               className={
                 disabled
@@ -535,7 +534,7 @@ export function startFlagList(form: StartFormValue): string {
   const harness = form.harness.trim()
   const related = (form.relatedRepos ?? []).filter((n) => n.trim())
   return [
-    form.runMode === "headless" ? "headless (--no-tty)" : form.runMode === "terminal" ? "terminal (--terminal)" : form.runMode === "acp" ? "acp (--acp)" : "tty preview (no --no-tty)",
+    form.runMode === "terminal" ? "terminal (--terminal)" : "headless (--no-tty)",
     form.startAction === "plan" ? "plan (--plan)" : "implement",
     repo ? `--repo ${repo}` : "repo: pick a repo",
     related.length ? `--related-repo ${related.join(", ")}` : null,
@@ -544,10 +543,7 @@ export function startFlagList(form: StartFormValue): string {
     harness ? `--harness ${harness}` : null,
     form.model.trim() ? `--model ${form.model.trim()}` : null,
     form.effort.trim() ? `--effort ${form.effort.trim()}` : null,
-    form.runMode === "headless" ? "--launch (run the agent now)"
-      : form.runMode === "terminal" ? "--terminal (open the agent in the OS terminal)"
-      : form.runMode === "acp" ? "--acp (stream structured events to the Run page)"
-      : "preview (print command, no run)",
+    form.runMode === "terminal" ? "--terminal (open the agent in the OS terminal)" : "--launch (run the agent now)",
     extra ? `--extra-prompt ${extra}` : null,
   ].filter((v): v is string => v !== null).join(", ")
 }

@@ -502,13 +502,13 @@ def test_cli_harness_rejects_gmd_acp_and_propagates_chat_url(tmp_path, monkeypat
         ch._run_harness("gmd", "hi", str(wt), str(wt), True, False, {"branch": "b", "command": "start"}, False, acp=True)
     assert exc.value.exit_code == 2
 
-    # Preview mode with session_metadata.chat_url includes --chat-url
+    # Explicit preview mode with session_metadata.chat_url includes --chat-url
     res = {
         "branch": "b",
         "command": "adhoc",
         "session_metadata": {"chat_url": "https://gemini.google.com/app/follow1"},
     }
-    ch._run_harness("gmd", "follow up", str(wt), str(wt), False, False, res, False)
+    ch._run_harness("gmd", "follow up", str(wt), str(wt), False, False, res, False, run_mode="preview")
     assert "--chat-url https://gemini.google.com/app/follow1" in res["harness_command"]
 
 
@@ -552,13 +552,13 @@ def test_web_api_config_options_and_guards(tmp_path, monkeypatch, isolated_confi
     assert [m["id"] for m in opt["models"]] == ["Hydrogen", "Neon", "Auto"]
     assert opt["efforts"] == []
 
-    # 3. POST /api/runs rejects --acp / --run-mode acp for gmd synchronously with 400
+    # 3. POST /api/runs rejects --acp cleanly with 400 (issue #412)
     r_run = client.post(
         "/api/runs",
         json={"command": "start", "args": ["o/r#1", "--harness", "gmd", "--acp"]},
     )
     assert r_run.status_code == 400
-    assert "does not support ACP" in r_run.json()["error"]["message"]
+    assert "--acp" in r_run.json()["error"]["message"]
 
     # 4. POST /api/worktrees/{ref}/terminal rejects gmd with 400 before lock/DB
     db = sq.db_path()
@@ -587,7 +587,7 @@ def test_web_api_config_options_and_guards(tmp_path, monkeypatch, isolated_confi
         json={"prompt": "continue", "run_mode": "acp"},
     )
     assert r_fu_acp.status_code == 400
-    assert "does not support ACP" in r_fu_acp.json()["error"]["message"]
+    assert "bad run_mode 'acp'" in r_fu_acp.json()["error"]["message"]
 
     spawned: list[list[str]] = []
     monkeypatch.setattr(wrr, "_spawn", lambda run, reg: spawned.append(run.args))

@@ -1637,27 +1637,30 @@ def test_flow_run_flow_default_step_inherits_and_explicit_step_preserved(monkeyp
     assert chain[3]["config"]["effort"] == "high"
 
     # 2) Flow-run CLI overrides (--harness/--model/--effort) apply to Flow Default steps,
-    #    NOT to steps with an explicit step-level selection; --acp still cascades to all.
+    #    NOT to steps with an explicit step-level selection; --run-mode still cascades to all.
     res2 = runner.invoke(cli_mod.app, [
         "flow", "run", "t227", "jira:X-1", "--dry-run", "--json",
-        "--harness", "agy", "--model", "m-run", "--effort", "medium", "--acp",
+        "--harness", "agy", "--model", "m-run", "--effort", "medium", "--run-mode", "terminal",
     ])
     assert res2.exit_code == 0, res2.output
     chain2 = _json.loads(res2.stdout)["chain"]
     assert chain2[0]["config"]["harness"] == "agy"
     assert chain2[0]["config"]["model"] == "m-run"
     assert chain2[0]["config"]["effort"] == "medium"
-    assert chain2[0]["config"]["acp"] is True
-    # Explicit step keeps its exact model/effort AND gets --acp.
+    assert chain2[0]["config"]["terminal"] is True
+    # Explicit step keeps its exact model/effort AND gets --run-mode.
     assert chain2[1]["config"]["harness"] == "agy"
     assert chain2[1]["config"]["model"] == "gemini-4-hydrogen"
     assert chain2[1]["config"]["effort"] == "low"
-    assert chain2[1]["config"]["acp"] is True
-    # Explicit global-default step does NOT inherit flow-run harness/model/effort, still gets --acp.
+    assert chain2[1]["config"]["terminal"] is True
+    # Explicit global-default step does NOT inherit flow-run harness/model/effort, still gets --run-mode.
     assert "harness" not in chain2[2]["config"]
     assert "model" not in chain2[2]["config"]
     assert "effort" not in chain2[2]["config"]
-    assert chain2[2]["config"]["acp"] is True
+    assert chain2[2]["config"]["terminal"] is True
+    # --acp is rejected cleanly on CLI (issue #412).
+    res_acp = runner.invoke(cli_mod.app, ["flow", "run", "t227", "jira:X-1", "--acp"])
+    assert res_acp.exit_code == 2
 
 
 def test_flow_run_execution_does_not_overwrite_explicit_step_harness(monkeypatch):

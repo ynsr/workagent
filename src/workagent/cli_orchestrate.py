@@ -111,11 +111,10 @@ def orchestrate(
     ),
     prompt: str = typer.Option("", "--prompt", help="Multi-part goal or pasted thread for the orchestrator."),
     harness: Optional[str] = typer.Option(None, "--harness", help="Harness to run."),
-    acp: bool = typer.Option(False, "--acp", help="Run via ACP stdio (default for orchestrate)."),
-    launch: bool = typer.Option(False, "--launch", help="Run headless instead of ACP."),
-    terminal: bool = typer.Option(False, "--terminal", help="Run in OS terminal instead of ACP."),
+    launch: bool = typer.Option(False, "--launch", help="Run headless (default for orchestrate)."),
+    terminal: bool = typer.Option(False, "--terminal", help="Run in OS terminal instead of headless."),
     run_mode: Optional[str] = typer.Option(
-        None, "--run-mode", help="Run mode: preview|headless|acp|terminal (default: acp)."
+        None, "--run-mode", help="Run mode: preview|headless|terminal (default: headless)."
     ),
     model: Optional[str] = typer.Option(None, "--model", help="Model id."),
     effort: Optional[str] = typer.Option(None, "--effort", help="Effort level."),
@@ -130,14 +129,13 @@ def orchestrate(
     """Launch a conversational multi-worktree orchestrator session."""
     if not (prompt or "").strip():
         _fail("--prompt is required and must not be blank", EXIT_USAGE)
-    if sum(bool(x) for x in (launch, terminal, acp)) > 1:
-        _fail("--launch, --terminal, and --acp are mutually exclusive", EXIT_USAGE)
+    if launch and terminal:
+        _fail("--launch and --terminal are mutually exclusive", EXIT_USAGE)
     rm = (run_mode or "").strip().lower() if isinstance(run_mode, str) else ""
-    if rm and rm not in ("preview", "headless", "acp", "terminal"):
-        _fail(f"bad --run-mode {run_mode!r}: use preview, headless, acp, or terminal", EXIT_USAGE)
-    mode = rm if rm else ("terminal" if terminal else ("headless" if launch else "acp"))
+    if rm and rm not in ("preview", "headless", "terminal"):
+        _fail(f"bad --run-mode {run_mode!r}: use preview, headless, or terminal", EXIT_USAGE)
+    mode = rm if rm else ("terminal" if terminal else "headless")
     use_launch = mode == "headless"
-    use_acp = mode == "acp"
     use_terminal = mode == "terminal"
 
     repo_entries = _resolve_target_repos(repo)
@@ -221,7 +219,6 @@ def orchestrate(
         session_file=session_file if isinstance(session_file, str) else None,
         terminal=use_terminal,
         env_file=env_file,
-        acp=use_acp,
         run_mode=mode,
         model=model,
         effort=effort,
