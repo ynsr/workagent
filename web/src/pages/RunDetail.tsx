@@ -11,6 +11,7 @@ import {
   ExternalLink,
   SquareTerminal,
 } from "@/components/ui/icon"
+import { OrchestratorLinkButton } from "@/components/OrchestratorLinkButton"
 import { PageHeader } from "@/components/PageHeader"
 import { RunStateBadge } from "@/components/StateBadge"
 import { ErrorState, errorText } from "@/components/StatusFeedback"
@@ -465,6 +466,16 @@ export function RunDetail() {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <OrchestratorLinkButton
+            uri={run.notify_orchestrator_uri}
+            orchestrator={run.orchestrator}
+            ownerType="run"
+            ownerId={run.id}
+            status={state}
+            flowId={run.flow_id ?? undefined}
+            worktreeRef={run.worktree_ref ?? undefined}
+            cwd={run.workdir ?? (run.worktree || undefined)}
+          />
           {activePty ? (
             <Button size="sm" onClick={() => openPty(activePty.pty_id)}>
               <SquareTerminal aria-hidden /> Open interactive terminal

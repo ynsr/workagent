@@ -16,6 +16,7 @@ const mockPauseMut = vi.fn()
 const mockResumeMut = vi.fn()
 const mockAutoFixBugMut = vi.fn()
 const mockResumeOrchestratorPty = vi.fn()
+const mockAttachOrchestrator = vi.fn()
 const mockOpenPty = vi.fn()
 const mockConfirm = vi.fn()
 
@@ -36,6 +37,8 @@ vi.mock("@/lib/queries", () => ({
   useDeletePipeline: () => ({ mutateAsync: mockDeleteMut, isPending: false }),
   useTriggerToolBugAutoFix: () => ({ mutateAsync: mockAutoFixBugMut, isPending: false, variables: undefined }),
   useResumeOrchestratorPty: () => ({ mutateAsync: mockResumeOrchestratorPty, isPending: false }),
+  useAttachOrchestrator: () => ({ mutateAsync: mockAttachOrchestrator, isPending: false }),
+  useConfig: () => ({ data: { auto_orchestrator_harness: "gmd" } }),
 }))
 
 vi.mock("@/lib/confirm", () => ({
@@ -411,9 +414,10 @@ describe("PipelineDetail page", () => {
     })
 
     renderDetail()
-    const link = screen.getByRole("link", { name: /^Open Orchestrator$/i })
-    expect(link).toHaveAttribute("href", "https://gemini.google.com/app/pipe1")
-    expect(link).toHaveAttribute("target", "_blank")
+    const links = screen.getAllByRole("link", { name: /^Open Orchestrator$/i })
+    expect(links.length).toBeGreaterThanOrEqual(1)
+    expect(links[0]).toHaveAttribute("href", "https://gemini.google.com/app/pipe1")
+    expect(links[0]).toHaveAttribute("target", "_blank")
   })
 
   it("renders Resume Orchestrator button in header for omp:// URI and opens PTY drawer (#414)", async () => {
@@ -430,17 +434,21 @@ describe("PipelineDetail page", () => {
     })
 
     renderDetail()
-    fireEvent.click(screen.getByRole("button", { name: /Resume Orchestrator/i }))
+    const [resumeBtn] = screen.getAllByRole("button", { name: /Resume Orchestrator/i })
+    expect(resumeBtn).toBeDefined()
+    fireEvent.click(resumeBtn!)
     await waitFor(() => {
       expect(mockResumeOrchestratorPty).toHaveBeenCalledWith({
         uri: "omp://session/orch-pipe-1",
       })
       expect(mockOpenPty).toHaveBeenCalledWith("pty-pipe-1")
     })
-    expect(screen.getByRole("button", { name: /Copy orchestrator resume command/i })).toBeInTheDocument()
+    expect(
+      screen.getAllByRole("button", { name: /Copy orchestrator resume command/i }).length,
+    ).toBeGreaterThanOrEqual(1)
   })
 
-  it("omits orchestrator button when notify_orchestrator_uri is missing or non-https (#414)", () => {
+  it("omits Open/Resume orchestrator button when notify_orchestrator_uri is missing or non-https and renders Start Orchestrator on failed pipeline (#414/#424)", () => {
     mockUsePipeline.mockReturnValue({
       isPending: false,
       isFetching: false,
@@ -455,5 +463,8 @@ describe("PipelineDetail page", () => {
     renderDetail()
     expect(screen.queryByRole("link", { name: /^Open Orchestrator$/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /^Resume Orchestrator$/i })).not.toBeInTheDocument()
+    // Failed pipeline header + failed item row both offer Start Orchestrator
+    const startBtns = screen.getAllByRole("button", { name: /^Start Orchestrator$/i })
+    expect(startBtns.length).toBeGreaterThanOrEqual(2)
   })
 })

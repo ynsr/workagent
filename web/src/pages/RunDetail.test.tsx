@@ -586,4 +586,35 @@ describe("RunDetail ActionStreamFeed and Raw log toggle (issue #415)", () => {
     fireEvent.click(toggle)
     expect(screen.queryByText("raw stdout line 415")).not.toBeInTheDocument()
   })
+
+  it("renders Start Orchestrator on failed run without URI and Open Orchestrator when inherited (#424)", () => {
+    mockRunData.current = {
+      id: "db-424-fail",
+      command: "review",
+      args: ["github:o/r#1"],
+      state: "failed",
+      exit_code: 1,
+      truncated: false,
+      created: 1_760_000_000,
+      target: "github:o/r#1",
+      session_file: "",
+      transcript_ready: false,
+      session_type: "review",
+      worktree: "/tmp/wt",
+      last_seq: 0,
+      lines: [],
+    }
+    renderRunDetail("db-424-fail")
+    expect(screen.getByRole("button", { name: /^Start Orchestrator$/i })).toBeInTheDocument()
+
+    cleanup()
+    mockRunData.current = {
+      ...mockRunData.current,
+      id: "db-424-attached",
+      notify_orchestrator_uri: "gmd://chat/https://gemini.google.com/app/run-orch",
+    }
+    renderRunDetail("db-424-attached")
+    const link = screen.getByRole("link", { name: /^Open Orchestrator$/i })
+    expect(link).toHaveAttribute("href", "https://gemini.google.com/app/run-orch")
+  })
 })

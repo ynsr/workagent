@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Check, CircleAlert } from "@/components/ui/icon"
 import type {
+  OrchestratorMetadata,
   PipelineEdge,
   PipelineItem,
   PipelineStatus,
@@ -22,7 +23,10 @@ export interface PipelineWaveAccordionProps {
   waves: PipelineWave[]
   items: PipelineItem[]
   edges: PipelineEdge[]
+  pipelineId?: string
   pipelineStatus: PipelineStatus
+  pipelineOrchestratorUri?: string
+  pipelineOrchestrator?: OrchestratorMetadata | null
   waitingGateWave: number | null
   openWaves: string[]
   onOpenWavesChange: (next: string[]) => void
@@ -41,7 +45,10 @@ export function PipelineWaveAccordion({
   waves,
   items,
   edges,
+  pipelineId,
   pipelineStatus,
+  pipelineOrchestratorUri,
+  pipelineOrchestrator,
   waitingGateWave,
   openWaves,
   onOpenWavesChange,
@@ -177,7 +184,10 @@ export function PipelineWaveAccordion({
                       <PipelineItemRow
                         key={item.item_id}
                         item={item}
+                        pipelineId={pipelineId}
                         pipelineStatus={pipelineStatus}
+                        pipelineOrchestratorUri={pipelineOrchestratorUri}
+                        pipelineOrchestrator={pipelineOrchestrator}
                         upstreamIds={upstreamByItem.get(item.item_id) ?? []}
                         onRetry={onRetryItem}
                         onSkip={onSkipItem}

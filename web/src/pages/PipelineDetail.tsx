@@ -294,6 +294,9 @@ export function PipelineDetail() {
             <OrchestratorLinkButton
               uri={pipeline.notify_orchestrator_uri}
               orchestrator={pipeline.orchestrator}
+              ownerType="pipeline"
+              ownerId={pipeline.id}
+              status={effectiveStatus}
             />
 
             {pipeline.status === "waiting_approval" ? (
@@ -434,7 +437,10 @@ export function PipelineDetail() {
         waves={pipeline.waves}
         items={pipeline.items}
         edges={pipeline.edges}
+        pipelineId={pipeline.id}
         pipelineStatus={effectiveStatus}
+        pipelineOrchestratorUri={pipeline.notify_orchestrator_uri}
+        pipelineOrchestrator={pipeline.orchestrator}
         waitingGateWave={pipeline.waiting_gate_wave}
         openWaves={openWaves}
         onOpenWavesChange={setOpenWaves}
