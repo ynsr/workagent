@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Update `workagent-orchestrate` skill with pre-dispatch `gmd active-chat --json` URI discovery and CLI sync (drop `--acp`, document `run watch`/`flow watch` and `prodtest run --skip-plan-binding`) [425]
 - Extend OrchestratorLinkButton to initiate and attach orchestrators across pipelines, flows, and runs with biggest-owner resolution [424]
 - Simplify Flow/Run entities to a 2-level model (`flows` → step `runs` + standalone `runs`, `run_events.flow_id`, idempotent migration), add `/api/activity` and flow events/cancel endpoints, and replace the global `Runs & Flows` page with shared contextual `<ActivityList />` and a compact sidebar Activity drawer [413]
 - Add opt-in `--skip-plan-binding` flag to `prodtest run` across CLI, help catalog, web allowlist, and ProdtestLaunch UI [421]

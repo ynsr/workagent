@@ -361,7 +361,12 @@ def test_docs_skills_exist_and_follow_compact_format():
         ],
         "workagent-orchestrate": [
             "WORKAGENT_PARENT_RUN_ID",
+            "WORKAGENT_ORCHESTRATOR_URI",
+            "gmd active-chat --json",
             "workagent start",
+            "workagent run watch",
+            "workagent flow watch",
+            "--skip-plan-binding",
         ],
         "workagent-draft-reply": [
             "NEVER send a live message",
@@ -378,3 +383,5 @@ def test_docs_skills_exist_and_follow_compact_format():
         assert "## Instructions" in text
         for phrase in required_phrases[name]:
             assert phrase in text, f"{skill_file} missing required phrase: {phrase!r}"
+        if name == "workagent-orchestrate":
+            assert "--acp" not in text, f"{skill_file} still contains obsolete --acp flag"
