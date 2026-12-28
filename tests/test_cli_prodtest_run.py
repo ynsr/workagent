@@ -159,6 +159,61 @@ def test_stored_divergence_warns_on_revision_mismatch(tmp_path):
     assert _cp._plan_stored_divergence({"plan_path": str(plan), "plan_revision": 2}, plan) is None
 
 
+def test_stored_divergence_normalizes_relative_and_absolute_plan_paths(tmp_path):
+    from workagent import cli_prodtest as _cp
+    wt = tmp_path / "wt"
+    rel_str = ".workagent/prodtest/plans/IPG-992.yaml"
+    plan = wt / rel_str
+    plan.parent.mkdir(parents=True)
+    plan.write_text("revision: 2\ncases: []\n")
+
+    # Relative stored plan_path vs absolute worktree plan_file (with and without explicit roots).
+    assert _cp._plan_stored_divergence({"plan_path": rel_str, "plan_revision": 2}, plan) is None
+    assert _cp._plan_stored_divergence({"plan_path": rel_str, "plan_revision": 2}, plan, roots=[wt]) is None
+    assert _cp._plan_stored_divergence({"plan_path": f"./{rel_str}", "plan_revision": 2}, plan) is None
+    # Symmetric: absolute stored vs relative plan_file (with and without explicit roots).
+    assert _cp._plan_stored_divergence({"plan_path": str(plan), "plan_revision": 2}, plan.relative_to(wt)) is None
+    assert _cp._plan_stored_divergence({"plan_path": str(plan)}, plan.relative_to(wt), roots=[wt]) is None
+
+    # Cross-checkout canonical paths match (e.g. worktree vs ephemeral release checkout).
+    ephemeral = tmp_path / "ephemeral" / rel_str
+    ephemeral.parent.mkdir(parents=True)
+    ephemeral.write_text("revision: 2\ncases: []\n")
+    assert _cp._plan_stored_divergence({"plan_path": str(plan), "plan_revision": 2}, ephemeral) is None
+
+    # Revision mismatch is still caught when paths normalize equal.
+    rev_msg = _cp._plan_stored_divergence({"plan_path": rel_str, "plan_revision": 3}, plan, roots=[wt])
+    assert rev_msg and "plan_revision" in rev_msg
+
+    # Genuinely different filenames or directories still warn.
+    other_plan = wt / ".workagent/prodtest/plans/IPG-993.yaml"
+    other_plan.write_text("revision: 2\ncases: []\n")
+    diff_msg = _cp._plan_stored_divergence({"plan_path": rel_str, "plan_revision": 2}, other_plan, roots=[wt])
+    assert diff_msg and "plan_path" in diff_msg
+
+    elsewhere = wt / "other" / "IPG-992.yaml"
+    elsewhere.parent.mkdir(parents=True)
+    elsewhere.write_text("revision: 2\ncases: []\n")
+    elsewhere_msg = _cp._plan_stored_divergence({"plan_path": rel_str}, elsewhere, roots=[wt])
+    assert elsewhere_msg and "plan_path" in elsewhere_msg
+
+    # Non-canonical relative path resolves against roots, and rejects mismatches.
+    custom = wt / "custom" / "plan.yaml"
+    custom.parent.mkdir(parents=True)
+    custom.write_text("revision: 1\n")
+    assert _cp._plan_stored_divergence({"plan_path": "custom/plan.yaml"}, custom, roots=[wt]) is None
+    assert _cp._plan_stored_divergence({"plan_path": "custom/other.yaml"}, custom, roots=[wt]) is not None
+
+    # Prefixed relative paths and known-root nested mismatches are not masked by canonical fallback.
+    assert _cp._plan_stored_divergence({"plan_path": f"subdir/{rel_str}"}, plan) is not None
+    assert _cp._plan_stored_divergence({"plan_path": f"../other/{rel_str}"}, plan) is not None
+    nested = wt / "subdir" / rel_str
+    nested.parent.mkdir(parents=True)
+    nested.write_text("revision: 2\n")
+    assert _cp._plan_stored_divergence({"plan_path": rel_str}, nested, roots=[wt]) is not None
+    assert _cp._plan_stored_divergence({"plan_path": str(plan)}, nested, roots=[wt]) is not None
+
+
 def test_cap_report_truncates_with_note():
     from workagent import cli_prodtest as _cp
     long_text = "x" * (_cp._REPORT_POST_CAP + 100)
