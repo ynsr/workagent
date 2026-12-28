@@ -241,3 +241,59 @@ def test_run_release_prodtests_sequential_continue_on_failure(tmp_path: Path, mo
     row = store.get_prodtest_release_run(res["release_run_id"])
     assert row["status"] == "failed"
     assert len(row["feature_results"]) == 2
+
+
+def test_run_release_prodtests_skip_plan_binding_forwarded_and_recorded(tmp_path: Path, monkeypatch):
+    import json as _json
+    from workagent import cli
+    from tests.cli_helpers import runner
+
+    repo, old_tip, release_sha = _init_release_repo(tmp_path)
+    _register_repo(repo, monkeypatch)
+
+    monkeypatch.setattr(
+        pr._gate, "wait_for_release_pipeline",
+        lambda *a, **kw: {"status": "success", "url": "https://gl/p/ok", "waited_s": 1, "attempts": 1},
+    )
+    monkeypatch.setattr(
+        pr._gate, "wait_for_deployed_version",
+        lambda *a, **kw: {"status": "matched", "expected": release_sha[:7], "observed": release_sha[:7], "waited_s": 1, "attempts": 1},
+    )
+    monkeypatch.setattr(pr, "_post_mr_summary", lambda url, md: None)
+
+    from workagent import cli_prodtest_checks as _checks
+    seen_skip: list[bool] = []
+
+    def _fake_run_locked(ik, entry, plan_file, sha, issue_url, fix_mode, skip_vg, sub_dir, *a, **kw):
+        seen_skip.append(bool(kw.get("skip_plan_binding")))
+        Path(sub_dir).mkdir(parents=True, exist_ok=True)
+        (Path(sub_dir) / "report.md").write_text(f"# Report {ik}\n", encoding="utf-8")
+        store.upsert_prodtest(
+            ik, repo_key="svc", status="passed",
+            run_results=_json.dumps({
+                "overall": "PASS",
+                "plan_binding_skipped": True,
+                "plan_binding_warning": f"plan/release binding blocked:plan-changed-since-release for {ik}",
+            }),
+        )
+
+    monkeypatch.setattr(_checks, "_run_locked", _fake_run_locked)
+
+    res = pr.run_release_prodtests(
+        "svc", release_sha=release_sha, old_tip=old_tip, skip_plan_binding=True,
+    )
+    assert seen_skip == [True, True]
+    assert res["status"] == "passed"
+    assert res.get("plan_binding_skipped") is True
+    assert all(f.get("plan_binding_skipped") is True for f in res["feature_results"])
+    assert all("blocked:plan-changed-since-release" in str(f.get("plan_binding_warning") or "") for f in res["feature_results"])
+    report_md = Path(res["report_file"]).read_text(encoding="utf-8")
+    assert "--skip-plan-binding" in report_md
+
+    # Dry-run via CLI exposes skip_plan_binding for --repo release runs.
+    r_dry = runner.invoke(cli.app, [
+        "prodtest", "run", "--repo", "svc", "--release-sha", release_sha,
+        "--old-tip", old_tip, "--skip-plan-binding", "--dry-run", "--json",
+    ])
+    assert r_dry.exit_code == 0, r_dry.output
+    assert _json.loads(r_dry.stdout)["skip_plan_binding"] is True

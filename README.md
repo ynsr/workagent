@@ -198,7 +198,7 @@ lock, and persists a redacted report (`results.yaml` + rendered markdown,
 posted as an issue comment). Both commands support the usual
 `--launch/--terminal/--no-tty/--dry-run/--yes/--json` harness flags;
 `run` adds `--fix-mode report-only|issue|issue+mr` (follow-up policy),
-`--skip-version-gate`, and `--run-dir`.
+`--skip-version-gate`, `--skip-plan-binding`, and `--run-dir`.
 
 Manifest/skills: plan shape comes from the `prodtest-plan` skill
 (`plan_version`, `cases`, `smoke`, `budget`, `not_covered`) and is validated

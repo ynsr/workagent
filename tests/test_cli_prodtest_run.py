@@ -271,3 +271,80 @@ def test_prodtest_eligibility_helper_and_all_flag_rejected(isolated_config, tmp_
 
     r = runner.invoke(cli.app, ["prodtest", "run", "--all", "--dry-run", "--json"])
     assert r.exit_code == 2, r.output
+
+
+def test_skip_plan_binding_cli_blocks_by_default_and_overrides_with_flag(
+    isolated_config, tmp_path, monkeypatch
+):
+    """Default run blocks on plan/release mismatch; --skip-plan-binding warns, proceeds, and persists metadata."""
+    from workagent import cli_prodtest_checks as cpc
+    from workagent import store_sqlite as sq
+
+    db = tmp_path / "state.db"
+    sq.ensure_schema(db)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    plan = tmp_path / "IPG-9.yaml"
+    plan.write_text("plan_version: 1\nrevision: 1\ncases: []\n", encoding="utf-8")
+
+    sq.upsert_prodtest(db, "IPG-9", plan_path=str(plan), plan_revision=1,
+                       release_sha="deadbeef", status="pending_prodtest")
+    monkeypatch.setattr(cli.store, "get_prodtest", lambda key: sq.get_prodtest(db, key))
+    saved_upsert = sq.upsert_prodtest
+    monkeypatch.setattr(cli.store, "upsert_prodtest",
+                        lambda key, **kw: saved_upsert(db, key, **kw))
+    monkeypatch.setattr(cli.store, "load_links", lambda **k: {})
+    monkeypatch.setattr(
+        "workagent.worktrees.resolve_any",
+        lambda ref, links: (
+            "jira:IPG-9",
+            {"issue": "IPG-9", "branch": "feat/x", "repo": str(repo),
+             "worktree": str(tmp_path), "issue_url": ""},
+            {"kind": "issue", "number": "IPG-9"},
+        ),
+    )
+    monkeypatch.setattr("workagent.release_worktree.prepare", lambda r, d, s: tmp_path)
+    monkeypatch.setattr("workagent.prodtest_scripts.run_validate", lambda p, m: {"valid": True})
+    monkeypatch.setattr("workagent.prodtest_scripts.render", lambda rf: "# pass\n")
+    monkeypatch.setattr("workagent.issue_comments.post_issue_comment", lambda u, b: None)
+    monkeypatch.setattr(
+        "workagent.prodtest_result.parse_result_line",
+        lambda text, od, tag: {"overall": "PASS", "run_id": "r-1"},
+    )
+    monkeypatch.setattr("workagent.cli_prodtest_checks._run_harness", lambda *a, **k: None)
+
+    for reason in ("blocked:plan-changed-since-release", "blocked:plan-unverifiable-at-release"):
+        monkeypatch.setattr(cpc, "_plan_release_binding", lambda *a, _r=reason, **k: _r)
+
+        # Without --skip-plan-binding -> blocks with exit code 1.
+        r_block = runner.invoke(cli.app, [
+            "prodtest", "run", "IPG-9", "--launch", "--no-tty", "--yes",
+            "--run-dir", str(tmp_path / f"run-block-{reason.split(':')[1]}"),
+        ])
+        assert r_block.exit_code == 1, r_block.output
+        assert reason in (r_block.stdout + r_block.stderr), r_block.output
+
+        # With --skip-plan-binding -> warns loudly on stderr, proceeds, persists override.
+        r_ok = runner.invoke(cli.app, [
+            "prodtest", "run", "IPG-9", "--skip-plan-binding",
+            "--launch", "--no-tty", "--yes",
+            "--run-dir", str(tmp_path / f"run-ok-{reason.split(':')[1]}"),
+        ])
+        assert r_ok.exit_code == 0, r_ok.output
+        combined = r_ok.stdout + r_ok.stderr
+        assert "WARNING:" in combined, combined
+        assert reason in combined, combined
+        assert "--skip-plan-binding" in combined, combined
+
+        row = sq.get_prodtest(db, "IPG-9")
+        assert row and row.get("status") == "passed", row
+        rr = json.loads(row["run_results"])
+        assert rr.get("plan_binding_skipped") is True, rr
+        assert reason in str(rr.get("plan_binding_warning") or ""), rr
+
+    # Dry-run JSON exposes skip_plan_binding.
+    r_dry = runner.invoke(cli.app, [
+        "prodtest", "run", "IPG-9", "--skip-plan-binding", "--dry-run", "--json",
+    ])
+    assert r_dry.exit_code == 0, r_dry.output
+    assert json.loads(r_dry.stdout)["skip_plan_binding"] is True
