@@ -87,3 +87,34 @@ def test_watcher_does_not_use_acp():
     src = inspect.getsource(watcher)
     assert '"--acp"' not in src
     assert "'--acp'" not in src
+
+
+def test_is_exec_mode_uses_default_harness_when_harness_omitted(monkeypatch):
+    from workagent import store
+    monkeypatch.setattr(store, "default_harness", lambda: "gmd")
+    assert cli_harness.is_exec_mode(False) is True
+    assert cli_harness.is_exec_mode(False, run_mode="preview") is False
+    assert cli_harness.is_exec_mode(False, terminal=True) is False
+
+
+def test_action_run_passes_resolved_preview_mode_for_gmd(tmp_path, monkeypatch):
+    from workagent import store, worktrees
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    monkeypatch.setattr(
+        store,
+        "get_action",
+        lambda label: {"prompt": "check", "default_options": {"run_mode": "preview", "harness": "gmd"}} if label == "prev-act" else None,
+    )
+    monkeypatch.setattr(store, "load_links", lambda **kw: {"k": {"worktree": str(wt), "branch": "b", "repo": str(wt)}})
+    monkeypatch.setattr(worktrees, "resolve_any", lambda ref, links: ("k", links["k"], None))
+    monkeypatch.setattr(worktrees, "is_valid_worktree", lambda p: True)
+    seen = {}
+    monkeypatch.setattr(cli_action, "_run_harness", lambda *a, **kw: seen.update({"args": a, "kw": kw}) or {})
+    cli_action.action_run.__wrapped__(
+        "prev-act", "k", launch=False, terminal=False, harness=None, run_mode=None,
+        model=None, effort=None, extra_prompt=None, env_file=None, session_file=None,
+        dry_run=False, yes=True, json_output=True, no_auto_register=True,
+    )
+    assert seen["kw"]["run_mode"] == "preview"
+    assert seen["args"][5] is False

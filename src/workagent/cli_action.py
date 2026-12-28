@@ -419,7 +419,7 @@ def action_run(
                      no_tty, use_launch, {"command": "action"}, json_output, run_key=key,
                      session_file=session_file if isinstance(session_file, str) else None,
                      terminal=use_terminal, env_file=env_file,
-                     run_mode=run_mode, model=model, effort=effort)
+                     run_mode=mode, model=model, effort=effort)
         if mode in ("preview", "terminal"):
             # Preview/terminal never run post (which gates on harness
             # success): preview prints no command side effects and terminal

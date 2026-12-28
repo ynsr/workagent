@@ -65,7 +65,7 @@ def is_exec_mode(launch: bool, acp: bool = False,
         return False
     if launch or acp or mode in ("headless", "acp"):
         return True
-    if not mode and harness is not None:
+    if not mode:
         return default_run_mode_for_harness(harness) == "headless"
     return False
 
@@ -301,7 +301,7 @@ def _launch_in_worktree(key: str, entry: dict, harness: str | None, no_tty: bool
     result = {"worktree_path": worktree, "branch": str(entry.get("branch", "")),
               "key": key, "harness": harness_name, "reused": True, "command": "start"}
     eprint(f"worktree: {worktree}  branch: {entry.get('branch', '')}")
-    if is_exec_mode(launch, acp, run_mode):
+    if is_exec_mode(launch, acp, run_mode, harness=harness_name, terminal=terminal):
         _guard_harness(key, worktree)
     _run_harness(harness_name, prompt, worktree, repo, no_tty, launch,
                  result, json_output, run_key=key, session_file=session_file,

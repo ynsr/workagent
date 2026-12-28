@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from "react"
+import { Fragment, useEffect, useRef, useState } from "react"
 import { arrayMove } from "@dnd-kit/sortable"
 import { ChevronDown, GripVertical, Plus, Trash2 } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
@@ -18,6 +18,7 @@ import {
 import { cn } from "@/lib/utils"
 import type { ConfigInfo, FlowStep } from "@/lib/api"
 import { isBareTerminalSupported } from "@/lib/harness"
+import { coerceRunMode } from "@/lib/launchConfig"
 import { useConfig, useRepos } from "@/lib/queries"
 
 export const STEP_KINDS = [
@@ -289,7 +290,7 @@ function StepConfigForm({
   flowDefaults?: FlowDefaults
 }) {
   const [advanced, setAdvanced] = useState(false)
-  const hintRunMode = typeof hints?.run_mode === "string" ? String(hints.run_mode) : "headless"
+  const hintRunMode = coerceRunMode(hints?.run_mode)
   const runMode = typeof config.run_mode === "string" ? config.run_mode : hintRunMode
   const flags = typeof config["extra-flags"] === "string" ? String(config["extra-flags"]) : ""
   const hintFlags = typeof hints?.["extra-flags"] === "string" ? String(hints["extra-flags"]) : ""
@@ -342,6 +343,18 @@ function StepConfigForm({
     kind === "fix_ci"
   const harness = typeof config.harness === "string" ? config.harness : ""
   const hintHarness = typeof hints?.harness === "string" ? hints.harness : ""
+  const rawRunMode = typeof config.run_mode === "string" ? config.run_mode.trim().toLowerCase() : ""
+  const effHarnessForRunMode = isStepFlowDefault(config) ? (flowDefaults?.harness ?? "") : (harness || hintHarness)
+  const bareTerminalSupported = isBareTerminalSupported(cfg, effHarnessForRunMode)
+  useEffect(() => {
+    if (!rawRunMode) return
+    if (rawRunMode === "acp" || rawRunMode === "preview" || (rawRunMode === "terminal" && !bareTerminalSupported)) {
+      const next = { ...config }
+      if (hints && hintRunMode === "headless") delete next.run_mode
+      else next.run_mode = "headless"
+      onChange(next)
+    }
+  }, [rawRunMode, bareTerminalSupported, config, hints, hintRunMode, onChange])
   const releaseChecks = typeof config.checks === "string"
     ? config.checks
     : (typeof hints?.checks === "string" ? hints.checks : "local")
@@ -919,9 +932,6 @@ function StepConfigForm({
             <div className="grid gap-1.5">
               <Label htmlFor={`${idPrefix}-run-mode`}>Run mode{hints ? ` (template: ${hintRunMode})` : ""}</Label>
               {(() => {
-                const useFlowDefault = isStepFlowDefault(config)
-                const effHarness = useFlowDefault ? (flowDefaults?.harness ?? "") : (harness || hintHarness)
-                const bareTerminalSupported = isBareTerminalSupported(cfg, effHarness)
                 const effectiveRunMode = runMode === "terminal" && bareTerminalSupported ? "terminal" : "headless"
                 return (
                   <select

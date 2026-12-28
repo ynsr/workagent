@@ -296,7 +296,7 @@ def _run_prompt(msg: dict, prompt: str, ref_opt: str, repo_opt: str, launch: boo
                 continue_run: Optional[int] = None) -> None:
     """Shared adhoc/validate runner: message-header + prompt → harness."""
     from .cli_harness import _guard_harness, _run_harness, append_extra_prompt, default_run_mode_for_harness
-    if sum(bool(x) for x in (launch, terminal, acp)) > 1:
+    if launch and terminal:
         _fail("--launch and --terminal are mutually exclusive", EXIT_USAGE)
     rm = (run_mode or "").strip().lower() if isinstance(run_mode, str) else ""
     if rm and rm not in ("preview", "headless", "terminal"):
@@ -510,10 +510,6 @@ def message_resume(
     rm = (run_mode or "").strip().lower() if isinstance(run_mode, str) else ""
     if rm and rm not in ("preview", "headless", "terminal"):
         _fail(f"bad --run-mode {run_mode!r}: use preview, headless, or terminal", EXIT_USAGE)
-    from .cli_harness import default_run_mode_for_harness
-    mode = rm if rm else (
-        "terminal" if terminal else ("headless" if launch else default_run_mode_for_harness(harness))
-    )
     row = store.resolve_message(msg)
     mid = str(row["message_id"])
     db = _sq.db_path()
@@ -553,6 +549,10 @@ def message_resume(
         except Exception:
             workdir = ""
     hname = harness or summary.get("harness_name") or store.default_harness()
+    from .cli_harness import default_run_mode_for_harness
+    mode = rm if rm else (
+        "terminal" if terminal else ("headless" if launch else default_run_mode_for_harness(hname))
+    )
     session_file = summary.get("session_file") or ""
     resume_cmd = summary.get("resume_command") or ""
     if not resume_cmd and workdir and session_file:

@@ -767,8 +767,7 @@ export function Launch({ embedded = false }: { embedded?: boolean } = {}) {
                 ) : mode === "adhoc" ? (
                   <>
                     The web server appends <span className="font-mono text-[13px]">--yes</span>, so the agent runs
-                    now with auto-approve — headless (<span className="font-mono text-[13px]">--launch</span>), ACP
-                    (<span className="font-mono text-[13px]">--acp</span>), or in an OS
+                    now with auto-approve — headless (<span className="font-mono text-[13px]">--launch</span>) or in an OS
                     terminal (<span className="font-mono text-[13px]">--terminal</span>).
                   </>
                 ) : mode === "sync" ? (
