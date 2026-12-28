@@ -258,6 +258,7 @@ def test_api_activity_scoping_and_flow_events_and_cancel(isolated_config: Path) 
     assert res_repo.status_code == 200
     repo_ids = {it["id"] for it in res_repo.json()["items"]}
     assert repo_ids == {f"flow-{f_repo['id']}", f"db-{r_repo}"}
+    assert res_repo.json()["active_count"] == 0
 
     # Message scope
     res_msg = client.get("/api/activity?message=m-99")
@@ -289,3 +290,35 @@ def test_api_activity_scoping_and_flow_events_and_cancel(isolated_config: Path) 
     # Cancelling a non-running flow returns 409
     assert client.post(f"/api/flows/{f_wt['id']}/cancel").status_code == 409
     assert client.post("/api/flows/999999/cancel").status_code == 404
+
+
+def test_cancel_flow_live_registry_run_does_not_deadlock(isolated_config: Path, monkeypatch) -> None:
+    from workagent.web_runs import Registry, Run, cancel_flow
+
+    db = sq.db_path()
+    sq.init_db(db)
+    flow = sf.create_flow(
+        db,
+        template_label="live-web",
+        worktree_ref="",
+        repo_snapshot={"web_run_id": "web-live-1"},
+    )
+    sf.update_flow(db, flow["id"], status="running")
+
+    class _FakeProc:
+        pid = 999999
+        def poll(self):
+            return None
+        def wait(self, timeout=None):
+            return -15
+
+    monkeypatch.setattr("os.killpg", lambda pid, sig: None)
+    reg = Registry()
+    live = Run(id="web-live-1", command="flow", args=["run", "live-web"], target="flow:live-web", argv=["flow", "run", "live-web"])
+    live.state = "running"
+    live.proc = _FakeProc()
+    reg.runs["web-live-1"] = live
+
+    state = cancel_flow(flow["id"], reg)
+    assert state == "cancelled"
+    assert sf.get_flow(db, flow["id"], include_deleted_worktrees=True)["status"] == "failed"

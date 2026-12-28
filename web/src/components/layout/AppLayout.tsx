@@ -325,6 +325,7 @@ function MobileHeader({
         </Button>
         <RepoScopeTrigger compact />
         <CacheStatusTrigger compact onOpen={onOpenCaches} />
+        <ActivitySidebarTrigger compact />
         <NavLink
           to="/settings"
           aria-label="Settings"

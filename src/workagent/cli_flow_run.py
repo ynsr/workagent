@@ -1095,6 +1095,14 @@ def flow_run(
             update_fields["effective_steps"] = merged_steps
         store.update_flow(fid, **update_fields)
         _flow_started = True
+        _raw_parent_id = (_os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
+        if _raw_parent_id:
+            try:
+                _pv = int(_raw_parent_id)
+                if _pv > 0:
+                    _env_parent_rid = _pv
+            except ValueError:
+                pass
         _pid = _os.getpid()
         _runner_snap: dict[str, Any] = {
             "runner_pid": _pid,

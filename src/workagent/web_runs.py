@@ -1737,9 +1737,13 @@ def cancel_flow(flow_id: int, registry: Registry) -> str:
         with registry.lock:
             live = registry.runs.get(web_run_id)
         if live is not None:
+            is_running = False
             with live.lock:
-                if live.state == "running":
-                    _cancel(live)
+                is_running = live.state == "running"
+            if is_running:
+                _cancel(live)
+                _sq.reconcile_failed_flow(db, int(flow_id), None)
+                with live.lock:
                     return live.state
         d = _rs.runs_root() / web_run_id
         pid, ticks = _rs.read_pid(d)
@@ -1747,6 +1751,7 @@ def cancel_flow(flow_id: int, registry: Registry) -> str:
             if ticks is None or _store._proc_start_ticks(pid) in (None, ticks):
                 transient = _run_from_meta(d, _rs.read_meta(d), 0)
                 _cancel(transient)
+                _sq.reconcile_failed_flow(db, int(flow_id), None)
                 with transient.lock:
                     return transient.state
     runner_pid = snap.get("runner_pid")

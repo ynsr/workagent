@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
 import { ActivityIcon, X } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
 import { ActivityList } from "@/components/ActivityList"
@@ -35,10 +35,11 @@ export function useActivityDrawer() {
 }
 
 /** Compact sidebar trigger (parallels ActivePtySidebarTrigger) surfacing active & global runs. */
-export function ActivitySidebarTrigger({ collapsed }: { collapsed: boolean }) {
+export function ActivitySidebarTrigger({ collapsed = false, compact = false }: { collapsed?: boolean; compact?: boolean }) {
   const { open, toggle } = useActivityDrawer()
   const { data } = useActivity({ scope: "sidebar", limit: 30 })
   const activeCount = data?.active_count ?? 0
+  const iconOnly = collapsed || compact
 
   return (
     <Button
@@ -48,13 +49,14 @@ export function ActivitySidebarTrigger({ collapsed }: { collapsed: boolean }) {
       aria-label={activeCount > 0 ? `Activity (${activeCount} active)` : "Activity"}
       title={activeCount > 0 ? `Activity (${activeCount} active)` : "Activity"}
       aria-expanded={open}
-      data-testid="activity-sidebar-trigger"
+      data-testid={compact ? "activity-mobile-trigger" : "activity-sidebar-trigger"}
       className={cn(
         "flex h-9 w-full items-center justify-start gap-2 rounded-md border bg-background/60 px-2.5 text-xs font-medium transition-colors",
         open
           ? "bg-accent text-foreground"
           : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground",
-        collapsed && "size-9 justify-center px-0",
+        iconOnly && "size-9 w-9 justify-center px-0",
+        compact && "h-8 w-8",
       )}
     >
       <span className="relative flex shrink-0 items-center justify-center">
@@ -66,7 +68,7 @@ export function ActivitySidebarTrigger({ collapsed }: { collapsed: boolean }) {
           </span>
         )}
       </span>
-      {!collapsed && (
+      {!iconOnly && (
         <>
           <span className="truncate">Activity</span>
           {activeCount > 0 && (
@@ -84,6 +86,17 @@ export function ActivitySidebarTrigger({ collapsed }: { collapsed: boolean }) {
 export function ActivityDrawer() {
   const { open, setOpen } = useActivityDrawer()
   const [filterScope, setFilterScope] = useState<"sidebar" | "active" | "global">("sidebar")
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false)
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [open, setOpen])
 
   if (!open) return null
 

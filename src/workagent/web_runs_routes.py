@@ -953,8 +953,6 @@ def register_runs_routes(app, registry) -> None:
         for f in raw_flows:
             f_status = str(f.get("status") or "")
             is_active = f_status == "running"
-            if is_active:
-                active_count += 1
             if repo_filter and not _matches_repo_flow(f):
                 continue
             if scope_val == "active" and not is_active:
@@ -963,6 +961,8 @@ def register_runs_routes(app, registry) -> None:
                 continue
             if scope_val == "sidebar" and not (is_active or _is_global_flow(f)):
                 continue
+            if is_active:
+                active_count += 1
             snap = f.get("repo_snapshot") if isinstance(f.get("repo_snapshot"), dict) else {}
             sort_at = str(f.get("latest_run_at") or f.get("modified_at") or f.get("created_at") or "")
             items.append({
@@ -982,8 +982,6 @@ def register_runs_routes(app, registry) -> None:
         for r in standalone_runs:
             r_state = str(r.get("state") or "")
             is_active = r_state == "running"
-            if is_active:
-                active_count += 1
             if repo_filter and not _matches_repo_run(r):
                 continue
             if scope_val == "active" and not is_active:
@@ -992,6 +990,8 @@ def register_runs_routes(app, registry) -> None:
                 continue
             if scope_val == "sidebar" and not (is_active or _is_global_run(r)):
                 continue
+            if is_active:
+                active_count += 1
             created_iso = _iso_from_created(r.get("created"))
             updated_iso = str(r.get("finished_at") or created_iso)
             items.append({
