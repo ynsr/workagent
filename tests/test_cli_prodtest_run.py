@@ -171,8 +171,8 @@ def test_stored_divergence_normalizes_relative_and_absolute_plan_paths(tmp_path)
     assert _cp._plan_stored_divergence({"plan_path": rel_str, "plan_revision": 2}, plan) is None
     assert _cp._plan_stored_divergence({"plan_path": rel_str, "plan_revision": 2}, plan, roots=[wt]) is None
     assert _cp._plan_stored_divergence({"plan_path": f"./{rel_str}", "plan_revision": 2}, plan) is None
-    # Symmetric: absolute stored vs relative plan_file.
-    assert _cp._plan_stored_divergence({"plan_path": str(plan), "plan_revision": 2}, wt / rel_str) is None
+    # Symmetric: absolute stored vs relative plan_file (with and without explicit roots).
+    assert _cp._plan_stored_divergence({"plan_path": str(plan), "plan_revision": 2}, plan.relative_to(wt)) is None
     assert _cp._plan_stored_divergence({"plan_path": str(plan)}, plan.relative_to(wt), roots=[wt]) is None
 
     # Cross-checkout canonical paths match (e.g. worktree vs ephemeral release checkout).
@@ -203,6 +203,15 @@ def test_stored_divergence_normalizes_relative_and_absolute_plan_paths(tmp_path)
     custom.write_text("revision: 1\n")
     assert _cp._plan_stored_divergence({"plan_path": "custom/plan.yaml"}, custom, roots=[wt]) is None
     assert _cp._plan_stored_divergence({"plan_path": "custom/other.yaml"}, custom, roots=[wt]) is not None
+
+    # Prefixed relative paths and known-root nested mismatches are not masked by canonical fallback.
+    assert _cp._plan_stored_divergence({"plan_path": f"subdir/{rel_str}"}, plan) is not None
+    assert _cp._plan_stored_divergence({"plan_path": f"../other/{rel_str}"}, plan) is not None
+    nested = wt / "subdir" / rel_str
+    nested.parent.mkdir(parents=True)
+    nested.write_text("revision: 2\n")
+    assert _cp._plan_stored_divergence({"plan_path": rel_str}, nested, roots=[wt]) is not None
+    assert _cp._plan_stored_divergence({"plan_path": str(plan)}, nested, roots=[wt]) is not None
 
 
 def test_cap_report_truncates_with_note():

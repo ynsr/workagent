@@ -20,6 +20,12 @@ def _canonical_plan_rel(path: Path) -> str | None:
     norm = PurePosixPath(os.path.normpath(str(path).replace("\\", "/")))
     parts = norm.parts
     n = len(_CANONICAL_PLAN_PARTS)
+    if not norm.is_absolute():
+        if len(parts) > n and parts[:n] == _CANONICAL_PLAN_PARTS:
+            rest = parts[n:]
+            if rest and ".." not in rest:
+                return "/".join((*_CANONICAL_PLAN_PARTS, *rest))
+        return None
     for i in range(len(parts) - n):
         if parts[i:i + n] == _CANONICAL_PLAN_PARTS:
             rest = parts[i + n:]
@@ -73,19 +79,29 @@ def _plan_paths_match(
             stored_resolved = None
 
         if not stored.is_absolute() and actual_resolved is not None:
+            actual_in_root = False
             for root in resolved_roots:
                 try:
                     if (root / stored).resolve() == actual_resolved:
                         return True
-                except OSError:
+                    actual_resolved.relative_to(root)
+                    actual_in_root = True
+                except (OSError, ValueError):
                     continue
+            if actual_in_root:
+                return False
         elif stored_resolved is not None and not actual.is_absolute():
+            stored_in_root = False
             for root in resolved_roots:
                 try:
                     if stored_resolved == (root / actual).resolve():
                         return True
-                except OSError:
+                    stored_resolved.relative_to(root)
+                    stored_in_root = True
+                except (OSError, ValueError):
                     continue
+            if stored_in_root:
+                return False
         elif stored_resolved is not None and actual_resolved is not None:
             stored_rels: set[str] = set()
             actual_rels: set[str] = set()
@@ -100,6 +116,8 @@ def _plan_paths_match(
                     pass
             if stored_rels & actual_rels:
                 return True
+            if stored_rels and actual_rels:
+                return False
 
     stored_canon = _canonical_plan_rel(stored)
     actual_canon = _canonical_plan_rel(actual)

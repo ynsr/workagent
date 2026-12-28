@@ -185,7 +185,7 @@ def prodtest_plan(
 def _finish_plan(key: str, issue_number: str | None, worktree: str, repo: str,
                  branch: str, plan_file: Path, issue_url: str, result: dict,
                  store_key: str | None = None, linked: bool = True) -> None:
-    """Best-effort post-harness: parse result, validate, commit+push, comment, upsert.
+    """Post-harness finalization: parse result, validate (fail-fast), then best-effort commit+push, comment, upsert.
 
     When *linked* is False the plan ran from the bare repo checkout (no
     linked worktree): the file + DB row + issue comment persist, but the
