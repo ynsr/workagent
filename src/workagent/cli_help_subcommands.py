@@ -128,8 +128,8 @@ _AUTOMATION_SUBCOMMAND_HELP_META: dict[str, HelpMeta] = {
         summary="Execute production test plan(s) for a released issue or release.",
         panel="Automation & Flows",
         safety=("mutates-remote", "invokes-harness"),
-        key_flags="<ref> | --repo <repo>, --fix-mode, --deploy-timeout, --skip-version-gate, --launch/-L, --no-tty, --dry-run, --yes, --json",
-        constraints="Provide either <ref> (single issue) or --repo (all plans in release); gates fail closed unless --skip-version-gate is set.",
+        key_flags="<ref> | --repo <repo>, --fix-mode, --deploy-timeout, --skip-version-gate, --skip-plan-binding, --launch/-L, --no-tty, --dry-run, --yes, --json",
+        constraints="Provide either <ref> (single issue) or --repo (all plans in release); gates fail closed unless --skip-version-gate / --skip-plan-binding is set.",
         examples=(
             "workagent prodtest run PROJ-123 --dry-run --json",
             "workagent prodtest run --repo my-service --launch --no-tty --yes",

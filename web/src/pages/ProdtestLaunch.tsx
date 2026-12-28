@@ -51,6 +51,7 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
   const [runScope, setRunScope] = useState<"issue" | "release">(() => (params.get("repo") ? "release" : "issue"))
   const [deployTimeout, setDeployTimeout] = useState("20m")
   const [skipVersionGate, setSkipVersionGate] = useState(false)
+  const [skipPlanBinding, setSkipPlanBinding] = useState(false)
 
   function update<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
     setForm((f) => ({ ...f, [key]: value }))
@@ -97,6 +98,9 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
     }
     if (form.prodtestAction === "run" && skipVersionGate) {
       args.push("--skip-version-gate")
+    }
+    if (form.prodtestAction === "run" && skipPlanBinding) {
+      args.push("--skip-plan-binding")
     }
     if (form.harness.trim()) args.push("--harness", form.harness.trim())
     args.push(...runModeArgs(form.runMode))
@@ -210,26 +214,39 @@ export function ProdtestLaunch({ embedded = false }: { embedded?: boolean } = {}
               allowCustom
             />
           </div>
-          {isReleaseRun ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="grid gap-1.5">
-                <Label htmlFor="ptl-deploy-timeout">Deploy timeout</Label>
-                <Input
-                  id="ptl-deploy-timeout"
-                  value={deployTimeout}
-                  onChange={(e) => setDeployTimeout(e.target.value)}
-                  placeholder="20m"
-                />
+          {form.prodtestAction === "run" ? (
+            <div className="grid gap-3">
+              {isReleaseRun ? (
+                <div className="grid gap-1.5 sm:max-w-xs">
+                  <Label htmlFor="ptl-deploy-timeout">Deploy timeout</Label>
+                  <Input
+                    id="ptl-deploy-timeout"
+                    value={deployTimeout}
+                    onChange={(e) => setDeployTimeout(e.target.value)}
+                    placeholder="20m"
+                  />
+                </div>
+              ) : null}
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={skipVersionGate}
+                    onChange={(e) => setSkipVersionGate(e.target.checked)}
+                    className="size-4 accent-current"
+                  />
+                  Skip deployed version gate
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={skipPlanBinding}
+                    onChange={(e) => setSkipPlanBinding(e.target.checked)}
+                    className="size-4 accent-current"
+                  />
+                  Skip plan/release binding check
+                </label>
               </div>
-              <label className="flex items-center gap-2 self-end pb-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={skipVersionGate}
-                  onChange={(e) => setSkipVersionGate(e.target.checked)}
-                  className="size-4 accent-current"
-                />
-                Skip deployed version gate
-              </label>
             </div>
           ) : null}
           <div className="flex flex-wrap gap-x-6 gap-y-3">

@@ -103,4 +103,41 @@ describe("ProdtestLaunch harness integration", () => {
       confirm: true,
     })
   })
+
+  it("emits --skip-plan-binding on single-issue prodtest run when checked", async () => {
+    const user = userEvent.setup()
+    renderProdtestLaunch("/prodtest-launch?ref=IPG-10")
+
+    await user.click(screen.getByLabelText("Skip plan/release binding check"))
+    await user.click(screen.getByRole("button", { name: "Run prodtest" }))
+    await user.click(screen.getByRole("button", { name: "Launch" }))
+
+    expect(mutateAsync).toHaveBeenCalledWith({
+      command: "prodtest",
+      args: ["run", "IPG-10", "--skip-plan-binding", "--launch", "--no-tty"],
+      confirm: true,
+    })
+  })
+
+  it("emits --skip-plan-binding on release prodtest run when checked", async () => {
+    const user = userEvent.setup()
+    renderProdtestLaunch("/prodtest-launch?repo=proj")
+
+    await user.click(screen.getByLabelText("Skip plan/release binding check"))
+    await user.click(screen.getByRole("button", { name: "Run release prodtests" }))
+    await user.click(screen.getByRole("button", { name: "Launch" }))
+
+    expect(mutateAsync).toHaveBeenCalledWith({
+      command: "prodtest",
+      args: ["run", "--repo", "proj", "--skip-plan-binding", "--launch", "--no-tty"],
+      confirm: true,
+    })
+  })
+
+  it("hides skip checkboxes on prodtest plan", () => {
+    renderProdtestLaunch("/prodtest-launch?ref=IPG-10&prodtestAction=plan")
+
+    expect(screen.queryByLabelText("Skip plan/release binding check")).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("Skip deployed version gate")).not.toBeInTheDocument()
+  })
 })

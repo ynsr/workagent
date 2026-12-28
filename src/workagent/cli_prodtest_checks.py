@@ -185,7 +185,8 @@ def _run_locked(store_key: str, entry: dict, plan_file: Path | None, release_sha
                 acp: bool = False, run_mode: str | None = None,
                 model: str | None = None, effort: str | None = None,
                 shared_checkout: Path | None = None,
-                verified_version_gate: dict | None = None) -> None:
+                verified_version_gate: dict | None = None,
+                skip_plan_binding: bool = False) -> None:
     """Run body inside the per-issue lock: checkout, validate, harness, persist."""
     from . import release_worktree as _wt
     from . import prodtest_scripts as _ps
@@ -228,7 +229,10 @@ def _run_locked(store_key: str, entry: dict, plan_file: Path | None, release_sha
                 if cand.is_file():
                     plan_file = cand
                     break
-        _enforce_plan_release_binding(store_key, item=item, plan_file=plan_file, release_sha=release_sha, repo=repo, checkout=checkout)
+        plan_binding_warning = _enforce_plan_release_binding(
+            store_key, item=item, plan_file=plan_file, release_sha=release_sha,
+            repo=repo, checkout=checkout, skip_plan_binding=skip_plan_binding,
+        )
         roots = [p for p in (checkout, entry.get("worktree"), repo) if p]
         divergence = _plan_stored_divergence(item, plan_file, roots=roots)
         if divergence:
@@ -239,7 +243,9 @@ def _run_locked(store_key: str, entry: dict, plan_file: Path | None, release_sha
                        harness, env_file, extra_prompt, session_file,
                        repo, checkout, acp=acp, run_mode=run_mode,
                        model=model, effort=effort,
-                       verified_version_gate=verified_version_gate)
+                       verified_version_gate=verified_version_gate,
+                       skip_plan_binding=skip_plan_binding,
+                       plan_binding_warning=plan_binding_warning)
     except BaseException:
         if headless:
             try:
@@ -350,16 +356,19 @@ def _plan_release_binding(store_key: str, plan_file: Path | None, release_sha: s
 
 
 def _enforce_plan_release_binding(store_key: str, item: dict | None, plan_file: Path | None,
-                                  release_sha: str, repo: str, checkout: Path | None) -> None:
+                                  release_sha: str, repo: str, checkout: Path | None,
+                                  skip_plan_binding: bool = False) -> str | None:
     """Fail or warn loudly on plan/release-SHA mismatch (manifest policy).
 
     ``manifest.fix_policy.plan_binding`` selects the mode: ``"fail"``
     (default) aborts the run, ``"warn"`` prints a loud warning and proceeds.
+    When ``skip_plan_binding`` is True, a ``blocked:`` result is downgraded to
+    a loud stderr warning and returned so callers can record the override.
     Missing plans only warn — validation below owns that path.
     """
     binding = _plan_release_binding(store_key, plan_file, release_sha, repo, checkout)
     if binding is None:
-        return
+        return None
     mode = "fail"
     try:
         import yaml as _yaml
@@ -374,9 +383,14 @@ def _enforce_plan_release_binding(store_key: str, item: dict | None, plan_file: 
     msg = (f"plan/release binding {binding} for {store_key} at {release_sha}: "
            "the working-tree plan differs from the plan at the release SHA "
            "(re-run `prodtest plan`, re-review, and release again)")
+    if binding.startswith("blocked:") and skip_plan_binding:
+        override_msg = f"{msg} (--skip-plan-binding override active)"
+        eprint(f"WARNING: {override_msg}")
+        return override_msg
     if binding.startswith("blocked:") and mode == "fail":
         _fail(msg, 1)
     eprint(f"WARNING: {msg}")
+    return None
 
 
 def _run_validated(store_key: str, entry: dict, plan_file: Path | None, release_sha: str,
@@ -388,7 +402,9 @@ def _run_validated(store_key: str, entry: dict, plan_file: Path | None, release_
                    repo: str, checkout: Path | None, item: dict | None = None,
                    acp: bool = False, run_mode: str | None = None,
                    model: str | None = None, effort: str | None = None,
-                   verified_version_gate: dict | None = None) -> None:
+                   verified_version_gate: dict | None = None,
+                   skip_plan_binding: bool = False,
+                   plan_binding_warning: str | None = None) -> None:
     """Validated run body: plan validation, harness dispatch, persistence.
 
     Checkout lifecycle belongs to the caller (``_run_locked``): this function
@@ -421,6 +437,10 @@ def _run_validated(store_key: str, entry: dict, plan_file: Path | None, release_
     }
     if isinstance(verified_version_gate, dict) and verified_version_gate:
         run_request["verified_version_gate"] = verified_version_gate
+    if skip_plan_binding:
+        run_request["skip_plan_binding"] = True
+    if plan_binding_warning:
+        run_request["plan_binding_warning"] = plan_binding_warning
     harness_name = harness or store.default_harness()
     from . import prompts as _prompts
     skill = _prompts.skill_ref("prodtest-run", harness_name)
@@ -435,6 +455,10 @@ def _run_validated(store_key: str, entry: dict, plan_file: Path | None, release_
                     "pr_url": str(entry.get("pr_url", "") or ""),
                     "run_dir": str(out_dir), "release_sha": release_sha,
                     "fix_mode": fix_mode}
+    if skip_plan_binding:
+        result["plan_binding_skipped"] = True
+    if plan_binding_warning:
+        result["plan_binding_warning"] = plan_binding_warning
     eprint(f"run dir: {out_dir}  release: {release_sha}")
     from .errors import HarnessTimeout as _HarnessTimeout
     import os as _os
@@ -595,9 +619,17 @@ def _finish_run(store_key: str, entry: dict, plan_file: Path | None, release_sha
         eprint(f"warning: report comment post failed: {e}")
 
     try:
-        run_results = json.dumps({"overall": overall, "run_id": run_id,
-                                  "report_file": report_file,
-                                  "release_sha": release_sha})
+        run_results_obj: dict = {
+            "overall": overall,
+            "run_id": run_id,
+            "report_file": report_file,
+            "release_sha": release_sha,
+        }
+        if result.get("plan_binding_skipped"):
+            run_results_obj["plan_binding_skipped"] = True
+        if result.get("plan_binding_warning"):
+            run_results_obj["plan_binding_warning"] = str(result["plan_binding_warning"])
+        run_results = json.dumps(run_results_obj)
     except Exception:
         run_results = "{}"
     try:

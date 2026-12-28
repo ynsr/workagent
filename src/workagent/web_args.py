@@ -197,7 +197,7 @@ BOOL_FLAGS: dict[str, tuple[str, ...]] = {
     "backup run-scheduled": ("--json",),
     "prodtest": (),
     "prodtest plan": ("--update", "-L", "--launch", "--terminal", "--no-tty", "--dry-run", "--yes", "--json"),
-    "prodtest run": ("--skip-version-gate", "-L", "--launch", "--terminal", "--no-tty", "--dry-run", "--yes", "--json"),
+    "prodtest run": ("--skip-version-gate", "--skip-plan-binding", "-L", "--launch", "--terminal", "--no-tty", "--dry-run", "--yes", "--json"),
     "prodtest list": ("--json",),
     "prodtest status": ("--json",),
     "prodtest delete": ("--json",),

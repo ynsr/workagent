@@ -214,6 +214,8 @@ def render_overall_report(summary: dict[str, Any]) -> str:
     if vg.get("error"):
         vg_line += f" — {vg['error']}"
     lines.append(vg_line)
+    if summary.get("plan_binding_skipped"):
+        lines.append("- **Plan/release binding:** `skipped` (`--skip-plan-binding`)")
     if summary.get("gate_error"):
         lines.append(f"- **Gate error:** {summary['gate_error']}")
 
@@ -278,6 +280,7 @@ def run_release_prodtests(
     fix_mode: str = "report-only",
     deploy_timeout: str = "20m",
     skip_version_gate: bool = False,
+    skip_plan_binding: bool = False,
     run_dir: Optional[str] = None,
     launch: bool = True,
     terminal: bool = False,
@@ -345,6 +348,7 @@ def run_release_prodtests(
             "fix_mode": fix_mode,
             "deploy_timeout": deploy_timeout,
             "skip_version_gate": skip_version_gate,
+            "skip_plan_binding": skip_plan_binding,
             "dry_run": True,
         }
 
@@ -562,6 +566,7 @@ def run_release_prodtests(
                             acp=acp, run_mode=run_mode, model=model, effort=effort,
                             shared_checkout=checkout,
                             verified_version_gate=vg_res,
+                            skip_plan_binding=skip_plan_binding,
                         )
                 except (HarnessError, SystemExit, Exception) as exc:
                     error_msg = str(exc)
@@ -579,7 +584,7 @@ def run_release_prodtests(
                     f_status = "blocked"
                 rep_path = str(sub_dir / "report.md") if (sub_dir / "report.md").is_file() else ""
                 gaps_path = str(sub_dir / "prodtest-gaps.md") if (sub_dir / "prodtest-gaps.md").is_file() else ""
-                feature_results.append({
+                feat_entry: dict[str, Any] = {
                     "issue_key": ik,
                     "plan_path": plan.plan_path,
                     "plan_revision": plan.plan_revision,
@@ -589,7 +594,24 @@ def run_release_prodtests(
                     "gaps_file": gaps_path,
                     "run_dir": str(sub_dir),
                     "error": error_msg,
-                })
+                }
+                if skip_plan_binding:
+                    feat_entry["plan_binding_skipped"] = True
+                    if headless and not error_msg:
+                        raw_rr = updated_item.get("run_results")
+                        if isinstance(raw_rr, str) and raw_rr.strip():
+                            try:
+                                parsed_rr = json.loads(raw_rr)
+                                if (
+                                    isinstance(parsed_rr, dict)
+                                    and parsed_rr.get("plan_binding_skipped")
+                                    and parsed_rr.get("plan_binding_warning")
+                                    and str(parsed_rr.get("release_sha") or "") in ("", sha)
+                                ):
+                                    feat_entry["plan_binding_warning"] = str(parsed_rr["plan_binding_warning"])
+                            except Exception:
+                                pass
+                feature_results.append(feat_entry)
 
             if not headless:
                 overall = "blocked" if any(f["status"] == "blocked" for f in feature_results) else "preview"
@@ -613,6 +635,8 @@ def run_release_prodtests(
                 "started_at": started_at,
                 "finished_at": finished_at,
             }
+            if skip_plan_binding:
+                summary["plan_binding_skipped"] = True
             summary_file, report_file = _write_summary_files(parent_dir, summary)
             summary["summary_file"] = summary_file
             summary["report_file"] = report_file

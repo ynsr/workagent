@@ -26,6 +26,7 @@ def prodtest_run(
     deploy_timeout: str = typer.Option("20m", "--deploy-timeout", help="Max wait for the release-branch deployment pipeline (e.g. 20m)."),
     fix_mode: str = typer.Option("report-only", "--fix-mode", help="Follow-up policy: report-only, issue, or issue+mr."),
     skip_version_gate: bool = typer.Option(False, "--skip-version-gate", help="Proceed when the plan/manifest has no version_check (records skipped, low confidence)."),
+    skip_plan_binding: bool = typer.Option(False, "--skip-plan-binding", help="Proceed with a warning when the working-tree plan differs from or cannot be verified against the release SHA."),
     run_dir: Optional[str] = typer.Option(None, "--run-dir", help="Directory for run outputs (default: worktree .workagent/prodtest/runs/<ts>-<issue>/)."),
     launch: bool = typer.Option(False, "-L", "--launch", help="Launch the harness in the worktree (default: print the harness command)."),
     terminal: bool = typer.Option(False, "--terminal", help="Open the harness command in the OS terminal (mutually exclusive with --launch)."),
@@ -63,6 +64,7 @@ def prodtest_run(
             fix_mode=fix_mode,
             deploy_timeout=deploy_timeout,
             skip_version_gate=skip_version_gate,
+            skip_plan_binding=skip_plan_binding,
             run_dir=run_dir,
             launch=launch,
             terminal=terminal,
@@ -91,7 +93,8 @@ def prodtest_run(
     _run_one(ref, fix_mode, skip_version_gate, run_dir, launch, terminal,
              no_tty, dry_run, yes, json_output, harness, env_file,
              extra_prompt, session_file,
-             run_mode=run_mode, model=model, effort=effort)
+             run_mode=run_mode, model=model, effort=effort,
+             skip_plan_binding=skip_plan_binding)
 
 
 def _prodtest_eligibility(links: dict) -> tuple[list[tuple[str, dict, str, Path | None]], list[dict]]:
@@ -178,7 +181,8 @@ def _run_one(ref: str,
              json_output: bool, harness: Optional[str], env_file: str | None,
              extra_prompt: Optional[str], session_file: str | None,
              acp: bool = False, run_mode: str | None = None,
-             model: str | None = None, effort: str | None = None) -> None:
+             model: str | None = None, effort: str | None = None,
+             skip_plan_binding: bool = False) -> None:
     """Single-ref run body (``resolve -> out_dir -> lock -> _run_locked``)."""
     if terminal and launch:
         _fail("--terminal cannot be used with --launch (pick one run mode)", 2)
@@ -236,6 +240,7 @@ def _run_one(ref: str,
                        "release_sha": release_sha,
                        "plan_file": str(plan_file) if plan_file else plan_path,
                        "fix_mode": fix_mode, "skip_version_gate": skip_version_gate,
+                       "skip_plan_binding": skip_plan_binding,
                        "dry_run": True}, json_output)
         return
 
@@ -259,7 +264,8 @@ def _run_one(ref: str,
                         harness, env_file, extra_prompt, session_file,
                         item=fresh_item if fresh_item is not None else item,
                         link_key=link_key, acp=acp, run_mode=run_mode,
-                        model=model, effort=effort)
+                        model=model, effort=effort,
+                        skip_plan_binding=skip_plan_binding)
     except KeyboardInterrupt:
         _fail("interrupted; run checkout kept for inspection.", 1)
 
