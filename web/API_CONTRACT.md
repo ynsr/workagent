@@ -214,6 +214,15 @@ on unknown label. `action update OLD [--new-label NEW] ...` renames the label (f
 with target key `action:<label>:<ref>` — one run per worktree, fanned out
 by the Dashboard Actions dropdown; unlinked PR/MR refs auto-register a worktree unless `--no-auto-register` is passed.)
 
+### `GET /api/activity?worktree=&message=&repo=&scope=&include_deleted=&limit=` → `{"items": [...], "active_count": N, "total": M}`
+Unified 2-level activity projection merging `flows` (with step runs/attempts) and standalone `runs` (`flow_id IS NULL`), sorted newest-first by `sort_at`. `scope` supports `all` (default), `active`, `global` (unscoped runs such as `orchestrate`, schedules, `doctor`, or pre-worktree `start`), or `sidebar` (active + global).
+
+### `GET /api/flows/{flow_id}/events?after=0&limit=500&flow_only=false` → `{"flow_id": N, "status": "...", "last_id": M, "events": [...]}`
+Returns flow-level orchestration events stored in `run_events.flow_id` (step banners, hook logs, resume markers; pass `flow_only=true` to exclude step-run events).
+
+### `POST /api/flows/{flow_id}/cancel` → `{"flow_id": N, "status": "cancelled", "cancelled_run_ids": [...]}`
+Cancels an active flow and any live step subprocesses.
+
 ### `GET /api/flow-templates` → `{"templates": [...]}`, `GET /api/flow-templates/{label}`, `GET /api/flows?worktree=&include_deleted=`
 (When `worktree` is non-empty, `include_deleted` defaults to `true` so soft-deleted worktrees' flows remain inspectable when filtered; unfiltered requests hide soft-deleted worktrees unless `include_deleted=true`.)
 {"templates": [{"id": 1, "label": "full-review-cycle",

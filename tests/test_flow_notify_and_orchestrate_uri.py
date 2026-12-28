@@ -517,10 +517,11 @@ def test_standalone_flow_exit_2_harness_error_notifies_failed(isolated_config, m
     assert flows[0]["status"] == "failed"
 
     runs = sq.list_runs(db, limit=10, include_deleted_worktrees=True)
-    top_runs = [r for r in runs if r["command"] == "flow"]
-    assert len(top_runs) == 1
-    assert top_runs[0]["state"] == "failed"
-    assert top_runs[0]["exit_code"] == 2
+    assert [r for r in runs if r["command"] == "flow"] == []
+    step_runs = [r for r in runs if r["flow_id"] == flows[0]["id"]]
+    assert len(step_runs) == 1
+    assert step_runs[0]["state"] == "failed"
+    assert step_runs[0]["exit_code"] == 2
 
     assert len(events) == 1
     assert events[0]["event"] == "failed"
@@ -553,10 +554,11 @@ def test_standalone_flow_exit_2_typer_exit_notifies_failed(isolated_config, monk
     assert flows[0]["status"] == "failed"
 
     runs = sq.list_runs(db, limit=10, include_deleted_worktrees=True)
-    top_runs = [r for r in runs if r["command"] == "flow"]
-    assert len(top_runs) == 1
-    assert top_runs[0]["state"] == "failed"
-    assert top_runs[0]["exit_code"] == 2
+    assert [r for r in runs if r["command"] == "flow"] == []
+    step_runs = [r for r in runs if r["flow_id"] == flows[0]["id"]]
+    assert len(step_runs) == 1
+    assert step_runs[0]["state"] == "failed"
+    assert step_runs[0]["exit_code"] == 2
 
     assert len(events) == 1
     assert events[0]["event"] == "failed"
@@ -588,10 +590,11 @@ def test_standalone_flow_paused_exit_2_does_not_notify_failed(isolated_config, m
     assert flows[0]["status"] == "paused"
 
     runs = sq.list_runs(db, limit=10, include_deleted_worktrees=True)
-    top_runs = [r for r in runs if r["command"] == "flow"]
-    assert len(top_runs) == 1
-    assert top_runs[0]["state"] == "finished"
-    assert top_runs[0]["exit_code"] == 2
+    assert [r for r in runs if r["command"] == "flow"] == []
+    step_runs = [r for r in runs if r["flow_id"] == flows[0]["id"]]
+    assert len(step_runs) == 1
+    assert step_runs[0]["state"] == "finished"
+    assert step_runs[0]["exit_code"] == 2
 
     assert events == []
 
@@ -621,10 +624,11 @@ def test_standalone_flow_exit_2_system_exit_notifies_failed(isolated_config, mon
     assert flows[0]["status"] == "failed"
 
     runs = sq.list_runs(db, limit=10, include_deleted_worktrees=True)
-    top_runs = [r for r in runs if r["command"] == "flow"]
-    assert len(top_runs) == 1
-    assert top_runs[0]["state"] == "failed"
-    assert top_runs[0]["exit_code"] == 2
+    assert [r for r in runs if r["command"] == "flow"] == []
+    step_runs = [r for r in runs if r["flow_id"] == flows[0]["id"]]
+    assert len(step_runs) == 1
+    assert step_runs[0]["state"] == "failed"
+    assert step_runs[0]["exit_code"] == 2
 
     assert len(events) == 1
     assert events[0]["event"] == "failed"
@@ -676,10 +680,10 @@ def test_standalone_flow_exit_2_outer_harness_error_notifies_failed(isolated_con
     assert flows[0]["status"] == "failed"
 
     runs = sq.list_runs(db, limit=10, include_deleted_worktrees=True)
-    top_runs = [r for r in runs if r["command"] == "flow"]
-    assert len(top_runs) == 1
-    assert top_runs[0]["state"] == "failed"
-    assert top_runs[0]["exit_code"] == 2
+    assert [r for r in runs if r["command"] == "flow"] == []
+    step_runs = [r for r in runs if r["flow_id"] == flows[0]["id"]]
+    assert len(step_runs) == 1
+    assert step_runs[0]["state"] == "finished"
 
     assert len(events) == 1
     assert events[0]["event"] == "failed"

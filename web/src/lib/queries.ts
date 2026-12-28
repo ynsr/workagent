@@ -2,6 +2,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import type { QueryClient } from "@tanstack/react-query"
 import {
   api,
+  type ActivityQueryOpts,
   type ArtifactFilters,
   type CreatePipelineInput,
   type CreateRunInput,
@@ -30,6 +31,18 @@ export const queryKeys = {
   flowTemplate: (label: string) => ["flow-templates", "detail", label] as const,
   flows: (worktree?: string, includeDeleted?: boolean) =>
     includeDeleted ? (["flows", worktree ?? "", true] as const) : (["flows", worktree ?? ""] as const),
+  flowEvents: (flowId: number, flowOnly?: boolean) =>
+    ["flows", "events", flowId, Boolean(flowOnly)] as const,
+  activity: (opts?: ActivityQueryOpts) =>
+    [
+      "activity",
+      opts?.worktree ?? "",
+      opts?.message ?? "",
+      opts?.repo ?? "",
+      opts?.scope ?? "",
+      Boolean(opts?.includeDeleted),
+      opts?.limit ?? "",
+    ] as const,
   schedules: ["schedules"] as const,
   links: ["links"] as const,
   doctor: ["doctor"] as const,
@@ -430,6 +443,51 @@ export function useRuns(opts?: { worktree?: string; message?: string; includeDel
   })
 }
 
+export function useActivity(opts?: ActivityQueryOpts & { enabled?: boolean }) {
+  const sseConnected = useServerEventsConnected()
+  const queryOpts: ActivityQueryOpts = {
+    worktree: opts?.worktree?.trim() || undefined,
+    message: opts?.message?.trim() || undefined,
+    repo: opts?.repo?.trim() || undefined,
+    scope: opts?.scope,
+    includeDeleted: opts?.includeDeleted,
+    limit: opts?.limit,
+  }
+  return useQuery({
+    queryKey: queryKeys.activity(queryOpts),
+    queryFn: () => api.activity(queryOpts),
+    enabled: opts?.enabled ?? true,
+    refetchInterval: (query) => {
+      const hasRunning = (query.state.data?.active_count ?? 0) > 0
+      if (hasRunning) return sseConnected ? 10_000 : 3_000
+      return sseConnected ? SSE_FALLBACK_POLL_MS : 10_000
+    },
+    refetchIntervalInBackground: false,
+  })
+}
+
+export function useFlowEvents(flowId: number | null, opts?: { flowOnly?: boolean; enabled?: boolean; isRunning?: boolean }) {
+  return useQuery({
+    queryKey: queryKeys.flowEvents(flowId ?? 0, opts?.flowOnly),
+    queryFn: () => api.flowEvents(flowId!, { flowOnly: opts?.flowOnly }),
+    enabled: Boolean(flowId) && (opts?.enabled ?? true),
+    refetchInterval: opts?.isRunning ? 2_000 : false,
+    refetchIntervalInBackground: false,
+  })
+}
+
+export function useCancelFlow() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (flowId: number) => api.cancelFlow(flowId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["flows"] })
+      void qc.invalidateQueries({ queryKey: ["activity"] })
+      void qc.invalidateQueries({ queryKey: queryKeys.runs })
+    },
+  })
+}
+
 export function useRun(id: string) {
   return useQuery({
     queryKey: queryKeys.run(id),
@@ -487,6 +545,7 @@ export function useCreateRun() {
     },
     onSuccess: (data) => {
       void qc.invalidateQueries({ queryKey: queryKeys.runs })
+      void qc.invalidateQueries({ queryKey: ["activity"] })
       if (data?.run_id) awaitRunThenInvalidate(qc, data.run_id)
     },
   })
@@ -499,6 +558,7 @@ export function useCancelRun() {
     mutationFn: (id: string) => api.cancelRun(id),
     onSuccess: (_data, id) => {
       void qc.invalidateQueries({ queryKey: queryKeys.runs })
+      void qc.invalidateQueries({ queryKey: ["activity"] })
       void qc.invalidateQueries({ queryKey: queryKeys.run(id) })
     },
   })

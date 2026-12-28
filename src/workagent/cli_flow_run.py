@@ -986,7 +986,11 @@ def flow_run(
     import signal as _signal
     import sys as _sys
     from .cli_harness import _ADOPT_RUN_ID
-    from .run_events_writer import STEP_MARKER_PREFIX as _STEP_MARKER, tee_stdio_to_db as _tee_stdio
+    from .run_events_writer import (
+        FLOW_MARKER_PREFIX as _FLOW_MARKER,
+        STEP_MARKER_PREFIX as _STEP_MARKER,
+        tee_stdio_to_db as _tee_stdio,
+    )
     _flow_terminal = False
     _flow_paused = False
     _notify_emitted = False
@@ -1091,68 +1095,35 @@ def flow_run(
             update_fields["effective_steps"] = merged_steps
         store.update_flow(fid, **update_fields)
         _flow_started = True
-        _explicit_run_id: int | None = None
-        _raw_run_id = (_os.environ.get("WORKAGENT_RUN_ID") or "").strip()
-        if _raw_run_id:
-            try:
-                _v = int(_raw_run_id)
-                if _v > 0:
-                    _explicit_run_id = _v
-            except ValueError:
-                pass
-        _raw_parent_id = (_os.environ.get("WORKAGENT_PARENT_RUN_ID") or "").strip()
-        if _raw_parent_id:
-            try:
-                _pv = int(_raw_parent_id)
-                if _pv > 0:
-                    _env_parent_rid = _pv
-            except ValueError:
-                pass
-        if _explicit_run_id is not None:
-            _flow_parent_rid = _explicit_run_id
-            try:
-                from . import store_sqlite as _sq
-                _db = _sq.db_path()
-                if _db.exists():
-                    with _sq.connect(_db) as _conn:
-                        _conn.execute("UPDATE runs SET flow_id = ? WHERE id = ?", (fid, _explicit_run_id))
-                        if key:
-                            _conn.execute(
-                                "UPDATE runs SET worktree_ref = ? "
-                                "WHERE id = ? AND (worktree_ref IS NULL OR worktree_ref = '') "
-                                "AND EXISTS (SELECT 1 FROM worktrees WHERE ref_key = ?)",
-                                (key, _explicit_run_id, key),
-                            )
-            except Exception:
-                pass
+        _pid = _os.getpid()
+        _runner_snap: dict[str, Any] = {
+            "runner_pid": _pid,
+            "runner_pid_ticks": store._proc_start_ticks(_pid),
+        }
+        _run_dir_env = (_os.environ.get("WORKAGENT_RUN_DIR") or "").strip()
+        if _run_dir_env:
+            _runner_snap["web_run_id"] = Path(_run_dir_env).name
+        try:
+            flow = _merge_flow_repo_snapshot(fid, flow, _runner_snap)
+        except Exception:
+            pass
+        # 2-level model (#413): no synthetic command='flow' wrapper row in `runs`.
+        # Flow-level logs attach directly to `run_events.flow_id`, and step runs
+        # link via `runs.flow_id` (with `parent_run_id=None`).
+        _flow_parent_rid = None
+        _standalone_top_rid = None
+        _standalone_db = None
+        if _run_dir_env:
+            print(f"{_FLOW_MARKER}{fid}", file=_sys.stderr, flush=True)
         else:
             try:
                 from . import store_sqlite as _sq
                 _db = _sq.db_path()
                 if _db.exists():
-                    _top_args = ["run", tpl["label"]] + ([ref] if ref else [])
-                    _pid = _os.getpid()
-                    _standalone_top_rid = _sq.insert_run(
-                        _db, "flow", _top_args, None,
-                        worktree_ref=key or None,
-                        initiator_command="flow",
-                        session_type="flow",
-                        metadata={"origin": "cli-flow", "flow_id": fid,
-                                  "template": tpl["label"],
-                                  "pid": _pid,
-                                  "pid_ticks": store._proc_start_ticks(_pid)},
-                        state="running",
-                        output=[f"$ workagent flow {shlex.join(_top_args)}".strip()],
-                        flow_id=fid,
-                    )
-                    _flow_parent_rid = _standalone_top_rid
-                    _standalone_db = _db
+                    _tee_stack.enter_context(_tee_stdio(_db, None, flow_id=fid))
             except Exception:
-                _standalone_top_rid = None
-        _eager_run_id: int | None = _standalone_top_rid or _explicit_run_id
-        store.link_active_pipeline_item(flow_id=int(fid), run_id=_eager_run_id, only_if_unset=True)
-        if _standalone_top_rid and _standalone_db is not None:
-            _tee_stack.enter_context(_tee_stdio(_standalone_db, _standalone_top_rid))
+                pass
+        store.link_active_pipeline_item(flow_id=int(fid), run_id=None, only_if_unset=True)
         def _run_flow_hook(phase: str, cmd_str: str, wt_dir: str) -> None:
             nonlocal _flow_terminal
             heading = phase.replace("_", "-")
@@ -1283,7 +1254,7 @@ def flow_run(
                 _prev_total_steps_env = _os.environ.get("WORKAGENT_FLOW_TOTAL_STEPS")
                 _prev_flow_key_env = _os.environ.get("WORKAGENT_FLOW_KEY")
                 _prev_flow_ref_env = _os.environ.get("WORKAGENT_FLOW_REF")
-                _step_parent_id = _flow_parent_rid or child_rid
+                _step_parent_id = child_rid
                 _os.environ["WORKAGENT_FLOW_ID"] = str(fid)
                 if _step_parent_id:
                     _os.environ["WORKAGENT_PARENT_RUN_ID"] = str(_step_parent_id)
@@ -1921,12 +1892,13 @@ def flow_watch(
         _fail(f"unknown flow id: {flow_id!r}", EXIT_USAGE)
     db = _sq.db_path()
     poll = max(0.05, float(interval or 0.5))
-    after_ids: dict[int, int] = {}
+    seen_event_ids: set[int] = set()
+    flow_after_id = 0
+    step_after_ids: dict[int, int] = {}
 
-    def _resolve_watched_runs(cur_flow: dict) -> tuple[list[int], dict[int, int]]:
+    def _step_map_for_flow(cur_flow: dict) -> dict[int, int]:
         enriched = sf.enrich_flows_with_runs(db, [cur_flow])[0]
         step_map: dict[int, int] = {}
-        run_ids: list[int] = []
 
         def _parse_rid(val: object) -> int | None:
             s = str(val or "").strip()
@@ -1938,9 +1910,6 @@ def flow_watch(
             except (TypeError, ValueError):
                 return None
 
-        parent_rid = _parse_rid(enriched.get("run_id"))
-        if parent_rid:
-            run_ids.append(parent_rid)
         raw_smap = enriched.get("step_run_ids") or {}
         if isinstance(raw_smap, dict):
             for k, v in raw_smap.items():
@@ -1949,36 +1918,46 @@ def flow_watch(
                 except (TypeError, ValueError):
                     continue
                 rid = _parse_rid(v)
-                if rid is None:
-                    continue
-                step_map[rid] = idx
-                if not parent_rid and rid not in run_ids:
-                    run_ids.append(rid)
+                if rid is not None:
+                    step_map[rid] = idx
         step_results = cur_flow.get("step_results")
         if isinstance(step_results, list):
             for idx, sr in enumerate(step_results):
                 if not isinstance(sr, dict):
                     continue
                 rid = _parse_rid(sr.get("run_id"))
-                if rid is None:
-                    continue
-                step_map.setdefault(rid, idx)
-                if not parent_rid and rid not in run_ids:
-                    run_ids.append(rid)
-        return run_ids, step_map
+                if rid is not None:
+                    step_map.setdefault(rid, idx)
+        return step_map
 
     def _drain(cur_flow: dict) -> None:
-        run_ids, step_map = _resolve_watched_runs(cur_flow)
-        for rid in run_ids:
-            last_id = after_ids.get(rid, 0)
+        nonlocal flow_after_id
+        step_map = _step_map_for_flow(cur_flow)
+        while True:
+            evs = _sq.list_flow_events(db, flow_id, after_id=flow_after_id, limit=500)
+            for ev in evs:
+                eid = int(ev["id"])
+                flow_after_id = eid
+                if eid in seen_event_ids:
+                    continue
+                seen_event_ids.add(eid)
+                srid = ev.get("step_run_id") or ev.get("run_id")
+                pref = f"[step {step_map[int(srid)]}] " if srid and int(srid) in step_map else ""
+                _emit_event_row(ev, json_output=json_output, include_raw=raw, prefix=pref)
+            if len(evs) < 500:
+                break
+        for rid, idx in step_map.items():
+            last_id = step_after_ids.get(rid, 0)
             while True:
                 evs = _sq.list_run_events(db, rid, after_id=last_id, limit=500)
                 for ev in evs:
-                    last_id = int(ev["id"])
-                    srid = ev.get("step_run_id") or rid
-                    pref = f"[step {step_map[int(srid)]}] " if srid and int(srid) in step_map else ""
-                    _emit_event_row(ev, json_output=json_output, include_raw=raw, prefix=pref)
-                after_ids[rid] = last_id
+                    eid = int(ev["id"])
+                    last_id = eid
+                    if eid in seen_event_ids:
+                        continue
+                    seen_event_ids.add(eid)
+                    _emit_event_row(ev, json_output=json_output, include_raw=raw, prefix=f"[step {idx}] ")
+                step_after_ids[rid] = last_id
                 if len(evs) < 500:
                     break
 

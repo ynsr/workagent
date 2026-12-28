@@ -1,0 +1,283 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { cleanup, render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { MemoryRouter } from "react-router-dom"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { ActivityList } from "./ActivityList"
+import {
+  ActivityDrawer,
+  ActivityDrawerProvider,
+  ActivitySidebarTrigger,
+} from "./ActivityDrawer"
+import type { ActivityResponse, FlowEventsResponse, RunDetail } from "@/lib/api"
+import type * as QueriesModule from "@/lib/queries"
+
+let mockActivityData: ActivityResponse = { items: [], active_count: 0, total: 0 }
+let mockRunDetails: Record<string, RunDetail> = {}
+let mockFlowEvents: FlowEventsResponse = { flow_id: 1, status: "running", last_id: 0, events: [] }
+const mockCreateRun = vi.fn()
+const mockCancelRun = vi.fn()
+const mockCancelFlow = vi.fn()
+
+vi.mock("@/lib/queries", async () => {
+  const actual = await vi.importActual<typeof QueriesModule>("@/lib/queries")
+  return {
+    ...actual,
+    useActivity: () => ({
+      data: mockActivityData,
+      isPending: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    }),
+    useFlowTemplates: () => ({
+      data: { templates: [] },
+      isPending: false,
+      isError: false,
+    }),
+    useRun: (id: string) => ({
+      data: mockRunDetails[id],
+      isPending: false,
+      isError: false,
+      error: null,
+    }),
+    useFlowEvents: () => ({
+      data: mockFlowEvents,
+      isPending: false,
+    }),
+    useCreateRun: () => ({ mutate: mockCreateRun, mutateAsync: mockCreateRun, isPending: false }),
+    useCancelRun: () => ({ mutate: mockCancelRun, isPending: false }),
+    useCancelFlow: () => ({ mutate: mockCancelFlow, isPending: false }),
+  }
+})
+
+afterEach(() => {
+  cleanup()
+  mockActivityData = { items: [], active_count: 0, total: 0 }
+  mockRunDetails = {}
+  mockFlowEvents = { flow_id: 1, status: "running", last_id: 0, events: [] }
+  mockCreateRun.mockReset()
+  mockCancelRun.mockReset()
+  mockCancelFlow.mockReset()
+})
+
+function wrap(ui: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <MemoryRouter>
+      <QueryClientProvider client={client}>{ui}</QueryClientProvider>
+    </MemoryRouter>,
+  )
+}
+
+describe("ActivityList", () => {
+  it("expands a flow row inline with step selector, attempt switcher, raw log toggle, and cancel button", async () => {
+    const user = userEvent.setup()
+    mockActivityData = {
+      active_count: 1,
+      total: 1,
+      items: [
+        {
+          kind: "flow",
+          id: "flow-7",
+          flow_id: 7,
+          status: "running",
+          created_at: "2026-12-27T09:50:00Z",
+          updated_at: "2026-12-27T10:00:00Z",
+          sort_at: "2026-12-27T10:00:00Z",
+          worktree_ref: "github:ynsr/workagent#413",
+          repo: "workagent",
+          title: "start-review",
+          flow: {
+            id: 7,
+            template_label: "start-review",
+            worktree_ref: "github:ynsr/workagent#413",
+            repo_snapshot: { repo: "workagent" },
+            status: "running",
+            current_step: 1,
+            created_at: "2026-12-27T09:50:00Z",
+            modified_at: "2026-12-27T10:00:00Z",
+            effective_steps: [{ kind: "start" }, { kind: "review" }],
+            step_results: [
+              { kind: "start", status: "ok", run_id: "db-10" },
+              { kind: "review", status: "running", run_id: "db-12" },
+            ],
+            step_run_ids: { "0": "db-10", "1": "db-12" },
+            step_attempts: {
+              "0": [
+                {
+                  run_id: "db-10",
+                  attempt_number: 1,
+                  state: "finished",
+                  exit_code: 0,
+                  retry_of_run_id: null,
+                  continued_from_run_id: null,
+                  failure_phase: "",
+                  created_at: "2026-12-27T09:50:00Z",
+                  finished_at: "2026-12-27T09:51:00Z",
+                  resumable: true,
+                },
+              ],
+              "1": [
+                {
+                  run_id: "db-11",
+                  attempt_number: 1,
+                  state: "failed",
+                  exit_code: 1,
+                  retry_of_run_id: null,
+                  continued_from_run_id: null,
+                  failure_phase: "agent",
+                  created_at: "2026-12-27T09:55:00Z",
+                  finished_at: "2026-12-27T09:56:00Z",
+                  resumable: true,
+                },
+                {
+                  run_id: "db-12",
+                  attempt_number: 2,
+                  state: "running",
+                  exit_code: null,
+                  retry_of_run_id: "db-11",
+                  continued_from_run_id: null,
+                  failure_phase: "",
+                  created_at: "2026-12-27T09:59:00Z",
+                  finished_at: "",
+                  resumable: false,
+                },
+              ],
+            },
+          },
+        },
+      ],
+    }
+    mockFlowEvents = {
+      flow_id: 7,
+      status: "running",
+      last_id: 1,
+      events: [
+        {
+          id: 1,
+          run_id: null,
+          flow_id: 7,
+          step_run_id: null,
+          seq: 1,
+          stream: "stdout",
+          kind: "stdout",
+          payload: "=== Step 1/2: start ===",
+          created_at: 1766829000,
+        },
+      ],
+    }
+    mockRunDetails = {
+      "db-11": {
+        id: "db-11",
+        command: "review",
+        args: ["github:ynsr/workagent#413"],
+        state: "failed",
+        exit_code: 1,
+        truncated: false,
+        created: 1766829300,
+        target: "github:ynsr/workagent#413",
+        session_file: "",
+        transcript_ready: false,
+        session_type: null,
+        worktree: "",
+        last_seq: 1,
+        lines: [{ seq: 1, stream: "stderr", text: "attempt 1 failed log" }],
+      },
+      "db-12": {
+        id: "db-12",
+        command: "review",
+        args: ["github:ynsr/workagent#413"],
+        state: "running",
+        exit_code: null,
+        truncated: false,
+        created: 1766829540,
+        target: "github:ynsr/workagent#413",
+        session_file: "",
+        transcript_ready: false,
+        session_type: null,
+        worktree: "",
+        last_seq: 1,
+        lines: [{ seq: 1, stream: "stdout", text: "attempt 2 live output" }],
+      },
+    }
+
+    wrap(<ActivityList worktree="github:ynsr/workagent#413" />)
+
+    // Click flow row to expand inline
+    await user.click(screen.getByText("start-review"))
+
+    // Step selector pills and attempt switcher appear
+    expect(screen.getByRole("tab", { name: /2\.\s*review/i })).toHaveAttribute("aria-selected", "true")
+    expect(screen.getByRole("button", { name: /#1 \(failed\)/i })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /#2 \(running\)/i })).toBeInTheDocument()
+
+    // Switch to attempt #1 and toggle Raw log
+    await user.click(screen.getByRole("button", { name: /#1 \(failed\)/i }))
+    await user.click(screen.getByRole("button", { name: /Raw log/i }))
+    expect(screen.getByText("attempt 1 failed log")).toBeInTheDocument()
+
+    // Switch to Flow log tab
+    await user.click(screen.getByRole("tab", { name: /Flow log/i }))
+    expect(screen.getByText("=== Step 1/2: start ===")).toBeInTheDocument()
+
+    // Cancel flow button calls cancelFlow
+    await user.click(screen.getByRole("button", { name: /Cancel flow/i }))
+    expect(mockCancelFlow).toHaveBeenCalledWith(7, expect.any(Object))
+  })
+
+  it("renders ActivitySidebarTrigger with active count badge and opens ActivityDrawer", async () => {
+    const user = userEvent.setup()
+    mockActivityData = {
+      active_count: 2,
+      total: 1,
+      items: [
+        {
+          kind: "run",
+          id: "db-55",
+          run_id: "db-55",
+          status: "running",
+          created_at: "2026-12-27T10:05:00Z",
+          updated_at: "2026-12-27T10:05:00Z",
+          sort_at: "2026-12-27T10:05:00Z",
+          worktree_ref: "",
+          repo: "",
+          title: "doctor",
+          run: {
+            id: "db-55",
+            command: "doctor",
+            args: [],
+            state: "running",
+            exit_code: null,
+            truncated: false,
+            created: 1766829900,
+            target: "",
+            session_file: "",
+            transcript_ready: false,
+            session_type: null,
+            worktree: "",
+            last_seq: 0,
+          },
+        },
+      ],
+    }
+
+    wrap(
+      <ActivityDrawerProvider>
+        <ActivitySidebarTrigger collapsed={false} />
+        <ActivityDrawer />
+      </ActivityDrawerProvider>,
+    )
+
+    const trigger = screen.getByTestId("activity-sidebar-trigger")
+    expect(trigger).toHaveAttribute("aria-label", "Activity (2 active)")
+    expect(screen.queryByTestId("activity-drawer")).toBeNull()
+
+    await user.click(trigger)
+    expect(screen.getByTestId("activity-drawer")).toBeInTheDocument()
+    expect(screen.getAllByText("doctor").length).toBeGreaterThan(0)
+
+    await user.click(screen.getByRole("button", { name: "Close activity drawer" }))
+    expect(screen.queryByTestId("activity-drawer")).toBeNull()
+  })
+})

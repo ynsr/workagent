@@ -44,6 +44,11 @@ afterEach(() => {
   mockUseAuthStatus.mockReturnValue(authReadyQuery)
 })
 
+vi.mock("@/hooks/useRunEvents", () => ({
+  useRunEvents: () => ({ lines: [], connected: false }),
+  mergeLines: (a: unknown[]) => a,
+}))
+
 vi.mock("@/lib/queries", async () => {
   const actual = await vi.importActual<typeof QueriesModule>("@/lib/queries")
   const stubbed: Record<string, unknown> = {}
@@ -82,40 +87,30 @@ function renderAt(path: string) {
   )
 }
 
-describe("App sessions routes", () => {
-  it("redirects the removed /sessions list to Runs", () => {
-    renderAt("/sessions")
-    expect(screen.getByRole("heading", { name: "Runs" })).toBeInTheDocument()
-    expect(screen.getByTestId("pathname")).toHaveTextContent(/^\/runs$/)
+describe("App sessions and legacy runs routes", () => {
+  it("redirects removed /sessions, /runs, and /flows routes to Dashboard", () => {
+    for (const path of ["/sessions", "/sessions/2026-01-01T00-00-00-000Z-1234", "/runs", "/flows"]) {
+      renderAt(path)
+      expect(screen.getByTestId("pathname")).toHaveTextContent(/^\/$/)
+      cleanup()
+    }
   })
 
-  it("redirects a /sessions/:sessionId link to Runs", () => {
-    renderAt("/sessions/2026-01-01T00-00-00-000Z-1234")
-    expect(screen.getByRole("heading", { name: "Runs" })).toBeInTheDocument()
-    expect(screen.getByTestId("pathname")).toHaveTextContent(/^\/runs$/)
+  it("keeps /runs/:runId deep link route working", () => {
+    renderAt("/runs/db-42")
+    expect(screen.getByTestId("pathname")).toHaveTextContent(/^\/runs\/db-42$/)
   })
 
-  it("has no Sessions nav entry", () => {
-    renderAt("/runs")
+  it("has no Sessions or Runs & Flows nav entry and shows Activity drawer trigger", () => {
+    renderAt("/")
     expect(screen.queryByRole("link", { name: "Sessions" })).toBeNull()
-  })
-
-  it("defaults /runs to Flows tab and switches to Runs when ?target= or ?flow= is present", () => {
-    renderAt("/runs")
-    expect(screen.getByRole("tab", { name: "Flows" })).toHaveAttribute("aria-selected", "true")
-    cleanup()
-
-    renderAt("/runs?target=feat-x")
-    expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true")
-    cleanup()
-
-    renderAt("/runs?flow=222")
-    expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true")
+    expect(screen.queryByRole("link", { name: "Runs & Flows" })).toBeNull()
+    expect(screen.getByTestId("activity-sidebar-trigger")).toBeInTheDocument()
   })
 })
 
 describe("App consolidated navigation and backward-compatible routes", () => {
-  it("renders 8 sidebar destinations", () => {
+  it("renders 7 sidebar destinations", () => {
     renderAt("/")
     const aside = document.querySelector("aside")
     expect(aside).not.toBeNull()
@@ -124,7 +119,6 @@ describe("App consolidated navigation and backward-compatible routes", () => {
       "Dashboard",
       "Messages",
       "Pipelines",
-      "Runs & Flows",
       "Prodtests",
       "Automation Library",
       "Repos & Trackers",
@@ -174,15 +168,6 @@ describe("App consolidated navigation and backward-compatible routes", () => {
   })
 
   it("redirects legacy tab routes to canonical URLs while preserving query params", () => {
-    renderAt("/flows?status=paused")
-    expect(screen.getByTestId("pathname")).toHaveTextContent(/^\/runs$/)
-    expect(screen.getByTestId("search")).toHaveTextContent(/status=paused/)
-    expect(screen.getByTestId("search")).toHaveTextContent(/tab=flows/)
-    const flowsTab = screen.getByRole("tab", { name: "Flows" })
-    expect(flowsTab).toHaveAttribute("aria-selected", "true")
-    expect(screen.getByRole("tabpanel")).toHaveAttribute("aria-labelledby", flowsTab.id)
-    cleanup()
-
     renderAt("/flow-templates")
     expect(screen.getByTestId("pathname")).toHaveTextContent(/^\/library$/)
     expect(screen.getByRole("tab", { name: "Flow Templates" })).toHaveAttribute("aria-selected", "true")

@@ -576,33 +576,24 @@ def test_cli_flow_under_parent_run_id_creates_standalone_run_and_survives_reconc
     res = CliRunner().invoke(cli_mod.app, ["flow", "run", "t395", "wt-395"])
     assert res.exit_code == 0, res.output
 
-    assert len(observed["cli_flow_runs"]) == 1
+    assert observed["cli_flow_runs"] == []
     assert len(observed["step_runs"]) == 1
-    cli_flow_row = observed["cli_flow_runs"][0]
     step_row = observed["step_runs"][0]
 
-    # Standalone cli-flow row is linked under orchestrator run without hijacking orchestrator.flow_id.
-    assert cli_flow_row["parent_run_id"] == orch_rid
-    assert cli_flow_row["flow_id"] == observed["fid"]
-    assert cli_flow_row["metadata"].get("pid") == os.getpid()
+    # 2-level model (#413): no synthetic cli-flow wrapper; step run links directly to flow_id.
+    assert step_row["parent_run_id"] is None
+    assert step_row["flow_id"] == observed["fid"]
     assert observed["orch_after"]["flow_id"] is None
-
-    # Step row is attached to standalone cli-flow row and carries live pid metadata.
-    assert step_row["parent_run_id"] == cli_flow_row["id"]
+    # Active CLI runner PID in repo_snapshot survives stale-flow reconciliation.
+    assert observed["reconciled"] == []
     assert step_row["metadata"].get("pid") == os.getpid()
-
-    # Mid-run reconcile_stale_flows must not mark either run or the flow as failed/cancelled.
-    assert observed["fid"] not in observed["reconciled"]
-    assert observed["cli_flow_after"]["state"] == "running"
     assert observed["step_after"]["state"] == "running"
     assert observed["step_after"]["exit_code"] is None
     assert observed["flow_after"]["status"] == "running"
 
-    # After completion, both rows and flow finalize cleanly.
-    final_cli = sq.get_run(db, cli_flow_row["id"], include_deleted_worktrees=True)
+    # After completion, step run and flow finalize cleanly.
     final_step = sq.get_run(db, step_row["id"], include_deleted_worktrees=True)
     final_flow = sf.get_flow(db, observed["fid"], include_deleted_worktrees=True)
-    assert final_cli["state"] == "finished" and final_cli["exit_code"] == 0
     assert final_step["state"] == "finished" and final_step["exit_code"] == 0
     assert final_flow["status"] == "done"
 

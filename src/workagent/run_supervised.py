@@ -20,16 +20,25 @@ def supervisor_argv(run_dir: Path, child_argv: list[str], *,
     return cmd
 
 
-def _finalize_db_run(db_path: Path, run_id: int, exit_code: int) -> None:
-    """Finalize the runs row directly from the supervisor on child exit."""
-    if not run_id or not db_path.exists():
+def _finalize_db_run(
+    db_path: Path,
+    run_id: int,
+    exit_code: int,
+    *,
+    flow_id: int | None = None,
+) -> None:
+    """Finalize the runs row (or flow on failure) directly from the supervisor on child exit."""
+    if not db_path.exists():
         return
     try:
         from . import store_sqlite as _sq
         state = "finished" if exit_code in (0, 2) else "failed"
-        _sq.finish_run(db_path, run_id, state, exit_code=exit_code)
-        if state == "failed":
-            _sq.reconcile_failed_flow_run(db_path, run_id, exit_code)
+        if run_id and run_id > 0:
+            _sq.finish_run(db_path, run_id, state, exit_code=exit_code)
+            if state == "failed":
+                _sq.reconcile_failed_flow_run(db_path, run_id, exit_code)
+        elif flow_id and flow_id > 0 and state == "failed":
+            _sq.reconcile_failed_flow(db_path, flow_id, exit_code)
     except Exception:
         pass
 
@@ -43,7 +52,7 @@ def run_supervised(run_dir: Path, child_argv: list[str], *,
     """
     from . import run_store as _rs
     from . import store as _store
-    from .run_events_writer import DbEventWriter, parse_step_marker
+    from .run_events_writer import DbEventWriter, parse_flow_marker, parse_step_marker
     run_dir = Path(run_dir)
     log_path = run_dir / "output.log"
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -52,17 +61,25 @@ def run_supervised(run_dir: Path, child_argv: list[str], *,
             run_id = int(os.environ.get("WORKAGENT_RUN_ID") or "0")
         except ValueError:
             run_id = 0
+    flow_id_env = 0
+    try:
+        flow_id_env = int(os.environ.get("WORKAGENT_FLOW_ID") or "0")
+    except ValueError:
+        flow_id_env = 0
     db_path: Path | None = None
     writer: DbEventWriter | None = None
-    if run_id > 0:
-        try:
-            from . import store_sqlite as _sq
-            cand = _sq.db_path()
-            if cand.exists():
-                db_path = cand
-                writer = DbEventWriter(db_path, run_id)
-        except Exception:
-            writer = None
+    try:
+        from . import store_sqlite as _sq
+        cand = _sq.db_path()
+        if cand.exists():
+            db_path = cand
+            writer = DbEventWriter(
+                db_path,
+                run_id if run_id > 0 else None,
+                flow_id=flow_id_env if flow_id_env > 0 else None,
+            )
+    except Exception:
+        writer = None
     log_fh = open(log_path, "ab", buffering=0)
     try:
         os.setsid()
@@ -104,8 +121,9 @@ def run_supervised(run_dir: Path, child_argv: list[str], *,
                 except OSError:
                     pass
             else:
+                is_fmarker, _ = parse_flow_marker(line_str)
                 is_marker, _ = parse_step_marker(line_str)
-                if is_marker:
+                if is_fmarker or is_marker:
                     continue
                 try:
                     log_fh.write(raw)
@@ -129,6 +147,7 @@ def run_supervised(run_dir: Path, child_argv: list[str], *,
     except OSError:
         pass
     _rs.write_exit(run_dir, int(code))
-    if db_path is not None and run_id > 0:
-        _finalize_db_run(db_path, run_id, int(code))
+    resolved_flow_id = (writer.flow_id if writer is not None else None) or (flow_id_env if flow_id_env > 0 else None)
+    if db_path is not None and (run_id > 0 or resolved_flow_id):
+        _finalize_db_run(db_path, run_id, int(code), flow_id=resolved_flow_id)
     return 0
