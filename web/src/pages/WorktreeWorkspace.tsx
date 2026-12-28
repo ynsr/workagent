@@ -119,6 +119,9 @@ export function WorktreeWorkspace() {
   const hasAcp = useMemo(() => hasAcpStructuredEvents(mergedLines), [mergedLines])
   const hasActions = useMemo(() => hasActionEvents(mergedLines), [mergedLines])
   const [showRawLog, setShowRawLog] = useState(false)
+  useEffect(() => {
+    setShowRawLog(false)
+  }, [activeRunId])
 
   const [inspectorOpen, setInspectorOpen] = useState(true)
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("summary")
@@ -293,9 +296,11 @@ export function WorktreeWorkspace() {
                   </div>
                 ) : (
                   <ActionStreamFeed
+                    key={activeRunId}
                     lines={mergedLines}
                     isRunning={Boolean(isRunning)}
                     spawnedRuns={runQ.data?.spawned_runs}
+                    fallbackResponse={runQ.data?.gmd_result?.summary}
                     runMeta={{
                       created: runQ.data?.created,
                       finished: runQ.data?.finished,

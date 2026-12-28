@@ -681,6 +681,7 @@ export function RunDetail() {
         />
       ) : hasActions && !showRawLog ? (
         <ActionStreamFeed
+          key={run.id}
           lines={lines}
           isRunning={isRunning}
           spawnedRuns={run.spawned_runs}

@@ -403,3 +403,93 @@ def test_webapp_replay_and_sse_include_action_events(isolated_config: Path) -> N
     assert sse_res.status_code == 200
     assert '"kind": "action"' in sse_res.text
     assert "read_file" in sse_res.text
+
+
+def test_normalize_preserves_long_response_and_agy_matches_tool_call_id() -> None:
+    long_resp = "A" * 12_000
+    resp_ev = normalize_action_event({
+        "id": "r1",
+        "type": "response",
+        "title": "Response ready",
+        "status": "done",
+        "detail": long_resp,
+    })
+    assert resp_ev is not None
+    assert len(resp_ev["detail"]) == 12_000
+
+    long_tool = "B" * 12_000
+    tool_ev = normalize_action_event({
+        "id": "t1",
+        "type": "tool_call",
+        "title": "bash",
+        "status": "done",
+        "detail": long_tool,
+    })
+    assert tool_ev is not None
+    assert len(tool_ev["detail"]) == 8_000
+
+    parser = AgyActionParser()
+    started = parser.parse({
+        "step_index": 1,
+        "type": "PLANNER_RESPONSE",
+        "tool_calls": [
+            {"id": "tc-1", "name": "read_file", "args": {"path": "a.py"}},
+            {"id": "tc-2", "name": "bash", "args": {"command": "pytest"}},
+        ],
+    })
+    assert [e["id"] for e in started] == ["tc-1", "tc-2"]
+    # Out-of-order completion matched by tool_call_id
+    out2 = parser.parse({
+        "step_index": 2,
+        "type": "GENERIC",
+        "tool_call_id": "tc-2",
+        "status": "DONE",
+        "content": "passed",
+    })
+    assert len(out2) == 1 and out2[0]["id"] == "tc-2" and out2[0]["title"] == "bash"
+    out1 = parser.parse({
+        "step_index": 3,
+        "type": "GENERIC",
+        "tool_call_id": "tc-1",
+        "status": "DONE",
+        "content": "file a",
+    })
+    assert len(out1) == 1 and out1[0]["id"] == "tc-1" and out1[0]["title"] == "read_file"
+
+
+def test_flow_watch_polls_running_flow_until_done(isolated_config: Path) -> None:
+    import threading
+    from workagent import store_flows as sf
+
+    db = sq.db_path()
+    sq.init_db(db)
+    rid = sq.insert_run(db, "start", ["PROJ-7"], None, harness_name="agy", state="running")
+    flow = sf.create_flow(
+        db,
+        template_label="quick",
+        worktree_ref="PROJ-7",
+        effective_steps=[{"kind": "start"}],
+    )
+    fid = flow["id"]
+    sf.update_flow(
+        db,
+        fid,
+        status="running",
+        step_results=[{"kind": "start", "status": "running", "run_id": f"db-{rid}"}],
+    )
+
+    def _finish_soon() -> None:
+        time.sleep(0.12)
+        ActionEventEmitter(db, rid).emit([
+            {"id": "live-1", "type": "tool_call", "title": "pytest", "status": "done", "detail": "ok"},
+        ])
+        sf.update_flow(db, fid, status="done")
+
+    t = threading.Thread(target=_finish_soon, daemon=True)
+    t.start()
+    runner = CliRunner()
+    res = runner.invoke(app, ["flow", "watch", str(fid), "--interval", "0.05"])
+    t.join(timeout=2.0)
+    assert res.exit_code == 0, res.output
+    assert "[tool] pytest" in res.output
+    assert f"flow {fid}: done" in res.output

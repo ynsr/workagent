@@ -38,6 +38,7 @@ DEFAULT_POLL_INTERVAL_S = 0.5
 MAX_TITLE_CHARS = 160
 MAX_SUBTITLE_CHARS = 240
 MAX_DETAIL_CHARS = 8_000
+MAX_RESPONSE_DETAIL_CHARS = 100_000
 
 
 def utc_now_iso() -> str:
@@ -148,7 +149,8 @@ def normalize_action_event(raw: dict[str, Any], *, fallback_id: str = "") -> dic
             status = "done"
     title = _truncate(str(raw.get("title") or "").strip(), MAX_TITLE_CHARS)
     subtitle = _truncate(str(raw.get("subtitle") or "").strip(), MAX_SUBTITLE_CHARS)
-    detail = _truncate(str(raw.get("detail") or ""), MAX_DETAIL_CHARS)
+    detail_limit = MAX_RESPONSE_DETAIL_CHARS if action_type == "response" else MAX_DETAIL_CHARS
+    detail = _truncate(str(raw.get("detail") or ""), detail_limit)
     if not title:
         if action_type == "thinking":
             title = _first_line(detail) or "Thinking"
@@ -272,7 +274,10 @@ class ActionEventEmitter:
         if not fresh:
             return 0
         if self.db_path is not None and self.run_id > 0 and self.db_path.exists():
-            self._resolve_target()
+            with self._lock:
+                self._resolve_target()
+                target_run_id = self._target_run_id
+                step_run_id = self._step_run_id
             try:
                 from . import store_sqlite as _sq
                 rows = [
@@ -280,11 +285,11 @@ class ActionEventEmitter:
                         "stream": "action",
                         "kind": "action",
                         "payload": json.dumps(ev, ensure_ascii=False, separators=(",", ":")),
-                        "step_run_id": self._step_run_id,
+                        "step_run_id": step_run_id,
                     }
                     for ev in fresh
                 ]
-                _sq.append_run_events(self.db_path, self._target_run_id, rows)
+                _sq.append_run_events(self.db_path, target_run_id, rows)
             except Exception:
                 pass
         if self.on_event is not None:
@@ -431,7 +436,16 @@ class AgyActionParser:
             status = "error" if is_err else "done"
             content = str(rec.get("content") or "")
             if self._pending_tools:
-                prev = self._pending_tools.popleft()
+                req_tid = str(rec.get("tool_call_id") or rec.get("call_id") or "").strip()
+                prev: dict[str, str] | None = None
+                if req_tid:
+                    for item in list(self._pending_tools):
+                        if item.get("id") == req_tid:
+                            self._pending_tools.remove(item)
+                            prev = item
+                            break
+                if prev is None:
+                    prev = self._pending_tools.popleft()
                 combined_detail = prev["detail"]
                 if content.strip():
                     combined_detail = (
@@ -710,7 +724,10 @@ class ActionStreamTailer:
         from . import agy_harness as _agy
         cid = _agy.resolve_conversation_id(self.session_file, self.metadata)
         brain = _agy.antigravity_home() / "brain"
-        existing = {d.name for d in brain.iterdir() if d.is_dir()} if brain.is_dir() else set()
+        try:
+            existing = {d.name for d in brain.iterdir() if d.is_dir()} if brain.is_dir() else set()
+        except OSError:
+            existing = set()
         if cid:
             existing.discard(cid)
             self._cid = cid

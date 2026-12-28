@@ -544,7 +544,14 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             return harness.session_file_flag(p) if p else []
 
     preview_extra = _sflag(session_file or "")
-    preview_args = _HARNESS_ARGS + preview_extra if preview_extra else _HARNESS_ARGS
+    preview_args = _HARNESS_ARGS + preview_extra if preview_extra else list(_HARNESS_ARGS)
+    if terminal and session_file:
+        from .gmd_harness import GmdHarness as _GmdH_term
+        if harness_name == _GmdH_term.name and "--events-file" not in preview_args:
+            from .action_stream import actions_file_for_session as _term_actions_file
+            _term_ef = _term_actions_file(session_file)
+            if _term_ef:
+                preview_args = [*preview_args, "--events-file", _term_ef]
     preview_no_tty = no_tty and launch
     preview_cmd = " ".join(shlex.quote(a) for a in
                            harness.command_argv(prompt, preview_no_tty, preview_args,
@@ -1080,6 +1087,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                 _cli_progress = (
                     not json_output
                     and not (os.environ.get("WORKAGENT_RUN_DIR") or "").strip()
+                    and not (os.environ.get("WORKAGENT_RUN_ID") or "").strip()
                 )
 
                 def _on_action_cli(ev: dict[str, str]) -> None:
