@@ -692,7 +692,16 @@ export interface FlowRecovery {
   failed_run_id: string | null
   can_fresh_retry: boolean
 }
-export interface FlowRow { id: number; template_label: string; worktree_ref: string; repo_snapshot: { repo?: string; launch_ref?: string; default_branch?: string; release_branch?: string }; status: string; current_step: number; step_results: FlowStepResult[]; effective_steps?: FlowStep[] | null; step_run_ids?: Record<string, string>; step_attempts?: Record<string, FlowStepAttempt[]>; recovery?: FlowRecovery | null; latest_run_id?: string | null; latest_run_at?: string | null; created_at: string; modified_at: string }
+export interface OrchestratorMetadata {
+  uri: string
+  harness: string
+  kind: string
+  mode: "web" | "pty"
+  url: string
+  resume_command: string
+}
+
+export interface FlowRow { id: number; template_label: string; worktree_ref: string; repo_snapshot: { repo?: string; launch_ref?: string; default_branch?: string; release_branch?: string; notify_orchestrator_uri?: string }; notify_orchestrator_uri?: string; orchestrator?: OrchestratorMetadata | null; status: string; current_step: number; step_results: FlowStepResult[]; effective_steps?: FlowStep[] | null; step_run_ids?: Record<string, string>; step_attempts?: Record<string, FlowStepAttempt[]>; recovery?: FlowRecovery | null; latest_run_id?: string | null; latest_run_at?: string | null; created_at: string; modified_at: string }
 
 /** Display label for a PR/MR URL: "PR #33" (GitHub) or "MR #42" (GitLab);
  * falls back to the raw URL when the kind cannot be determined. */
@@ -1295,6 +1304,20 @@ export const api = {
       `/api/pty/sessions/${encodeURIComponent(ptyId)}/stop`,
       { method: "POST" },
     ),
+
+  /** POST /api/pty/orchestrator-resume */
+  resumeOrchestratorPty: (body: {
+    uri: string
+    cwd?: string
+    cols?: number
+    rows?: number
+    flow_id?: number
+    worktree_ref?: string
+  }) =>
+    request<PtySession & { reused?: boolean }>("/api/pty/orchestrator-resume", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 }
 
 export interface PtySession {
@@ -1310,6 +1333,7 @@ export interface PtySession {
   run_id: number | null
   worktree_ref: string
   harness: string
+  orchestrator_uri?: string
   created_at: string
   finished_at: string | null
   subscriber_count: number
@@ -1528,6 +1552,7 @@ export interface PipelineSummary {
   parent_run_id: number | null
   waiting_gate_wave: number | null
   summary_artifact_id: string
+  notify_orchestrator_uri?: string
   error: string
   created_at: string
   started_at: string
@@ -1617,6 +1642,7 @@ export interface PipelineDetail extends PipelineSummary {
   edges: PipelineEdge[]
   outputs: Record<string, Record<string, unknown>>
   parent_run?: PipelineParentRunRef | null
+  orchestrator?: OrchestratorMetadata | null
   auto_fix_tool_bugs?: boolean
   tool_bugs?: ToolBugSummary[]
 }

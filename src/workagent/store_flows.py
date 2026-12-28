@@ -761,22 +761,34 @@ def _derive_flow_recovery(flow: dict, attempts: dict[str, list[dict]]) -> dict |
     }
 
 
+def _flow_orchestrator_fields(flow: dict) -> dict[str, Any]:
+    from .orchestrator_uri import describe_orchestrator_uri
+
+    snap = flow.get("repo_snapshot")
+    uri = str(snap.get("notify_orchestrator_uri") or "").strip() if isinstance(snap, dict) else ""
+    return {
+        "notify_orchestrator_uri": uri,
+        "orchestrator": describe_orchestrator_uri(uri),
+    }
+
+
 def enrich_flows_with_runs(db: Path, flows: list[dict]) -> list[dict]:
-    """Attach ``step_run_ids``, ``step_attempts``, ``recovery``, ``latest_run_id``, and ``latest_run_at``.
+    """Attach ``step_run_ids``, ``step_attempts``, ``recovery``, ``latest_run_id``, ``latest_run_at``,
+    ``notify_orchestrator_uri``, and ``orchestrator``.
 
     Does not mutate *flows* in place; returns a shallow-copied list.
     """
     if not flows or not db.exists():
         return [
             {**f, "step_run_ids": {}, "step_attempts": {}, "recovery": _derive_flow_recovery(f, {}),
-             "latest_run_id": None, "latest_run_at": None}
+             "latest_run_id": None, "latest_run_at": None, **_flow_orchestrator_fields(f)}
             for f in flows
         ]
     flow_ids = [int(f["id"]) for f in flows if f.get("id") is not None]
     if not flow_ids:
         return [
             {**f, "step_run_ids": {}, "step_attempts": {}, "recovery": _derive_flow_recovery(f, {}),
-             "latest_run_id": None, "latest_run_at": None}
+             "latest_run_id": None, "latest_run_at": None, **_flow_orchestrator_fields(f)}
             for f in flows
         ]
     placeholders = ", ".join("?" for _ in flow_ids)
@@ -832,5 +844,6 @@ def enrich_flows_with_runs(db: Path, flows: list[dict]) -> list[dict]:
         latest = latest_map.get(fid) if fid is not None else None
         copy["latest_run_id"] = latest[0] if latest else None
         copy["latest_run_at"] = latest[1] if (latest and latest[1]) else None
+        copy.update(_flow_orchestrator_fields(copy))
         out.append(copy)
     return out

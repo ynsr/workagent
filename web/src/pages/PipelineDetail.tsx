@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { toast } from "sonner"
 import { ArtifactReaderDialog } from "@/components/ArtifactReaderDialog"
+import { OrchestratorLinkButton } from "@/components/OrchestratorLinkButton"
 import { PipelineDagOverview } from "@/components/PipelineDagOverview"
 import { PipelineDetailBanners } from "@/components/PipelineDetailBanners"
 import { PipelineLogDrawer } from "@/components/PipelineLogDrawer"
@@ -290,6 +291,11 @@ export function PipelineDetail() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            <OrchestratorLinkButton
+              uri={pipeline.notify_orchestrator_uri}
+              orchestrator={pipeline.orchestrator}
+            />
+
             {pipeline.status === "waiting_approval" ? (
               <Button size="sm" disabled={approveMut.isPending} onClick={() => void handleApproveGate()}>
                 <Check className="size-3.5" />

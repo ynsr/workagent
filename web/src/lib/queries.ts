@@ -820,3 +820,20 @@ export function useStopPtySession() {
     },
   })
 }
+
+export function useResumeOrchestratorPty() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: {
+      uri: string
+      cwd?: string
+      cols?: number
+      rows?: number
+      flow_id?: number
+      worktree_ref?: string
+    }) => api.resumeOrchestratorPty(body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.ptyList })
+    },
+  })
+}

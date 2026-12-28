@@ -19,6 +19,11 @@ type ConnState = "connecting" | "connected" | "reconnecting" | "disconnected" | 
 
 function sessionTitle(session: PtySession | null, ptyId: string): string {
   if (!session) return `Terminal ${ptyId}`
+  if (session.orchestrator_uri) {
+    const h = session.harness ? ` (${session.harness})` : ""
+    if (session.flow_id != null) return `Orchestrator${h} · Flow #${session.flow_id}`
+    return `Orchestrator${h}`
+  }
   if (session.flow_id != null) {
     const stepPart = session.step_index != null ? ` · step ${session.step_index}` : ""
     const wtPart = session.worktree_ref ? ` · ${session.worktree_ref}` : ""

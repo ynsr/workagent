@@ -220,8 +220,13 @@ def enrich_pipeline_detail(
             "finished_at": parent_run_full["finished_at"],
         }
 
+    from .orchestrator_uri import describe_orchestrator_uri
+
+    notify_uri = str(pipeline.get("notify_orchestrator_uri") or "").strip()
     return {
         **pipeline,
+        "notify_orchestrator_uri": notify_uri,
+        "orchestrator": describe_orchestrator_uri(notify_uri),
         "items": enriched_items,
         "parent_run": parent_run,
         "tool_bugs": compact_bugs,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
@@ -99,6 +100,67 @@ def parse_orchestrator_uri(raw: str) -> OrchestratorUri:
         target=target,
         canonical=format_orchestrator_uri(scheme, kind, target),
     )
+
+
+def build_orchestrator_resume_argv(parsed: OrchestratorUri) -> list[str]:
+    """Return interactive CLI argv to resume a TUI orchestrator URI in a PTY."""
+    if parsed.scheme == _AGY and parsed.kind == "conversation":
+        binary = AgyAcpHarness.binary
+        try:
+            from . import backend
+
+            h = backend.get_harness(_AGY)
+            binary = getattr(h, "binary", "") or AgyAcpHarness.binary
+        except Exception:
+            binary = AgyAcpHarness.binary
+        return [binary, "--dangerously-skip-permissions", "--conversation", parsed.target]
+    if parsed.scheme == _OMP and parsed.kind in ("session", "file"):
+        return [_OMP, "--approval-mode=yolo", "--resume", parsed.target]
+    raise OrchestratorUriError(
+        f"orchestrator URI {parsed.canonical!r} is not resumable in a terminal"
+    )
+
+
+def build_orchestrator_resume_command(parsed: OrchestratorUri, *, cwd: str = "") -> str:
+    """Return shell-quoted CLI command to resume a TUI orchestrator URI."""
+    cmd = shlex.join(build_orchestrator_resume_argv(parsed))
+    clean_cwd = (cwd or "").strip()
+    if clean_cwd:
+        return f"cd {shlex.quote(clean_cwd)} && {cmd}"
+    return cmd
+
+
+def describe_orchestrator_uri(raw: str, *, cwd: str = "") -> dict[str, Any] | None:
+    """Return UI/API metadata for *raw* orchestrator URI, or None if empty/invalid."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = parse_orchestrator_uri(text)
+    except OrchestratorUriError:
+        return None
+    if parsed.scheme == _GMD and parsed.kind == "chat":
+        u = urlparse(parsed.target)
+        if u.scheme != "https" or not u.netloc:
+            return None
+        return {
+            "uri": parsed.canonical,
+            "harness": parsed.scheme,
+            "kind": parsed.kind,
+            "mode": "web",
+            "url": parsed.target,
+            "resume_command": "",
+        }
+    if parsed.scheme in (_AGY, _OMP):
+        return {
+            "uri": parsed.canonical,
+            "harness": parsed.scheme,
+            "kind": parsed.kind,
+            "mode": "pty",
+            "url": "",
+            "resume_command": build_orchestrator_resume_command(parsed, cwd=cwd),
+        }
+    return None
 
 
 def resolve_orchestrator_uri_from_run(run_id: int | None) -> str:

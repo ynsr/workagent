@@ -6,6 +6,9 @@ import pytest
 from workagent import store_sqlite as sq
 from workagent.orchestrator_uri import (
     OrchestratorUriError,
+    build_orchestrator_resume_argv,
+    build_orchestrator_resume_command,
+    describe_orchestrator_uri,
     parse_orchestrator_uri,
     resolve_orchestrator_uri_from_run,
     resolve_worker_session_uri,
@@ -69,3 +72,104 @@ def test_resolve_orchestrator_uri_from_run():
 
     assert resolve_worker_session_uri({"run_id": r_agy}) == "agy://conversation/conv-42"
     assert resolve_orchestrator_uri_from_run(None) == ""
+
+
+def test_describe_and_build_orchestrator_resume_command():
+    gmd = describe_orchestrator_uri("gmd://chat/https://gemini.google.com/app/abc123")
+    assert gmd == {
+        "uri": "gmd://chat/https://gemini.google.com/app/abc123",
+        "harness": "gmd",
+        "kind": "chat",
+        "mode": "web",
+        "url": "https://gemini.google.com/app/abc123",
+        "resume_command": "",
+    }
+
+    agy = describe_orchestrator_uri("agy://conversation/conv-42")
+    assert agy is not None
+    assert agy["mode"] == "pty"
+    assert agy["harness"] == "agy"
+    assert "--conversation conv-42" in agy["resume_command"]
+    assert build_orchestrator_resume_argv(parse_orchestrator_uri("agy://conversation/conv-42"))[-2:] == [
+        "--conversation",
+        "conv-42",
+    ]
+
+    omp_s = describe_orchestrator_uri("omp://session/sess-7")
+    assert omp_s == {
+        "uri": "omp://session/sess-7",
+        "harness": "omp",
+        "kind": "session",
+        "mode": "pty",
+        "url": "",
+        "resume_command": "omp --approval-mode=yolo --resume sess-7",
+    }
+
+    omp_f = describe_orchestrator_uri("omp://file//tmp/my dir/orch.jsonl")
+    assert omp_f is not None
+    assert omp_f["mode"] == "pty"
+    assert omp_f["resume_command"] == "omp --approval-mode=yolo --resume '/tmp/my dir/orch.jsonl'"
+
+    # Non-https gmd URLs and invalid URIs return None
+    assert describe_orchestrator_uri("") is None
+    assert describe_orchestrator_uri("gmd://chat/http://gemini.google.com/app/1") is None
+    assert describe_orchestrator_uri("gmd://chat/javascript:alert(1)") is None
+    assert describe_orchestrator_uri("http://example.com") is None
+    assert describe_orchestrator_uri("unknown://foo/bar") is None
+
+    with pytest.raises(OrchestratorUriError):
+        build_orchestrator_resume_command(
+            parse_orchestrator_uri("gmd://chat/https://gemini.google.com/app/abc123")
+        )
+
+
+def test_flow_and_pipeline_enrichment_expose_orchestrator_metadata():
+    from workagent import pipeline_read, store_flows
+
+    db = sq.db_path()
+    sq.init_db(db)
+    flows = store_flows.enrich_flows_with_runs(
+        db,
+        [
+            {
+                "id": 1,
+                "template_label": "ship",
+                "worktree_ref": "wt1",
+                "repo_snapshot": {
+                    "repo": "ynsr/workagent",
+                    "notify_orchestrator_uri": "gmd://chat/https://gemini.google.com/app/f1",
+                },
+                "status": "running",
+                "current_step": 0,
+                "step_results": [],
+            },
+            {
+                "id": 2,
+                "template_label": "ship",
+                "worktree_ref": "wt2",
+                "repo_snapshot": {"repo": "ynsr/workagent"},
+                "status": "done",
+                "current_step": 0,
+                "step_results": [],
+            },
+        ],
+    )
+    assert flows[0]["notify_orchestrator_uri"] == "gmd://chat/https://gemini.google.com/app/f1"
+    assert flows[0]["orchestrator"]["mode"] == "web"
+    assert flows[0]["orchestrator"]["url"] == "https://gemini.google.com/app/f1"
+    assert flows[1]["notify_orchestrator_uri"] == ""
+    assert flows[1]["orchestrator"] is None
+
+    p_detail = pipeline_read.enrich_pipeline_detail(
+        {
+            "id": "pipe_1",
+            "name": "Wave",
+            "notify_orchestrator_uri": "omp://session/orch-9",
+            "items": [],
+        },
+        db=db,
+    )
+    assert p_detail["notify_orchestrator_uri"] == "omp://session/orch-9"
+    assert p_detail["orchestrator"]["mode"] == "pty"
+    assert p_detail["orchestrator"]["harness"] == "omp"
+    assert p_detail["orchestrator"]["resume_command"] == "omp --approval-mode=yolo --resume orch-9"

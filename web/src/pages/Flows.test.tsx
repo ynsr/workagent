@@ -5,9 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { FlowRow } from "@/lib/api"
 import { Flows } from "@/pages/Flows"
 
-const { mockCreateRun, mockFlowsData } = vi.hoisted(() => ({
+const { mockCreateRun, mockFlowsData, mockResumeOrchestratorPty, mockOpenPty } = vi.hoisted(() => ({
   mockCreateRun: vi.fn(),
   mockFlowsData: { current: [] as FlowRow[] },
+  mockResumeOrchestratorPty: vi.fn(),
+  mockOpenPty: vi.fn(),
+}))
+
+vi.mock("@/lib/ptyDrawer", () => ({
+  usePtyDrawer: () => ({ activePtyId: null, openPty: mockOpenPty, closePty: vi.fn() }),
 }))
 
 vi.mock("@/lib/queries", async () => {
@@ -25,6 +31,7 @@ vi.mock("@/lib/queries", async () => {
     useStatusDeleted: () => ({ data: {} }),
     useRepos: () => ({ data: [] }),
     useCreateRun: () => ({ mutateAsync: mockCreateRun, isPending: false }),
+    useResumeOrchestratorPty: () => ({ mutateAsync: mockResumeOrchestratorPty, isPending: false }),
   }
 })
 
@@ -150,5 +157,87 @@ describe("Flows recovery dialog (#364)", () => {
         confirm: true,
       })
     })
+  })
+
+  it("renders Open Orchestrator link in Flow detail for gmd://chat/https://... (#414)", () => {
+    mockFlowsData.current = [
+      {
+        id: 81,
+        template_label: "ship",
+        worktree_ref: "k1",
+        repo_snapshot: {
+          repo: "r",
+          notify_orchestrator_uri: "gmd://chat/https://gemini.google.com/app/flow81",
+        },
+        status: "running",
+        current_step: 0,
+        step_results: [],
+        created_at: "2026-01-01T00:00:00Z",
+        modified_at: "2026-01-01T00:01:00Z",
+      },
+    ]
+
+    renderFlows()
+    fireEvent.click(screen.getByRole("button", { name: "#81" }))
+    const link = screen.getByRole("link", { name: /Open Orchestrator/i })
+    expect(link).toHaveAttribute("href", "https://gemini.google.com/app/flow81")
+    expect(link).toHaveAttribute("target", "_blank")
+  })
+
+  it("renders Resume Orchestrator button in Flow detail for agy:// URI and opens PTY drawer (#414)", async () => {
+    mockResumeOrchestratorPty.mockResolvedValue({ pty_id: "pty-flow-82", state: "running" })
+    mockFlowsData.current = [
+      {
+        id: 82,
+        template_label: "ship",
+        worktree_ref: "k2",
+        repo_snapshot: {
+          repo: "r",
+          notify_orchestrator_uri: "agy://conversation/conv-flow-82",
+        },
+        status: "running",
+        current_step: 0,
+        step_results: [],
+        created_at: "2026-01-01T00:00:00Z",
+        modified_at: "2026-01-01T00:01:00Z",
+      },
+    ]
+
+    renderFlows()
+    fireEvent.click(screen.getByRole("button", { name: "#82" }))
+    fireEvent.click(screen.getByRole("button", { name: /Resume Orchestrator/i }))
+    await waitFor(() => {
+      expect(mockResumeOrchestratorPty).toHaveBeenCalledWith({
+        uri: "agy://conversation/conv-flow-82",
+        flow_id: 82,
+        worktree_ref: "k2",
+      })
+      expect(mockOpenPty).toHaveBeenCalledWith("pty-flow-82")
+    })
+    expect(screen.getByRole("button", { name: /Copy orchestrator resume command/i })).toBeInTheDocument()
+  })
+
+  it("omits orchestrator button in Flow detail when URI is missing or non-https (#414)", () => {
+    mockFlowsData.current = [
+      {
+        id: 83,
+        template_label: "ship",
+        worktree_ref: "k3",
+        repo_snapshot: {
+          repo: "r",
+          notify_orchestrator_uri: "gmd://chat/javascript:alert(1)",
+        },
+        status: "done",
+        current_step: 0,
+        step_results: [],
+        created_at: "2026-01-01T00:00:00Z",
+        modified_at: "2026-01-01T00:01:00Z",
+      },
+    ]
+
+    renderFlows()
+    fireEvent.click(screen.getByRole("button", { name: "#83" }))
+    expect(screen.queryByRole("link", { name: /Open Orchestrator/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Resume Orchestrator/i })).not.toBeInTheDocument()
   })
 })
