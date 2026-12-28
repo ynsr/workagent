@@ -20,6 +20,7 @@ export interface HarnessPickerProps {
   onModelChange?: (model: string) => void
   onEffortChange?: (effort: string) => void
   allowDefault?: boolean
+  defaultHarness?: string
   defaultLabel?: string
   allowFlowDefault?: boolean
   useFlowDefault?: boolean
@@ -66,6 +67,7 @@ export function HarnessPicker({
   onModelChange,
   onEffortChange,
   allowDefault = true,
+  defaultHarness,
   defaultLabel,
   allowFlowDefault = false,
   useFlowDefault = false,
@@ -85,7 +87,7 @@ export function HarnessPicker({
   const pickedInSessionRef = useRef({ model: false, effort: false })
 
   const { data: cfg } = useConfig()
-  const def = (cfg?.default_harness ?? "") || "agy"
+  const def = (defaultHarness?.trim() || cfg?.default_harness || "agy")
   const raw = cfg?.harnesses ?? [
     { name: "agy", label: "Antigravity (agy-guard)", binary: "agy-guard", available: true },
     { name: "omp", label: "OMP (omp)", binary: "omp", available: true },
@@ -111,7 +113,7 @@ export function HarnessPicker({
     })),
   ]
 
-  const { data, isPending, isError } = useHarnessOptions(harness, !harnessOnly)
+  const { data, isPending, isError } = useHarnessOptions(harness || (defaultHarness?.trim() ?? ""), !harnessOnly)
   const models = useMemo(() => data?.models ?? [], [data?.models])
   const effectiveModel = model === NO_MODEL_ID ? "" : (model || data?.current_model || "")
   const perModelEfforts = getPerModelEfforts(data?.model_efforts, effectiveModel)

@@ -7,6 +7,7 @@ import {
   type CreatePipelineInput,
   type CreateRunInput,
   type PipelineFilters,
+  type StartOrchestratorRequest,
   type WorktreeEntry,
   type WorktreeMap,
 } from "./api"
@@ -893,6 +894,18 @@ export function useResumeOrchestratorPty() {
       worktree_ref?: string
     }) => api.resumeOrchestratorPty(body),
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.ptyList })
+    },
+  })
+}
+
+export function useStartOrchestrator() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: StartOrchestratorRequest) => api.startOrchestrator(body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.runs })
+      void qc.invalidateQueries({ queryKey: ["activity"] })
       void qc.invalidateQueries({ queryKey: queryKeys.ptyList })
     },
   })

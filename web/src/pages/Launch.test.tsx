@@ -1,30 +1,60 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ConfirmProvider } from "@/lib/confirm"
 import { Launch } from "@/pages/Launch"
 
-const { mutateAsync, mockConfig } = vi.hoisted(() => ({
+const {
+  mutateAsync,
+  startOrchestratorAsync,
+  resumeOrchestratorPtyAsync,
+  openPtyMock,
+  toastSuccessMock,
+  toastErrorMock,
+  mockConfig,
+} = vi.hoisted(() => ({
   mutateAsync: vi.fn(() => Promise.resolve({ run_id: "run-1" })),
+  startOrchestratorAsync: vi.fn(),
+  resumeOrchestratorPtyAsync: vi.fn(),
+  openPtyMock: vi.fn(),
+  toastSuccessMock: vi.fn(),
+  toastErrorMock: vi.fn(),
   mockConfig: {
     default_harness: "agy",
-    supported_harnesses: ["agy", "omp"],
+    auto_orchestrator_harness: "",
+    supported_harnesses: ["agy", "gmd", "omp"],
     harnesses: [
       { name: "agy", label: "Antigravity (agy-guard)", binary: "agy-guard", available: true },
+      { name: "gmd", label: "Gemini Web", binary: "gmd", available: true },
       { name: "omp", label: "OMP (omp)", binary: "omp", available: true },
     ],
   },
+}))
+
+vi.mock("sonner", () => ({
+  toast: {
+    success: toastSuccessMock,
+    error: toastErrorMock,
+    info: vi.fn(),
+    warning: vi.fn(),
+  },
+}))
+
+vi.mock("@/lib/ptyDrawer", () => ({
+  usePtyDrawer: () => ({ activePtyId: null, openPty: openPtyMock, closePty: vi.fn() }),
 }))
 
 vi.mock("@/lib/queries", () => ({
   queryKeys: { issues: () => ["issues"], harnessOptions: (name: string) => ["harnesses", "options", name] },
   useConfig: () => ({ data: mockConfig }),
   useCreateRun: () => ({ mutateAsync }),
+  useStartOrchestrator: () => ({ mutateAsync: startOrchestratorAsync, isPending: false }),
+  useResumeOrchestratorPty: () => ({ mutateAsync: resumeOrchestratorPtyAsync, isPending: false }),
   useFlowTemplates: () => ({ data: { templates: [] } }),
   useLinks: () => ({ data: { trackers: {}, worktrees: { "jira:IPG-1": { repo: "proj" } } } }),
-  useRepos: () => ({ data: [{ name: "proj", path: "/repos/proj" }] }),
+  useRepos: () => ({ data: [{ name: "proj", path: "/repos/proj" }, { name: "workagent", path: "/repos/workagent" }] }),
 }))
 
 function renderLaunch(initialEntry = "/launch") {
@@ -43,6 +73,12 @@ function renderLaunch(initialEntry = "/launch") {
 beforeEach(() => {
   localStorage.clear()
   mutateAsync.mockClear()
+  startOrchestratorAsync.mockReset()
+  resumeOrchestratorPtyAsync.mockReset()
+  openPtyMock.mockClear()
+  toastSuccessMock.mockClear()
+  toastErrorMock.mockClear()
+  mockConfig.auto_orchestrator_harness = ""
 })
 
 afterEach(() => {
@@ -204,5 +240,129 @@ describe("Launch harness integration", () => {
     const baseInput = screen.getByPlaceholderText("repo default")
     await user.type(baseInput, "release")
     expect(moreTrigger).toHaveTextContent("base: release")
+  })
+})
+
+describe("Launch Orchestrate mode", () => {
+  it("defaults harness to gmd, shows loading state while minting, opens web URL and toast action", async () => {
+    const user = userEvent.setup()
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null)
+    let resolveStart!: (value: unknown) => void
+    startOrchestratorAsync.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveStart = resolve
+        }),
+    )
+
+    renderLaunch("/launch?mode=orchestrate")
+
+    expect(screen.getByRole("tab", { name: "Orchestrate" })).toHaveAttribute("aria-selected", "true")
+    const harnessBtn = screen.getByRole("button", { name: /^Harness, model, and effort/ })
+    expect(harnessBtn).toHaveTextContent("Default (gmd)")
+
+    await user.type(screen.getByLabelText("Goal / Prompt (optional)"), "Ship #426")
+    await user.click(screen.getByRole("checkbox", { name: "workagent" }))
+
+    const submitBtn = screen.getByRole("button", { name: "Start Orchestrator" })
+    await user.click(submitBtn)
+
+    expect(screen.getByRole("button", { name: "Starting orchestrator…" })).toBeDisabled()
+    expect(startOrchestratorAsync).toHaveBeenCalledWith({
+      goal: "Ship #426",
+      repos: ["workagent"],
+    })
+
+    resolveStart({
+      uri: "gmd://chat/https://gemini.google.com/app/orch-426",
+      orchestrator: {
+        uri: "gmd://chat/https://gemini.google.com/app/orch-426",
+        harness: "gmd",
+        kind: "chat",
+        mode: "web",
+        url: "https://gemini.google.com/app/orch-426",
+        resume_command: "",
+      },
+      run_id: "db-42",
+    })
+
+    await waitFor(() => {
+      expect(openSpy).toHaveBeenCalledWith(
+        "https://gemini.google.com/app/orch-426",
+        "_blank",
+        "noopener,noreferrer",
+      )
+    })
+
+    expect(toastSuccessMock).toHaveBeenCalledTimes(1)
+    expect(toastSuccessMock.mock.calls[0]?.[0]).toBe("Orchestrator session started")
+    const toastOpts = toastSuccessMock.mock.calls[0]?.[1] as {
+      action: { label: string; onClick: () => void }
+    }
+    expect(toastOpts.action.label).toBe("Open Orchestrator")
+    expect(typeof toastOpts.action.onClick).toBe("function")
+    toastOpts.action.onClick()
+    expect(openSpy).toHaveBeenCalledTimes(2)
+    openSpy.mockRestore()
+  })
+
+  it("opens Web PTY drawer automatically for agy/omp orchestrator sessions", async () => {
+    const user = userEvent.setup()
+    startOrchestratorAsync.mockResolvedValue({
+      uri: "agy://conversation/conv-99",
+      orchestrator: {
+        uri: "agy://conversation/conv-99",
+        harness: "agy",
+        kind: "conversation",
+        mode: "pty",
+        url: "",
+        resume_command: "agy-guard --dangerously-skip-permissions --conversation conv-99",
+      },
+      run_id: "db-99",
+      pty_id: "pty-99",
+    })
+
+    renderLaunch("/launch?mode=orchestrate")
+
+    await user.click(screen.getByRole("button", { name: /^Harness, model, and effort/ }))
+    await user.click(screen.getByRole("radio", { name: "agy" }))
+    await user.keyboard("{Escape}")
+    await user.click(screen.getByRole("button", { name: "Start Orchestrator" }))
+
+    await waitFor(() => {
+      expect(openPtyMock).toHaveBeenCalledWith("pty-99")
+    })
+    expect(startOrchestratorAsync).toHaveBeenCalledWith({
+      harness: "agy",
+    })
+    expect(resumeOrchestratorPtyAsync).not.toHaveBeenCalled()
+  })
+
+  it("falls back to resumeOrchestratorPty when backend omits pty_id for TUI orchestrator", async () => {
+    const user = userEvent.setup()
+    mockConfig.auto_orchestrator_harness = "omp"
+    startOrchestratorAsync.mockResolvedValue({
+      uri: "omp://file//tmp/orch.jsonl",
+      orchestrator: {
+        uri: "omp://file//tmp/orch.jsonl",
+        harness: "omp",
+        kind: "file",
+        mode: "pty",
+        url: "",
+        resume_command: "omp --approval-mode=yolo --resume /tmp/orch.jsonl",
+      },
+      run_id: "db-100",
+    })
+    resumeOrchestratorPtyAsync.mockResolvedValue({ pty_id: "pty-resumed-100" })
+
+    renderLaunch("/launch?mode=orchestrate")
+
+    expect(screen.getByRole("button", { name: /^Harness, model, and effort/ })).toHaveTextContent("Default (omp)")
+    await user.click(screen.getByRole("button", { name: "Start Orchestrator" }))
+
+    await waitFor(() => {
+      expect(resumeOrchestratorPtyAsync).toHaveBeenCalledWith({ uri: "omp://file//tmp/orch.jsonl" })
+      expect(openPtyMock).toHaveBeenCalledWith("pty-resumed-100")
+    })
   })
 })

@@ -468,6 +468,7 @@ export interface ConfigInfo {
   default_harness: string
   default_model?: string
   default_effort?: string
+  auto_orchestrator_harness?: string
   supported_harnesses: string[]
   harnesses: HarnessInfo[]
 }
@@ -1408,6 +1409,30 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+
+  /** POST /api/orchestrator/start */
+  startOrchestrator: (body: StartOrchestratorRequest) =>
+    request<StartOrchestratorResponse>("/api/orchestrator/start", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+}
+
+export interface StartOrchestratorRequest {
+  goal?: string
+  repos?: string[]
+  harness?: string
+  model?: string
+  effort?: string
+  cols?: number
+  rows?: number
+}
+
+export interface StartOrchestratorResponse {
+  uri: string
+  orchestrator: OrchestratorMetadata
+  run_id?: string
+  pty_id?: string | null
 }
 
 export interface PtySession {
