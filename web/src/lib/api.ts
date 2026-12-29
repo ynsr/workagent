@@ -838,9 +838,31 @@ export function onUnauthorized(listener: () => void): () => void {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let reqInit = init
+  if (init && typeof init.body === "string") {
+    const rawHeaders = init.headers
+    if (rawHeaders instanceof Headers || Array.isArray(rawHeaders)) {
+      const headers = new Headers(rawHeaders)
+      if (!headers.has("Content-Type")) {
+        headers.set("Content-Type", "application/json")
+      }
+      reqInit = { ...init, headers }
+    } else {
+      const existing = rawHeaders
+      const hasContentType = existing
+        ? Object.keys(existing).some((k) => k.toLowerCase() === "content-type")
+        : false
+      if (!hasContentType) {
+        reqInit = {
+          ...init,
+          headers: { ...existing, "Content-Type": "application/json" },
+        }
+      }
+    }
+  }
   let res: Response
   try {
-    res = await fetch(path, init)
+    res = await fetch(path, reqInit)
   } catch (cause) {
     throw new ApiError(
       0,
@@ -1425,6 +1447,7 @@ export const api = {
   }) =>
     request<PtySession & { reused?: boolean }>("/api/pty/orchestrator-resume", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
 
@@ -1432,6 +1455,7 @@ export const api = {
   startOrchestrator: (body: StartOrchestratorRequest) =>
     request<StartOrchestratorResponse>("/api/orchestrator/start", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
 
@@ -1443,6 +1467,7 @@ export const api = {
   }) =>
     request<AttachOrchestratorResponse>("/api/orchestrator/attach", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
 }

@@ -71,6 +71,11 @@ workagent --help | doctor | serve --host 127.0.0.1 --port 3344
 - Every nested `AGENTS.md` (except root index and `vendored/`) needs a matching `.agents/rules/` symlink, `trigger: glob` + `globs:` frontmatter, and ≤12,000 chars per file including root — enforced by `tests/test_ai_rules.py`.
 - **Post-merge `workagent` skill sync check:** After any `workagent` issue/PR is merged, verify whether its CLI, flow, or workflow changes require updating `docs/skills/workagent-orchestrate/SKILL.md` (local) and the Gemini web `workagent-orchestrate` skill, and sync both whenever they drift.
 
+## Orchestrator Agent Default Rule
+- Any AI harness session that can file issues or spawn follow-up worktrees, flows, or pipelines (bug triage, verification, post-release checks, multi-step follow-up) MUST run as an Orchestrator agent by default: set `result["propagate_parent_run_id"] = True`, `session_metadata["orchestrator_agent"] = True`, and apply `prompts.ensure_orchestrator_prompt(prompt, harness_name)`.
+- Current default-orchestrator entry points: `orchestrate`, all Messages-page harness sessions (`custom-prompt`, `verify-jira`, `draft-reply`, `resume`, `message action run`, `message flow run`), and `prodtest run` (standalone, release-scoped `--repo`, and `prodtest_run` flow step).
+- When adding or reviewing any new AI harness command, action, or flow step, evaluate whether it can spawn issues, flows, or pipelines; if so, enable orchestrator mode by default and ensure child runs do not backfill `worktree_ref` onto the parent run (`store_sqlite.insert_run`).
+
 ## CLI Help Contract
 - `-h` / `--help` prints the plain-text agent-friendly `full` man-page at every depth (root, group, nested group, leaf); `-hc` / `--help-compact` (or `--help --compact`) prints the user-friendly `compact` help. `--help-json` emits structured JSON from the same catalog (exit 0, zero ANSI). Override default mode with `WORKAGENT_HELP=full|compact|json`.
 - Strict `full` section order: root (`NAME:` + `USAGE:` → `WORKFLOWS` → `COMMANDS` → `CONTRACT & GOTCHAS`), group (`NAME:` + `USAGE:` → `SUBCOMMANDS`), leaf (`NAME:` + `USAGE:` → `SAFETY:` → `INPUT:` (JSON/YAML/DSL inputs + discovery) → `OUTPUT:` (read/list/status leaves) → `ENV:` (command-specific env vars) → `ARGUMENTS`/`OPTIONS` → `EXAMPLES:`).

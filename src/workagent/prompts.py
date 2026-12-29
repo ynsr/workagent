@@ -304,3 +304,27 @@ def ensure_prompt_context(
         pr_url=ctx["pr_url"],
         pr_title=ctx["pr_title"],
     )
+
+
+def orchestrator_capability_prompt(harness_name: str | None = None) -> str:
+    """Compact directive enabling orchestrator capabilities for eligible sessions."""
+    orch_skill = skill_ref("workagent-orchestrate", harness_name)
+    return (
+        f"Orchestrator capability: Use {orch_skill} whenever you need to file issues, "
+        "spawn follow-up worktrees/flows/pipelines, or coordinate multi-step work."
+    )
+
+
+def ensure_orchestrator_prompt(prompt: str, harness_name: str | None = None) -> str:
+    """Append the orchestrator capability directive idempotently."""
+    text = prompt or ""
+    if (
+        "Orchestrator capability:" in text
+        or "Use workagent-orchestrate" in text
+        or "Use @workagent-orchestrate" in text
+    ):
+        return text
+    directive = orchestrator_capability_prompt(harness_name)
+    if not text.strip():
+        return directive
+    return f"{text.rstrip()}\n\n{directive}"

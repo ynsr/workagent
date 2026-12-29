@@ -369,3 +369,42 @@ def test_enforce_plan_release_binding_warn_mode_matches_stderr_and_return(tmp_pa
     assert warn is not None
     assert "--skip-plan-binding override active" in warn
     assert warn in err
+
+
+def test_prodtest_run_validated_enables_orchestrator_mode(tmp_path, monkeypatch):
+    """_run_validated marks prodtest run sessions as orchestrator agents by default."""
+    from workagent import cli_prodtest_checks as cpc
+
+    captured: dict = {}
+
+    def fake_run_harness(harness_name, prompt, worktree, fallback_dir, no_tty, launch, result, json_output, **kwargs):
+        captured["prompt"] = prompt
+        captured["result"] = dict(result)
+        return result
+
+    monkeypatch.setattr(cpc, "_run_harness", fake_run_harness)
+
+    cpc._run_validated(
+        "IPG-9",
+        {"issue": "IPG-9", "worktree": str(tmp_path), "branch": "feat/x", "repo": str(tmp_path)},
+        None,
+        "abc1234",
+        "https://jira.example.com/browse/IPG-9",
+        "issue",
+        False,
+        tmp_path / "out",
+        60,
+        False,
+        False,
+        False,
+        True,
+        "omp",
+        None,
+        None,
+        None,
+        str(tmp_path),
+        tmp_path,
+    )
+
+    assert captured["result"]["propagate_parent_run_id"] is True
+    assert captured["result"]["session_metadata"]["orchestrator_agent"] is True
