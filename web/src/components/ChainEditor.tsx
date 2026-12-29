@@ -794,6 +794,16 @@ function StepConfigForm({
           </label>
           <label className="flex items-center gap-2 text-sm sm:col-span-2">
             <input
+              id={`${idPrefix}-install-skip-release`}
+              type="checkbox"
+              checked={config.skip_release === true}
+              onChange={(e) => patch("skip_release", e.target.checked || undefined)}
+              className="size-4 accent-current"
+            />
+            Skip release.sh (--no-release)
+          </label>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input
               id={`${idPrefix}-install-skip-unconfigured`}
               type="checkbox"
               checked={config.skip_if_unconfigured === true}

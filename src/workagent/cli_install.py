@@ -1,9 +1,11 @@
 """Per-repo local install command (`workagent install <repo>`).
 
-Pulls the repo's default branch (--ff-only) and runs `repos.commands["install"]`
-in the repo root under `SequentialStepLock`, with env.sh sourcing, timeout
-enforcement, `runs` table persistence, and deferred `workagent service restart`
-support for self-reinstalling `workagent` cleanly from inside `workagent serve`.
+Pulls the repo's default branch (--ff-only), runs optional
+`repos.commands["release"]` (or executable `./release.sh` fallback, unless
+`--no-release`), and runs `repos.commands["install"]` in the repo root under
+`SequentialStepLock`, with env.sh sourcing, timeout enforcement, `runs` table
+persistence, and deferred `workagent service restart` support for
+self-reinstalling `workagent` cleanly from inside `workagent serve`.
 """
 from __future__ import annotations
 
@@ -130,10 +132,22 @@ def _verify_clean_default_checkout(repo_name: str, repo_path: Path, default_bran
     return branch
 
 
+def _resolve_release_command(info: dict, repo_path: Path, no_release: bool) -> str:
+    """Resolve optional release script: commands['release'] or executable ./release.sh fallback."""
+    if no_release:
+        return ""
+    configured = str(((info.get("commands") or {}).get("release") or "")).strip()
+    if configured:
+        return configured
+    from . import repos as _repos
+    return _repos.detect_release_command(repo_path) or ""
+
+
 def run_install(
     repo: str,
     *,
     no_pull: bool = False,
+    no_release: bool = False,
     timeout: str = DEFAULT_INSTALL_TIMEOUT,
     env_file: str | None = None,
     dry_run: bool = False,
@@ -156,6 +170,7 @@ def run_install(
     timeout_s = _rutil.parse_duration(timeout)
     repo_path = Path(str(info.get("path") or "")).expanduser()
     default_branch = str(info.get("default_branch") or "").strip()
+    release_cmd = _resolve_release_command(info, repo_path, no_release)
 
     if dry_run:
         return {
@@ -164,6 +179,8 @@ def run_install(
             "path": str(repo_path),
             "default_branch": default_branch,
             "pull": not no_pull,
+            "release_command": release_cmd or None,
+            "skip_release": no_release,
             "command": install_cmd,
             "timeout": timeout,
             "timeout_s": timeout_s,
@@ -171,7 +188,8 @@ def run_install(
 
     if not yes:
         if allow_prompt and sys.stdin.isatty():
-            action_desc = f"pull {default_branch or 'default branch'} and run `{install_cmd}`" if not no_pull else f"run `{install_cmd}`"
+            run_desc = f"`{release_cmd}` then `{install_cmd}`" if release_cmd else f"`{install_cmd}`"
+            action_desc = f"pull {default_branch or 'default branch'} and run {run_desc}" if not no_pull else f"run {run_desc}"
             if not typer.confirm(f"Install {repo_name} ({action_desc})?"):
                 raise typer.Exit(EXIT_USAGE)
         else:
@@ -188,6 +206,8 @@ def run_install(
     cli_args = [repo_name]
     if no_pull:
         cli_args.append("--no-pull")
+    if no_release:
+        cli_args.append("--no-release")
     if timeout != DEFAULT_INSTALL_TIMEOUT:
         cli_args += ["--timeout", timeout]
     if env_file:
@@ -196,6 +216,8 @@ def run_install(
         "repo": repo_name,
         "path": str(repo_path),
         "default_branch": default_branch,
+        "release_command": release_cmd or None,
+        "skip_release": no_release,
         "command": install_cmd,
         "pull": not no_pull,
     }
@@ -248,6 +270,26 @@ def run_install(
             if not no_pull:
                 eprint(f"pulling {repo_name} ({branch})…")
                 pull_result = _rrel.pull_repo(repo_name)
+            release_cmd = _resolve_release_command(info, repo_path, no_release)
+            resolved_rel = release_cmd or None
+            if rid and resolved_rel != initial_meta.get("release_command"):
+                initial_meta["release_command"] = resolved_rel
+                try:
+                    _sq.set_run_metadata(db, rid, initial_meta)
+                except Exception:
+                    pass
+            release_ran = False
+            if release_cmd:
+                eprint(f"running release for {repo_name} ({release_cmd})…")
+                _gates.run_repo_command(
+                    repo_name,
+                    "release",
+                    release_cmd,
+                    str(repo_path),
+                    timeout_s,
+                    env_file,
+                )
+                release_ran = True
             _gates.run_repo_command(
                 repo_name,
                 "install",
@@ -269,6 +311,9 @@ def run_install(
             "branch": branch,
             "pulled": not no_pull,
             "pull_output": (pull_result or {}).get("output", ""),
+            "release_command": release_cmd or None,
+            "release_ran": release_ran,
+            "skip_release": no_release,
             "command": install_cmd,
             "deferred_service_restart": deferred_restart,
         }
@@ -301,17 +346,19 @@ def run_install(
 def install_cmd(
     repo: str = typer.Argument(..., autocompletion=_complete_repos, help="Registered repo name or path."),
     no_pull: bool = typer.Option(False, "--no-pull", help="Skip fast-forward pulling the default branch before running the install command."),
+    no_release: bool = typer.Option(False, "--no-release", help="Skip running release.sh / commands['release'] before the install command."),
     timeout: str = typer.Option(DEFAULT_INSTALL_TIMEOUT, "--timeout", help="Timeout for the install command (e.g. 10m)."),
     env_file: Optional[str] = typer.Option(None, "--env-file", help="Shell script sourced before the install command (default: env_file in config.json)."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview the install target, branch, pull action, and command without running."),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip interactive confirmation (required on non-TTY)."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
 ) -> None:
-    """Pull a repo's default branch and run its configured local install command.
+    """Pull a repo's default branch, run release.sh when present, and run its local install command.
 
     Acquires the per-repo sequential lock, verifies a clean checkout on the
-    default branch, fast-forward pulls from origin (unless --no-pull), and
-    executes `repos.commands["install"]`.
+    default branch, fast-forward pulls from origin (unless --no-pull), runs
+    `repos.commands["release"]` or executable `./release.sh` (unless
+    --no-release), and executes `repos.commands["install"]`.
 
     Example:
       workagent install workagent --dry-run --json
@@ -320,6 +367,7 @@ def install_cmd(
     result = run_install(
         repo,
         no_pull=no_pull,
+        no_release=no_release,
         timeout=timeout,
         env_file=env_file,
         dry_run=dry_run,

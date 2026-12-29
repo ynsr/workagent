@@ -57,6 +57,8 @@ export function Repos() {
   const [preReleaseTouched, setPreReleaseTouched] = useState(false)
   const [installCmd, setInstallCmd] = useState("")
   const [installCmdTouched, setInstallCmdTouched] = useState(false)
+  const [releaseCmd, setReleaseCmd] = useState("")
+  const [releaseCmdTouched, setReleaseCmdTouched] = useState(false)
   const [detecting, setDetecting] = useState(false)
   const [removeForce, setRemoveForce] = useState(false)
   const [adding, setAdding] = useState(false)
@@ -74,6 +76,7 @@ export function Repos() {
   const editReleaseRef = useRef("")
   const editPreReleaseRef = useRef("")
   const editInstallRef = useRef("")
+  const editReleaseCmdRef = useRef("")
   const editCiIgnoreRef = useRef("")
   const editRollbackVarRef = useRef("")
   const editRollbackWorkflowRef = useRef("")
@@ -83,14 +86,16 @@ export function Repos() {
     if (!path.trim()) return
     const wantPre = !preReleaseTouched && !preRelease
     const wantInstall = !installCmdTouched && !installCmd
-    if (!wantPre && !wantInstall) return
+    const wantRelease = !releaseCmdTouched && !releaseCmd
+    if (!wantPre && !wantInstall && !wantRelease) return
     setDetecting(true)
     try {
       const res = await fetch(`/api/repos/detect?path=${encodeURIComponent(path.trim())}`)
       if (!res.ok) return
-      const data = (await res.json()) as { "pre-release"?: string | null; install?: string | null }
+      const data = (await res.json()) as { "pre-release"?: string | null; install?: string | null; release?: string | null }
       if (wantPre && data["pre-release"]) setPreRelease(data["pre-release"])
       if (wantInstall && data.install) setInstallCmd(data.install)
+      if (wantRelease && data.release) setReleaseCmd(data.release)
     } catch {
       /* detection is best-effort; the field stays user-editable */
     } finally {
@@ -113,7 +118,8 @@ export function Repos() {
           ...(fetchEnabled ? [] : ["--no-fetch"]),
           ...(releaseBranch.trim() ? ["--release-branch", releaseBranch.trim()] : []),
           ...(preRelease.trim() ? ["--pre-release", preRelease.trim()] : []),
-          ...(installCmd.trim() ? ["--install-cmd", installCmd.trim()] : [])],
+          ...(installCmd.trim() ? ["--install-cmd", installCmd.trim()] : []),
+          ...(releaseCmd.trim() ? ["--release-cmd", releaseCmd.trim()] : [])],
       })
       toast.success("Repo add started", {
         action: { label: "View run", onClick: () => navigate(`/runs/${run_id}`) },
@@ -127,6 +133,8 @@ export function Repos() {
       setPreReleaseTouched(false)
       setInstallCmd("")
       setInstallCmdTouched(false)
+      setReleaseCmd("")
+      setReleaseCmdTouched(false)
     } catch (err) {
       toast.error(errorText(err))
     } finally {
@@ -260,6 +268,44 @@ export function Repos() {
       const { run_id } = await createRun.mutateAsync({
         command: "repo",
         args: ["update", repo.name, "--install-cmd", editInstallRef.current],
+        confirm: true,
+      })
+      toast.success("Repo update started", {
+        action: { label: "View run", onClick: () => navigate(`/runs/${run_id}`) },
+      })
+    } catch (err) {
+      toast.error(errorText(err))
+    }
+  }
+
+  async function handleEditReleaseCmd(repo: Repo) {
+    editReleaseCmdRef.current = repo.commands?.release ?? ""
+    const ok = await confirm({
+      title: `Edit release script for ${repo.name}`,
+      description: "Runs before install via `workagent install` (empty clears override and reverts to executable ./release.sh fallback; pass --no-release to skip).",
+      confirmLabel: "Update release script",
+      details: [
+        { label: "Release", value: (repo.commands?.release ?? "").trim() || "—", mono: true },
+      ],
+      extras: (
+        <div className="grid gap-2">
+          <Label htmlFor="repo-edit-release-cmd">Release script (empty clears override)</Label>
+          <Input
+            id="repo-edit-release-cmd"
+            defaultValue={repo.commands?.release ?? ""}
+            onChange={(e) => { editReleaseCmdRef.current = e.target.value }}
+            placeholder="./release.sh — empty = fallback to executable ./release.sh"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </div>
+      ),
+    })
+    if (!ok) return
+    try {
+      const { run_id } = await createRun.mutateAsync({
+        command: "repo",
+        args: ["update", repo.name, "--release-cmd", editReleaseCmdRef.current],
         confirm: true,
       })
       toast.success("Repo update started", {
@@ -541,18 +587,32 @@ export function Repos() {
                             </Button>
                           </TableCell>
                           <TableCell className="max-w-48 font-mono text-[13px]">
-                            <Button variant="ghost"
-                              type="button"
-                              onClick={() => void handleEditInstall(r)}
-                              title={`Edit install command for ${r.name}`}
-                              className="rounded underline decoration-dotted underline-offset-4 hover:text-foreground"
-                            >
-                              {r.commands?.install ? (
-                                <span>{r.commands.install}</span>
-                              ) : (
-                                <span className="text-muted-foreground">set install</span>
-                              )}
-                            </Button>
+                            <div className="flex flex-col items-start gap-0.5">
+                              <Button variant="ghost"
+                                type="button"
+                                onClick={() => void handleEditInstall(r)}
+                                title={`Edit install command for ${r.name}`}
+                                className="rounded underline decoration-dotted underline-offset-4 hover:text-foreground"
+                              >
+                                {r.commands?.install ? (
+                                  <span>{r.commands.install}</span>
+                                ) : (
+                                  <span className="text-muted-foreground">set install</span>
+                                )}
+                              </Button>
+                              <Button variant="ghost"
+                                type="button"
+                                onClick={() => void handleEditReleaseCmd(r)}
+                                title={`Edit release script for ${r.name}`}
+                                className="rounded text-xs underline decoration-dotted underline-offset-4 hover:text-foreground"
+                              >
+                                {r.commands?.release ? (
+                                  <span>release: {r.commands.release}</span>
+                                ) : (
+                                  <span className="text-muted-foreground">set release</span>
+                                )}
+                              </Button>
+                            </div>
                           </TableCell>
                           <TableCell className="max-w-48 font-mono text-[13px]">
                             <Button variant="ghost"
@@ -713,6 +773,13 @@ export function Repos() {
                       </Button>
                       <Button variant="ghost"
                         type="button"
+                        onClick={() => void handleEditReleaseCmd(r)}
+                        className="mt-1 block max-w-full truncate text-left font-mono text-[13px] text-muted-foreground underline decoration-dotted underline-offset-4"
+                      >
+                        {r.commands?.release ? `release: ${r.commands.release}` : "set release"}
+                      </Button>
+                      <Button variant="ghost"
+                        type="button"
                         onClick={() => void handleEditCiIgnore(r)}
                         className="mt-1 block max-w-full truncate text-left font-mono text-[13px] text-muted-foreground underline decoration-dotted underline-offset-4"
                       >
@@ -867,6 +934,17 @@ export function Repos() {
                 value={installCmd}
                 onChange={(e) => { setInstallCmd(e.target.value); setInstallCmdTouched(true) }}
                 placeholder={detecting ? "detecting…" : "auto-detected ./install.sh on path blur — empty = none"}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="repo-release-cmd">Release script (optional)</Label>
+              <Input
+                id="repo-release-cmd"
+                value={releaseCmd}
+                onChange={(e) => { setReleaseCmd(e.target.value); setReleaseCmdTouched(true) }}
+                placeholder={detecting ? "detecting…" : "auto-detected ./release.sh on path blur — empty = auto fallback"}
                 autoComplete="off"
                 spellCheck={false}
               />

@@ -660,6 +660,8 @@ def run_install_step(repo_snapshot: dict, config: dict, json_output: bool,
         return manual("install", [repo, *extra])
     from . import cli_install as _mod
     install_kwargs = pick(config, "no_pull", "timeout", "env_file")
+    if bool((config or {}).get("skip_release", False)):
+        install_kwargs["no_release"] = True
     if "timeout" in install_kwargs and not str(install_kwargs["timeout"] or "").strip():
         install_kwargs.pop("timeout", None)
     if "env_file" in install_kwargs and not str(install_kwargs["env_file"] or "").strip():

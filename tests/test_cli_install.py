@@ -530,3 +530,287 @@ def test_flow_cleanup_then_install_with_path_in_link(tmp_path: Path, monkeypatch
     assert fl["repo_snapshot"]["repo"] == "post-clean"
     assert fl["repo_snapshot"]["default_branch"] == "main"
     assert fl["step_results"][-1]["status"] == "ok"
+
+
+def test_detect_release_command(tmp_path: Path):
+    repo = tmp_path / "r-rel"
+    repo.mkdir()
+    assert repos.detect_release_command(repo) is None
+    script = repo / "release.sh"
+    script.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    script.chmod(0o644)
+    assert repos.detect_release_command(repo) is None
+    script.chmod(0o755)
+    assert repos.detect_release_command(repo) == "./release.sh"
+
+
+def test_repo_add_autodetects_and_update_toggles_release_cmd(tmp_path: Path):
+    repo, _ = _init_repo_with_origin(tmp_path, "tool-rel", executable_install=True)
+    rel = repo / "release.sh"
+    rel.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    rel.chmod(0o755)
+    _git(repo, "add", "release.sh")
+    _git(repo, "commit", "-m", "add release.sh")
+    _git(repo, "push", "origin", "main")
+
+    res = runner.invoke(cli.app, [
+        "repo", "add", "--name", "tool-rel", "--path", str(repo),
+        "--tracker", "github:ynsr/tool-rel", "--json",
+    ])
+    assert res.exit_code == 0, res.output
+    loaded = store.load_repos()["tool-rel"]
+    assert loaded["commands"].get("release") == "./release.sh"
+    assert loaded["commands"].get("install") == "./install.sh"
+
+    # Update release cmd
+    res = runner.invoke(cli.app, [
+        "repo", "update", "tool-rel", "--release-cmd", "./release.sh --yes", "--json",
+    ])
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.stdout)["release"] == "./release.sh --yes"
+    assert store.load_repos()["tool-rel"]["commands"]["release"] == "./release.sh --yes"
+
+    # Repo list JSON includes release
+    res = runner.invoke(cli.app, ["repo", "list", "--json"])
+    assert res.exit_code == 0
+    rows = json.loads(res.stdout)
+    assert any(r["name"] == "tool-rel" and r["release"] == "./release.sh --yes" for r in rows)
+
+    # Clear release cmd
+    res = runner.invoke(cli.app, ["repo", "update", "tool-rel", "--release-cmd", "", "--json"])
+    assert res.exit_code == 0
+    assert json.loads(res.stdout)["release"] == ""
+    assert "release" not in store.load_repos()["tool-rel"]["commands"]
+
+
+def test_install_runs_release_sh_before_install_sh(tmp_path: Path):
+    repo, _ = _init_repo_with_origin(tmp_path, "tool-order", executable_install=True)
+    log_file = tmp_path / "order.log"
+    rel = repo / "release.sh"
+    rel.write_text(f"#!/usr/bin/env bash\necho release >> {log_file}\n", encoding="utf-8")
+    rel.chmod(0o755)
+    inst = repo / "install.sh"
+    inst.write_text(f"#!/usr/bin/env bash\necho install >> {log_file}\n", encoding="utf-8")
+    inst.chmod(0o755)
+    _git(repo, "add", "release.sh", "install.sh")
+    _git(repo, "commit", "-m", "add release and install scripts")
+    _git(repo, "push", "origin", "main")
+
+    repos.register_repo("tool-order", repo, tracker_key="github:ynsr/tool-order")
+
+    # Dry-run previews release_command
+    dry = runner.invoke(cli.app, ["install", "tool-order", "--dry-run", "--json"])
+    assert dry.exit_code == 0, dry.output
+    dry_data = json.loads(dry.stdout)
+    assert dry_data["release_command"] == "./release.sh"
+    assert dry_data["skip_release"] is False
+    assert not log_file.exists()
+
+    # Actual install runs release.sh before install.sh
+    res = runner.invoke(cli.app, ["install", "tool-order", "--no-pull", "--yes", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["status"] == "installed"
+    assert data["release_command"] == "./release.sh"
+    assert data["release_ran"] is True
+    assert data["skip_release"] is False
+    assert log_file.read_text(encoding="utf-8").splitlines() == ["release", "install"]
+
+
+def test_install_fallback_runs_executable_release_sh_for_existing_repo(tmp_path: Path):
+    """Existing registered repo without commands['release'] still runs executable ./release.sh."""
+    repo, _ = _init_repo_with_origin(tmp_path, "tool-fallback", executable_install=True)
+    # Register before release.sh exists so commands['release'] is absent
+    repos.register_repo("tool-fallback", repo, tracker_key="github:ynsr/tool-fallback")
+    assert "release" not in store.load_repos()["tool-fallback"]["commands"]
+
+    log_file = tmp_path / "fallback.log"
+    rel = repo / "release.sh"
+    rel.write_text(f"#!/usr/bin/env bash\necho fallback-release >> {log_file}\n", encoding="utf-8")
+    rel.chmod(0o644)  # non-executable should NOT run
+    inst = repo / "install.sh"
+    inst.write_text(f"#!/usr/bin/env bash\necho fallback-install >> {log_file}\n", encoding="utf-8")
+    inst.chmod(0o755)
+    _git(repo, "add", "release.sh", "install.sh")
+    _git(repo, "commit", "-m", "add non-exec release.sh")
+    _git(repo, "push", "origin", "main")
+
+    res1 = runner.invoke(cli.app, ["install", "tool-fallback", "--no-pull", "--yes", "--json"])
+    assert res1.exit_code == 0, res1.output
+    assert json.loads(res1.stdout)["release_ran"] is False
+    assert log_file.read_text(encoding="utf-8").splitlines() == ["fallback-install"]
+
+    # Now make release.sh executable
+    log_file.unlink()
+    rel.chmod(0o755)
+    _git(repo, "add", "release.sh")
+    _git(repo, "commit", "-m", "chmod +x release.sh")
+    _git(repo, "push", "origin", "main")
+
+    res2 = runner.invoke(cli.app, ["install", "tool-fallback", "--no-pull", "--yes", "--json"])
+    assert res2.exit_code == 0, res2.output
+    data2 = json.loads(res2.stdout)
+    assert data2["release_command"] == "./release.sh"
+    assert data2["release_ran"] is True
+    assert log_file.read_text(encoding="utf-8").splitlines() == ["fallback-release", "fallback-install"]
+
+
+def test_install_without_release_sh_runs_install_only(tmp_path: Path):
+    repo, _ = _init_repo_with_origin(tmp_path, "tool-norel", executable_install=True)
+    log_file = tmp_path / "norel.log"
+    inst = repo / "install.sh"
+    inst.write_text(f"#!/usr/bin/env bash\necho install-only >> {log_file}\n", encoding="utf-8")
+    inst.chmod(0o755)
+    _git(repo, "add", "install.sh")
+    _git(repo, "commit", "-m", "install only")
+    _git(repo, "push", "origin", "main")
+
+    repos.register_repo("tool-norel", repo, tracker_key="github:ynsr/tool-norel")
+    res = runner.invoke(cli.app, ["install", "tool-norel", "--no-pull", "--yes", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["release_command"] is None
+    assert data["release_ran"] is False
+    assert log_file.read_text(encoding="utf-8").splitlines() == ["install-only"]
+
+
+def test_install_no_release_flag_and_flow_skip_release(tmp_path: Path):
+    repo, _ = _init_repo_with_origin(tmp_path, "tool-skiprel", executable_install=True)
+    log_file = tmp_path / "skiprel.log"
+    rel = repo / "release.sh"
+    rel.write_text(f"#!/usr/bin/env bash\necho release >> {log_file}\n", encoding="utf-8")
+    rel.chmod(0o755)
+    inst = repo / "install.sh"
+    inst.write_text(f"#!/usr/bin/env bash\necho install >> {log_file}\n", encoding="utf-8")
+    inst.chmod(0o755)
+    _git(repo, "add", "release.sh", "install.sh")
+    _git(repo, "commit", "-m", "scripts for skip-release test")
+    _git(repo, "push", "origin", "main")
+
+    repos.register_repo("tool-skiprel", repo, tracker_key="github:ynsr/tool-skiprel")
+
+    # CLI --no-release skips release.sh
+    res = runner.invoke(cli.app, ["install", "tool-skiprel", "--no-pull", "--no-release", "--yes", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["release_command"] is None
+    assert data["release_ran"] is False
+    assert data["skip_release"] is True
+    assert log_file.read_text(encoding="utf-8").splitlines() == ["install"]
+    rows = store_sqlite.list_runs(store_sqlite.db_path(), limit=10)
+    rec = next(r for r in rows if r.get("command") == "install")
+    assert "--no-release" in rec["args"]
+
+    # Flow validation rejects non-bool skip_release and schema exposes skip_release
+    with pytest.raises(Exception, match="boolean"):
+        store_flows.validate_template([{"kind": "install", "config": {"skip_release": "yes"}}])
+    schema_res = runner.invoke(cli.app, ["flow", "schema", "--json"])
+    assert schema_res.exit_code == 0
+    assert "skip_release" in json.loads(schema_res.stdout)["config_by_kind"]["install"]
+
+    # Flow step with skip_release: True skips release.sh
+    log_file.unlink()
+    db = store_sqlite.db_path()
+    store_flows.create_template(
+        db,
+        name="Install Skip Release",
+        label="install_skip_release",
+        steps=[{"kind": "install", "config": {"no_pull": True, "skip_release": True}}],
+    )
+    res_flow = runner.invoke(cli.app, ["flow", "run", "install_skip_release", "tool-skiprel", "--json"])
+    assert res_flow.exit_code == 0, res_flow.output
+    assert json.loads(res_flow.stdout)["status"] == "done"
+    assert log_file.read_text(encoding="utf-8").splitlines() == ["install"]
+
+    # Flow step without skip_release runs release.sh before install.sh
+    log_file.unlink()
+    store_flows.create_template(
+        db,
+        name="Install With Release",
+        label="install_with_release",
+        steps=[{"kind": "install", "config": {"no_pull": True}}],
+    )
+    res_flow2 = runner.invoke(cli.app, ["flow", "run", "install_with_release", "tool-skiprel", "--json"])
+    assert res_flow2.exit_code == 0, res_flow2.output
+    assert json.loads(res_flow2.stdout)["status"] == "done"
+    assert log_file.read_text(encoding="utf-8").splitlines() == ["release", "install"]
+
+
+def test_install_release_sh_failure_aborts_before_install_sh(tmp_path: Path):
+    repo, _ = _init_repo_with_origin(tmp_path, "tool-relfail", executable_install=True)
+    install_marker = tmp_path / "should_not_exist.txt"
+    rel = repo / "release.sh"
+    rel.write_text("#!/usr/bin/env bash\necho 'release failed' >&2\nexit 1\n", encoding="utf-8")
+    rel.chmod(0o755)
+    inst = repo / "install.sh"
+    inst.write_text(f"#!/usr/bin/env bash\necho ran > {install_marker}\n", encoding="utf-8")
+    inst.chmod(0o755)
+    _git(repo, "add", "release.sh", "install.sh")
+    _git(repo, "commit", "-m", "failing release.sh")
+    _git(repo, "push", "origin", "main")
+
+    repos.register_repo("tool-relfail", repo, tracker_key="github:ynsr/tool-relfail")
+    res = runner.invoke(cli.app, ["install", "tool-relfail", "--no-pull", "--yes", "--json"])
+    assert res.exit_code == 1
+    assert not install_marker.exists()
+    rows = store_sqlite.list_runs(store_sqlite.db_path(), limit=10)
+    rec = next(r for r in rows if r.get("command") == "install")
+    assert rec["state"] == "failed"
+    assert rec["exit_code"] == 1
+
+
+def test_install_pulls_newly_added_release_sh_and_updates_run_metadata(tmp_path: Path):
+    """A release.sh newly pulled from origin runs on the same install and updates run metadata even on failure."""
+    repo, origin = _init_repo_with_origin(tmp_path, "tool-pulled-rel", executable_install=True)
+    log_file = tmp_path / "pulled.log"
+    inst = repo / "install.sh"
+    inst.write_text(f"#!/usr/bin/env bash\necho install >> {log_file}\n", encoding="utf-8")
+    inst.chmod(0o755)
+    _git(repo, "add", "install.sh")
+    _git(repo, "commit", "-m", "log install")
+    _git(repo, "push", "origin", "main")
+
+    # Register repo BEFORE release.sh exists on origin/main
+    repos.register_repo("tool-pulled-rel", repo, tracker_key="github:ynsr/tool-pulled-rel")
+    assert "release" not in store.load_repos()["tool-pulled-rel"]["commands"]
+
+    # Push a new executable release.sh from a second clone
+    other = tmp_path / "other-clone"
+    subprocess.run(["git", "clone", str(origin), str(other)], check=True, capture_output=True)
+    _git(other, "config", "user.email", "test@example.com")
+    _git(other, "config", "user.name", "Test User")
+    rel = other / "release.sh"
+    rel.write_text(f"#!/usr/bin/env bash\necho pulled-release >> {log_file}\n", encoding="utf-8")
+    rel.chmod(0o755)
+    _git(other, "add", "release.sh")
+    _git(other, "commit", "-m", "add release.sh upstream")
+    _git(other, "push", "origin", "main")
+
+    # Running install without --no-pull pulls release.sh and runs it before install.sh
+    res = runner.invoke(cli.app, ["install", "tool-pulled-rel", "--yes", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["pulled"] is True
+    assert data["release_command"] == "./release.sh"
+    assert data["release_ran"] is True
+    assert log_file.read_text(encoding="utf-8").splitlines() == ["pulled-release", "install"]
+
+    # Now test a newly pulled failing release.sh updates run metadata before aborting
+    repo2, origin2 = _init_repo_with_origin(tmp_path, "tool-pulled-fail", executable_install=True)
+    repos.register_repo("tool-pulled-fail", repo2, tracker_key="github:ynsr/tool-pulled-fail")
+    other2 = tmp_path / "other-clone-fail"
+    subprocess.run(["git", "clone", str(origin2), str(other2)], check=True, capture_output=True)
+    _git(other2, "config", "user.email", "test@example.com")
+    _git(other2, "config", "user.name", "Test User")
+    rel2 = other2 / "release.sh"
+    rel2.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+    rel2.chmod(0o755)
+    _git(other2, "add", "release.sh")
+    _git(other2, "commit", "-m", "add failing release.sh upstream")
+    _git(other2, "push", "origin", "main")
+
+    res2 = runner.invoke(cli.app, ["install", "tool-pulled-fail", "--yes", "--json"])
+    assert res2.exit_code == 1
+    rows = store_sqlite.list_runs(store_sqlite.db_path(), limit=10)
+    failed_rec = next(r for r in rows if r.get("command") == "install" and r.get("state") == "failed")
+    assert (failed_rec.get("metadata") or {}).get("release_command") == "./release.sh"

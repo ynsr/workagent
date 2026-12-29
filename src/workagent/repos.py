@@ -136,6 +136,20 @@ def detect_install_command(path: str | Path) -> str | None:
     return None
 
 
+def detect_release_command(path: str | Path) -> str | None:
+    """Auto-detect ``./release.sh`` when an executable release script exists at repo root.
+
+    Pure function, never raises (unreadable/missing path → None).
+    """
+    try:
+        script = Path(path).expanduser() / "release.sh"
+        if script.is_file() and os.access(script, os.X_OK):
+            return "./release.sh"
+    except OSError:
+        return None
+    return None
+
+
 def default_branch(path: Path) -> str:
     """Detect default branch: gh/glab → origin/HEAD → common names."""
     host_cli = _detect_host_cli(path)
@@ -327,7 +341,8 @@ def register_repo(name: str, path: Path, tracker_key: str = "",
                   default_branch_name: str | None = None,
                   release_branch: str | None = None,
                   pre_release: str | None = None,
-                  install_cmd: str | None = None) -> None:
+                  install_cmd: str | None = None,
+                  release_cmd: str | None = None) -> None:
     """Register *name* → *path* (+ mandatory tracker derivation).
 
     Post-migration the SQLite repos row is the registry (``tracker_key``
@@ -337,7 +352,8 @@ def register_repo(name: str, path: Path, tracker_key: str = "",
     Branch args None auto-detect (default via ``default_branch(path)``,
     release via ``detect_release_branch(path)``, pre-release via
     ``detect_prerelease_command(path)``, install via
-    ``detect_install_command(path)``); explicit '' clears.
+    ``detect_install_command(path)``, release script via
+    ``detect_release_command(path)``); explicit '' clears.
     Pre-migration both the config.json registry and the tracker mapping
     are updated (dual-write).
     """
@@ -366,11 +382,18 @@ def register_repo(name: str, path: Path, tracker_key: str = "",
             install_cmd = detect_install_command(path)
         except Exception:
             install_cmd = None
+    if release_cmd is None:
+        try:
+            release_cmd = detect_release_command(path)
+        except Exception:
+            release_cmd = None
     gate: dict[str, str] = {}
     if pre_release:
         gate["pre-release"] = pre_release
     if install_cmd:
         gate["install"] = install_cmd
+    if release_cmd:
+        gate["release"] = release_cmd
     if store._sqlite_path() is not None:
         from . import store_sqlite as sq
         sq.register_repo_row(sq.db_path(), name, str(path), tid,
