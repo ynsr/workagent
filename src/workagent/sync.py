@@ -473,6 +473,48 @@ def auto_resolve_changelog_rebase(worktree: Path, conflicts: list[str]) -> bool:
     return _resolve_changelog_file(worktree, conflicts, rebase=True)
 
 
+def _abort_rebase(worktree: Path) -> None:
+    """Best-effort abort of an in-progress rebase."""
+    if not rebase_in_progress(worktree):
+        return
+    try:
+        run_cmd("git", "-C", str(worktree), "rebase", "--abort")
+    except HarnessError:
+        pass
+
+
+def sync_remote_branch_for_rebase(worktree: Path, branch: str) -> str:
+    """Ensure local HEAD includes origin/<branch> before rebasing + force-pushing.
+
+    Returns "no-remote" (branch not yet pushed), "up-to-date" (origin/<branch>
+    is already an ancestor of HEAD), or "fast-forward" (HEAD fast-forwarded to
+    origin/<branch>). Raises HarnessError when local HEAD and origin/<branch>
+    have diverged so a subsequent `push --force-with-lease` cannot silently
+    clobber remote-only commits.
+    """
+    try:
+        _fetch_branch(worktree, branch)
+    except HarnessError as e:
+        if "no longer exists" in str(e):
+            return "no-remote"
+        raise
+    remote = run_cmd("git", "-C", str(worktree), "rev-parse", "--verify",
+                     "-q", f"origin/{branch}")
+    if not remote:
+        return "no-remote"
+    head = run_cmd("git", "-C", str(worktree), "rev-parse", "HEAD")
+    if head == remote or _is_ancestor(worktree, f"origin/{branch}", "HEAD"):
+        return "up-to-date"
+    if _is_ancestor(worktree, "HEAD", f"origin/{branch}"):
+        run_cmd("git", "-C", str(worktree), "merge", "--ff-only",
+                f"origin/{branch}")
+        return "fast-forward"
+    raise HarnessError(
+        f"local {branch} and origin/{branch} have diverged — "
+        f"reconcile before rebasing"
+    )
+
+
 def local_rebase(worktree: Path, default_branch: str) -> dict:
     """Rebase the current branch onto origin/<default_branch> inside *worktree*.
 
@@ -500,41 +542,39 @@ def local_rebase(worktree: Path, default_branch: str) -> dict:
             raise
     resolved_count = 0
     max_steps = 200
-    for _ in range(max_steps):
-        conflicts = _conflicted_files(worktree)
-        if not conflicts or not auto_resolve_changelog_rebase(worktree, conflicts):
-            try:
-                run_cmd("git", "-C", str(worktree), "rebase", "--abort")
-            except HarnessError:
-                pass
-            return {"status": "conflict", "conflicts": conflicts or ["<unknown>"]}
-        resolved_count += 1
-        is_empty = False
-        try:
-            run_cmd("git", "-C", str(worktree), "diff", "--cached", "--quiet")
-            is_empty = True
-        except HarnessError:
-            is_empty = False
-        try:
-            if is_empty:
-                run_cmd("git", "-C", str(worktree), "rebase", "--skip")
-            else:
-                run_cmd("git", "-C", str(worktree), "rebase", "--continue",
-                        env_extra={"GIT_EDITOR": "true"})
-        except HarnessError:
-            if not rebase_in_progress(worktree):
-                raise
-            continue
-        if not rebase_in_progress(worktree):
-            return {
-                "status": "rebased",
-                "conflicts": [],
-                "changelog_auto_resolved": resolved_count,
-            }
     try:
-        run_cmd("git", "-C", str(worktree), "rebase", "--abort")
-    except HarnessError:
-        pass
+        for _ in range(max_steps):
+            conflicts = _conflicted_files(worktree)
+            if not conflicts or not auto_resolve_changelog_rebase(worktree, conflicts):
+                _abort_rebase(worktree)
+                return {"status": "conflict", "conflicts": conflicts or ["<unknown>"]}
+            resolved_count += 1
+            is_empty = False
+            try:
+                run_cmd("git", "-C", str(worktree), "diff", "--cached", "--quiet")
+                is_empty = True
+            except HarnessError:
+                is_empty = False
+            try:
+                if is_empty:
+                    run_cmd("git", "-C", str(worktree), "rebase", "--skip")
+                else:
+                    run_cmd("git", "-C", str(worktree), "rebase", "--continue",
+                            env_extra={"GIT_EDITOR": "true"})
+            except HarnessError:
+                if not rebase_in_progress(worktree):
+                    raise
+                continue
+            if not rebase_in_progress(worktree):
+                return {
+                    "status": "rebased",
+                    "conflicts": [],
+                    "changelog_auto_resolved": resolved_count,
+                }
+    except Exception:
+        _abort_rebase(worktree)
+        raise
+    _abort_rebase(worktree)
     return {"status": "conflict", "conflicts": ["CHANGELOG.md"]}
 
 

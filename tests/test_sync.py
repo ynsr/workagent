@@ -793,3 +793,116 @@ def test_local_rebase_non_changelog_file_conflict_aborts(tmp_path):
     assert "app.py" in out["conflicts"]
     assert sync.rebase_in_progress(wt) is False
     assert sync.dirty_files(wt) == []
+
+
+def test_local_rebase_clean_no_conflicts(tmp_path):
+    """Clean rebase with disjoint changes completes without auto-resolve."""
+    _, wt = _seed_and_clone(tmp_path, {"a.txt": "base\n"})
+    _git("checkout", "-q", "-b", "feat/clean", cwd=wt)
+    _commit(wt, {"feat.txt": "feat\n"}, "feat")
+    _push_from_sibling(tmp_path, wt, {"main.txt": "main\n"})
+
+    out = sync.local_rebase(wt, "main")
+    assert out["status"] == "rebased"
+    assert out["conflicts"] == []
+    assert "changelog_auto_resolved" not in out
+    assert sync.rebase_in_progress(wt) is False
+    assert (wt / "feat.txt").read_text() == "feat\n"
+    assert (wt / "main.txt").read_text() == "main\n"
+
+
+def test_local_rebase_skips_empty_commit_after_changelog_resolve(tmp_path):
+    """When auto-resolving a CHANGELOG.md-only commit yields no diff against
+    onto (entry already present upstream), local_rebase runs `rebase --skip`."""
+    base_cl = (
+        "# Changelog\n\n"
+        "## Unreleased\n\n"
+        "- base item\n\n"
+        "## 1.0.0\n\n"
+        "- old\n"
+    )
+    _, wt = _seed_and_clone(tmp_path, {"CHANGELOG.md": base_cl})
+    _git("checkout", "-q", "-b", "feat/dup", cwd=wt)
+    # Commit 1 only adds a bullet that upstream also already landed alongside
+    # another bullet, so the replayed commit conflicts then becomes empty.
+    c1_cl = base_cl.replace("- base item\n", "- base item\n- shared item\n")
+    _commit(wt, {"CHANGELOG.md": c1_cl}, "chore: shared changelog")
+    _commit(wt, {"code.txt": "ok\n"}, "feat: real code")
+
+    upstream_cl = base_cl.replace(
+        "- base item\n", "- base item\n- upstream other\n- shared item\n"
+    )
+    _push_from_sibling(tmp_path, wt, {"CHANGELOG.md": upstream_cl})
+
+    out = sync.local_rebase(wt, "main")
+    assert out["status"] == "rebased"
+    assert out["conflicts"] == []
+    assert out.get("changelog_auto_resolved") == 1
+    assert sync.rebase_in_progress(wt) is False
+    text = (wt / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert "- shared item" in text
+    assert "- upstream other" in text
+    assert (wt / "code.txt").read_text() == "ok\n"
+
+
+def test_local_rebase_aborts_cleanly_on_loop_exception(tmp_path, monkeypatch):
+    """Unexpected exceptions inside the auto-resolve loop abort the rebase
+    so the worktree is never left stuck in an in-progress rebase."""
+    _, wt = _seed_and_clone(tmp_path, {"CHANGELOG.md": CHANGELOG_BASE})
+    _git("checkout", "-q", "-b", "feat/err", cwd=wt)
+    _commit(
+        wt,
+        {"CHANGELOG.md": CHANGELOG_BASE.replace(
+            "- ours two\n", "- ours two\n- feat entry\n")},
+        "feat: add entry",
+    )
+    _push_from_sibling(tmp_path, wt, {"CHANGELOG.md": CHANGELOG_THEIRS_RELEASED})
+
+    monkeypatch.setattr(
+        sync,
+        "auto_resolve_changelog_rebase",
+        lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")),
+    )
+    try:
+        sync.local_rebase(wt, "main")
+    except OSError as e:
+        assert "disk full" in str(e)
+    else:
+        raise AssertionError("expected OSError")
+    assert sync.rebase_in_progress(wt) is False
+    assert sync.dirty_files(wt) == []
+
+
+def test_sync_remote_branch_for_rebase_ff_and_divergence(tmp_path):
+    """sync_remote_branch_for_rebase fast-forwards behind HEAD and refuses
+    diverged branches instead of letting force-with-lease clobber commits."""
+    origin, wt = _seed_and_clone(tmp_path, {"a.txt": "1\n"})
+    _git("checkout", "-q", "-b", "feat/sync-check", cwd=wt)
+    _commit(wt, {"b.txt": "2\n"}, "local 1")
+    # Unpushed branch returns no-remote.
+    assert sync.sync_remote_branch_for_rebase(wt, "feat/sync-check") == "no-remote"
+    _git("push", "-q", "origin", "feat/sync-check", cwd=wt)
+    assert sync.sync_remote_branch_for_rebase(wt, "feat/sync-check") == "up-to-date"
+
+    # Push a remote-only commit from a sibling clone.
+    sib = tmp_path / "sib-ff"
+    _git("clone", "-q", str(origin), str(sib), cwd=tmp_path)
+    _git("config", "user.email", "t@t", cwd=sib)
+    _git("config", "user.name", "t", cwd=sib)
+    _git("checkout", "-q", "feat/sync-check", cwd=sib)
+    _commit(sib, {"remote.txt": "from-remote\n"}, "remote commit")
+    _git("push", "-q", "origin", "feat/sync-check", cwd=sib)
+
+    assert sync.sync_remote_branch_for_rebase(wt, "feat/sync-check") == "fast-forward"
+    assert (wt / "remote.txt").read_text() == "from-remote\n"
+
+    # Now create divergence: local commit + different remote commit.
+    _commit(wt, {"local_div.txt": "L\n"}, "local diverge")
+    _commit(sib, {"remote_div.txt": "R\n"}, "remote diverge")
+    _git("push", "-q", "origin", "feat/sync-check", cwd=sib)
+    try:
+        sync.sync_remote_branch_for_rebase(wt, "feat/sync-check")
+    except sync.HarnessError as e:
+        assert "diverged" in str(e)
+    else:
+        raise AssertionError("expected HarnessError on diverged branch")

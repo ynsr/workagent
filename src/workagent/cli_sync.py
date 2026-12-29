@@ -284,7 +284,9 @@ def _sync_local_merge(key: str, wt: str, branch: str, db: str, result: dict,
                       model: "str | None" = None, effort: "str | None" = None,
                       merge: bool = True) -> dict:
     """Local sync flow shared by --merge, no-PR fallback, and rebase
-    failure fallback (runs AI rebase directly when merge=False)."""
+    failure fallback (when merge=False, tries local_rebase with
+    deterministic CHANGELOG.md auto-resolution before escalating to
+    the AI rebase harness)."""
     from . import cli as _cli  # shim: tests patch cli._run_harness/_guard_harness
     if harness is None and use_harness is not None:
         harness = store.default_harness() if use_harness is True else (str(use_harness) if use_harness else None)
@@ -297,6 +299,10 @@ def _sync_local_merge(key: str, wt: str, branch: str, db: str, result: dict,
             eprint(f"{key}: would rebase {branch} onto origin/{db} in {wt}")
             return result
         try:
+            pulled = sync_mod.sync_remote_branch_for_rebase(Path(wt), branch)
+            if pulled == "fast-forward":
+                eprint(f"{key}: pulled origin/{branch} ({pulled})")
+                result["pulled"] = pulled
             out = sync_mod.local_rebase(Path(wt), db)
         except HarnessError as e:
             eprint(f"{key}: local rebase failed ({e}) — escalating to harness")

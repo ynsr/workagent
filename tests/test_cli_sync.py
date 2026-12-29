@@ -584,3 +584,69 @@ def test_sync_rebase_non_unreleased_changelog_conflict_escalates_to_harness(
     assert cli.sync_mod.dirty_files(wt) == []
 
 
+def test_sync_rebase_preserves_unpulled_remote_branch_commits(
+        isolated_config, tmp_path, monkeypatch):
+    """Before local_rebase + push --force-with-lease, sync fast-forwards
+    origin/<branch> so remote-only commits are never clobbered."""
+    from workagent.errors import HarnessError
+    from tests.test_sync import _seed_and_clone, _push_from_sibling, _commit, _git
+
+    base_cl = "# Changelog\n\n## Unreleased\n\n- base item\n\n## 1.0.0\n\n- old\n"
+    origin, wt = _seed_and_clone(tmp_path, {"CHANGELOG.md": base_cl})
+    _git("checkout", "-q", "-b", "feat/IPG-929--x", cwd=wt)
+    c1 = base_cl.replace("- base item\n", "- base item\n- branch 1\n")
+    _commit(wt, {"CHANGELOG.md": c1}, "c1")
+    _git("push", "-q", "origin", "feat/IPG-929--x", cwd=wt)
+
+    # Another collaborator pushes a commit to origin/feat/IPG-929--x.
+    sib = tmp_path / "sib-remote"
+    _git("clone", "-q", str(origin), str(sib), cwd=tmp_path)
+    _git("config", "user.email", "t@t", cwd=sib)
+    _git("config", "user.name", "t", cwd=sib)
+    _git("checkout", "-q", "feat/IPG-929--x", cwd=sib)
+    _commit(sib, {"remote_only.txt": "keep-me\n"}, "remote suggestion")
+    _git("push", "-q", "origin", "feat/IPG-929--x", cwd=sib)
+    # Even if refs/remotes/origin/<branch> is already fetched in wt, HEAD is behind.
+    _git("fetch", "-q", "origin", "feat/IPG-929--x", cwd=wt)
+
+    # Advance main with a conflicting Unreleased bullet.
+    _push_from_sibling(
+        tmp_path,
+        wt,
+        {"CHANGELOG.md": base_cl.replace("- base item\n", "- base item\n- main item\n")},
+    )
+
+    repo_dir = tmp_path / "proj"
+    _link_session(repo_dir, wt, monkeypatch)
+    store.cache_pr_status(
+        "feat/IPG-929--x",
+        {"number": 9, "state": "open", "title": "T", "author": "a",
+         "created_at": "2026-09-15", "url": "https://x/mr/9", "target_branch": "main"},
+        repo=str(repo_dir),
+    )
+    monkeypatch.setattr(cli, "_repo_tool", lambda repo: "gh")
+    monkeypatch.setattr(cli.repos, "default_branch", lambda repo: "main")
+    monkeypatch.setattr(cli.repos, "ahead_behind", lambda w, db, branch="": None)
+    monkeypatch.setattr(
+        cli.sync_mod,
+        "rebase_remote",
+        lambda *a, **k: (_ for _ in ()).throw(HarnessError("gh pr update-branch failed: conflict")),
+    )
+    harness_calls = []
+    monkeypatch.setattr(cli, "_run_harness", lambda *a, **k: harness_calls.append(a))
+
+    r = _invoke("sync", "IPG-929", "--rebase", "--yes", "--json")
+    assert r.exit_code == 0, r.output
+    out = json.loads(r.stdout)
+    assert out["result"] == "rebased"
+    assert out["pulled"] == "fast-forward"
+    assert out["pushed"] is True
+    assert harness_calls == []
+    # Remote-only commit must still be present on origin after force-with-lease push.
+    remote_file = subprocess.run(
+        ["git", "--git-dir", str(origin), "show", "feat/IPG-929--x:remote_only.txt"],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    assert remote_file == "keep-me\n"
+
+
