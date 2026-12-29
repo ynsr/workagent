@@ -100,17 +100,26 @@ def register_orchestrator_routes(
             goal=goal,
         )
 
-        raw_uri = await asyncio.to_thread(
-            notify_service.mint_orchestrator_uri,
-            harness,
-            scope=scope,
-            bootstrap_prompt=bootstrap_prompt,
-            repo_entries=repo_entries,
-            workspace=workspace,
-            goal=goal,
-            model=model,
-            effort=effort,
-        )
+        mint_fn = notify_service.mint_orchestrator_uri
+        mint_kwargs: dict[str, Any] = {
+            "scope": scope,
+            "bootstrap_prompt": bootstrap_prompt,
+            "repo_entries": repo_entries,
+            "workspace": workspace,
+            "goal": goal,
+            "model": model,
+            "effort": effort,
+        }
+        if notify_service.callable_accepts_kwarg(mint_fn, "raise_on_error"):
+            mint_kwargs["raise_on_error"] = True
+        try:
+            raw_uri = await asyncio.to_thread(mint_fn, harness, **mint_kwargs)
+        except notify_service.OrchestratorMintError as exc:
+            raise ApiError(
+                "orchestrator_start_failed",
+                f"failed to start {harness} orchestrator session: {exc}",
+                500,
+            ) from exc
         if not raw_uri:
             raise ApiError(
                 "orchestrator_start_failed",

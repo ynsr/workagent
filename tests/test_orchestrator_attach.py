@@ -347,3 +347,154 @@ def test_persist_flow_uri_preserves_concurrent_repo_snapshot_updates(isolated_en
     reloaded = store_flows.get_flow(db, flow["id"], include_deleted_worktrees=True)
     assert reloaded["repo_snapshot"]["concurrent_marker"] == "preserved"
     assert reloaded["repo_snapshot"]["notify_orchestrator_uri"] == "gmd://chat/https://gemini.google.com/app/snap-safe"
+
+
+def test_attach_streaming_mint_persists_uri_without_waiting_for_turn_exit(isolated_env, monkeypatch):
+    import json
+    import subprocess
+    import threading
+
+    db = isolated_env
+    flow = store_flows.create_flow(db, template_label="triage-flow", worktree_ref="", repo_snapshot={"repo": "repo-a"})
+    store_flows.update_flow(db, flow["id"], status="failed")
+    run_id = sq.insert_run(
+        db,
+        command="review",
+        args=["github:o/r#433"],
+        exit_code=1,
+        output=["AssertionError: boom"],
+        flow_id=flow["id"],
+        step_index=0,
+        state="failed",
+    )
+
+    release = threading.Event()
+    terminated = False
+    waited = threading.Event()
+
+    class _FakeStreamingGmd:
+        pid = None
+        returncode = None
+
+        def __init__(self) -> None:
+            class _Out:
+                def __iter__(self_s):
+                    yield json.dumps({"type": "start"}) + "\n"
+                    yield json.dumps({"type": "session", "chat_url": "https://gemini.google.com/app/triage-live-433"}) + "\n"
+                    release.wait(timeout=5.0)
+                    yield json.dumps({"type": "done", "chat_url": "https://gemini.google.com/app/triage-live-433"}) + "\n"
+
+                def close(self_s):
+                    pass
+
+            class _Err:
+                def __iter__(self_s):
+                    return iter(())
+
+                def close(self_s):
+                    pass
+
+            self.stdout = _Out()
+            self.stderr = _Err()
+
+        def poll(self):
+            return self.returncode
+
+        def terminate(self):
+            nonlocal terminated
+            terminated = True
+            release.set()
+
+        def kill(self):
+            self.terminate()
+
+        def wait(self, timeout=None):
+            release.wait(timeout=timeout if timeout is not None else 5.0)
+            self.returncode = 0
+            waited.set()
+            return 0
+
+    monkeypatch.setattr(store, "auto_orchestrator_harness", lambda: "gmd")
+    monkeypatch.setattr(subprocess, "Popen", lambda argv, **kw: _FakeStreamingGmd())
+
+    res = initiate_and_attach_orchestrator("run", f"db-{run_id}", db=db)
+    assert res["resolved_owner_type"] == "flow"
+    assert res["resolved_owner_id"] == str(flow["id"])
+    assert res["uri"] == "gmd://chat/https://gemini.google.com/app/triage-live-433"
+    assert res["already_existed"] is False
+    assert not terminated
+
+    # Verify URI was persisted on the flow immediately while the triage turn is still running
+    reloaded = store_flows.get_flow(db, flow["id"], include_deleted_worktrees=True)
+    assert reloaded["repo_snapshot"]["notify_orchestrator_uri"] == "gmd://chat/https://gemini.google.com/app/triage-live-433"
+
+    # Let the background triage turn finish and confirm clean reaping
+    release.set()
+    assert waited.wait(timeout=2.0)
+
+
+def test_api_attach_mint_failed_propagates_underlying_error_details(isolated_env, tmp_path, monkeypatch):
+    import subprocess
+
+    db = isolated_env
+    flow = store_flows.create_flow(db, template_label="fail-flow", worktree_ref="", repo_snapshot={"repo": "repo-a"})
+    store_flows.update_flow(db, flow["id"], status="failed")
+    run_id = sq.insert_run(
+        db,
+        command="start",
+        args=["github:o/r#433"],
+        exit_code=1,
+        output=["boom"],
+        flow_id=flow["id"],
+        step_index=0,
+        state="failed",
+    )
+
+    class _FakeFailingGmd:
+        pid = None
+        returncode = 5
+
+        def __init__(self) -> None:
+            class _Out:
+                def __iter__(self_s):
+                    return iter(())
+
+                def close(self_s):
+                    pass
+
+            class _Err:
+                def __iter__(self_s):
+                    yield "error: Gemini session expired (needs_human)\n"
+
+                def close(self_s):
+                    pass
+
+            self.stdout = _Out()
+            self.stderr = _Err()
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    monkeypatch.setattr(store, "auto_orchestrator_harness", lambda: "gmd")
+    monkeypatch.setattr(subprocess, "Popen", lambda argv, **kw: _FakeFailingGmd())
+
+    app = create_app(tmp_path, "127.0.0.1", 3344, {"127.0.0.1", "testserver"})
+    client = TestClient(app)
+
+    resp = client.post(
+        "/api/orchestrator/attach",
+        json={"owner_type": "run", "owner_id": f"db-{run_id}"},
+    )
+    assert resp.status_code == 502, resp.text
+    err = resp.json()["error"]
+    assert err["code"] == "mint_failed"
+    assert f"flow {flow['id']}" in err["message"]
+    assert "exit=5" in err["message"]
+    assert "Gemini session expired" in err["message"]
+
+    # Ensure no URI was persisted on failure
+    reloaded = store_flows.get_flow(db, flow["id"], include_deleted_worktrees=True)
+    assert not reloaded["repo_snapshot"].get("notify_orchestrator_uri")

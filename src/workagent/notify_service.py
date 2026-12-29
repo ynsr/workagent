@@ -7,10 +7,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -577,6 +579,21 @@ def build_orchestrator_bootstrap_prompt(
     return "\n".join(lines)
 
 
+def callable_accepts_kwarg(fn: Callable[..., Any], name: str) -> bool:
+    """Return True if *fn* accepts keyword argument *name* (explicitly or via ``**kwargs``)."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return True
+    param = params.get(name)
+    return param is not None and param.kind in (
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    )
+
+
 def _mint_call_kwargs(
     fn: Callable[..., str],
     *,
@@ -608,6 +625,222 @@ def _mint_call_kwargs(
     return kwargs
 
 
+class OrchestratorMintError(RuntimeError):
+    """Raised when minting an orchestrator session URI fails and raise_on_error=True."""
+
+
+def _summarize_stderr(stderr_text: str, *, max_chars: int = 300) -> str:
+    """Return a concise single-line summary of the tail of *stderr_text*."""
+    lines = [line.strip() for line in (stderr_text or "").splitlines() if line.strip()]
+    if not lines:
+        return ""
+    joined = " | ".join(lines[-4:])
+    if len(joined) > max_chars:
+        return joined[: max_chars - 3].rstrip() + "..."
+    return joined
+
+
+def _terminate_process(proc: Any) -> None:
+    """Best-effort terminate then kill *proc* (and its process group if available)."""
+    pid = getattr(proc, "pid", None)
+    use_pg = isinstance(pid, int) and pid > 0 and hasattr(os, "killpg")
+    term_sent = False
+    if use_pg:
+        try:
+            os.killpg(pid, signal.SIGTERM)
+            term_sent = True
+        except OSError:
+            term_sent = False
+    if not term_sent:
+        term = getattr(proc, "terminate", None)
+        if callable(term):
+            try:
+                term()
+            except OSError:
+                pass
+    poll = getattr(proc, "poll", None)
+    try:
+        wait_fn = getattr(proc, "wait", None)
+        if callable(wait_fn):
+            wait_fn(timeout=0.5)
+            if not callable(poll) or poll() is not None:
+                return
+    except Exception:
+        pass
+    if not callable(poll) or poll() is None:
+        kill_sent = False
+        if use_pg:
+            try:
+                os.killpg(pid, signal.SIGKILL)
+                kill_sent = True
+            except OSError:
+                kill_sent = False
+        if not kill_sent:
+            kill_fn = getattr(proc, "kill", None)
+            if callable(kill_fn):
+                try:
+                    kill_fn()
+                except OSError:
+                    pass
+
+
+def _extract_agy_uri_from_line(line: str) -> str:
+    try:
+        ev = json.loads(line)
+    except (ValueError, TypeError):
+        return ""
+    if not isinstance(ev, dict):
+        return ""
+    cid = str(ev.get("conversation_id") or "").strip()
+    if not cid and isinstance(ev.get("result"), dict):
+        cid = str(ev["result"].get("conversation_id") or "").strip()
+    if cid:
+        return format_orchestrator_uri(AgyAcpHarness.name, "conversation", cid)
+    return ""
+
+
+def _extract_gmd_uri_from_line(line: str) -> str:
+    try:
+        ev = json.loads(line)
+    except (ValueError, TypeError):
+        return ""
+    if not isinstance(ev, dict):
+        return ""
+    chat_url = str(ev.get("chat_url") or "").strip()
+    if chat_url.startswith("https://"):
+        return format_orchestrator_uri(GmdHarness.name, "chat", chat_url)
+    return ""
+
+
+def _mint_via_streaming_popen(
+    argv: list[str],
+    *,
+    harness: str,
+    extract_uri: Callable[[str], str],
+    timeout_s: float = 60.0,
+    popen: Callable[..., Any] | None = None,
+) -> tuple[str, str]:
+    """Stream stdout from *argv* and return as soon as a session URI is emitted.
+
+    Once a URI is captured, background daemon threads continue draining stdout
+    and stderr and reap the child process with ``wait()`` so the initial turn
+    can finish undisturbed without blocking the caller or hitting SIGPIPE.
+    """
+    popen_fn = popen or subprocess.Popen
+    try:
+        proc = popen_fn(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            start_new_session=True,
+        )
+    except Exception as exc:
+        return "", f"failed to launch {harness}: {exc}"
+
+    found_event = threading.Event()
+    done_event = threading.Event()
+    lock = threading.Lock()
+    captured_uri = ""
+    stderr_lines: deque[str] = deque(maxlen=32)
+
+    def _drain_stderr() -> None:
+        err_stream = getattr(proc, "stderr", None)
+        if err_stream is None:
+            return
+        try:
+            for raw in err_stream:
+                line = str(raw).strip()
+                if line:
+                    with lock:
+                        stderr_lines.append(line)
+        except Exception:
+            pass
+        finally:
+            try:
+                err_stream.close()
+            except Exception:
+                pass
+
+    def _read_and_drain_stdout() -> None:
+        nonlocal captured_uri
+        out_stream = getattr(proc, "stdout", None)
+        try:
+            if out_stream is not None:
+                for raw in out_stream:
+                    if not found_event.is_set():
+                        line = str(raw).strip()
+                        if line:
+                            uri = extract_uri(line)
+                            if uri:
+                                with lock:
+                                    captured_uri = uri
+                                found_event.set()
+        except Exception:
+            pass
+        finally:
+            if out_stream is not None:
+                try:
+                    out_stream.close()
+                except Exception:
+                    pass
+            try:
+                wait_fn = getattr(proc, "wait", None)
+                if callable(wait_fn):
+                    wait_fn()
+            except Exception:
+                pass
+            done_event.set()
+            found_event.set()
+
+    t_err = threading.Thread(target=_drain_stderr, name=f"mint-{harness}-stderr", daemon=True)
+    t_out = threading.Thread(target=_read_and_drain_stdout, name=f"mint-{harness}-stdout", daemon=True)
+    t_err.start()
+    t_out.start()
+
+    signaled = found_event.wait(timeout=timeout_s)
+    with lock:
+        uri = captured_uri
+
+    if uri:
+        if harness == AgyAcpHarness.name:
+            poll_fn = getattr(proc, "poll", None)
+            rc = poll_fn() if callable(poll_fn) else getattr(proc, "returncode", None)
+            if rc not in (None, 0):
+                done_event.wait(timeout=0.5)
+                t_err.join(timeout=0.5)
+                with lock:
+                    err_summary = _summarize_stderr("\n".join(stderr_lines))
+                detail = f"{harness} exited with code {rc}"
+                if err_summary:
+                    detail = f"{detail}: {err_summary}"
+                return "", detail
+        return uri, ""
+
+    if not signaled:
+        _terminate_process(proc)
+        done_event.wait(timeout=2.0)
+        t_err.join(timeout=0.5)
+        with lock:
+            err_summary = _summarize_stderr("\n".join(stderr_lines))
+        detail = f"timed out after {timeout_s:g}s waiting for {harness} session URI"
+        if err_summary:
+            detail = f"{detail} (stderr: {err_summary})"
+        return "", detail
+
+    done_event.wait(timeout=1.0)
+    t_err.join(timeout=0.5)
+    rc = getattr(proc, "returncode", None)
+    with lock:
+        err_summary = _summarize_stderr("\n".join(stderr_lines))
+    detail = f"{harness} returned no session URI (exit={rc})"
+    if err_summary:
+        detail = f"{detail}: {err_summary}"
+    return "", detail
+
+
 def mint_orchestrator_uri(
     harness_name: str,
     *,
@@ -619,6 +852,9 @@ def mint_orchestrator_uri(
     model: str = "",
     effort: str = "",
     runner: Callable[..., Any] | None = None,
+    popen: Callable[..., Any] | None = None,
+    timeout_s: float = 60.0,
+    raise_on_error: bool = False,
 ) -> str:
     """Mint a dedicated orchestrator session URI for *harness_name* and *scope*."""
     harness = (harness_name or "").strip().lower()
@@ -629,6 +865,17 @@ def mint_orchestrator_uri(
     clean_effort = (effort or "").strip()
     if clean_effort.lower() == "no-effort":
         clean_effort = ""
+
+    def _fail(reason: str) -> str:
+        print(
+            f"warning: failed to auto-mint {harness or harness_name} orchestrator URI for {safe_scope}: {reason}",
+            file=sys.stderr,
+            flush=True,
+        )
+        if raise_on_error:
+            raise OrchestratorMintError(reason)
+        return ""
+
     if harness == OmpAcpHarness.name:
         from . import store_sqlite as sq
 
@@ -652,48 +899,49 @@ def mint_orchestrator_uri(
             workspace=workspace,
             goal=goal,
         )
-        run_fn = runner or subprocess.run
         argv = [binary, "--dangerously-skip-permissions", "--output-format", "stream-json"]
         if clean_model:
             argv.extend(["--model", clean_model])
         if clean_effort:
             argv.extend(["--effort", clean_effort])
         argv.append(f"-p={prompt}")
-        try:
-            proc = run_fn(
-                argv,
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
-            )
-        except Exception as exc:
-            print(f"warning: failed to auto-mint {AgyAcpHarness.name} orchestrator URI for {safe_scope}: {exc}", file=sys.stderr, flush=True)
-            return ""
-        rc = getattr(proc, "returncode", None)
-        stdout = str(getattr(proc, "stdout", "") or "")
-        if rc == 0:
-            for line in stdout.splitlines():
-                s = line.strip()
-                if not s:
-                    continue
-                try:
-                    ev = json.loads(s)
-                except (ValueError, TypeError):
-                    continue
-                if isinstance(ev, dict):
-                    cid = str(ev.get("conversation_id") or "").strip()
-                    if not cid and isinstance(ev.get("result"), dict):
-                        cid = str(ev["result"].get("conversation_id") or "").strip()
-                    if cid:
-                        return format_orchestrator_uri(AgyAcpHarness.name, "conversation", cid)
-        print(
-            f"warning: auto-mint {AgyAcpHarness.name} orchestrator URI for {safe_scope} returned no conversation_id "
-            f"(exit={rc})",
-            file=sys.stderr,
-            flush=True,
+        if runner is not None:
+            try:
+                proc = runner(
+                    argv,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_s,
+                    check=False,
+                )
+            except Exception as exc:
+                return _fail(str(exc))
+            rc = getattr(proc, "returncode", None)
+            stdout = str(getattr(proc, "stdout", "") or "")
+            stderr = str(getattr(proc, "stderr", "") or "")
+            if rc == 0:
+                for line in stdout.splitlines():
+                    s = line.strip()
+                    if not s:
+                        continue
+                    uri = _extract_agy_uri_from_line(s)
+                    if uri:
+                        return uri
+            err_summary = _summarize_stderr(stderr)
+            detail = f"{AgyAcpHarness.name} returned no conversation_id (exit={rc})"
+            if err_summary:
+                detail = f"{detail}: {err_summary}"
+            return _fail(detail)
+        uri, err = _mint_via_streaming_popen(
+            argv,
+            harness=AgyAcpHarness.name,
+            extract_uri=_extract_agy_uri_from_line,
+            timeout_s=timeout_s,
+            popen=popen,
         )
-        return ""
+        if uri:
+            return uri
+        return _fail(err)
     if harness == GmdHarness.name:
         binary = resolve_gmd_binary()
         prompt = bootstrap_prompt if bootstrap_prompt.strip() else build_orchestrator_bootstrap_prompt(
@@ -703,43 +951,47 @@ def mint_orchestrator_uri(
             workspace=workspace,
             goal=goal,
         )
-        run_fn = runner or subprocess.run
         argv = [binary, "ask", "--stream", "--json", "--headless", "--no-prefix"]
         if clean_model:
             argv.extend(["--model", clean_model])
         argv.append(prompt)
-        try:
-            proc = run_fn(
-                argv,
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
-            )
-        except Exception as exc:
-            print(f"warning: failed to auto-mint {GmdHarness.name} orchestrator URI for {safe_scope}: {exc}", file=sys.stderr, flush=True)
-            return ""
-        stdout = str(getattr(proc, "stdout", "") or "")
-        for line in reversed(stdout.splitlines()):
-            s = line.strip()
-            if not s:
-                continue
+        if runner is not None:
             try:
-                ev = json.loads(s)
-            except (ValueError, TypeError):
-                continue
-            if isinstance(ev, dict):
-                chat_url = str(ev.get("chat_url") or "").strip()
-                if chat_url.startswith("https://"):
-                    return format_orchestrator_uri(GmdHarness.name, "chat", chat_url)
-        print(
-            f"warning: auto-mint {GmdHarness.name} orchestrator URI for {safe_scope} returned no https chat_url "
-            f"(exit={getattr(proc, 'returncode', None)})",
-            file=sys.stderr,
-            flush=True,
+                proc = runner(
+                    argv,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_s,
+                    check=False,
+                )
+            except Exception as exc:
+                return _fail(str(exc))
+            stdout = str(getattr(proc, "stdout", "") or "")
+            stderr = str(getattr(proc, "stderr", "") or "")
+            for line in reversed(stdout.splitlines()):
+                s = line.strip()
+                if not s:
+                    continue
+                uri = _extract_gmd_uri_from_line(s)
+                if uri:
+                    return uri
+            rc = getattr(proc, "returncode", None)
+            err_summary = _summarize_stderr(stderr)
+            detail = f"{GmdHarness.name} returned no https chat_url (exit={rc})"
+            if err_summary:
+                detail = f"{detail}: {err_summary}"
+            return _fail(detail)
+        uri, err = _mint_via_streaming_popen(
+            argv,
+            harness=GmdHarness.name,
+            extract_uri=_extract_gmd_uri_from_line,
+            timeout_s=timeout_s,
+            popen=popen,
         )
-        return ""
-    return ""
+        if uri:
+            return uri
+        return _fail(err)
+    return _fail(f"unsupported orchestrator harness {harness_name!r}")
 
 
 def _discover_prior_notification_uri(

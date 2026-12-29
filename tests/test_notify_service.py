@@ -739,3 +739,269 @@ def test_resolve_or_auto_mint_discovers_recent_orchestrate_run_uri_before_mintin
     )
     assert minted == "omp://session/minted-flow-504"
     assert mint_calls == [("gmd", "flow-505"), ("omp", "flow-504")]
+
+
+class _StreamingFakeProc:
+    """Fake Popen process with controllable blocking stdout/stderr streams."""
+
+    def __init__(
+        self,
+        *,
+        pre_lines: list[str],
+        post_lines: list[str] | None = None,
+        stderr_lines: list[str] | None = None,
+        block_after_pre: bool = False,
+        returncode: int = 0,
+    ) -> None:
+        import threading
+
+        self._release = threading.Event()
+        if not block_after_pre:
+            self._release.set()
+        self.terminated = False
+        self.killed = False
+        self.waited = threading.Event()
+        self.post_drained = threading.Event()
+        self.returncode: int | None = None if block_after_pre else returncode
+        self._final_rc = returncode
+        self.pid = None  # Avoid os.killpg in tests; exercises proc.terminate/kill
+
+        proc = self
+
+        class _OutStream:
+            def __iter__(self_s):
+                for line in pre_lines:
+                    yield line
+                proc._release.wait(timeout=5.0)
+                for line in (post_lines or []):
+                    yield line
+                proc.post_drained.set()
+
+            def close(self_s):
+                pass
+
+        class _ErrStream:
+            def __iter__(self_s):
+                for line in (stderr_lines or []):
+                    yield line
+
+            def close(self_s):
+                pass
+
+        self.stdout = _OutStream()
+        self.stderr = _ErrStream()
+
+    def release(self) -> None:
+        self._release.set()
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self) -> None:
+        self.terminated = True
+        self._final_rc = -15
+        self._release.set()
+
+    def kill(self) -> None:
+        self.killed = True
+        self._final_rc = -9
+        self._release.set()
+
+    def wait(self, timeout: float | None = None):
+        self._release.wait(timeout=timeout if timeout is not None else 5.0)
+        self.returncode = self._final_rc
+        self.waited.set()
+        return self.returncode
+
+
+def test_mint_orchestrator_uri_streaming_early_capture_gmd_and_agy(isolated_config):
+    import time
+    from workagent.notify_service import mint_orchestrator_uri
+
+    # gmd emits session chat_url early and keeps running its triage turn past timeout_s
+    gmd_proc = _StreamingFakeProc(
+        pre_lines=[
+            json.dumps({"type": "start", "model": "gemini-2.5-pro"}) + "\n",
+            json.dumps({"type": "session", "chat_url": "https://gemini.google.com/app/early-gmd-1"}) + "\n",
+        ],
+        post_lines=[
+            json.dumps({"type": "delta", "text": "Inspecting logs..."}) + "\n",
+            json.dumps({"type": "done", "chat_url": "https://gemini.google.com/app/early-gmd-1"}) + "\n",
+        ],
+        block_after_pre=True,
+        returncode=0,
+    )
+    t0 = time.monotonic()
+    uri = mint_orchestrator_uri(
+        "gmd",
+        scope="flow-518",
+        timeout_s=0.5,
+        popen=lambda argv, **kw: gmd_proc,
+        raise_on_error=True,
+    )
+    elapsed = time.monotonic() - t0
+    assert uri == "gmd://chat/https://gemini.google.com/app/early-gmd-1"
+    assert elapsed < 0.4
+    assert not gmd_proc.terminated
+    assert not gmd_proc.killed
+    assert gmd_proc.poll() is None
+
+    # Releasing the background process lets the drain thread finish and reap it
+    gmd_proc.release()
+    assert gmd_proc.post_drained.wait(timeout=2.0)
+    assert gmd_proc.waited.wait(timeout=2.0)
+
+    # agy emits init conversation_id early and keeps running in the background
+    agy_proc = _StreamingFakeProc(
+        pre_lines=[
+            json.dumps({"event": "init", "conversation_id": "conv-early-42"}) + "\n",
+        ],
+        post_lines=[
+            json.dumps({"event": "result", "result": {"status": "SUCCESS"}}) + "\n",
+        ],
+        block_after_pre=True,
+        returncode=0,
+    )
+    agy_uri = mint_orchestrator_uri(
+        "agy",
+        scope="flow-519",
+        timeout_s=0.5,
+        popen=lambda argv, **kw: agy_proc,
+        raise_on_error=True,
+    )
+    assert agy_uri == "agy://conversation/conv-early-42"
+    assert not agy_proc.terminated
+    agy_proc.release()
+    assert agy_proc.waited.wait(timeout=2.0)
+
+
+def test_mint_orchestrator_uri_streaming_timeout_and_error_details(isolated_config):
+    import pytest
+    from workagent.notify_service import OrchestratorMintError, mint_orchestrator_uri
+
+    # Hanging process without emitting URI -> times out, kills proc, raises with stderr
+    hanging_proc = _StreamingFakeProc(
+        pre_lines=[json.dumps({"type": "start"}) + "\n"],
+        stderr_lines=["waiting for browser profile lock\n"],
+        block_after_pre=True,
+        returncode=1,
+    )
+    with pytest.raises(OrchestratorMintError) as exc_info:
+        mint_orchestrator_uri(
+            "gmd",
+            scope="flow-timeout",
+            timeout_s=0.15,
+            popen=lambda argv, **kw: hanging_proc,
+            raise_on_error=True,
+        )
+    msg = str(exc_info.value)
+    assert "timed out" in msg
+    assert "waiting for browser profile lock" in msg
+    assert hanging_proc.terminated
+
+    # Non-zero exit without emitting URI -> surfaces exit code and stderr
+    failing_proc = _StreamingFakeProc(
+        pre_lines=[],
+        stderr_lines=["error: profile auth expired (needs_human)\n"],
+        block_after_pre=False,
+        returncode=5,
+    )
+    with pytest.raises(OrchestratorMintError) as exc_fail:
+        mint_orchestrator_uri(
+            "gmd",
+            scope="flow-fail",
+            timeout_s=1.0,
+            popen=lambda argv, **kw: failing_proc,
+            raise_on_error=True,
+        )
+    fail_msg = str(exc_fail.value)
+    assert "exit=5" in fail_msg
+    assert "profile auth expired" in fail_msg
+
+    # Default raise_on_error=False preserves backward-compatible empty string return
+    failing_proc_quiet = _StreamingFakeProc(
+        pre_lines=[],
+        stderr_lines=["boom\n"],
+        block_after_pre=False,
+        returncode=1,
+    )
+    assert (
+        mint_orchestrator_uri(
+            "gmd",
+            scope="flow-quiet",
+            timeout_s=1.0,
+            popen=lambda argv, **kw: failing_proc_quiet,
+        )
+        == ""
+    )
+
+
+def test_mint_orchestrator_uri_streaming_stdin_devnull_and_agy_nonzero_exit(isolated_config):
+    import subprocess
+    import pytest
+    from workagent.notify_service import (
+        OrchestratorMintError,
+        _terminate_process,
+        callable_accepts_kwarg,
+        mint_orchestrator_uri,
+    )
+
+    seen_popen_kwargs: list[dict] = []
+
+    def _capture_popen(proc):
+        def _fn(argv, **kw):
+            seen_popen_kwargs.append(kw)
+            return proc
+
+        return _fn
+
+    # agy emits conversation_id then exits non-zero -> raises OrchestratorMintError
+    agy_crash = _StreamingFakeProc(
+        pre_lines=[json.dumps({"event": "init", "conversation_id": "conv-dead-1"}) + "\n"],
+        stderr_lines=["fatal: auth token rejected\n"],
+        block_after_pre=False,
+        returncode=2,
+    )
+    with pytest.raises(OrchestratorMintError) as exc_agy:
+        mint_orchestrator_uri(
+            "agy",
+            scope="flow-agy-crash",
+            timeout_s=1.0,
+            popen=_capture_popen(agy_crash),
+            raise_on_error=True,
+        )
+    assert seen_popen_kwargs and seen_popen_kwargs[0].get("stdin") is subprocess.DEVNULL
+    assert "exited with code 2" in str(exc_agy.value)
+    assert "auth token rejected" in str(exc_agy.value)
+
+    # _terminate_process falls back to terminate()/kill() when os.killpg fails and escalates on non-raising wait
+    class _StubbornProc:
+        pid = 99999999  # non-existent pgid -> os.killpg raises ProcessLookupError
+
+        def __init__(self) -> None:
+            self.terminated = False
+            self.killed = False
+            self._rc: int | None = None
+
+        def poll(self):
+            return self._rc
+
+        def terminate(self) -> None:
+            self.terminated = True
+
+        def wait(self, timeout=None):
+            return None  # still running, does not raise
+
+        def kill(self) -> None:
+            self.killed = True
+            self._rc = -9
+
+    stubborn = _StubbornProc()
+    _terminate_process(stubborn)
+    assert stubborn.terminated
+    assert stubborn.killed
+
+    # callable_accepts_kwarg handles explicit params, **kwargs, and fixed signatures
+    assert callable_accepts_kwarg(lambda x, raise_on_error=False: x, "raise_on_error")
+    assert callable_accepts_kwarg(lambda *a, **kw: "", "raise_on_error")
+    assert not callable_accepts_kwarg(lambda x, scope="": x, "raise_on_error")

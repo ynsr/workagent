@@ -227,6 +227,19 @@ def test_start_orchestrator_validation_and_mint_failure(
         assert r_fail.status_code == 500
         assert r_fail.json()["error"]["code"] == "orchestrator_start_failed"
 
+        seen_kwargs: list[dict] = []
+
+        def _fake_mint_raises(*args, **kwargs):
+            seen_kwargs.append(kwargs)
+            raise notify_service.OrchestratorMintError("timed out after 60s waiting for gmd session URI")
+
+        monkeypatch.setattr(notify_service, "mint_orchestrator_uri", _fake_mint_raises)
+        r_mint_err = client.post("/api/orchestrator/start", json={"harness": "gmd"})
+        assert r_mint_err.status_code == 500
+        assert r_mint_err.json()["error"]["code"] == "orchestrator_start_failed"
+        assert "timed out after 60s" in r_mint_err.json()["error"]["message"]
+        assert seen_kwargs and seen_kwargs[0].get("raise_on_error") is True
+
 
 def test_start_orchestrator_marks_run_failed_on_pty_spawn_error(
     tmp_path: Path, monkeypatch
