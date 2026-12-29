@@ -9,13 +9,14 @@ import {
   ActivityDrawerProvider,
   ActivitySidebarTrigger,
 } from "./ActivityDrawer"
-import type { ActivityResponse, FlowEventsResponse, RunDetail } from "@/lib/api"
+import type { ActivityFlowItem, ActivityResponse, FlowEventsResponse, RunDetail } from "@/lib/api"
 import type * as QueriesModule from "@/lib/queries"
 
 let mockActivityData: ActivityResponse = { items: [], active_count: 0, total: 0 }
 let mockRunDetails: Record<string, RunDetail> = {}
 let mockFlowEvents: FlowEventsResponse = { flow_id: 1, status: "running", last_id: 0, events: [] }
 let mockPtySessions: { pty_id: string; state: string; flow_id: number | null; orchestrator_uri?: string }[] = []
+const mockUseActivity = vi.fn()
 const mockCreateRun = vi.fn()
 const mockCancelRun = vi.fn()
 const mockCancelFlow = vi.fn()
@@ -24,13 +25,16 @@ vi.mock("@/lib/queries", async () => {
   const actual = await vi.importActual<typeof QueriesModule>("@/lib/queries")
   return {
     ...actual,
-    useActivity: () => ({
-      data: mockActivityData,
-      isPending: false,
-      isError: false,
-      error: null,
-      refetch: vi.fn(),
-    }),
+    useActivity: (opts?: unknown) => {
+      mockUseActivity(opts)
+      return {
+        data: mockActivityData,
+        isPending: false,
+        isError: false,
+        error: null,
+        refetch: vi.fn(),
+      }
+    },
     useFlowTemplates: () => ({
       data: { templates: [] },
       isPending: false,
@@ -63,6 +67,7 @@ afterEach(() => {
   mockRunDetails = {}
   mockFlowEvents = { flow_id: 1, status: "running", last_id: 0, events: [] }
   mockPtySessions = []
+  mockUseActivity.mockReset()
   mockCreateRun.mockReset()
   mockCancelRun.mockReset()
   mockCancelFlow.mockReset()
@@ -586,5 +591,154 @@ describe("ActivityList", () => {
     expect(screen.getByRole("button", { name: /Skip step & continue/i })).toBeDisabled()
     expect(screen.getByRole("button", { name: /^Resume$/i })).toBeDisabled()
     expect(screen.getByRole("button", { name: /Resume from…/i })).toBeDisabled()
+  })
+
+  it("keeps running and paused flows/runs on a soft-deleted worktree visible in Activity drawer and hides them once terminal unless includeDeleted is enabled (#436)", async () => {
+    const user = userEvent.setup()
+    const runningFlowItem: ActivityFlowItem = {
+      kind: "flow",
+      id: "flow-436",
+      flow_id: 436,
+      status: "running",
+      created_at: "2026-12-29T10:00:00Z",
+      updated_at: "2026-12-29T10:05:00Z",
+      sort_at: "2026-12-29T10:05:00Z",
+      worktree_ref: "github:ynsr/workagent#436",
+      repo: "workagent",
+      title: "cleanup-install",
+      flow: {
+        id: 436,
+        template_label: "cleanup-install",
+        worktree_ref: "github:ynsr/workagent#436",
+        repo_snapshot: { repo: "workagent" },
+        status: "running",
+        current_step: 1,
+        effective_steps: [{ kind: "cleanup" }, { kind: "install" }],
+        step_results: [
+          { kind: "cleanup", status: "ok", run_id: "db-401" },
+          { kind: "install", status: "running", run_id: "db-402" },
+        ],
+        step_run_ids: { "0": "db-401", "1": "db-402" },
+        created_at: "2026-12-29T10:00:00Z",
+        modified_at: "2026-12-29T10:05:00Z",
+      },
+    }
+    const inProgressItems: ActivityResponse["items"] = [
+      runningFlowItem,
+      {
+        kind: "flow",
+        id: "flow-437",
+        flow_id: 437,
+        status: "paused",
+        created_at: "2026-12-29T10:01:00Z",
+        updated_at: "2026-12-29T10:04:00Z",
+        sort_at: "2026-12-29T10:04:00Z",
+        worktree_ref: "github:ynsr/workagent#436",
+        repo: "workagent",
+        title: "cleanup-paused",
+        flow: {
+          id: 437,
+          template_label: "cleanup-paused",
+          worktree_ref: "github:ynsr/workagent#436",
+          repo_snapshot: { repo: "workagent" },
+          status: "paused",
+          current_step: 1,
+          effective_steps: [{ kind: "cleanup" }, { kind: "install" }],
+          step_results: [
+            { kind: "cleanup", status: "ok", run_id: "db-403" },
+            { kind: "install", status: "paused", run_id: "db-404" },
+          ],
+          step_run_ids: { "0": "db-403", "1": "db-404" },
+          created_at: "2026-12-29T10:01:00Z",
+          modified_at: "2026-12-29T10:04:00Z",
+        },
+      },
+      {
+        kind: "run",
+        id: "db-405",
+        run_id: "db-405",
+        status: "running",
+        created_at: "2026-12-29T10:02:00Z",
+        updated_at: "2026-12-29T10:02:00Z",
+        sort_at: "2026-12-29T10:02:00Z",
+        worktree_ref: "github:ynsr/workagent#436",
+        repo: "workagent",
+        title: "install",
+        run: {
+          id: "db-405",
+          command: "install",
+          args: ["workagent"],
+          state: "running",
+          exit_code: null,
+          truncated: false,
+          created: 1767002520,
+          target: "github:ynsr/workagent#436",
+          worktree_ref: "github:ynsr/workagent#436",
+          session_file: "",
+          transcript_ready: false,
+          session_type: null,
+          worktree: "",
+          last_seq: 0,
+        },
+      },
+    ]
+
+    mockActivityData = {
+      active_count: 3,
+      total: 3,
+      items: inProgressItems,
+    }
+
+    const { unmount } = wrap(
+      <ActivityDrawerProvider>
+        <ActivitySidebarTrigger collapsed={false} />
+        <ActivityDrawer />
+      </ActivityDrawerProvider>,
+    )
+
+    // Active badge counts running + paused items even without includeDeleted
+    const trigger = screen.getByTestId("activity-sidebar-trigger")
+    expect(trigger).toHaveAttribute("aria-label", "Activity (3 active)")
+
+    await user.click(trigger)
+    expect(screen.getByTestId("activity-row-flow-436")).toBeInTheDocument()
+    expect(screen.getByTestId("activity-row-flow-437")).toBeInTheDocument()
+    expect(screen.getByTestId("activity-row-db-405")).toBeInTheDocument()
+    expect(mockUseActivity).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: "sidebar", includeDeleted: undefined }),
+    )
+    unmount()
+
+    // Once terminal and filtered out by default (/api/activity returns empty without include_deleted)
+    mockUseActivity.mockClear()
+    mockActivityData = { active_count: 0, total: 0, items: [] }
+    const { unmount: unmountEmpty } = wrap(<ActivityList emptyText="No activity yet." />)
+    expect(screen.getByText("No activity yet.")).toBeInTheDocument()
+    expect(mockUseActivity).toHaveBeenCalledWith(
+      expect.objectContaining({ includeDeleted: undefined }),
+    )
+    unmountEmpty()
+
+    // With includeDeleted enabled, terminal item on the soft-deleted worktree is requested and rendered
+    mockUseActivity.mockClear()
+    mockActivityData = {
+      active_count: 0,
+      total: 1,
+      items: [
+        {
+          ...runningFlowItem,
+          status: "done",
+          flow: {
+            ...runningFlowItem.flow,
+            status: "done",
+          },
+        },
+      ],
+    }
+    wrap(<ActivityList includeDeleted />)
+    expect(screen.getByTestId("activity-row-flow-436")).toBeInTheDocument()
+    expect(mockUseActivity).toHaveBeenCalledWith(
+      expect.objectContaining({ includeDeleted: true }),
+    )
   })
 })
