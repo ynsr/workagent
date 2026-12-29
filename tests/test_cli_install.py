@@ -352,3 +352,162 @@ def test_flow_install_empty_timeout_and_deferred_restart_after_finalization(tmp_
     res = runner.invoke(cli.app, ["flow", "run", "flow_defer_install", "flow-defer", "--json"])
     assert res.exit_code == 0, res.output
     assert observed == [("done", {"install": "finished"})]
+
+
+def test_run_install_step_resolves_path_and_key_ref(tmp_path: Path, monkeypatch):
+    """Issue #437: repo_snapshot['repo'] may be a full path instead of key_ref."""
+    from workagent import cli_flow_steps
+
+    repo, _ = _init_repo_with_origin(tmp_path, "workagent-demo", executable_install=True)
+    repos.register_repo("workagent-demo", repo, tracker_key="github:ynsr/workagent-demo")
+
+    calls: list[str] = []
+
+    def _fake_run_install(repo_arg: str, **kwargs) -> dict:
+        calls.append(repo_arg)
+        return {"repo": repo_arg, "status": "installed"}
+
+    monkeypatch.setattr(cli_install, "run_install", _fake_run_install)
+
+    # Full filesystem path with skip_if_unconfigured=True must NOT skip
+    out_path = cli_flow_steps.run_install_step(
+        {"repo": str(repo)},
+        {"skip_if_unconfigured": True},
+        True,
+        lambda *a, **k: {},
+        lambda *a, **k: {},
+    )
+    assert out_path["status"] == "installed"
+    assert out_path["repo"] == "workagent-demo"
+    assert calls == ["workagent-demo"]
+
+    # Short key_ref continues to work identically
+    out_key = cli_flow_steps.run_install_step(
+        {"repo": "workagent-demo"},
+        {"skip_if_unconfigured": True},
+        True,
+        lambda *a, **k: {},
+        lambda *a, **k: {},
+    )
+    assert out_key["status"] == "installed"
+    assert out_key["repo"] == "workagent-demo"
+    assert calls == ["workagent-demo", "workagent-demo"]
+
+    # Repo without install command still skips cleanly when snapshot holds full path
+    plain, _ = _init_repo_with_origin(tmp_path, "plain-demo", executable_install=False)
+    repos.register_repo("plain-demo", plain, tracker_key="github:ynsr/plain-demo")
+    out_skip = cli_flow_steps.run_install_step(
+        {"repo": str(plain)},
+        {"skip_if_unconfigured": True},
+        True,
+        lambda *a, **k: {},
+        lambda *a, **k: {},
+    )
+    assert out_skip == {"repo": "plain-demo", "status": "skipped", "detail": "install-unconfigured"}
+
+
+def test_sibling_post_cleanup_steps_resolve_repo_path_to_key_ref(tmp_path: Path, monkeypatch):
+    """Issue #437: release, prodtest_run, and rollback steps resolve full repo paths to key_ref."""
+    from workagent import cli_flow_steps, cli_release, cli_rollback, prodtest_release, release_lock
+
+    repo, _ = _init_repo_with_origin(tmp_path, "svc-repo", executable_install=False)
+    repos.register_repo("svc-repo", repo, tracker_key="github:ynsr/svc-repo")
+
+    lock_args: list[str] = []
+    orig_lock_path = release_lock.lock_path
+
+    def _spy_lock_path(base: str, repo_name: str) -> Path:
+        lock_args.append(repo_name)
+        return orig_lock_path(base, repo_name)
+
+    monkeypatch.setattr(release_lock, "lock_path", _spy_lock_path)
+    monkeypatch.setattr(release_lock, "locked", lambda p: False)
+
+    seen_release: list[str] = []
+    monkeypatch.setattr(
+        cli_release,
+        "run_release",
+        lambda r, **kw: seen_release.append(r) or {"status": "released", "repo": r},
+    )
+    rel_out = cli_flow_steps.run_release_step(
+        {"repo": str(repo)}, {}, True, lambda *a, **k: {}, lambda *a, **k: {}
+    )
+    assert rel_out["repo"] == "svc-repo"
+    assert seen_release == ["svc-repo"]
+
+    seen_pt: list[str] = []
+    monkeypatch.setattr(
+        prodtest_release,
+        "run_release_prodtests",
+        lambda r, **kw: seen_pt.append(r) or {"status": "passed"},
+    )
+    pt_out = cli_flow_steps.run_prodtest_run_step(
+        {"repo": str(repo)}, {}, True, lambda *a, **k: {}, lambda *a, **k: {}
+    )
+    assert pt_out["repo"] == "svc-repo"
+    assert seen_pt == ["svc-repo"]
+
+    seen_rb: list[str] = []
+    monkeypatch.setattr(
+        cli_rollback,
+        "run_rollback_apply",
+        lambda r, target, **kw: seen_rb.append(r) or {"status": "rolled_back"},
+    )
+    rb_out = cli_flow_steps.run_rollback_step(
+        {"repo": str(repo), "last_release": {"old_tip": "abc1234"}},
+        {"trigger": "always"},
+        True,
+        lambda *a, **k: {},
+        lambda *a, **k: {},
+    )
+    assert rb_out["repo"] == "svc-repo"
+    assert seen_rb == ["svc-repo"]
+    assert lock_args == ["svc-repo", "svc-repo"]
+
+
+def test_flow_cleanup_then_install_with_path_in_link(tmp_path: Path, monkeypatch):
+    """Issue #437: cleanup -> install flow runs install when link['repo'] stores a path."""
+    from workagent import cli_flow
+
+    repo, _ = _init_repo_with_origin(tmp_path, "post-clean", executable_install=True)
+    marker = tmp_path / "post_clean_installed.txt"
+    script = repo / "install.sh"
+    script.write_text(f"#!/usr/bin/env bash\necho installed-after-cleanup > {marker}\n", encoding="utf-8")
+    script.chmod(0o755)
+    _git(repo, "add", "install.sh")
+    _git(repo, "commit", "-m", "post-clean install script")
+    _git(repo, "push", "origin", "main")
+
+    repos.register_repo("post-clean", repo, tracker_key="github:ynsr/post-clean")
+    store.record_link(
+        "github:ynsr/post-clean#437",
+        {
+            "repo": str(repo),
+            "worktree": str(tmp_path / "wt-437"),
+            "branch": "437--demo",
+        },
+    )
+    db = store_sqlite.db_path()
+    store_flows.create_template(
+        db,
+        name="Cleanup Install",
+        label="cleanup_install_437",
+        steps=[
+            {"kind": "cleanup"},
+            {"kind": "install", "config": {"skip_if_unconfigured": True, "no_pull": True}},
+        ],
+    )
+    monkeypatch.setattr(cli_flow, "_run_cleanup_step", lambda *a, **k: {"status": "cleaned"})
+
+    res = runner.invoke(
+        cli.app,
+        ["flow", "run", "cleanup_install_437", "github:ynsr/post-clean#437", "--json"],
+    )
+    assert res.exit_code == 0, res.output
+    out = json.loads(res.stdout)
+    assert out["status"] == "done"
+    assert marker.read_text(encoding="utf-8").strip() == "installed-after-cleanup"
+    fl = next(f for f in store.list_flows(include_deleted_worktrees=True) if f["template_label"] == "cleanup_install_437")
+    assert fl["repo_snapshot"]["repo"] == "post-clean"
+    assert fl["repo_snapshot"]["default_branch"] == "main"
+    assert fl["step_results"][-1]["status"] == "ok"

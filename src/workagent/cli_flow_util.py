@@ -170,6 +170,41 @@ def flag_argv(config: dict, *specs: tuple[str, str, str]) -> list[str]:
     return argv
 
 
+def resolve_registered_repo(raw: str, registry: dict | None = None) -> tuple[str, dict]:
+    """Resolve a repo ``key_ref`` or filesystem path against registered repos.
+
+    Returns ``(key_ref, info)`` when matched by exact key or canonical path,
+    otherwise ``(raw.strip(), {})``.
+    """
+    target = (raw or "").strip()
+    if not target:
+        return "", {}
+    if registry is None:
+        from . import store as _store
+        registry = _store.load_repos() or {}
+    if target in registry:
+        info = registry[target]
+        return target, info if isinstance(info, dict) else {}
+    from pathlib import Path
+    try:
+        want = Path(target).expanduser().resolve()
+    except OSError:
+        want = None
+    if want is not None:
+        for rname, info in registry.items():
+            if not isinstance(info, dict):
+                continue
+            rpath = str(info.get("path") or "").strip()
+            if not rpath:
+                continue
+            try:
+                if Path(rpath).expanduser().resolve() == want:
+                    return rname, info
+            except OSError:
+                continue
+    return target, {}
+
+
 def resolve_repo_str(raw: str) -> str:
     """Resolve a repo name or path to a canonical path string (raw on error)."""
     val = (raw or "").strip()
