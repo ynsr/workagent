@@ -934,3 +934,74 @@ def test_mint_orchestrator_uri_streaming_timeout_and_error_details(isolated_conf
         )
         == ""
     )
+
+
+def test_mint_orchestrator_uri_streaming_stdin_devnull_and_agy_nonzero_exit(isolated_config):
+    import subprocess
+    import pytest
+    from workagent.notify_service import (
+        OrchestratorMintError,
+        _terminate_process,
+        callable_accepts_kwarg,
+        mint_orchestrator_uri,
+    )
+
+    seen_popen_kwargs: list[dict] = []
+
+    def _capture_popen(proc):
+        def _fn(argv, **kw):
+            seen_popen_kwargs.append(kw)
+            return proc
+
+        return _fn
+
+    # agy emits conversation_id then exits non-zero -> raises OrchestratorMintError
+    agy_crash = _StreamingFakeProc(
+        pre_lines=[json.dumps({"event": "init", "conversation_id": "conv-dead-1"}) + "\n"],
+        stderr_lines=["fatal: auth token rejected\n"],
+        block_after_pre=False,
+        returncode=2,
+    )
+    with pytest.raises(OrchestratorMintError) as exc_agy:
+        mint_orchestrator_uri(
+            "agy",
+            scope="flow-agy-crash",
+            timeout_s=1.0,
+            popen=_capture_popen(agy_crash),
+            raise_on_error=True,
+        )
+    assert seen_popen_kwargs and seen_popen_kwargs[0].get("stdin") is subprocess.DEVNULL
+    assert "exited with code 2" in str(exc_agy.value)
+    assert "auth token rejected" in str(exc_agy.value)
+
+    # _terminate_process falls back to terminate()/kill() when os.killpg fails and escalates on non-raising wait
+    class _StubbornProc:
+        pid = 99999999  # non-existent pgid -> os.killpg raises ProcessLookupError
+
+        def __init__(self) -> None:
+            self.terminated = False
+            self.killed = False
+            self._rc: int | None = None
+
+        def poll(self):
+            return self._rc
+
+        def terminate(self) -> None:
+            self.terminated = True
+
+        def wait(self, timeout=None):
+            return None  # still running, does not raise
+
+        def kill(self) -> None:
+            self.killed = True
+            self._rc = -9
+
+    stubborn = _StubbornProc()
+    _terminate_process(stubborn)
+    assert stubborn.terminated
+    assert stubborn.killed
+
+    # callable_accepts_kwarg handles explicit params, **kwargs, and fixed signatures
+    assert callable_accepts_kwarg(lambda x, raise_on_error=False: x, "raise_on_error")
+    assert callable_accepts_kwarg(lambda *a, **kw: "", "raise_on_error")
+    assert not callable_accepts_kwarg(lambda x, scope="": x, "raise_on_error")

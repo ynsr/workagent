@@ -1,7 +1,6 @@
 """Owner-aware orchestrator resolution, triage prompt building, and attach service."""
 from __future__ import annotations
 
-import inspect
 import json
 import sqlite3
 import threading
@@ -717,11 +716,8 @@ def initiate_and_attach_orchestrator(
             "repo_entries": repo_entries,
             "workspace": workspace,
         }
-        try:
-            if "raise_on_error" in inspect.signature(fn).parameters:
-                mint_kwargs["raise_on_error"] = True
-        except (TypeError, ValueError):
-            pass
+        if notify_service.callable_accepts_kwarg(fn, "raise_on_error"):
+            mint_kwargs["raise_on_error"] = True
         try:
             raw_uri = fn(eff_harness, **mint_kwargs)
         except notify_service.OrchestratorMintError as exc:

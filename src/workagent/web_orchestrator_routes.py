@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import shlex
 import uuid
 from datetime import datetime, timezone
@@ -111,11 +110,8 @@ def register_orchestrator_routes(
             "model": model,
             "effort": effort,
         }
-        try:
-            if "raise_on_error" in inspect.signature(mint_fn).parameters:
-                mint_kwargs["raise_on_error"] = True
-        except (TypeError, ValueError):
-            pass
+        if notify_service.callable_accepts_kwarg(mint_fn, "raise_on_error"):
+            mint_kwargs["raise_on_error"] = True
         try:
             raw_uri = await asyncio.to_thread(mint_fn, harness, **mint_kwargs)
         except notify_service.OrchestratorMintError as exc:

@@ -579,6 +579,21 @@ def build_orchestrator_bootstrap_prompt(
     return "\n".join(lines)
 
 
+def callable_accepts_kwarg(fn: Callable[..., Any], name: str) -> bool:
+    """Return True if *fn* accepts keyword argument *name* (explicitly or via ``**kwargs``)."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return True
+    param = params.get(name)
+    return param is not None and param.kind in (
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    )
+
+
 def _mint_call_kwargs(
     fn: Callable[..., str],
     *,
@@ -629,33 +644,44 @@ def _terminate_process(proc: Any) -> None:
     """Best-effort terminate then kill *proc* (and its process group if available)."""
     pid = getattr(proc, "pid", None)
     use_pg = isinstance(pid, int) and pid > 0 and hasattr(os, "killpg")
-    try:
-        if use_pg:
+    term_sent = False
+    if use_pg:
+        try:
             os.killpg(pid, signal.SIGTERM)
-        else:
-            term = getattr(proc, "terminate", None)
-            if callable(term):
+            term_sent = True
+        except OSError:
+            term_sent = False
+    if not term_sent:
+        term = getattr(proc, "terminate", None)
+        if callable(term):
+            try:
                 term()
-    except OSError:
-        pass
+            except OSError:
+                pass
+    poll = getattr(proc, "poll", None)
     try:
         wait_fn = getattr(proc, "wait", None)
         if callable(wait_fn):
             wait_fn(timeout=0.5)
-            return
+            if not callable(poll) or poll() is not None:
+                return
     except Exception:
         pass
-    poll = getattr(proc, "poll", None)
     if not callable(poll) or poll() is None:
-        try:
-            if use_pg:
+        kill_sent = False
+        if use_pg:
+            try:
                 os.killpg(pid, signal.SIGKILL)
-            else:
-                kill_fn = getattr(proc, "kill", None)
-                if callable(kill_fn):
+                kill_sent = True
+            except OSError:
+                kill_sent = False
+        if not kill_sent:
+            kill_fn = getattr(proc, "kill", None)
+            if callable(kill_fn):
+                try:
                     kill_fn()
-        except OSError:
-            pass
+                except OSError:
+                    pass
 
 
 def _extract_agy_uri_from_line(line: str) -> str:
@@ -704,6 +730,7 @@ def _mint_via_streaming_popen(
     try:
         proc = popen_fn(
             argv,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -778,9 +805,11 @@ def _mint_via_streaming_popen(
         uri = captured_uri
 
     if uri:
-        if harness == AgyAcpHarness.name and done_event.is_set():
-            rc = getattr(proc, "returncode", None)
+        if harness == AgyAcpHarness.name:
+            poll_fn = getattr(proc, "poll", None)
+            rc = poll_fn() if callable(poll_fn) else getattr(proc, "returncode", None)
             if rc not in (None, 0):
+                done_event.wait(timeout=0.5)
                 t_err.join(timeout=0.5)
                 with lock:
                     err_summary = _summarize_stderr("\n".join(stderr_lines))
