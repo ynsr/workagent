@@ -78,4 +78,89 @@ describe("ActionStreamFeed", () => {
     expect(items[0]?.tagName).toBe("DETAILS")
     expect(items[1]?.textContent).toContain("1 failed")
   })
+
+  it("renders gmd action steps live and post-run with progress, commands, and summary", () => {
+    const gmdLines: RunLine[] = [
+      makeAction(1, {
+        id: "gmd-start",
+        type: "status",
+        title: "Gemini Web session started",
+        subtitle: "bs-90 · Neon",
+        status: "done",
+      }),
+      makeAction(2, {
+        id: "gmd-session",
+        type: "status",
+        title: "Connected to Gemini Web chat",
+        subtitle: "https://gemini.google.com/app/441abc",
+        status: "done",
+      }),
+      makeAction(3, {
+        id: "gmd-progress-1",
+        type: "status",
+        title: "Implementing gmd action parser",
+        subtitle: "50% · ETA 60s",
+        status: "running",
+        detail: "Implementing gmd action parser",
+      }),
+    ]
+
+    const { rerender } = render(<ActionStreamFeed lines={gmdLines} isRunning={true} />)
+    expect(screen.getByTestId("action-feed-header").textContent).toContain(
+      "Implementing gmd action parser…",
+    )
+    expect(screen.getAllByTestId("action-item")).toHaveLength(3)
+
+    // Transition to finished with commands_run + changed_files + final response
+    const finishedLines: RunLine[] = [
+      ...gmdLines,
+      makeAction(4, {
+        id: "gmd-progress-1",
+        type: "status",
+        title: "Implementing gmd action parser",
+        subtitle: "50% · ETA 60s",
+        status: "done",
+      }),
+      makeAction(5, {
+        id: "gmd-cmd-0",
+        type: "tool_call",
+        title: "shell",
+        subtitle: "uv run pytest -q",
+        status: "done",
+        detail: "uv run pytest -q",
+      }),
+      makeAction(6, {
+        id: "gmd-changed-files",
+        type: "tool_call",
+        title: "Modified 1 file",
+        subtitle: "src/workagent/action_stream.py",
+        status: "done",
+        detail: "src/workagent/action_stream.py",
+      }),
+      makeAction(7, {
+        id: "gmd-response",
+        type: "response",
+        title: "Response ready",
+        status: "done",
+        detail: "Completed **issue #441**.",
+      }),
+    ]
+
+    rerender(
+      <ActionStreamFeed
+        lines={finishedLines}
+        isRunning={false}
+        runMeta={{ duration_ms: 65_000, state: "finished" }}
+      />,
+    )
+    const header = screen.getByTestId("action-feed-header")
+    expect(header.textContent).toContain("▸ 5 actions · 1m 5s")
+    expect(screen.getByTestId("action-feed-response").textContent).toContain("Completed issue #441.")
+
+    fireEvent.click(header)
+    const items = screen.getAllByTestId("action-item")
+    expect(items).toHaveLength(5)
+    expect(items[3]?.textContent).toContain("uv run pytest -q")
+    expect(items[4]?.textContent).toContain("Modified 1 file")
+  })
 })

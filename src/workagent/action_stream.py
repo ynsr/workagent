@@ -620,15 +620,363 @@ class OmpActionParser:
 
 
 class GmdActionParser:
-    """Parse normalized NDJSON action events emitted by ``gemdelegate --events-file``."""
+    """Parse ``gmd`` action events from both ``--events-file`` and ``--stream --json`` NDJSON."""
+
+    _DELTA_EMIT_STEP_CHARS = 256
 
     def __init__(self) -> None:
         self._seq = 0
+        self._progress_count = 0
+        self._active_statuses: dict[str, dict[str, str]] = {}
+        self._delta_parts: list[str] = []
+        self._delta_emitted_len = 0
+
+    def _finish_active(
+        self,
+        keys: list[str],
+        *,
+        status: str,
+        ts: str,
+    ) -> list[dict[str, str]]:
+        done_evs: list[dict[str, str]] = []
+        for k in keys:
+            prev = self._active_statuses.pop(k, None)
+            if prev is None:
+                continue
+            done_evs.append({
+                "id": prev["id"],
+                "type": prev["type"],
+                "title": prev["title"],
+                "subtitle": prev["subtitle"],
+                "status": status,
+                "detail": prev["detail"],
+                "ts": ts,
+            })
+        return done_evs
+
+    def _record_active(self, ev: dict[str, str]) -> None:
+        self._active_statuses[ev["id"]] = ev
 
     def parse(self, rec: dict[str, Any]) -> list[dict[str, Any]]:
+        if not isinstance(rec, dict):
+            return []
         self._seq += 1
+        rtype = str(rec.get("type") or "").strip().lower()
+
+        # 1. Pre-normalized action events (from gemdelegate --events-file or inline).
+        if rtype in VALID_ACTION_TYPES:
+            norm = normalize_action_event(rec, fallback_id=f"gmd-{self._seq}")
+            return [norm] if norm is not None else []
+
+        if rtype == "action":
+            inner = rec.get("action") if isinstance(rec.get("action"), dict) else rec
+            if isinstance(inner, dict):
+                candidate = dict(inner)
+                if str(candidate.get("type") or "").strip().lower() == "action":
+                    candidate["type"] = candidate.get("action_type") or "status"
+                norm = normalize_action_event(candidate, fallback_id=f"gmd-{self._seq}")
+                return [norm] if norm is not None else []
+            return []
+
+        # 2. gmd ask --stream --json NDJSON stream events (from session_file .jsonl).
+        handler = {
+            "start": self._parse_start,
+            "task": self._parse_task,
+            "session": self._parse_session,
+            "progress": self._parse_progress,
+            "delta": self._parse_delta,
+            "done": self._parse_done,
+            "gmd_error": self._parse_gmd_error,
+        }.get(rtype)
+        if handler is not None:
+            return handler(rec)
+
+        # 3. Fallback: accept any other dict that already carries action fields (title/detail).
         norm = normalize_action_event(rec, fallback_id=f"gmd-{self._seq}")
         return [norm] if norm is not None else []
+
+    def _parse_start(self, rec: dict[str, Any]) -> list[dict[str, Any]]:
+        ts = _format_timestamp(rec.get("started_at") or rec.get("ts"))
+        profile = str(rec.get("profile") or "").strip()
+        model = str(rec.get("model") or "").strip()
+        task_id = str(rec.get("task_id") or "").strip()
+        repo_path = str(rec.get("repo_path") or "").strip()
+        subtitle = " · ".join(p for p in (profile, model) if p)
+        detail_lines = [
+            f"{k}: {v}"
+            for k, v in (
+                ("profile", profile),
+                ("model", model),
+                ("task_id", task_id),
+                ("repo_path", repo_path),
+            )
+            if v
+        ]
+        self._delta_parts.clear()
+        self._delta_emitted_len = 0
+        ev = {
+            "id": "gmd-start",
+            "type": "status",
+            "title": "Gemini Web session started",
+            "subtitle": _truncate(subtitle, MAX_SUBTITLE_CHARS),
+            "status": "running",
+            "detail": "\n".join(detail_lines),
+            "ts": ts,
+        }
+        self._record_active(ev)
+        return [ev]
+
+    def _parse_task(self, rec: dict[str, Any]) -> list[dict[str, Any]]:
+        ts = _format_timestamp(rec.get("ts"))
+        task_id = str(rec.get("task_id") or "").strip()
+        attempt = rec.get("attempt")
+        is_retry = isinstance(attempt, int) and not isinstance(attempt, bool) and attempt > 1
+        to_finish = [
+            k for k in list(self._active_statuses)
+            if k.startswith(("gmd-task", "gmd-progress-"))
+        ]
+        out = self._finish_active(to_finish, status="done", ts=ts)
+        ev_id = f"gmd-task-{attempt}" if is_retry else "gmd-task"
+        title = f"Task attempt {attempt}" if is_retry else "Task delegated"
+        subtitle = f"task {task_id}" if task_id else ""
+        ev = {
+            "id": ev_id,
+            "type": "status",
+            "title": title,
+            "subtitle": _truncate(subtitle, MAX_SUBTITLE_CHARS),
+            "status": "running",
+            "detail": f"task_id: {task_id}" if task_id else "",
+            "ts": ts,
+        }
+        self._record_active(ev)
+        out.append(ev)
+        return out
+
+    def _parse_session(self, rec: dict[str, Any]) -> list[dict[str, Any]]:
+        ts = _format_timestamp(rec.get("observed_at") or rec.get("ts"))
+        chat_url = str(rec.get("chat_url") or "").strip()
+        out = self._finish_active(["gmd-start"], status="done", ts=ts)
+        out.append({
+            "id": "gmd-session",
+            "type": "status",
+            "title": "Connected to Gemini Web chat",
+            "subtitle": _truncate(chat_url, MAX_SUBTITLE_CHARS),
+            "status": "done",
+            "detail": chat_url,
+            "ts": ts,
+        })
+        return out
+
+    def _parse_progress(self, rec: dict[str, Any]) -> list[dict[str, Any]]:
+        ts = _format_timestamp(rec.get("ts"))
+        pct = rec.get("progress_percent")
+        summary = str(rec.get("status_summary") or "").strip()
+        eta = rec.get("estimated_remaining_seconds")
+        to_finish = [
+            k for k in list(self._active_statuses)
+            if k == "gmd-start" or k.startswith(("gmd-task", "gmd-progress-"))
+        ]
+        out = self._finish_active(to_finish, status="done", ts=ts)
+        sub_parts: list[str] = []
+        if isinstance(pct, (int, float)) and not isinstance(pct, bool):
+            sub_parts.append(f"{pct:g}%")
+        if isinstance(eta, (int, float)) and not isinstance(eta, bool) and eta >= 0:
+            sub_parts.append(f"ETA {int(eta)}s")
+        self._progress_count += 1
+        ev_id = f"gmd-progress-{self._progress_count}"
+        title = (
+            _first_line(summary, MAX_TITLE_CHARS)
+            if summary
+            else (f"Progress {sub_parts[0]}" if sub_parts else f"Progress update {self._progress_count}")
+        )
+        ev = {
+            "id": ev_id,
+            "type": "status",
+            "title": title,
+            "subtitle": " · ".join(sub_parts),
+            "status": "running",
+            "detail": _truncate(summary, MAX_DETAIL_CHARS),
+            "ts": ts,
+        }
+        self._record_active(ev)
+        out.append(ev)
+        return out
+
+    def _parse_delta(self, rec: dict[str, Any]) -> list[dict[str, Any]]:
+        chunk = rec.get("text")
+        if not isinstance(chunk, str) or not chunk:
+            return []
+        self._delta_parts.append(chunk)
+        full = "".join(self._delta_parts)
+        if self._delta_emitted_len == 0 or (len(full) - self._delta_emitted_len) >= self._DELTA_EMIT_STEP_CHARS:
+            self._delta_emitted_len = len(full)
+            ts = _format_timestamp(rec.get("ts"))
+            ev = {
+                "id": "gmd-response",
+                "type": "response",
+                "title": "Generating response",
+                "subtitle": f"{len(full)} chars",
+                "status": "running",
+                "detail": _truncate(full, MAX_RESPONSE_DETAIL_CHARS),
+                "ts": ts,
+            }
+            self._record_active(ev)
+            return [ev]
+        return []
+
+    def _parse_done(self, rec: dict[str, Any]) -> list[dict[str, Any]]:
+        ts = _format_timestamp(rec.get("completed_at") or rec.get("ts"))
+        outcome = str(rec.get("outcome") or "").strip().lower()
+        raw_status = str(rec.get("status") or "").strip().lower()
+        is_err = outcome in ("failed", "blocked") or raw_status in ("error", "failed")
+        final_status = "error" if is_err else "done"
+
+        summary = str(rec.get("summary") or "").strip()
+        response_text = str(rec.get("response") or "").strip()
+        body = summary or response_text or "".join(self._delta_parts).strip()
+        if body:
+            self._active_statuses.pop("gmd-response", None)
+
+        out = self._finish_active(list(self._active_statuses), status=final_status, ts=ts)
+
+        commands_run = rec.get("commands_run")
+        if isinstance(commands_run, list):
+            for idx, cmd in enumerate(commands_run):
+                cmd_s = str(cmd or "").strip()
+                if not cmd_s:
+                    continue
+                out.append({
+                    "id": f"gmd-cmd-{idx}",
+                    "type": "tool_call",
+                    "title": "shell",
+                    "subtitle": _first_line(cmd_s, MAX_SUBTITLE_CHARS),
+                    "status": "done",
+                    "detail": _truncate(cmd_s, MAX_DETAIL_CHARS),
+                    "ts": ts,
+                })
+
+        changed_files = rec.get("changed_files")
+        if isinstance(changed_files, list):
+            files = [str(f).strip() for f in changed_files if str(f or "").strip()]
+            if files:
+                noun = "file" if len(files) == 1 else "files"
+                out.append({
+                    "id": "gmd-changed-files",
+                    "type": "tool_call",
+                    "title": f"Modified {len(files)} {noun}",
+                    "subtitle": _truncate(", ".join(files[:3]), MAX_SUBTITLE_CHARS),
+                    "status": "done",
+                    "detail": _truncate("\n".join(files), MAX_DETAIL_CHARS),
+                    "ts": ts,
+                })
+
+        done_sub_parts: list[str] = []
+        if outcome:
+            done_sub_parts.append(outcome)
+        elapsed_ms = rec.get("elapsed_ms")
+        if isinstance(elapsed_ms, (int, float)) and not isinstance(elapsed_ms, bool) and elapsed_ms >= 0:
+            done_sub_parts.append(f"{round(elapsed_ms / 1000.0)}s")
+        done_title = (
+            "Task blocked"
+            if outcome == "blocked"
+            else ("Task failed" if is_err else "Task completed")
+        )
+        out.append({
+            "id": "gmd-done",
+            "type": "status",
+            "title": done_title,
+            "subtitle": " · ".join(done_sub_parts),
+            "status": final_status,
+            "detail": _truncate(summary or response_text, MAX_DETAIL_CHARS) if is_err else "",
+            "ts": ts,
+        })
+
+        if body:
+            out.append({
+                "id": "gmd-response",
+                "type": "response",
+                "title": "Response ready",
+                "subtitle": f"{len(body)} chars",
+                "status": final_status,
+                "detail": _truncate(body, MAX_RESPONSE_DETAIL_CHARS),
+                "ts": ts,
+            })
+        return out
+
+    def _parse_gmd_error(self, rec: dict[str, Any]) -> list[dict[str, Any]]:
+        ts = _format_timestamp(rec.get("ts"))
+        out = self._finish_active(list(self._active_statuses), status="error", ts=ts)
+        exit_code = rec.get("exit_code")
+        stderr = str(rec.get("stderr") or "").strip()
+        title = f"gmd failed (exit {exit_code})" if exit_code is not None else "gmd failed"
+        out.append({
+            "id": f"gmd-error-{self._seq}",
+            "type": "status",
+            "title": title,
+            "subtitle": _first_line(stderr, MAX_SUBTITLE_CHARS),
+            "status": "error",
+            "detail": _truncate(stderr, MAX_DETAIL_CHARS),
+            "ts": ts,
+        })
+        return out
+
+
+def extract_gmd_action_events(
+    session_file: str = "",
+    events_file: str = "",
+) -> list[dict[str, str]]:
+    """Read-only extraction of deduplicated normalized action events for a ``gmd`` run.
+
+    Combines records from ``session_file`` (``gmd ask --stream --json`` NDJSON) and
+    ``events_file`` (or the sibling ``.actions.jsonl`` file if omitted).
+    """
+    ef = events_file or (actions_file_for_session(session_file) if session_file else "")
+    sources: list[Path] = []
+    if session_file:
+        sp = Path(session_file)
+        if sp.is_file():
+            sources.append(sp)
+    if ef:
+        ep = Path(ef)
+        if ep.is_file() and ep not in sources:
+            sources.append(ep)
+    if not sources:
+        return []
+
+    seen: dict[str, tuple[str, str, str, str, str]] = {}
+    out: list[dict[str, str]] = []
+    for src in sources:
+        parser = GmdActionParser()
+        try:
+            raw_lines = src.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for raw in raw_lines:
+            text = raw.strip()
+            if not text:
+                continue
+            try:
+                rec = json.loads(text)
+            except ValueError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            for ev in parser.parse(rec):
+                norm = normalize_action_event(ev)
+                if norm is None:
+                    continue
+                sig = (
+                    norm["type"],
+                    norm["title"],
+                    norm["subtitle"],
+                    norm["status"],
+                    norm["detail"],
+                )
+                if seen.get(norm["id"]) == sig:
+                    continue
+                seen[norm["id"]] = sig
+                out.append(norm)
+    return out
 
 
 def _format_timestamp(raw: Any) -> str:
@@ -696,6 +1044,8 @@ class ActionStreamTailer:
 
         self._emitter = ActionEventEmitter(db_path, run_id, on_event=on_event)
         self._tailer = IncrementalJsonlTailer()
+        self._secondary_tailer: IncrementalJsonlTailer | None = None
+        self._secondary_parser: Any = None
         self._lock = threading.Lock()
         self._stop_evt = threading.Event()
         self._thread: threading.Thread | None = None
@@ -715,8 +1065,14 @@ class ActionStreamTailer:
                 self._tailer.set_path(Path(self.session_file))
         elif self.harness_name == GmdHarness.name:
             self._parser = GmdActionParser()
+            if not self.events_file and self.session_file:
+                self.events_file = actions_file_for_session(self.session_file)
             if self.events_file:
                 self._tailer.set_path(Path(self.events_file))
+            self._secondary_tailer = IncrementalJsonlTailer()
+            self._secondary_parser = GmdActionParser()
+            if self.session_file:
+                self._secondary_tailer.set_path(Path(self.session_file))
         else:
             self._parser = None
 
@@ -748,19 +1104,35 @@ class ActionStreamTailer:
     def set_session_file(self, path: str) -> None:
         """Notify the tailer of a resolved session file path."""
         from .acp_harness import OmpAcpHarness
+        from .gmd_harness import GmdHarness
         path = str(path or "").strip()
         if not path:
             return
         with self._lock:
+            prev_session = self.session_file
             self.session_file = path
             if self.harness_name == OmpAcpHarness.name:
                 self._tailer.set_path(Path(path))
+            elif self.harness_name == GmdHarness.name:
+                if self._secondary_tailer is not None:
+                    self._secondary_tailer.set_path(Path(path))
+                derived_prev = actions_file_for_session(prev_session) if prev_session else ""
+                if not self.events_file or (derived_prev and self.events_file == derived_prev):
+                    self.events_file = actions_file_for_session(path)
+                if self.events_file:
+                    self._tailer.set_path(Path(self.events_file))
 
     def _discover_target(self) -> None:
         from . import agy_harness as _agy
         from .acp_harness import OmpAcpHarness
         from .gmd_harness import GmdHarness
         with self._lock:
+            if self.harness_name == GmdHarness.name:
+                if self.events_file and self._tailer.path is None:
+                    self._tailer.set_path(Path(self.events_file))
+                if self.session_file and self._secondary_tailer is not None and self._secondary_tailer.path is None:
+                    self._secondary_tailer.set_path(Path(self.session_file))
+                return
             if self._tailer.path is not None and self._tailer.path.is_file():
                 return
             if self.harness_name == _agy.AgyAcpHarness.name:
@@ -786,9 +1158,6 @@ class ActionStreamTailer:
                             self._tailer.set_path(minted)
                     except Exception:
                         pass
-            elif self.harness_name == GmdHarness.name:
-                if self.events_file:
-                    self._tailer.set_path(Path(self.events_file))
 
     def poll_once(self) -> int:
         """Run one non-blocking discovery + incremental read + emit cycle."""
@@ -796,10 +1165,23 @@ class ActionStreamTailer:
             return 0
         self._discover_target()
         with self._lock:
+            sec_records = (
+                self._secondary_tailer.read_new_records()
+                if self._secondary_tailer is not None
+                else []
+            )
             records = self._tailer.read_new_records()
-        if not records:
+        if not records and not sec_records:
             return 0
         batch: list[dict[str, Any]] = []
+        if sec_records and self._secondary_parser is not None:
+            for rec in sec_records:
+                try:
+                    parsed = self._secondary_parser.parse(rec)
+                    if parsed:
+                        batch.extend(parsed)
+                except Exception:
+                    continue
         for rec in records:
             try:
                 parsed = self._parser.parse(rec)

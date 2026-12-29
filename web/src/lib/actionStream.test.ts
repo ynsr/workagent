@@ -85,4 +85,86 @@ describe("actionStream parser", () => {
     ])
     expect(runningHeaderLabel(feed)).toBe("Thinking it through…")
   })
+
+  it("parses gmd stream-derived action events and deduplicates status transitions", () => {
+    const lines: RunLine[] = [
+      { seq: 1, kind: "log", text: "[gmd] profile=bs-90 model=Neon" },
+      actionLine(2, {
+        id: "gmd-start",
+        type: "status",
+        title: "Gemini Web session started",
+        subtitle: "bs-90 · Neon",
+        status: "running",
+        detail: "profile: bs-90",
+        ts: "2026-12-29T20:00:00.000Z",
+      }),
+      actionLine(3, {
+        id: "gmd-start",
+        type: "status",
+        title: "Gemini Web session started",
+        subtitle: "bs-90 · Neon",
+        status: "done",
+        detail: "profile: bs-90",
+        ts: "2026-12-29T20:00:04.000Z",
+      }),
+      actionLine(4, {
+        id: "gmd-session",
+        type: "status",
+        title: "Connected to Gemini Web chat",
+        subtitle: "https://gemini.google.com/app/441abc",
+        status: "done",
+        detail: "https://gemini.google.com/app/441abc",
+        ts: "2026-12-29T20:00:04.000Z",
+      }),
+      actionLine(5, {
+        id: "gmd-progress-1",
+        type: "status",
+        title: "Running test suite",
+        subtitle: "75% · ETA 30s",
+        status: "running",
+        detail: "Running test suite",
+        ts: "2026-12-29T20:00:20.000Z",
+      }),
+      actionLine(6, {
+        id: "gmd-progress-1",
+        type: "status",
+        title: "Running test suite",
+        subtitle: "75% · ETA 30s",
+        status: "done",
+        detail: "Running test suite",
+        ts: "2026-12-29T20:00:35.000Z",
+      }),
+      actionLine(7, {
+        id: "gmd-cmd-0",
+        type: "tool_call",
+        title: "shell",
+        subtitle: "uv run pytest -q",
+        status: "done",
+        detail: "uv run pytest -q",
+        ts: "2026-12-29T20:00:35.000Z",
+      }),
+      actionLine(8, {
+        id: "gmd-response",
+        type: "response",
+        title: "Response ready",
+        subtitle: "21 chars",
+        status: "done",
+        detail: "Fixed gmd actions UI.",
+        ts: "2026-12-29T20:00:35.000Z",
+      }),
+    ]
+
+    expect(hasActionEvents(lines)).toBe(true)
+    const feed = parseActionFeed(lines)
+    expect(feed.actions.map((a) => a.id)).toEqual([
+      "gmd-start",
+      "gmd-session",
+      "gmd-progress-1",
+      "gmd-cmd-0",
+    ])
+    expect(feed.actions.every((a) => a.status === "done")).toBe(true)
+    expect(feed.failedCount).toBe(0)
+    expect(feed.latestRunning).toBeNull()
+    expect(feed.finalResponse).toBe("Fixed gmd actions UI.")
+  })
 })

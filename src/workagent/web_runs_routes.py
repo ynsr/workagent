@@ -1197,6 +1197,12 @@ def register_runs_routes(app, registry) -> None:
                 pass
         out["spawned_runs"] = _spawned_runs_for(db_id, registry)
         _attach_gmd_details(out, live_meta)
+        from .web_runs import _maybe_append_gmd_action_lines
+        out["lines"] = _maybe_append_gmd_action_lines(
+            out.get("lines") or [],
+            out.get("harness_name"),
+            str(out.get("session_file") or ""),
+        )
         return out
 
     @app.post("/api/orchestrator/attach")
@@ -1298,7 +1304,14 @@ def register_runs_routes(app, registry) -> None:
                             for ln in legacy:
                                 if int(ln["seq"]) >= start_seq:
                                     after_id = int(ln["seq"])
-                                    payload = json.dumps({"seq": after_id, "text": ln["text"]})
+                                    ev_obj: dict[str, Any] = {"seq": after_id, "text": ln["text"]}
+                                    if ln.get("kind") is not None:
+                                        ev_obj["kind"] = str(ln["kind"])
+                                    if ln.get("stream") is not None:
+                                        ev_obj["stream"] = str(ln["stream"])
+                                    if "step_run_id" in ln:
+                                        ev_obj["step_run_id"] = ln["step_run_id"]
+                                    payload = json.dumps(ev_obj)
                                     yield (f"id: {after_id}\nevent: log\ndata: {payload}\n\n").encode()
                         summary_now = _persisted_summary(row_now) if row_now is not None else {
                             "state": "failed", "exit_code": -1, "last_seq": after_id,
