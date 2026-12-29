@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { Copy, Download, Lock, Pencil, Play, Trash2, Workflow } from "@/components/ui/icon"
+import { Copy, Lock, Pencil, Play, Trash2, Workflow } from "@/components/ui/icon"
 import { ActionIcon } from "@/components/ActionIcon"
 import { LibraryRepoScopeBar } from "@/components/LibraryRepoScopeBar"
 import { PageHeader } from "@/components/PageHeader"
@@ -40,7 +40,7 @@ import {
 } from "@/components/ui/table"
 import { useConfirm } from "@/lib/confirm"
 import { getVerbose } from "@/lib/settings"
-import { copyToClipboard, downloadText, exactDateTime, relativeDate, toCsv } from "@/lib/format"
+import { exactDateTime, relativeDate } from "@/lib/format"
 import { useActiveRepo } from "@/lib/activeRepo"
 import { extractTemplateRepos, filterByLibraryRepoScope } from "@/lib/libraryRepoScope"
 import { useActions, useCreateRun, useFlowTemplates } from "@/lib/queries"
@@ -195,41 +195,9 @@ export function FlowTemplates() {
     }
   }
 
-  async function handleCopyJson() {
-    try {
-      await copyToClipboard(JSON.stringify(templates, null, 2))
-      toast.success("Flow template list JSON copied")
-    } catch (err) {
-      toast.error(errorText(err))
-    }
-  }
-
-  function handleDownloadCsv() {
-    downloadText(
-      "workagent-flow-templates.csv",
-      toCsv(
-        ["label", "name", "steps"],
-        templates.map((t) => [t.label, t.name, String(t.steps?.length ?? 0)]),
-      ),
-      "text/csv",
-    )
-  }
-
   return (
     <div>
-      <PageHeader
-        title="Flow Templates"
-        actions={
-          <>
-            <Button variant="outline" size="sm" onClick={handleCopyJson}>
-              <Copy aria-hidden /> JSON
-            </Button>
-            <Button variant="outline" size="sm" onClick={handleDownloadCsv}>
-              <Download aria-hidden /> CSV
-            </Button>
-          </>
-        }
-      />
+      <PageHeader title="Flow Templates" />
 
       <LibraryRepoScopeBar
         activeRepo={activeRepo}

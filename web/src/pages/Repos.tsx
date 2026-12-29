@@ -1,7 +1,7 @@
 import { Fragment, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { ChevronDown, ChevronRight, Copy, Download, FolderGit2, Plus, RotateCcw, Settings2, Trash2 } from "@/components/ui/icon"
+import { ChevronDown, ChevronRight, FolderGit2, Plus, RotateCcw, Settings2, Trash2 } from "@/components/ui/icon"
 import { ActivityList } from "@/components/ActivityList"
 import { CopyCell } from "@/components/CopyCell"
 import { OverlayButtonsDialog } from "@/components/OverlayButtonsDialog"
@@ -39,7 +39,6 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { useConfirm } from "@/lib/confirm"
 import { getVerbose } from "@/lib/settings"
-import { copyToClipboard, downloadText, toCsv } from "@/lib/format"
 import { useActions, useCreateRun, useFlowTemplates, useRepos } from "@/lib/queries"
 import type { Repo } from "@/lib/api"
 
@@ -424,43 +423,9 @@ export function Repos() {
     }
   }
 
-  async function handleCopyJson() {
-    if (!repos) return
-    try {
-      await copyToClipboard(JSON.stringify(repos, null, 2))
-      toast.success("Repo list JSON copied")
-    } catch (err) {
-      toast.error(errorText(err))
-    }
-  }
-
-  function handleDownloadCsv() {
-    if (!repos) return
-    downloadText(
-      "workagent-repos.csv",
-      toCsv(
-        ["name", "path", "tracker"],
-        repos.map((r) => [r.name, r.path, typeof r.tracker === "string" ? r.tracker : ""]),
-      ),
-      "text/csv",
-    )
-  }
-
   return (
     <div>
-      <PageHeader
-        title="Repos"
-        actions={
-          <>
-            <Button variant="outline" size="sm" onClick={handleCopyJson}>
-              <Copy aria-hidden /> JSON
-            </Button>
-            <Button variant="outline" size="sm" onClick={handleDownloadCsv}>
-              <Download aria-hidden /> CSV
-            </Button>
-          </>
-        }
-      />
+      <PageHeader title="Repos" />
 
       <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
         <Card className="order-2 lg:order-1">

@@ -334,4 +334,12 @@ describe("Dashboard page-wide repo filter", () => {
       confirm: true,
     })
   })
+
+  it("omits Copy JSON and Download CSV from the Bulk actions menu", async () => {
+    const user = userEvent.setup()
+    renderDashboard()
+    await user.click(screen.getByRole("button", { name: "Bulk actions" }))
+    expect(screen.queryByRole("button", { name: /Copy JSON/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Download CSV/i })).not.toBeInTheDocument()
+  })
 })

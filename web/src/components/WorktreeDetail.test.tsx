@@ -190,4 +190,13 @@ describe("WorktreeDetail title", () => {
     expect(onCleanup).toHaveBeenCalledTimes(1)
     expect(onCleanup).toHaveBeenCalledWith("jira:IPG-1")
   })
+
+  it("omits stale Runs, Flows, and Close buttons while keeping Open Workspace and Path copy", () => {
+    renderDetail()
+    expect(screen.queryByRole("button", { name: /^Runs$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^Flows$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^Close$/i })).not.toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Open Workspace" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Copy worktree path/i })).toBeInTheDocument()
+  })
 })

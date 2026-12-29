@@ -2,7 +2,7 @@ import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { ChevronDown, Copy, FolderOpen, Rocket, SquareTerminal, Workflow, Zap } from "@/components/ui/icon"
+import { ChevronDown, Copy, FolderOpen, SquareTerminal, Zap } from "@/components/ui/icon"
 import type { WorktreeEntry } from "@/lib/api"
 import { prLabel, prUrl } from "@/lib/api"
 import { queryKeys, useConfig } from "@/lib/queries"
@@ -50,8 +50,6 @@ export function WorktreeDetail({
   onSave,
   onClose,
   onOpenWorktree,
-  onOpenRun,
-  onOpenFlows,
   onAdhoc,
   onCleanup,
   rowActions,
@@ -63,9 +61,6 @@ export function WorktreeDetail({
   onSave: (draft: WorktreeDetailDraft) => void
   onClose: () => void
   onOpenWorktree?: (key: string) => void
-  onOpenRun?: (key: string) => void
-  /** Navigate to the Flows page filtered to this worktree. */
-  onOpenFlows?: (key: string) => void
   /** Navigate to Launch adhoc tab prefilled with this worktree. */
   onAdhoc?: (key: string) => void
   /** Open the Cleanup confirmation dialog for this worktree. */
@@ -316,26 +311,6 @@ export function WorktreeDetail({
               </Link>
             </Button>
           ) : null}
-          {worktreeKey && onOpenRun ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => onOpenRun(worktreeKey)}
-            >
-              <Rocket aria-hidden className="size-4" />
-              Runs
-            </Button>
-          ) : null}
-          {worktreeKey && onOpenFlows ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => onOpenFlows(worktreeKey)}
-            >
-              <Workflow aria-hidden className="size-4" />
-              Flows
-            </Button>
-          ) : null}
           {worktreeKey && onOpenWorktree ? (
             <Button
               variant="outline"
@@ -371,9 +346,6 @@ export function WorktreeDetail({
           >
             <Copy aria-hidden className="size-4" />
             Path
-          </Button>
-          <Button variant="outline" size="sm" className="ml-auto" onClick={onClose}>
-            Close
           </Button>
         </div>
         {worktreeKey ? (
