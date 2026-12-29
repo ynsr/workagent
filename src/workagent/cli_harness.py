@@ -676,11 +676,16 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                               f"({blocker['harness']}, pid {blocker['pid']}) — wait for it to "
                               "finish or kill it", 1)
                     claimed_lock = True
-                proc_res = subprocess.run(
-                    inline_argv,
-                    cwd=worktree or fallback_dir or None,
-                    check=False,
-                )
+                _prev_term_msg_env = os.environ.pop("WORKAGENT_MESSAGE_ID", None)
+                try:
+                    proc_res = subprocess.run(
+                        inline_argv,
+                        cwd=worktree or fallback_dir or None,
+                        check=False,
+                    )
+                finally:
+                    if _prev_term_msg_env is not None:
+                        os.environ["WORKAGENT_MESSAGE_ID"] = _prev_term_msg_env
                 rc = int(proc_res.returncode)
             except KeyboardInterrupt:
                 rc = 130
@@ -731,6 +736,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                         pass
                 _fail(msg, 1)
             claimed_term_lock = True
+        _prev_term_msg_env = os.environ.pop("WORKAGENT_MESSAGE_ID", None)
         try:
             tpid = spawn_in_terminal(term_cmd, worktree or fallback_dir)
         except Exception as exc:
@@ -756,6 +762,9 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             if isinstance(exc, ApiError):
                 raise HarnessError(exc.message, 1, failure_phase="pre_execution") from exc
             raise
+        finally:
+            if _prev_term_msg_env is not None:
+                os.environ["WORKAGENT_MESSAGE_ID"] = _prev_term_msg_env
         if key_t:
             store.record_harness_run(
                 key_t, harness_name, worktree or fallback_dir,
@@ -943,15 +952,20 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
             eprint(f"warning: run record failed: {e}")
             run_id = None
             session_path = session_file or ""
-    if _msg_id and db.exists():
+    if (_msg_id or _is_orchestrator_session) and db.exists():
         _web_rid_s = (os.environ.get("WORKAGENT_RUN_ID") or "").strip()
         if _web_rid_s.isdigit() and int(_web_rid_s) > 0 and int(_web_rid_s) != (run_id or 0):
             try:
-                _parent_meta: dict = {"message_id": _msg_id}
-                if worktree or fallback_dir:
-                    _parent_meta["workdir"] = worktree or fallback_dir
-                _sq.set_run_metadata(db, int(_web_rid_s), _parent_meta)
-                if session_path:
+                _parent_meta: dict = {}
+                if _msg_id:
+                    _parent_meta["message_id"] = _msg_id
+                    if worktree or fallback_dir:
+                        _parent_meta["workdir"] = worktree or fallback_dir
+                if _is_orchestrator_session:
+                    _parent_meta["orchestrator_agent"] = True
+                if _parent_meta:
+                    _sq.set_run_metadata(db, int(_web_rid_s), _parent_meta)
+                if _msg_id and session_path:
                     _p_row = _sq.get_run(db, int(_web_rid_s), include_deleted_worktrees=True)
                     if _p_row and not str(_p_row.get("file_path") or ""):
                         _sq.set_run_file_path(db, int(_web_rid_s), session_path)
@@ -987,65 +1001,67 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
     _set_parent_env = False
     _prev_orch_env = os.environ.get("WORKAGENT_ORCHESTRATOR_URI")
     _set_orch_env = False
-    _prev_msg_env = os.environ.pop("WORKAGENT_MESSAGE_ID", None)
-    if result.get("propagate_parent_run_id"):
-        _parent_rid = str(run_id or os.environ.get("WORKAGENT_RUN_ID") or "").strip()
-        if _parent_rid:
-            os.environ["WORKAGENT_PARENT_RUN_ID"] = _parent_rid
-            _set_parent_env = True
-        _orch_uri = ""
-        try:
-            from .orchestrator_uri import (
-                format_orchestrator_uri as _fmt_orch_uri,
-                resolve_orchestrator_uri_from_run as _res_orch_uri,
-            )
-
-            if run_id:
-                _orch_uri = _res_orch_uri(int(run_id)) or ""
-            if not _orch_uri:
-                from .acp_harness import OmpAcpHarness as _OmpH
-                from .agy_harness import AgyAcpHarness as _AgyH
-                from .gmd_harness import GmdHarness as _GmdH
-
-                _h_norm = (harness_name or "").strip().lower()
-                _smeta = result.get("session_metadata") if isinstance(result.get("session_metadata"), dict) else {}
-                if _h_norm == _OmpH.name and session_path:
-                    _orch_uri = _fmt_orch_uri(_OmpH.name, "file", str(Path(session_path).resolve()))
-                elif _h_norm == _OmpH.name and result.get("resume_session_id"):
-                    _orch_uri = _fmt_orch_uri(_OmpH.name, "session", str(result["resume_session_id"]))
-                elif _h_norm == _AgyH.name and _smeta.get("conversation_id"):
-                    _orch_uri = _fmt_orch_uri(_AgyH.name, "conversation", str(_smeta["conversation_id"]))
-                elif _h_norm == _GmdH.name and str(_smeta.get("chat_url") or "").startswith("https://"):
-                    _orch_uri = _fmt_orch_uri(_GmdH.name, "chat", str(_smeta["chat_url"]))
-        except Exception:
-            _orch_uri = ""
-        if _orch_uri:
-            os.environ["WORKAGENT_ORCHESTRATOR_URI"] = _orch_uri
-            _set_orch_env = True
-        if _parent_rid:
-            from .gmd_harness import GmdHarness as _GmdH_ctx
-            if (harness_name or "").strip().lower() == _GmdH_ctx.name:
-                _marker = f"WORKAGENT_PARENT_RUN_ID={_parent_rid}"
-                if _marker not in (prompt or ""):
-                    _ctx_lines = [
-                        "Orchestrator run context (export when running workagent commands via MCP shell):",
-                        f"- export {_marker}",
-                    ]
-                    if _orch_uri:
-                        _ctx_lines.append(f"- export WORKAGENT_ORCHESTRATOR_URI={shlex.quote(_orch_uri)}")
-                    prompt = append_extra_prompt(prompt or "", "\n".join(_ctx_lines))
+    _prev_msg_env: str | None = None
     _prev_wt_env = os.environ.get("WORKAGENT_WORKTREE_REF")
     _set_wt_env = False
-    _wt_ref = (
-        str(wt_ref or "").strip()
-        or str(result.get("worktree_ref") or "").strip()
-        or (store.detect_worktree_ref(worktree) if worktree else "")
-    )
-    if _wt_ref:
-        os.environ["WORKAGENT_WORKTREE_REF"] = _wt_ref
-        _set_wt_env = True
     started_mono = time.monotonic()
     try:
+        _prev_msg_env = os.environ.pop("WORKAGENT_MESSAGE_ID", None)
+        if result.get("propagate_parent_run_id"):
+            _parent_rid = str(run_id or os.environ.get("WORKAGENT_RUN_ID") or "").strip()
+            if _parent_rid:
+                os.environ["WORKAGENT_PARENT_RUN_ID"] = _parent_rid
+                _set_parent_env = True
+            _orch_uri = ""
+            try:
+                from .orchestrator_uri import (
+                    format_orchestrator_uri as _fmt_orch_uri,
+                    resolve_orchestrator_uri_from_run as _res_orch_uri,
+                )
+
+                if run_id:
+                    _orch_uri = _res_orch_uri(int(run_id)) or ""
+                if not _orch_uri:
+                    from .acp_harness import OmpAcpHarness as _OmpH
+                    from .agy_harness import AgyAcpHarness as _AgyH
+                    from .gmd_harness import GmdHarness as _GmdH
+
+                    _h_norm = (harness_name or "").strip().lower()
+                    _smeta = result.get("session_metadata") if isinstance(result.get("session_metadata"), dict) else {}
+                    if _h_norm == _OmpH.name and session_path:
+                        _orch_uri = _fmt_orch_uri(_OmpH.name, "file", str(Path(session_path).resolve()))
+                    elif _h_norm == _OmpH.name and result.get("resume_session_id"):
+                        _orch_uri = _fmt_orch_uri(_OmpH.name, "session", str(result["resume_session_id"]))
+                    elif _h_norm == _AgyH.name and _smeta.get("conversation_id"):
+                        _orch_uri = _fmt_orch_uri(_AgyH.name, "conversation", str(_smeta["conversation_id"]))
+                    elif _h_norm == _GmdH.name and str(_smeta.get("chat_url") or "").startswith("https://"):
+                        _orch_uri = _fmt_orch_uri(_GmdH.name, "chat", str(_smeta["chat_url"]))
+            except Exception:
+                _orch_uri = ""
+            if _orch_uri:
+                os.environ["WORKAGENT_ORCHESTRATOR_URI"] = _orch_uri
+                _set_orch_env = True
+            if _parent_rid:
+                from .gmd_harness import GmdHarness as _GmdH_ctx
+                if (harness_name or "").strip().lower() == _GmdH_ctx.name:
+                    _marker = f"WORKAGENT_PARENT_RUN_ID={_parent_rid}"
+                    if _marker not in (prompt or ""):
+                        _ctx_lines = [
+                            "Orchestrator run context (export when running workagent commands via MCP shell):",
+                            f"- export {_marker}",
+                        ]
+                        if _orch_uri:
+                            _ctx_lines.append(f"- export WORKAGENT_ORCHESTRATOR_URI={shlex.quote(_orch_uri)}")
+                        prompt = append_extra_prompt(prompt or "", "\n".join(_ctx_lines))
+        _wt_ref = (
+            str(wt_ref or "").strip()
+            or str(result.get("worktree_ref") or "").strip()
+            or (store.detect_worktree_ref(worktree) if worktree else "")
+        )
+        if _wt_ref:
+            os.environ["WORKAGENT_WORKTREE_REF"] = _wt_ref
+            _set_wt_env = True
+        started_mono = time.monotonic()
         extra = _sflag(session_path or "") or None
         _launch_kw: dict = {}
         if timeout_s is not None:

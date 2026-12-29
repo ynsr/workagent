@@ -938,6 +938,7 @@ def test_insert_run_does_not_backfill_worktree_ref_onto_orchestrator_parents(tmp
         ("orchestrate", {}),
         ("message", {}),
         ("prodtest", {}),
+        ("prodtest run", {}),
         ("custom", {"orchestrator_agent": True}),
     ]:
         parent_id = sq.insert_run(
@@ -1000,16 +1001,21 @@ def test_cli_harness_auto_enables_orchestrator_for_message_and_prodtest_run(monk
 
     monkeypatch.setattr("workagent.backend.get_harness", lambda name: FakeHarness())
 
-    for cmd, extra_meta in [
-        ("prodtest run", {}),
-        ("action", {"message_id": "abcdefghij1234567890klmnop"}),
+    for cmd, extra_meta, outer_msg_env in [
+        ("prodtest run", {}, None),
+        ("action", {"message_id": "abcdefghij1234567890klmnop"}, "outer-msg-id"),
     ]:
         seen: dict = {}
+        if outer_msg_env is None:
+            monkeypatch.delenv("WORKAGENT_MESSAGE_ID", raising=False)
+        else:
+            monkeypatch.setenv("WORKAGENT_MESSAGE_ID", outer_msg_env)
 
         def fake_launch(harness_name, prompt, *args, **kwargs):
             seen["prompt"] = prompt
             seen["uri"] = os.environ.get("WORKAGENT_ORCHESTRATOR_URI")
             seen["parent"] = os.environ.get("WORKAGENT_PARENT_RUN_ID")
+            seen["msg_env"] = os.environ.get("WORKAGENT_MESSAGE_ID")
             return 0
 
         monkeypatch.setattr("workagent.backend.launch", fake_launch)
@@ -1042,3 +1048,99 @@ def test_cli_harness_auto_enables_orchestrator_for_message_and_prodtest_run(monk
         assert "workagent-orchestrate" in seen["prompt"]
         assert seen["uri"] == f"omp://file/{sf.resolve()}"
         assert seen["parent"] is not None
+        assert seen["msg_env"] is None
+        assert os.environ.get("WORKAGENT_MESSAGE_ID") == outer_msg_env
+
+
+def test_cli_harness_terminal_strips_message_id_and_propagates_web_parent_meta(
+    isolated_config, monkeypatch, tmp_path
+):
+    from workagent import cli_harness as ch, store_sqlite as sq
+
+    db = sq.db_path()
+    sq.ensure_schema(db)
+    web_parent_id = sq.insert_run(
+        db, "prodtest", ["run", "IPG-9"], None, worktree_ref=None, harness_name="omp", metadata={}, state="running"
+    )
+
+    monkeypatch.setattr("workagent.cli_harness._rescope_session_path", lambda p, *a, **k: p)
+    monkeypatch.setattr("workagent.store_sqlite.newest_transcript", lambda d: None)
+    monkeypatch.setattr("workagent.env.ensure_env_file", lambda p=None: None)
+    monkeypatch.setattr("workagent.prompts.ensure_prompt_context", lambda p, **kw: p)
+    monkeypatch.setenv("WORKAGENT_RUN_ID", str(web_parent_id))
+    monkeypatch.setenv("WORKAGENT_MESSAGE_ID", "term-msg-id")
+
+    class FakeHarness:
+        name = "omp"
+
+        def session_file_flag(self, path, metadata=None):
+            return []
+
+        def command_argv(self, prompt, no_tty, extra=None, model=None, effort=None):
+            return ["omp", prompt]
+
+        def need_judgment(self):
+            return False
+
+        def extract_last_assistant_text(self, path, max_chars=None):
+            return "JOB_DONE"
+
+    monkeypatch.setattr("workagent.backend.get_harness", lambda name: FakeHarness())
+
+    term_seen: dict = {}
+
+    def fake_spawn(cmd, cwd):
+        term_seen["msg_env"] = os.environ.get("WORKAGENT_MESSAGE_ID")
+        return 4242
+
+    monkeypatch.setattr("workagent.cli_harness.spawn_in_terminal", fake_spawn)
+    sf = tmp_path / "term.jsonl"
+    sf.write_text("", encoding="utf-8")
+    result = {"command": "action", "session_metadata": {"message_id": "term-msg-id"}}
+    with patch("workagent.cli_harness._print_result"):
+        ch._run_harness(
+            "omp",
+            "base prompt",
+            str(tmp_path),
+            str(tmp_path),
+            False,
+            False,
+            result,
+            True,
+            run_key="",
+            session_file=str(sf),
+            terminal=True,
+            run_mode="terminal",
+        )
+    assert term_seen["msg_env"] is None
+    assert os.environ.get("WORKAGENT_MESSAGE_ID") == "term-msg-id"
+
+    # Also verify non-terminal prodtest run stamps orchestrator_agent on web parent row.
+    monkeypatch.delenv("WORKAGENT_MESSAGE_ID", raising=False)
+    monkeypatch.setattr("workagent.backend.launch", lambda *a, **k: 0)
+    monkeypatch.setattr(
+        "workagent.cli_validate.validate_headless",
+        lambda **kw: (
+            kw["run_once"](kw["prompt"]),
+            {"verdict": "JOB_DONE", "attempts": 1, "exit_code": 0, "output": "JOB_DONE", "runs": []},
+        )[1],
+    )
+    sf2 = tmp_path / "pt.jsonl"
+    sf2.write_text("", encoding="utf-8")
+    with patch("workagent.cli_harness._print_result"):
+        ch._run_harness(
+            "omp",
+            "prodtest prompt",
+            str(tmp_path),
+            str(tmp_path),
+            True,
+            True,
+            {"command": "prodtest run", "session_metadata": {}},
+            True,
+            run_key="key-pt",
+            session_file=str(sf2),
+            run_mode="headless",
+        )
+    parent = sq.get_run(db, web_parent_id, include_deleted_worktrees=True)
+    assert parent is not None
+    assert (parent.get("metadata") or {}).get("orchestrator_agent") is True
