@@ -979,10 +979,11 @@ def register_runs_routes(app, registry) -> None:
 
         items: list[dict] = []
         active_count = 0
+        in_progress_statuses = _sf.IN_PROGRESS_FLOW_STATUSES
 
         for f in raw_flows:
             f_status = str(f.get("status") or "")
-            is_active = f_status == "running"
+            is_active = f_status in in_progress_statuses
             if repo_filter and not _matches_repo_flow(f):
                 continue
             if scope_val == "active" and not is_active:
@@ -1011,7 +1012,7 @@ def register_runs_routes(app, registry) -> None:
 
         for r in standalone_runs:
             r_state = str(r.get("state") or "")
-            is_active = r_state == "running"
+            is_active = r_state in in_progress_statuses
             if repo_filter and not _matches_repo_run(r):
                 continue
             if scope_val == "active" and not is_active:
@@ -1040,7 +1041,7 @@ def register_runs_routes(app, registry) -> None:
 
         items.sort(
             key=lambda it: (
-                1 if it["status"] == "running" else 0,
+                2 if it["status"] == "running" else (1 if it["status"] == "paused" else 0),
                 str(it.get("sort_at") or ""),
                 str(it.get("id") or ""),
             ),

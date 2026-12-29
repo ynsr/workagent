@@ -1486,3 +1486,27 @@ def test_retry_of_run_id_set_null_on_parent_delete(tmp_path):
     assert row2["retry_of_run_id"] is None
     assert row2["attempt_number"] == 2
     assert sq.retried_by_map(db, [r1, r2]) == {}
+
+
+def test_connect_concurrent_wal_init_does_not_raise_locked(tmp_path):
+    """Concurrent connect() on a fresh DB retries SQLITE_BUSY during WAL switch."""
+    import threading
+
+    for i in range(20):
+        db = tmp_path / f"concurrent_{i}" / "state.db"
+        barrier = threading.Barrier(4)
+        errors: list[Exception] = []
+
+        def worker():
+            barrier.wait()
+            try:
+                sq.connect(db).close()
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+        assert not errors, f"round {i} failed: {errors}"

@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Keep in-progress (`running` / `paused`) flows and runs visible in Activity, `/api/flows`, and `/api/runs` even when their worktree is soft-deleted [436]
 - Add Skip step & continue and Resume from step (`--from-step`) controls for failed and paused flows in Web UI (`ActivityList`, `Flows`, and `FlowStepper`) [432]
 
 ## 0.4.0 — 2026-12-29

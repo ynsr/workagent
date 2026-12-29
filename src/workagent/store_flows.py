@@ -45,6 +45,13 @@ def is_flow_default_step(config: dict | None) -> bool:
         return bool(cfg.get("use_flow_default"))
     return not any(str(cfg.get(k) or "").strip() for k in ("harness", "model", "effort"))
 FLOW_STATUSES = ("pending", "running", "paused", "failed", "done")
+IN_PROGRESS_FLOW_STATUSES = ("running", "paused")
+_IN_PROGRESS_FLOW_SQL = ", ".join(f"'{s}'" for s in IN_PROGRESS_FLOW_STATUSES)
+_FLOW_ACTIVE_OR_NOT_DELETED = (
+    f"(f.status IN ({_IN_PROGRESS_FLOW_SQL})"
+    " OR f.worktree_ref = '' OR w.ref_key IS NULL"
+    " OR (w.deleted_at IS NULL OR w.deleted_at = ''))"
+)
 
 #: Banned substrings in any step config (none currently; then_fix_comments is allowed on review steps).
 _BANNED_STEP_FLAGS: tuple[str, ...] = ()
@@ -586,7 +593,11 @@ def create_flow(db: Path, *, template_label: str, worktree_ref: str = "",
 
 def get_flow(db: Path, flow_id: int,
              include_deleted_worktrees: bool = False) -> dict | None:
-    """One flow by id; None when unknown (or its worktree is soft-deleted)."""
+    """One flow by id; None when unknown (or terminal on a soft-deleted worktree).
+
+    In-progress (``running`` / ``paused``) flows stay visible even when their
+    worktree is soft-deleted; terminal flows follow normal soft-delete filtering.
+    """
     with _connect(db) as conn:
         conn.row_factory = sqlite3.Row
         q = ("SELECT f.* FROM flows f"
@@ -594,8 +605,7 @@ def get_flow(db: Path, flow_id: int,
              " WHERE f.id = ?")
         params: list = [flow_id]
         if not include_deleted_worktrees:
-            q += (" AND (f.worktree_ref = '' OR w.ref_key IS NULL"
-                  " OR (w.deleted_at IS NULL OR w.deleted_at = ''))")
+            q += " AND " + _FLOW_ACTIVE_OR_NOT_DELETED
         r = conn.execute(q, params).fetchone()
         return _flow_row(r) if r is not None else None
 
@@ -604,8 +614,9 @@ def list_flows(db: Path, worktree: str = "",
                include_deleted_worktrees: bool = False) -> list[dict]:
     """All flows (optionally scoped to one worktree).
 
-    Soft-deleted worktrees are hidden unless *include_deleted_worktrees*;
-    flows with an empty worktree_ref (pre-Start) are always listed.
+    Terminal flows on soft-deleted worktrees are hidden unless
+    *include_deleted_worktrees*; in-progress (``running`` / ``paused``) flows
+    and flows with an empty worktree_ref (pre-Start) are always listed.
     """
     with _connect(db) as conn:
         conn.row_factory = sqlite3.Row
@@ -617,8 +628,7 @@ def list_flows(db: Path, worktree: str = "",
             where.append("f.worktree_ref = ?")
             params.append(worktree)
         if not include_deleted_worktrees:
-            where.append("(f.worktree_ref = '' OR w.ref_key IS NULL"
-                         " OR (w.deleted_at IS NULL OR w.deleted_at = ''))")
+            where.append(_FLOW_ACTIVE_OR_NOT_DELETED)
         if where:
             q += " WHERE " + " AND ".join(where)
         q += " ORDER BY f.id"

@@ -340,7 +340,7 @@ def _reconcile_failed_flow_run(db: Path, parent_rid: int, exit_code: int | None)
         print(f"[workagent-web] flow reconciliation error: {exc}", file=sys.stderr)
 
 
-def _mirror_run(run: Run) -> None:
+def _mirror_run(run: Run, *, db_path: Path | None = None) -> None:
     """Best-effort mirror of a web run into the runs table.
 
     A run precreated at spawn (`_precreate_run_row`) is adopted: its row is
@@ -358,7 +358,7 @@ def _mirror_run(run: Run) -> None:
     if precreated:
         try:
             from . import store_sqlite as _sq
-            db = _sq.db_path()
+            db = db_path if db_path is not None else _sq.db_path()
             rid = int(getattr(run, "db_run_id"))
             with run.lock:
                 output = [text for _, text in run.lines]
@@ -403,7 +403,7 @@ def _mirror_run(run: Run) -> None:
         return
     try:
         from . import store_sqlite as _sq
-        db = _sq.db_path()
+        db = db_path if db_path is not None else _sq.db_path()
         if not db.exists():
             return
         row = _sq.run_by_file_path(db, run.session_file,
@@ -510,6 +510,7 @@ class Run:
     output_tokens: int | None = None
     cached_tokens: int | None = None
     cost_usd: float | None = None
+    _tailer: threading.Thread | None = None
 
     def append(self, text: str) -> None:
         with self.lock:
@@ -827,6 +828,8 @@ def _persisted_summary(
             state = "failed"
         elif stored in ("finished", "preview"):
             state = "succeeded"
+        elif stored == "paused":
+            state = "paused"
         elif _is_persisted_row_live(row, live_running_db_ids):
             state = "running"
         else:
@@ -1247,8 +1250,9 @@ def _start_tailer(run: Run, registry: Registry, backfill: bool = False,
     `initial_offset` sets the tailer start when the caller already
     backfilled synchronously (skips the stat/read race).
     """
-    from . import run_store as _rs
+    from . import run_store as _rs, store_sqlite as _sq
     d = _run_dir(run)
+    initial_db = _sq.db_path()
 
     def tailer() -> None:
         offset = 0
@@ -1318,12 +1322,15 @@ def _start_tailer(run: Run, registry: Registry, backfill: bool = False,
                 except Exception:
                     pass
                 registry.release_target(run)
-                _mirror_run(run)
-                _invalidate_run_pr_cache(run)
+                _mirror_run(run, db_path=initial_db)
+                if _sq.db_path() == initial_db:
+                    _invalidate_run_pr_cache(run)
                 return
             time.sleep(0.2)
 
-    threading.Thread(target=tailer, daemon=True).start()
+    t = threading.Thread(target=tailer, daemon=True)
+    run._tailer = t
+    t.start()
 
 
 def _wait_log(run: Run, needle: str, timeout: float = 5.0) -> bool:

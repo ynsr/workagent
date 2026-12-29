@@ -322,3 +322,187 @@ def test_cancel_flow_live_registry_run_does_not_deadlock(isolated_config: Path, 
     state = cancel_flow(flow["id"], reg)
     assert state == "cancelled"
     assert sf.get_flow(db, flow["id"], include_deleted_worktrees=True)["status"] == "failed"
+
+
+def test_in_progress_flows_and_runs_visible_after_worktree_soft_delete(isolated_config: Path) -> None:
+    """In-progress (running/paused) flows & runs stay visible when their worktree is soft-deleted (#436)."""
+    import os
+
+    db = sq.db_path()
+    sq.init_db(db)
+    wt_dir = isolated_config / "wt-436"
+    wt_dir.mkdir()
+    store.record_link("wt-436", {"branch": "wt-436", "worktree": str(wt_dir), "repo": "demo"})
+
+    # 1. Running cleanup -> install flow (cleanup done, install currently running)
+    f_running = sf.create_flow(
+        db,
+        template_label="cleanup-install",
+        worktree_ref="wt-436",
+        repo_snapshot={"repo": "demo"},
+        effective_steps=[{"kind": "cleanup"}, {"kind": "install"}],
+    )
+    sf.update_flow(
+        db,
+        f_running["id"],
+        status="running",
+        current_step=1,
+        step_results=[{"kind": "cleanup", "status": "ok"}],
+    )
+    sq.insert_run(
+        db, "cleanup", ["wt-436"], 0,
+        worktree_ref="wt-436", flow_id=f_running["id"], step_index=0, state="finished",
+    )
+    r_step_install = sq.insert_run(
+        db, "install", ["demo"], None,
+        worktree_ref="wt-436", flow_id=f_running["id"], step_index=1, state="running",
+        metadata={"pid": os.getpid()},
+    )
+
+    # 2. Paused flow on the same worktree
+    f_paused = sf.create_flow(
+        db,
+        template_label="cleanup-install-paused",
+        worktree_ref="wt-436",
+        repo_snapshot={"repo": "demo"},
+        effective_steps=[{"kind": "cleanup"}, {"kind": "install"}],
+    )
+    sf.update_flow(db, f_paused["id"], status="paused", current_step=1)
+
+    # 3. Terminal (done) flow on the same worktree
+    f_done = sf.create_flow(
+        db,
+        template_label="old-done-flow",
+        worktree_ref="wt-436",
+        repo_snapshot={"repo": "demo"},
+    )
+    sf.update_flow(db, f_done["id"], status="done")
+
+    # 4. Standalone runs on the same worktree: running, finished, failed
+    r_running = sq.insert_run(
+        db, "install", ["wt-436"], None,
+        worktree_ref="wt-436", state="running", metadata={"pid": os.getpid()},
+    )
+    r_finished = sq.insert_run(
+        db, "sync", ["wt-436"], 0,
+        worktree_ref="wt-436", state="finished",
+    )
+    r_failed = sq.insert_run(
+        db, "review", ["wt-436"], 1,
+        worktree_ref="wt-436", state="failed",
+    )
+    # Child runs of r_running (one running, one finished) to exercise runs_by_parent
+    r_child_running = sq.insert_run(
+        db, "install", ["wt-436"], None,
+        worktree_ref="wt-436", parent_run_id=r_running, state="running",
+        metadata={"pid": os.getpid()},
+    )
+    r_child_finished = sq.insert_run(
+        db, "sync", ["wt-436"], 0,
+        worktree_ref="wt-436", parent_run_id=r_running, state="finished",
+    )
+
+    # Soft-delete the worktree (as cleanup does before install continues)
+    store.soft_delete_worktree("wt-436")
+
+    # Store layer: running & paused remain visible; terminal are hidden unless include_deleted_worktrees=True
+    visible_flow_ids = {f["id"] for f in store.list_flows()}
+    assert visible_flow_ids == {f_running["id"], f_paused["id"]}
+    assert store.get_flow(f_running["id"]) is not None
+    assert store.get_flow(f_paused["id"]) is not None
+    assert store.get_flow(f_done["id"]) is None
+    assert {f["id"] for f in store.list_flows(include_deleted_worktrees=True)} == {
+        f_running["id"], f_paused["id"], f_done["id"],
+    }
+
+    visible_run_ids = {r["id"] for r in sq.list_runs(db)}
+    assert r_running in visible_run_ids
+    assert r_finished not in visible_run_ids
+    assert r_failed not in visible_run_ids
+    assert sq.get_run(db, r_running) is not None
+    assert sq.get_run(db, r_finished) is None
+
+    wt_run_ids = {r["id"] for r in sq.runs_for_worktree(db, "wt-436")}
+    assert {r_step_install, r_running, r_child_running}.issubset(wt_run_ids)
+    assert r_finished not in wt_run_ids
+    assert r_failed not in wt_run_ids
+    assert r_child_finished not in wt_run_ids
+    assert {r_finished, r_failed, r_child_finished}.issubset(
+        {r["id"] for r in sq.runs_for_worktree(db, "wt-436", include_deleted_worktrees=True)}
+    )
+
+    child_run_ids = {r["id"] for r in sq.runs_by_parent(db, r_running)}
+    assert child_run_ids == {r_child_running}
+    assert {r["id"] for r in sq.runs_by_parent(db, r_running, include_deleted_worktrees=True)} == {
+        r_child_running, r_child_finished,
+    }
+
+    client = TestClient(create_app(isolated_config, "127.0.0.1", 8000, {"127.0.0.1", "testserver"}))
+
+    expected_active = {
+        f"flow-{f_running['id']}",
+        f"flow-{f_paused['id']}",
+        f"db-{r_running}",
+    }
+
+    # /api/activity (default, active, sidebar) all keep running + paused items visible
+    for query in ("", "?scope=active", "?scope=sidebar"):
+        res = client.get(f"/api/activity{query}")
+        assert res.status_code == 200
+        body = res.json()
+        assert {it["id"] for it in body["items"]} == expected_active
+        assert body["active_count"] == 3
+        # Sort priority: running items before paused items
+        statuses = [it["status"] for it in body["items"]]
+        assert statuses == ["running", "running", "paused"]
+
+    # With include_deleted=true while active, ordering is running > paused > terminal
+    res_all_active = client.get("/api/activity?include_deleted=true")
+    assert res_all_active.status_code == 200
+    all_statuses = [it["status"] for it in res_all_active.json()["items"]]
+    rank = {"running": 0, "paused": 1}
+    assert [rank.get(s, 2) for s in all_statuses] == sorted(rank.get(s, 2) for s in all_statuses)
+
+    # /api/flows and /api/runs also keep in-progress items visible without include_deleted
+    flows_res = client.get("/api/flows")
+    assert flows_res.status_code == 200
+    assert {f["id"] for f in flows_res.json()["flows"]} == {f_running["id"], f_paused["id"]}
+
+    runs_res = client.get("/api/runs")
+    assert runs_res.status_code == 200
+    run_api_ids = {r["id"] for r in runs_res.json()}
+    assert f"db-{r_running}" in run_api_ids
+    assert f"db-{r_finished}" not in run_api_ids
+    assert f"db-{r_failed}" not in run_api_ids
+
+    # Once all in-progress items reach terminal states, normal soft-deleted filtering hides them
+    sf.update_flow(db, f_running["id"], status="done")
+    sf.update_flow(db, f_paused["id"], status="failed")
+    sq.finish_run(db, r_step_install, "finished", exit_code=0)
+    sq.finish_run(db, r_running, "finished", exit_code=0)
+    sq.finish_run(db, r_child_running, "finished", exit_code=0)
+
+    res_after = client.get("/api/activity")
+    assert res_after.status_code == 200
+    assert res_after.json()["items"] == []
+    assert res_after.json()["active_count"] == 0
+
+    assert client.get("/api/flows").json()["flows"] == []
+    assert client.get("/api/runs").json() == []
+
+    # With include_deleted=true (or explicit worktree filter), terminal items reappear
+    res_inc = client.get("/api/activity?include_deleted=true")
+    assert res_inc.status_code == 200
+    assert {it["id"] for it in res_inc.json()["items"]} == {
+        f"flow-{f_running['id']}",
+        f"flow-{f_paused['id']}",
+        f"flow-{f_done['id']}",
+        f"db-{r_running}",
+        f"db-{r_finished}",
+        f"db-{r_failed}",
+    }
+    assert res_inc.json()["active_count"] == 0
+
+    res_wt = client.get("/api/activity?worktree=wt-436")
+    assert res_wt.status_code == 200
+    assert len(res_wt.json()["items"]) == 6

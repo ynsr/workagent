@@ -15,6 +15,7 @@ import shutil
 import sqlite3
 import sys
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -282,9 +283,20 @@ CREATE TABLE IF NOT EXISTS artifact_versions (
 def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=30.0)
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA busy_timeout = 30000")
+    try:
+        conn.execute("PRAGMA busy_timeout = 30000")
+        conn.execute("PRAGMA foreign_keys = ON")
+        for attempt in range(6):
+            try:
+                conn.execute("PRAGMA journal_mode = WAL")
+                break
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc).lower() or attempt == 5:
+                    raise
+                time.sleep(0.02 * (2 ** attempt))
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -2168,7 +2180,7 @@ def get_run(path: Path, run_id: int,
              " LEFT JOIN worktrees w ON w.ref_key = r.worktree_ref"
              " WHERE r.id = ?")
         if not include_deleted_worktrees:
-            q += " AND " + _NOT_DELETED
+            q += " AND " + _NOT_DELETED_OR_ACTIVE
         row = conn.execute(q, (run_id,)).fetchone()
     return _run_dict(row) if row is not None else None
 
@@ -2653,7 +2665,7 @@ def runs_for_worktree(path: Path, worktree_ref: str,
              " LEFT JOIN worktrees w ON w.ref_key = r.worktree_ref"
              " WHERE r.worktree_ref = ?")
         if not include_deleted_worktrees:
-            q += " AND " + _NOT_DELETED
+            q += " AND " + _NOT_DELETED_OR_ACTIVE
         q += " ORDER BY r.id DESC"
         return [_run_dict(r) for r in conn.execute(q, (worktree_ref,)).fetchall()]
 
@@ -2665,6 +2677,15 @@ def runs_for_worktree(path: Path, worktree_ref: str,
 #: pass-through rule as list_flows. Every query using it aliases runs as ``r``.
 _NOT_DELETED = ("(r.worktree_ref IS NULL OR w.ref_key IS NULL"
                 " OR (w.deleted_at IS NULL OR w.deleted_at = ''))")
+
+#: Same as ``_NOT_DELETED``, but always keeps in-progress (``running`` / ``paused``)
+#: runs visible even after their worktree is soft-deleted (e.g. cleanup -> install
+#: flows); once terminal, normal soft-delete filtering applies (#436).
+_NOT_DELETED_OR_ACTIVE = (
+    "(r.state IN ('running', 'paused')"
+    " OR r.worktree_ref IS NULL OR w.ref_key IS NULL"
+    " OR (w.deleted_at IS NULL OR w.deleted_at = ''))"
+)
 
 
 def list_runs(path: Path, limit: int = 200,
@@ -2690,7 +2711,7 @@ def list_runs(path: Path, limit: int = 200,
         clauses: list[str] = []
         params: list[object] = []
         if not include_deleted_worktrees:
-            clauses.append(_NOT_DELETED)
+            clauses.append(_NOT_DELETED_OR_ACTIVE)
         if worktree_ref:
             clauses.append("r.worktree_ref = ?")
             params.append(worktree_ref)
@@ -2717,7 +2738,7 @@ def runs_by_parent(path: Path, parent_run_id: int,
              " r.retry_of_run_id, r.attempt_number, r.failure_phase"
              " FROM runs r LEFT JOIN worktrees w ON w.ref_key = r.worktree_ref")
         if not include_deleted_worktrees:
-            q += " WHERE " + _NOT_DELETED + " AND r.parent_run_id = ?"
+            q += " WHERE " + _NOT_DELETED_OR_ACTIVE + " AND r.parent_run_id = ?"
         else:
             q += " WHERE r.parent_run_id = ?"
         q += " ORDER BY r.id DESC"

@@ -27,6 +27,9 @@ def test_run_survives_registry_drop_and_cancels(isolated_config):
     while pid is not None and store._pid_alive(pid) and time.time() < deadline:
         time.sleep(0.1)
     assert pid is None or not store._pid_alive(pid)
+    for r in (run, run2):
+        if r._tailer is not None:
+            r._tailer.join(timeout=5)
 
 def test_shutdown_does_not_cancel_tracked_runs(isolated_config):
     """SIGTERM shutdown must not kill tracked runs (flow #47 / issue #66).
@@ -67,6 +70,9 @@ def test_shutdown_does_not_cancel_tracked_runs(isolated_config):
         while pid is not None and store._pid_alive(pid) and time.time() < deadline:
             time.sleep(0.1)
         assert pid is None or not store._pid_alive(pid)
+        for r in (run, reg2.get("survshutdown") if "reg2" in locals() else None):
+            if r is not None and r._tailer is not None:
+                r._tailer.join(timeout=5)
 
 
 def test_cancel_refuses_reused_pid(isolated_config):
@@ -164,6 +170,9 @@ def test_rehydrate_live_run_finalizes_precreated_db_row(isolated_config):
     assert row is not None
     assert row["state"] == "finished"
     assert row["exit_code"] == 0
+    for r in (run, run2):
+        if r._tailer is not None:
+            r._tailer.join(timeout=5)
 
 
 def test_rehydrate_finalizes_run_finished_during_downtime(isolated_config):
