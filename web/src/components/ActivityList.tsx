@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronsRight,
   ExternalLink,
   Loader2,
   Pause,
@@ -18,6 +19,7 @@ import {
 } from "@/components/ui/icon"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ActionStreamFeed } from "@/components/ActionStreamFeed"
 import { OrchestratorLinkButton } from "@/components/OrchestratorLinkButton"
 import { RunResumeActions } from "@/components/RunActions"
@@ -41,6 +43,7 @@ import {
   useCreateRun,
   useFlowEvents,
   useFlowTemplates,
+  usePtySessions,
   useRun,
 } from "@/lib/queries"
 import { cn } from "@/lib/utils"
@@ -105,6 +108,11 @@ function stepPillClass(status: string, selected: boolean): string {
     default:
       return cn(base, "border-border/70 bg-muted/30 text-muted-foreground")
   }
+}
+
+function stepDisplayLabel(step: FlowStep | undefined, fallbackIdx: number): string {
+  if (!step) return `step ${fallbackIdx}`
+  return step.kind === "action" && step.action_label ? step.action_label : step.kind
 }
 
 function resolveFlowSteps(flow: FlowRow, templateSteps?: FlowStep[]): FlowStep[] {
@@ -377,21 +385,35 @@ function ExpandedFlowBody({
   item,
   steps,
   compact,
+  hasActivePty,
   onRunCreated,
 }: {
   item: ActivityFlowItem
   steps: FlowStep[]
   compact?: boolean
+  hasActivePty?: boolean
   onRunCreated?: (runId: string) => void
 }) {
   const flow = item.flow
   const defaultStepKey = useMemo(() => pickDefaultStepKey(flow, steps), [flow, steps])
   const [selectedStepKey, setSelectedStepKey] = useState<string>(defaultStepKey)
   const [selectedAttemptByStep, setSelectedAttemptByStep] = useState<Record<string, string>>({})
+  const [stepPickerOpen, setStepPickerOpen] = useState(false)
 
   const createRun = useCreateRun()
   const cancelFlow = useCancelFlow()
   const isFlowRunning = flow.status === "running"
+  const canRecover = flow.status === "failed" || flow.status === "paused"
+  const currentStepIdx = flow.current_step ?? 0
+  const nextStepIdx = currentStepIdx + 1
+  const hasNextStep = nextStepIdx < steps.length
+  const currentStepLabel = stepDisplayLabel(steps[currentStepIdx], currentStepIdx)
+  const nextStepLabel = hasNextStep ? stepDisplayLabel(steps[nextStepIdx], nextStepIdx) : ""
+  const hasActiveStepRun = Object.values(flow.step_attempts ?? {}).some((list) =>
+    list.some((a) => a.state === "running"),
+  )
+  const resumeDisabled =
+    createRun.isPending || isFlowRunning || hasActiveStepRun || Boolean(hasActivePty)
 
   const { data: flowEventsData } = useFlowEvents(flow.id, {
     flowOnly: true,
@@ -416,7 +438,7 @@ function ExpandedFlowBody({
     return flow.step_run_ids?.[selectedStepKey] ?? null
   }, [selectedStepKey, selectedAttemptByStep, attemptsForSelected, flow.step_run_ids])
 
-  function launchFlowResume(extraArgs: string[] = []) {
+  function launchFlowResume(extraArgs: string[] = [], successMessage?: string) {
     createRun.mutate(
       {
         command: "flow",
@@ -425,7 +447,7 @@ function ExpandedFlowBody({
       },
       {
         onSuccess: (res) => {
-          toast.success(`Resumed flow #${flow.id}`)
+          toast.success(successMessage ?? `Resumed flow #${flow.id}`)
           if (res?.run_id) onRunCreated?.(res.run_id)
         },
         onError: (err) => toast.error(errorText(err)),
@@ -451,12 +473,12 @@ function ExpandedFlowBody({
           Cancel flow
         </Button>
       )}
-      {(flow.status === "failed" || flow.status === "paused") && (
+      {canRecover && (
         <>
           <Button
             size="xs"
             variant="outline"
-            disabled={createRun.isPending}
+            disabled={resumeDisabled}
             onClick={() => launchFlowResume()}
           >
             <Play aria-hidden className="size-3" />
@@ -466,7 +488,7 @@ function ExpandedFlowBody({
             <Button
               size="xs"
               variant="ghost"
-              disabled={createRun.isPending}
+              disabled={resumeDisabled}
               onClick={() => launchFlowResume(["--fresh-retry"])}
             >
               <RotateCcw aria-hidden className="size-3" />
@@ -477,12 +499,77 @@ function ExpandedFlowBody({
             <Button
               size="xs"
               variant="ghost"
-              disabled={createRun.isPending}
+              disabled={resumeDisabled}
               onClick={() => launchFlowResume(["--mark-step-done"])}
             >
               <CheckCircle2 aria-hidden className="size-3" />
               Mark step done
             </Button>
+          )}
+          {hasNextStep && (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={resumeDisabled}
+              title={`Skip ${currentStepLabel} & resume from ${nextStepLabel}`}
+              onClick={() =>
+                launchFlowResume(
+                  ["--from-step", String(nextStepIdx)],
+                  `Skipped ${currentStepLabel}; resuming flow #${flow.id} from ${nextStepLabel}`,
+                )
+              }
+            >
+              <ChevronsRight aria-hidden className="size-3" />
+              Skip step &amp; continue
+            </Button>
+          )}
+          {steps.length > 0 && (
+            <Popover open={stepPickerOpen} onOpenChange={setStepPickerOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={resumeDisabled}
+                  title="Resume flow from a specific step"
+                >
+                  Resume from…
+                  <ChevronDown aria-hidden className="size-3" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-56 p-1">
+                <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+                  Resume from step
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  {steps.map((step, idx) => {
+                    const label = stepDisplayLabel(step, idx)
+                    const st = stepStatusAt(flow, idx, steps)
+                    return (
+                      <Button
+                        key={`${idx}-${label}`}
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={resumeDisabled}
+                        className="w-full justify-between font-normal"
+                        onClick={() => {
+                          setStepPickerOpen(false)
+                          launchFlowResume(
+                            ["--from-step", String(idx)],
+                            `Resuming flow #${flow.id} from step ${idx + 1} (${label})`,
+                          )
+                        }}
+                      >
+                        <span className="truncate font-mono text-[11px]">
+                          {idx + 1}. {label}
+                        </span>
+                        <span className="ml-2 shrink-0 text-[10px] text-muted-foreground">{st}</span>
+                      </Button>
+                    )
+                  })}
+                </div>
+              </PopoverContent>
+            </Popover>
           )}
         </>
       )}
@@ -647,6 +734,7 @@ function ActivityRow({
   expanded,
   onToggle,
   templateSteps,
+  hasActivePty,
   compact,
   allowFollowUp,
   showScopeTarget,
@@ -656,6 +744,7 @@ function ActivityRow({
   expanded: boolean
   onToggle: () => void
   templateSteps?: FlowStep[]
+  hasActivePty?: boolean
   compact?: boolean
   allowFollowUp?: boolean
   showScopeTarget: boolean
@@ -800,6 +889,7 @@ function ActivityRow({
               item={item}
               steps={steps}
               compact={compact}
+              hasActivePty={hasActivePty}
               onRunCreated={onRunCreated}
             />
           ) : (
@@ -847,7 +937,18 @@ export function ActivityList({
     limit,
   })
   const { data: tplData } = useFlowTemplates()
+  const { data: ptyData } = usePtySessions()
   const [expandedId, setExpandedId] = useState<string | null>(defaultExpandedId ?? null)
+
+  const activePtyFlowIds = useMemo(() => {
+    const ids = new Set<number>()
+    for (const s of ptyData?.sessions ?? []) {
+      if (s.state === "running" && s.flow_id != null && !s.orchestrator_uri) {
+        ids.add(s.flow_id)
+      }
+    }
+    return ids
+  }, [ptyData])
 
   const templateStepsByLabel = useMemo(() => {
     const map = new Map<string, FlowStep[]>()
@@ -896,6 +997,7 @@ export function ActivityList({
           templateSteps={
             item.kind === "flow" ? templateStepsByLabel.get(item.flow.template_label) : undefined
           }
+          hasActivePty={item.kind === "flow" ? activePtyFlowIds.has(item.flow.id) : false}
           compact={compact}
           allowFollowUp={allowFollowUp}
           showScopeTarget={showScopeTarget}

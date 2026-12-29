@@ -32,7 +32,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import type { FlowRow } from "@/lib/api"
+import type { FlowRow, FlowStep } from "@/lib/api"
 import { defaultExecutionMode, effectiveExecutionMode } from "@/lib/flowExecution"
 import { exactDateTime, relativeDate, copyToClipboard } from "@/lib/format"
 import { useActiveRepo } from "@/lib/activeRepo"
@@ -48,6 +48,11 @@ function StatusBadge({ status }: { status: string }) {
         ? "bg-red-500/15 text-red-700 dark:text-red-300"
         : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
   return <Badge className={tone}>{status}</Badge>
+}
+
+function stepDisplayLabel(step: FlowStep | undefined, fallbackIdx: number): string {
+  if (!step) return `step ${fallbackIdx}`
+  return step.kind === "action" && step.action_label ? step.action_label : step.kind
 }
 
 function StepIcon({ status }: { status: string }) {
@@ -319,11 +324,27 @@ export function Flows() {
       {detail ? (() => {
         const isHook = (k: string) => k === "pre_execution" || k === "post_execution"
         const stepResults = (detail.step_results ?? []).filter((r) => !isHook(r.kind))
+        const hasEffectiveSteps = Array.isArray(detail.effective_steps) && detail.effective_steps.length > 0
+        const detailSteps: FlowStep[] = hasEffectiveSteps
+          ? detail.effective_steps!
+          : stepResults.map((r) => ({ kind: r.kind }))
         const hookAttempts = (["pre_execution", "post_execution"] as const)
           .map((phase) => ({ phase, list: detail.step_attempts?.[phase] ?? [] }))
           .filter((h) => h.list.length > 0)
         const canRecover = detail.status === "paused" || detail.status === "failed"
         const isResumeSession = canRecover && detail.recovery?.mode === "resume_session"
+        const nextStepIdx = detail.current_step + 1
+        const hasNextStep = nextStepIdx < detailSteps.length
+        const currentStepLabel = stepDisplayLabel(detailSteps[detail.current_step], detail.current_step)
+        const nextStepLabel = hasNextStep ? stepDisplayLabel(detailSteps[nextStepIdx], nextStepIdx) : ""
+        const hasActivePty = Boolean(activePtyByFlow.get(detail.id))
+        const hasActiveStepRun = Object.values(detail.step_attempts ?? {}).some((list) =>
+          list.some((a) => a.state === "running"),
+        )
+        const resumeDisabled = resuming || detail.status === "running" || hasActivePty || hasActiveStepRun
+        const completedResults = stepResults.filter(
+          (r) => r.status === "ok" || r.status === "done" || r.status === "skipped",
+        )
         return (
         <ActionDialog
           title={`Flow #${detail.id} — ${detail.template_label}`}
@@ -368,7 +389,7 @@ export function Flows() {
                   <Button
                     size="sm"
                     onClick={() => void handleResume(undefined, { prompt: resumePrompt })}
-                    disabled={resuming}
+                    disabled={resumeDisabled}
                   >
                     {resuming ? "Resuming…" : "Resume session"}
                   </Button>
@@ -376,7 +397,7 @@ export function Flows() {
                     variant="outline"
                     size="sm"
                     onClick={() => void handleResume(undefined, { freshRetry: true })}
-                    disabled={resuming}
+                    disabled={resumeDisabled}
                   >
                     Fresh retry
                   </Button>
@@ -385,7 +406,7 @@ export function Flows() {
                 <Button
                   size="sm"
                   onClick={() => void handleResume()}
-                  disabled={resuming}
+                  disabled={resumeDisabled}
                   title={pausedCmd ? `Resume from step ${detail.current_step}: ${pausedCmd}` : "Resume from the failed/paused step"}
                 >
                   {resuming ? "Resuming…" : detail.status === "failed" ? "Retry step" : "Resume"}
@@ -396,21 +417,21 @@ export function Flows() {
                   variant="outline"
                   size="sm"
                   onClick={() => void handleResume(undefined, { markStepDone: true })}
-                  disabled={resuming}
+                  disabled={resumeDisabled}
                   title={`Mark step ${detail.current_step} done and continue`}
                 >
                   Mark step done &amp; continue
                 </Button>
               ) : null}
-              {detail.status === "paused" && detail.current_step + 1 < Math.max(detail.effective_steps?.length ?? 0, stepResults.length) ? (
+              {canRecover && hasNextStep ? (
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => void handleResume(detail.current_step + 1)}
-                  disabled={resuming}
-                  title={`Resume from step ${detail.current_step + 1}, preserving earlier step results`}
+                  onClick={() => void handleResume(nextStepIdx)}
+                  disabled={resumeDisabled}
+                  title={`Skip ${currentStepLabel} & resume from ${nextStepLabel}`}
                 >
-                  Resume from step {detail.current_step + 1}
+                  Skip step &amp; continue
                 </Button>
               ) : null}
               {detail.status === "paused" && pausedCmd ? (
@@ -439,19 +460,38 @@ export function Flows() {
             </p>
           ) : null}
           <ol className="grid gap-2">
-            {stepResults.map((r, i) => {
-              const stepRunId = detail.step_run_ids?.[String(i)] ?? r.run_id ?? undefined
+            {detailSteps.map((step, i) => {
+              const matchedResult = hasEffectiveSteps
+                ? detail.status === "done" || i < detail.current_step
+                  ? completedResults[i]
+                  : i === detail.current_step
+                    ? detail.status === "failed" || detail.status === "paused"
+                      ? [...stepResults].reverse().find((r) => r.kind === step.kind && r.status === detail.status)
+                      : undefined
+                    : undefined
+                : stepResults[i]
+              const stepStatus =
+                matchedResult?.status ??
+                (i < detail.current_step
+                  ? "ok"
+                  : i === detail.current_step
+                    ? detail.status === "done"
+                      ? "ok"
+                      : detail.status
+                    : "pending")
+              const label = stepDisplayLabel(step, i)
+              const stepRunId = detail.step_run_ids?.[String(i)] ?? matchedResult?.run_id ?? undefined
               const attempts = detail.step_attempts?.[String(i)] ?? []
               return (
               <li key={i} className="flex items-start gap-2 rounded-md border p-2 text-sm">
-                <StepIcon status={r.status} />
+                <StepIcon status={stepStatus} />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="font-mono text-[13px]">
-                      {i + 1}. {r.kind} — {r.status}
+                      {i + 1}. {label} — {stepStatus}
                       {(() => {
                         const effStep = detail.effective_steps?.[i]
-                        const mode = effStep ? effectiveExecutionMode(effStep) : defaultExecutionMode(r.kind)
+                        const mode = effStep ? effectiveExecutionMode(effStep) : defaultExecutionMode(step.kind)
                         return (
                           <span
                             title={mode === "parallel" ? "Ran concurrently across worktrees" : "Ran one worktree at a time"}
@@ -464,14 +504,27 @@ export function Flows() {
                         )
                       })()}
                     </p>
-                    {stepRunId ? (
-                      <Link
-                        to={`/runs/${encodeURIComponent(stepRunId)}`}
-                        className="font-mono text-xs text-primary underline-offset-2 hover:underline"
-                      >
-                        Run {stepRunId}
-                      </Link>
-                    ) : null}
+                    <div className="flex items-center gap-2">
+                      {canRecover ? (
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          disabled={resumeDisabled}
+                          onClick={() => void handleResume(i)}
+                          title={`Resume flow from step ${i + 1} (${label})`}
+                        >
+                          Resume here
+                        </Button>
+                      ) : null}
+                      {stepRunId ? (
+                        <Link
+                          to={`/runs/${encodeURIComponent(stepRunId)}`}
+                          className="font-mono text-xs text-primary underline-offset-2 hover:underline"
+                        >
+                          Run {stepRunId}
+                        </Link>
+                      ) : null}
+                    </div>
                   </div>
                   {attempts.length > 1 ? (
                     <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
@@ -497,16 +550,16 @@ export function Flows() {
                       ))}
                     </div>
                   ) : null}
-                  {r.detail ? (
-                    <p className="truncate text-muted-foreground" title={r.detail}>
-                      {r.detail}
+                  {matchedResult?.detail ? (
+                    <p className="truncate text-muted-foreground" title={matchedResult.detail}>
+                      {matchedResult.detail}
                     </p>
                   ) : null}
                 </div>
               </li>
               )
             })}
-            {stepResults.length === 0 ? (
+            {detailSteps.length === 0 ? (
               <li className="text-sm text-muted-foreground">No steps executed yet.</li>
             ) : null}
           </ol>

@@ -248,4 +248,124 @@ describe("Flows recovery dialog (#364)", () => {
     expect(screen.queryByRole("button", { name: /Open terminal/i })).not.toBeInTheDocument()
     mockPtySessions.current = []
   })
+
+  it("shows Skip step & continue and per-step Resume here on a failed flow with remaining steps (#432)", async () => {
+    mockFlowsData.current = [
+      {
+        id: 91,
+        template_label: "ship-prodtest",
+        worktree_ref: "k1",
+        repo_snapshot: { repo: "r" },
+        status: "failed",
+        current_step: 0,
+        effective_steps: [{ kind: "start" }, { kind: "prodtest_plan" }, { kind: "review" }],
+        step_results: [{ kind: "start", status: "failed", detail: "headless fail" }],
+        created_at: "2026-01-01T00:00:00Z",
+        modified_at: "2026-01-01T00:01:00Z",
+      },
+    ]
+
+    renderFlows()
+    fireEvent.click(screen.getByRole("button", { name: "#91" }))
+
+    expect(screen.queryByRole("button", { name: /Mark step done/i })).not.toBeInTheDocument()
+    const skipBtn = screen.getByRole("button", { name: "Skip step & continue" })
+    expect(skipBtn).toHaveAttribute("title", "Skip start & resume from prodtest_plan")
+    fireEvent.click(skipBtn)
+    await waitFor(() => {
+      expect(mockCreateRun).toHaveBeenCalledWith({
+        command: "flow",
+        args: ["run", "--resume", "91", "--from-step", "1"],
+        confirm: true,
+      })
+    })
+
+    // Reopen dialog and resume from arbitrary step (step index 2: review)
+    mockCreateRun.mockClear()
+    fireEvent.click(screen.getByRole("button", { name: "#91" }))
+    const resumeHereButtons = screen.getAllByRole("button", { name: "Resume here" })
+    expect(resumeHereButtons).toHaveLength(3)
+    fireEvent.click(resumeHereButtons[2]!)
+    await waitFor(() => {
+      expect(mockCreateRun).toHaveBeenCalledWith({
+        command: "flow",
+        args: ["run", "--resume", "91", "--from-step", "2"],
+        confirm: true,
+      })
+    })
+  })
+
+  it("hides Skip step & continue on the final step and disables resume buttons when a live PTY is active (#432)", () => {
+    mockFlowsData.current = [
+      {
+        id: 92,
+        template_label: "final-fail",
+        worktree_ref: "k1",
+        repo_snapshot: { repo: "r" },
+        status: "failed",
+        current_step: 1,
+        effective_steps: [{ kind: "start" }, { kind: "review" }],
+        step_results: [
+          { kind: "start", status: "ok", detail: "" },
+          { kind: "review", status: "failed", detail: "err" },
+        ],
+        created_at: "2026-01-01T00:00:00Z",
+        modified_at: "2026-01-01T00:01:00Z",
+      },
+      {
+        id: 93,
+        template_label: "busy-fail",
+        worktree_ref: "k2",
+        repo_snapshot: { repo: "r" },
+        status: "failed",
+        current_step: 0,
+        effective_steps: [{ kind: "start" }, { kind: "review" }],
+        step_results: [{ kind: "start", status: "failed", detail: "err" }],
+        created_at: "2026-01-01T00:00:00Z",
+        modified_at: "2026-01-01T00:01:00Z",
+      },
+    ]
+    mockPtySessions.current = [{ pty_id: "pty-93", state: "running", flow_id: 93 }]
+
+    renderFlows()
+    fireEvent.click(screen.getByRole("button", { name: "#92" }))
+    expect(screen.queryByRole("button", { name: "Skip step & continue" })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }))
+    fireEvent.click(screen.getByRole("button", { name: "#93" }))
+    expect(screen.getByRole("button", { name: "Skip step & continue" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Retry step" })).toBeDisabled()
+    for (const btn of screen.getAllByRole("button", { name: "Resume here" })) {
+      expect(btn).toBeDisabled()
+    }
+    mockPtySessions.current = []
+  })
+
+  it("does not bleed retried failed step_results onto pending subsequent steps in the detail dialog (#432)", () => {
+    mockFlowsData.current = [
+      {
+        id: 94,
+        template_label: "ship-prodtest",
+        worktree_ref: "k1",
+        repo_snapshot: { repo: "r" },
+        status: "failed",
+        current_step: 0,
+        effective_steps: [{ kind: "start" }, { kind: "prodtest_plan" }, { kind: "review" }],
+        step_results: [
+          { kind: "start", status: "failed", detail: "attempt 1 fail", run_id: "db-1" },
+          { kind: "start", status: "failed", detail: "attempt 2 fail", run_id: "db-2" },
+        ],
+        created_at: "2026-01-01T00:00:00Z",
+        modified_at: "2026-01-01T00:01:00Z",
+      },
+    ]
+
+    renderFlows()
+    fireEvent.click(screen.getByRole("button", { name: "#94" }))
+
+    expect(screen.getByText(/1\.\s*start\s*—\s*failed/)).toBeInTheDocument()
+    expect(screen.getByText(/2\.\s*prodtest_plan\s*—\s*pending/)).toBeInTheDocument()
+    expect(screen.getByText(/3\.\s*review\s*—\s*pending/)).toBeInTheDocument()
+    expect(screen.getAllByText("attempt 2 fail")).toHaveLength(1)
+  })
 })
