@@ -10,7 +10,7 @@ out of scope per the task: shell `completions`, `--quiet`, `-N/--no-runtime`.
 | `status` | Dashboard, Links → "Linked worktrees" table (GET /api/status, polled 15 s while visible) |
 | `status --refresh-pr` | Dashboard + Links → "Refresh PR" button (GET /api/status?refresh=true) |
 | `status --worktree` | "Worktree paths" switch on Dashboard + Links (adds worktree column / card line) |
-| `status --json` / `--csv` | Dashboard + Repos + Runs → JSON copy button and CSV download (client-side from the same data) |
+| `status --json` / `--csv` | CLI-only (Web UI CSV/JSON export buttons removed in #440) |
 | `status [ref]` detail (issue URL, PR, worktree, branch, base branch, create hint) | fetched per key inside the confirm dialog (GET /api/status?ref=) and shown in dialog detail rows |
 | `sync [ref]` | Dashboard row action → confirm dialog (server-side rebase by default) |
 | `sync -m/--merge` | Sync dialog option (local merge instead of remote rebase) |

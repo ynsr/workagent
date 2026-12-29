@@ -53,19 +53,17 @@ export function DashboardBulkMenu(props: DashboardBulkMenuProps) {
 
   const items: {
     key: string
-    icon: React.ReactNode
     label: string
     title?: string
     disabled?: boolean
     onClick: () => void
   }[] = [
-    { key: "adhoc", icon: null, label: props.adhocLabel, title: props.adhocTitle, onClick: () => run(props.onAdhoc) },
-    { key: "sync", icon: null, label: props.syncLabel, title: props.syncTitle, disabled: props.syncDisabled, onClick: () => run(props.onSync) },
-    { key: "review", icon: null, label: props.reviewLabel, title: props.reviewTitle, disabled: props.reviewDisabled, onClick: () => run(props.onReview) },
-    { key: "fix", icon: null, label: props.fixLabel, title: props.fixTitle, disabled: props.fixDisabled, onClick: () => run(props.onFix) },
+    { key: "adhoc", label: props.adhocLabel, title: props.adhocTitle, onClick: () => run(props.onAdhoc) },
+    { key: "sync", label: props.syncLabel, title: props.syncTitle, disabled: props.syncDisabled, onClick: () => run(props.onSync) },
+    { key: "review", label: props.reviewLabel, title: props.reviewTitle, disabled: props.reviewDisabled, onClick: () => run(props.onReview) },
+    { key: "fix", label: props.fixLabel, title: props.fixTitle, disabled: props.fixDisabled, onClick: () => run(props.onFix) },
     {
       key: "cleanup",
-      icon: null,
       label: props.cleanupLabel,
       title: props.cleanupTitle,
       disabled: props.cleanupDisabled,
@@ -91,7 +89,6 @@ export function DashboardBulkMenu(props: DashboardBulkMenuProps) {
             title={item.title}
             className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {item.icon}
             <span className="min-w-0 flex-1 truncate">{item.label}</span>
           </Pressable>
         ))}
