@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { useListHotkeys } from "@/hooks/useHotkeys"
-import { ChevronDown, ChevronRight, Copy, Download, MessageSquare, Plus } from "@/components/ui/icon"
+import { ChevronDown, ChevronRight, MessageSquare, Plus } from "@/components/ui/icon"
 import { LaunchDrawer } from "@/components/LaunchDrawer"
 import { MessageLaunch } from "@/pages/MessageLaunch"
 import { Badge } from "@/components/ui/badge"
@@ -27,7 +27,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { copyToClipboard, downloadText, relativeDate, toCsv } from "@/lib/format"
+import { relativeDate } from "@/lib/format"
 import { useActiveRepo } from "@/lib/activeRepo"
 import { useCreateRun, useMessages, useRepos } from "@/lib/queries"
 import { useConfirm } from "@/lib/confirm"
@@ -100,26 +100,6 @@ export function Messages({ initialLaunchOpen = false }: { initialLaunchOpen?: bo
   const senders = useMemo(() => [...new Set(rows.map((r) => r.sender_username).filter(Boolean))].sort(), [rows])
   const groups = useMemo(() => groupByThread(visible), [visible])
 
-  async function handleExportJson() {
-    try {
-      await copyToClipboard(JSON.stringify(visible, null, 2))
-      toast.success("Message list JSON copied")
-    } catch (err) {
-      toast.error(errorText(err))
-    }
-  }
-
-  function handleDownloadCsv() {
-    downloadText(
-      "workagent-messages.csv",
-      toCsv(
-        ["id", "message_id", "thread_id", "app", "sender", "repos", "related_repos", "worktrees", "added_at"],
-        visible.map((m) => [String(m.id), m.message_id, m.thread_id, m.app_name, m.sender_username, (m.repos ?? []).join(" "), (m.related_repos ?? []).join(" "), (m.worktrees ?? []).join(" "), m.added_at]),
-      ),
-      "text/csv",
-    )
-  }
-
   async function handleDelete(row: MessageRow) {
     const ok = await confirm({ title: `Delete message ${row.message_id}?`, confirmLabel: "Delete" })
     if (!ok) return
@@ -147,12 +127,6 @@ export function Messages({ initialLaunchOpen = false }: { initialLaunchOpen?: bo
             </Button>
             <Button variant="outline" size="sm" onClick={() => setRegisterOpen(true)}>
               <Plus aria-hidden /> Register
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => void handleExportJson()}>
-              <Copy aria-hidden /> JSON
-            </Button>
-            <Button variant="outline" size="sm" onClick={handleDownloadCsv}>
-              <Download aria-hidden /> CSV
             </Button>
           </>
         }

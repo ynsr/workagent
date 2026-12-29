@@ -42,7 +42,6 @@ import { CheckRow } from "@/components/FieldHelp"
 import { Switch } from "@/components/ui/switch"
 import { ApiError, api, type Repo, type WorktreeMap } from "@/lib/api"
 import { useConfirm } from "@/lib/confirm"
-import { copyToClipboard, downloadText, toCsv } from "@/lib/format"
 import { queryKeys, useCreateRun, useFlows, useInfo, useRepos, useStatusAll, useStatusDeleted, useStatusInactive, useStopTerminal } from "@/lib/queries"
 import { useActiveRepo } from "@/lib/activeRepo"
 import { repoKeyForItem } from "@/lib/useRepoTabs"
@@ -53,40 +52,6 @@ import {
   setDashboardView as persistDashboardView,
   setShowWorktree as persistShowWorktree,
 } from "@/lib/settings"
-
-const CSV_HEADERS = [
-  "key",
-  "issue",
-  "repo",
-  "branch",
-  "worktree",
-  "commits",
-  "pr",
-  "pr_url",
-  "pr_state",
-  "reviews",
-  "reviews_unresolved",
-  "reviews_resolved",
-]
-
-function worktreeRows(worktrees: WorktreeMap): string[][] {
-  return Object.entries(worktrees).map(([key, e]) => [
-    key,
-    e.issue ?? "",
-    e.repo ?? "",
-    e.branch ?? "",
-    e.worktree ?? "",
-    e.commits_detail
-      ? `${e.commits_detail.behind}|${e.commits_detail.ahead}`
-      : e.commits ?? "",
-    e.pr ?? "",
-    e.pr_detail?.url ?? "",
-    e.pr_detail?.state ?? "",
-    e.reviews ?? "",
-    String(e.reviews_detail?.unresolved ?? ""),
-    String(e.reviews_detail?.resolved ?? ""),
-  ])
-}
 
 function filterWorktreesByRepo(
   map: WorktreeMap | undefined,
@@ -898,24 +863,6 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     }
   }
 
-  async function handleCopyJson() {
-    if (!worktrees) return
-    try {
-      await copyToClipboard(JSON.stringify(scopedWorktrees, null, 2))
-      toast.success("Status JSON copied")
-    } catch (err) {
-      toast.error(errorText(err))
-    }
-  }
-
-  function handleDownloadCsv() {
-    if (!worktrees) return
-    downloadText(
-      "workagent-status.csv",
-      toCsv(CSV_HEADERS, worktreeRows(scopedWorktrees)),
-      "text/csv",
-    )
-  }
   const stopTerminal = useStopTerminal()
   // Row Sync/Review go to Launch, which renders the flow prefilled with this
   // worktree key (exact query contract Launch reads back).
@@ -1019,8 +966,6 @@ export function Dashboard({ initialLaunchOpen = false }: { initialLaunchOpen?: b
                     : "Clean every merged/closed linked worktree"
               }
               onCleanup={() => void handleCleanupMerged()}
-              onCopyJson={() => void handleCopyJson()}
-              onDownloadCsv={handleDownloadCsv}
             />
             <span title={scopeKeys.length > 0 ? `Close issues for ${scopeKeys.length} selected worktrees (active + deleted) contained in the release branch` : repoFilter ? `Close released issues in ${repoFilter}` : "Close every released linked issue"}>
               <Button variant="outline" size="sm" onClick={handleCloseReleased}>

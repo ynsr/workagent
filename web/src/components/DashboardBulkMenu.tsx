@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ChevronDown, Copy, Download } from "@/components/ui/icon"
+import { ChevronDown } from "@/components/ui/icon"
 import { Button } from "@/components/ui/button"
 import { Pressable } from "@/components/ui/pressable"
 import {
@@ -9,8 +9,8 @@ import {
 } from "@/components/ui/popover"
 
 /**
- * Dashboard top-bar dropdown: the seven bulk/export buttons (Adhoc,
- * Sync, Review, Fix PR comments, Cleanup merged, JSON, CSV) in one
+ * Dashboard top-bar dropdown: the five bulk buttons (Adhoc,
+ * Sync, Review, Fix PR comments, Cleanup merged) in one
  * menu. Labels stay selection- and repo-scope-aware ("Sync (2)" /
  * "Sync <repo> (2)" / "Sync"); Sync/Review/Fix are disabled until rows
  * are selected or a repo filter is active. Handlers are owned by the
@@ -41,8 +41,6 @@ export interface DashboardBulkMenuProps {
   cleanupDisabled?: boolean
   cleanupTitle?: string
   onCleanup: () => void
-  onCopyJson: () => void
-  onDownloadCsv: () => void
 }
 
 export function DashboardBulkMenu(props: DashboardBulkMenuProps) {
@@ -73,8 +71,6 @@ export function DashboardBulkMenu(props: DashboardBulkMenuProps) {
       disabled: props.cleanupDisabled,
       onClick: () => run(props.onCleanup),
     },
-    { key: "json", icon: <Copy aria-hidden className="size-4 shrink-0" />, label: "Copy JSON", onClick: () => run(props.onCopyJson) },
-    { key: "csv", icon: <Download aria-hidden className="size-4 shrink-0" />, label: "Download CSV", onClick: () => run(props.onDownloadCsv) },
   ]
 
   return (

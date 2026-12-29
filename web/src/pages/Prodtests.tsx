@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { useListHotkeys } from "@/hooks/useHotkeys"
-import { Copy, Download, FileText, FlaskConical } from "@/components/ui/icon"
+import { Copy, FileText, FlaskConical } from "@/components/ui/icon"
 import { ArtifactList } from "@/components/ArtifactList"
 import { ArtifactReaderDialog } from "@/components/ArtifactReaderDialog"
 import { LaunchDrawer } from "@/components/LaunchDrawer"
@@ -28,7 +28,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { copyToClipboard, downloadText, relativeDate, toCsv } from "@/lib/format"
+import { copyToClipboard, relativeDate } from "@/lib/format"
 import { useActiveRepo } from "@/lib/activeRepo"
 import { repoKeyForItem } from "@/lib/useRepoTabs"
 import { useCreateRun, useProdtestReleaseDetail, useProdtestReleases, useProdtests, useRepos } from "@/lib/queries"
@@ -160,33 +160,6 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
     setParams(issue ? { issue } : {}, { replace: true })
   }
 
-  function handleExportJson() {
-    copyToClipboard(JSON.stringify(visible, null, 2))
-      .then(() => toast.success("Prodtest list JSON copied"))
-      .catch((err) => toast.error(errorText(err)))
-  }
-
-  function handleDownloadCsv() {
-    downloadText(
-      "workagent-prodtests.csv",
-      toCsv(
-        ["issue", "status", "plan", "revision", "risk", "release", "last_run", "worktree_ref", "updated_at"],
-        visible.map((r) => [
-          r.issue_key,
-          r.status,
-          r.plan_path ?? "",
-          String(r.plan_revision ?? ""),
-          r.plan_risk ?? "",
-          r.release_sha ?? "",
-          r.last_run_id ?? "",
-          r.worktree_ref ?? "",
-          r.updated_at ?? "",
-        ]),
-      ),
-      "text/csv",
-    )
-  }
-
   async function handleDelete(issue: string) {
     const ok = await confirm({
       action: "prodtest",
@@ -261,12 +234,6 @@ export function Prodtests({ initialLaunchOpen = false }: { initialLaunchOpen?: b
         title="Prodtests"
         actions={
           <>
-            <Button variant="outline" size="sm" onClick={handleExportJson}>
-              <Copy aria-hidden /> JSON
-            </Button>
-            <Button variant="outline" size="sm" onClick={handleDownloadCsv}>
-              <Download aria-hidden /> CSV
-            </Button>
             <Button
               variant="outline"
               size="sm"

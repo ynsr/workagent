@@ -581,8 +581,6 @@ export function StatusTable({
                                 onSave={() => undefined}
                                 onClose={() => setExpanded(null)}
                                 onOpenWorktree={actions.onOpenWorktree}
-                                onOpenRun={actions.onOpenRun}
-                                onOpenFlows={actions.onOpenFlows}
                                 onAdhoc={actions.onAdhoc}
                                 onCleanup={actions.onCleanup}
                                 rowActions={
@@ -733,8 +731,6 @@ export function StatusTable({
                           onSave={() => undefined}
                           onClose={() => setExpanded(null)}
                           onOpenWorktree={actions.onOpenWorktree}
-                          onOpenRun={actions.onOpenRun}
-                          onOpenFlows={actions.onOpenFlows}
                           onAdhoc={actions.onAdhoc}
                           onCleanup={actions.onCleanup}
                           rowActions={

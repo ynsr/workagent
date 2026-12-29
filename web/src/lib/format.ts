@@ -142,28 +142,7 @@ export async function copyToClipboard(text: string): Promise<void> {
   await navigator.clipboard.writeText(text)
 }
 
-function csvCell(value: string): string {
-  if (/[",\n]/.test(value)) return `"${value.replaceAll('"', '""')}"`
-  return value
-}
-
-export function toCsv(headers: string[], rows: string[][]): string {
-  const head = headers.map(csvCell).join(",")
-  const body = rows.map((r) => r.map((c) => csvCell(c ?? "")).join(","))
-  return [head, ...body].join("\n")
-}
-
 export function safeHttpUrl(raw?: string | null): string | null {
   const s = (raw ?? "").trim()
   return s.startsWith("http://") || s.startsWith("https://") ? s : null
-}
-
-export function downloadText(filename: string, text: string, mime = "text/plain"): void {
-  const blob = new Blob([text], { type: `${mime};charset=utf-8` })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement("a")
-  a.href = url
-  a.download = filename
-  a.click()
-  URL.revokeObjectURL(url)
 }

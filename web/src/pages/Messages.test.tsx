@@ -66,5 +66,7 @@ describe("Messages launch drawer", () => {
 
     await user.click(screen.getByRole("button", { name: "Run on Message" }))
     expect(screen.getByRole("dialog", { name: "Run on Message" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^JSON$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^CSV$/i })).not.toBeInTheDocument()
   })
 })

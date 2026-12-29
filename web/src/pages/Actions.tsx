@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { toast } from "sonner"
-import { Copy, Download, Lock, Pencil, Play, Trash2, Zap } from "@/components/ui/icon"
+import { Lock, Pencil, Play, Trash2, Zap } from "@/components/ui/icon"
 import { ActionIcon } from "@/components/ActionIcon"
 import { ActionFormCard } from "@/components/ActionForm"
 import { LibraryRepoScopeBar } from "@/components/LibraryRepoScopeBar"
@@ -35,7 +35,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { useConfirm } from "@/lib/confirm"
 import { getVerbose } from "@/lib/settings"
-import { copyToClipboard, downloadText, exactDateTime, relativeDate, toCsv } from "@/lib/format"
+import { exactDateTime, relativeDate } from "@/lib/format"
 import { useActiveRepo } from "@/lib/activeRepo"
 import { extractActionRepos, filterByLibraryRepoScope } from "@/lib/libraryRepoScope"
 import { useActions, useCreateRun, useFlowTemplates } from "@/lib/queries"
@@ -146,41 +146,9 @@ export function Actions() {
     }
   }
 
-  async function handleCopyJson() {
-    try {
-      await copyToClipboard(JSON.stringify(actions, null, 2))
-      toast.success("Action list JSON copied")
-    } catch (err) {
-      toast.error(errorText(err))
-    }
-  }
-
-  function handleDownloadCsv() {
-    downloadText(
-      "workagent-actions.csv",
-      toCsv(
-        ["label", "name", "icon", "mode"],
-        actions.map((a) => [a.label, a.name, a.icon, actionRunModeOf(a)]),
-      ),
-      "text/csv",
-    )
-  }
-
   return (
     <div>
-      <PageHeader
-        title="Actions"
-        actions={
-          <>
-            <Button variant="outline" size="sm" onClick={handleCopyJson}>
-              <Copy aria-hidden /> JSON
-            </Button>
-            <Button variant="outline" size="sm" onClick={handleDownloadCsv}>
-              <Download aria-hidden /> CSV
-            </Button>
-          </>
-        }
-      />
+      <PageHeader title="Actions" />
 
       <LibraryRepoScopeBar
         activeRepo={activeRepo}

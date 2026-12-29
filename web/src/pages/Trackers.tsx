@@ -3,7 +3,7 @@ import { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { Copy, Download, Pencil, Plus, Tags, Trash2 } from "@/components/ui/icon"
+import { Pencil, Plus, Tags, Trash2 } from "@/components/ui/icon"
 import { CopyCell } from "@/components/CopyCell"
 import { PageHeader } from "@/components/PageHeader"
 import {
@@ -36,7 +36,6 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { useConfirm } from "@/lib/confirm"
 import { getVerbose } from "@/lib/settings"
-import { copyToClipboard, downloadText, toCsv } from "@/lib/format"
 import { useCreateRun, useTrackerDomains, useTrackers, queryKeys } from "@/lib/queries"
 import { api } from "@/lib/api"
 import type { TrackerRow } from "@/lib/api"
@@ -204,42 +203,9 @@ export function Trackers() {
     setEnabled(row.is_enabled !== 0 && row.is_enabled !== false)
   }
 
-  async function handleCopyJson() {
-    if (!trackers) return
-    try {
-      await copyToClipboard(JSON.stringify(trackers, null, 2))
-      toast.success("Tracker list JSON copied")
-    } catch (err) {
-      toast.error(errorText(err))
-    }
-  }
-
-  function handleDownloadCsv() {
-    downloadText(
-      "workagent-trackers.csv",
-      toCsv(
-        ["key", "vendor", "remote_url", "repos"],
-        trackers.map((t) => [t.key, t.vendor, t.remote_url, String(t.repos)]),
-      ),
-      "text/csv",
-    )
-  }
-
   return (
     <div>
-      <PageHeader
-        title="Trackers"
-        actions={
-          <>
-            <Button variant="outline" size="sm" onClick={handleCopyJson}>
-              <Copy aria-hidden /> JSON
-            </Button>
-            <Button variant="outline" size="sm" onClick={handleDownloadCsv}>
-              <Download aria-hidden /> CSV
-            </Button>
-          </>
-        }
-      />
+      <PageHeader title="Trackers" />
 
       <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
         <Card className="order-2 lg:order-1">

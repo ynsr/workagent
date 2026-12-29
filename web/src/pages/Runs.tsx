@@ -2,10 +2,10 @@ import { useMemo } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { useListHotkeys } from "@/hooks/useHotkeys"
 import { toast } from "sonner"
-import { Copy, SquareTerminal, XCircle } from "@/components/ui/icon"
+import { SquareTerminal, XCircle } from "@/components/ui/icon"
 import { PageHeader } from "@/components/PageHeader"
 import { RunsTable, type RunsTableRow } from "@/components/RunsTable"
-import { RunResumeActions, useCopyFeedback } from "@/components/RunActions"
+import { RunResumeActions } from "@/components/RunActions"
 import { SearchableSelect } from "@/components/SearchableSelect"
 import {
   EmptyState,
@@ -311,22 +311,9 @@ export function Runs() {
     setParams(p, { replace: true })
   }
 
-  const { copied, copy } = useCopyFeedback()
-  async function handleCopyJson() {
-    if (!runs) return
-    await copy(JSON.stringify(runs, null, 2), "Runs JSON copied")
-  }
-
   return (
     <div>
-      <PageHeader
-        title="Runs"
-        actions={
-          <Button variant="outline" size="sm" onClick={handleCopyJson}>
-            <Copy aria-hidden /> {copied ? "Copied" : "JSON"}
-          </Button>
-        }
-      />
+      <PageHeader title="Runs" />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div role="tablist" aria-label="Filter by state" className="flex flex-wrap gap-1.5">
