@@ -757,3 +757,60 @@ def test_install_release_sh_failure_aborts_before_install_sh(tmp_path: Path):
     rec = next(r for r in rows if r.get("command") == "install")
     assert rec["state"] == "failed"
     assert rec["exit_code"] == 1
+
+
+def test_install_pulls_newly_added_release_sh_and_updates_run_metadata(tmp_path: Path):
+    """A release.sh newly pulled from origin runs on the same install and updates run metadata even on failure."""
+    repo, origin = _init_repo_with_origin(tmp_path, "tool-pulled-rel", executable_install=True)
+    log_file = tmp_path / "pulled.log"
+    inst = repo / "install.sh"
+    inst.write_text(f"#!/usr/bin/env bash\necho install >> {log_file}\n", encoding="utf-8")
+    inst.chmod(0o755)
+    _git(repo, "add", "install.sh")
+    _git(repo, "commit", "-m", "log install")
+    _git(repo, "push", "origin", "main")
+
+    # Register repo BEFORE release.sh exists on origin/main
+    repos.register_repo("tool-pulled-rel", repo, tracker_key="github:ynsr/tool-pulled-rel")
+    assert "release" not in store.load_repos()["tool-pulled-rel"]["commands"]
+
+    # Push a new executable release.sh from a second clone
+    other = tmp_path / "other-clone"
+    subprocess.run(["git", "clone", str(origin), str(other)], check=True, capture_output=True)
+    _git(other, "config", "user.email", "test@example.com")
+    _git(other, "config", "user.name", "Test User")
+    rel = other / "release.sh"
+    rel.write_text(f"#!/usr/bin/env bash\necho pulled-release >> {log_file}\n", encoding="utf-8")
+    rel.chmod(0o755)
+    _git(other, "add", "release.sh")
+    _git(other, "commit", "-m", "add release.sh upstream")
+    _git(other, "push", "origin", "main")
+
+    # Running install without --no-pull pulls release.sh and runs it before install.sh
+    res = runner.invoke(cli.app, ["install", "tool-pulled-rel", "--yes", "--json"])
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["pulled"] is True
+    assert data["release_command"] == "./release.sh"
+    assert data["release_ran"] is True
+    assert log_file.read_text(encoding="utf-8").splitlines() == ["pulled-release", "install"]
+
+    # Now test a newly pulled failing release.sh updates run metadata before aborting
+    repo2, origin2 = _init_repo_with_origin(tmp_path, "tool-pulled-fail", executable_install=True)
+    repos.register_repo("tool-pulled-fail", repo2, tracker_key="github:ynsr/tool-pulled-fail")
+    other2 = tmp_path / "other-clone-fail"
+    subprocess.run(["git", "clone", str(origin2), str(other2)], check=True, capture_output=True)
+    _git(other2, "config", "user.email", "test@example.com")
+    _git(other2, "config", "user.name", "Test User")
+    rel2 = other2 / "release.sh"
+    rel2.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+    rel2.chmod(0o755)
+    _git(other2, "add", "release.sh")
+    _git(other2, "commit", "-m", "add failing release.sh upstream")
+    _git(other2, "push", "origin", "main")
+
+    res2 = runner.invoke(cli.app, ["install", "tool-pulled-fail", "--yes", "--json"])
+    assert res2.exit_code == 1
+    rows = store_sqlite.list_runs(store_sqlite.db_path(), limit=10)
+    failed_rec = next(r for r in rows if r.get("command") == "install" and r.get("state") == "failed")
+    assert (failed_rec.get("metadata") or {}).get("release_command") == "./release.sh"

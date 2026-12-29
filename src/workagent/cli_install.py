@@ -1,9 +1,11 @@
 """Per-repo local install command (`workagent install <repo>`).
 
-Pulls the repo's default branch (--ff-only) and runs `repos.commands["install"]`
-in the repo root under `SequentialStepLock`, with env.sh sourcing, timeout
-enforcement, `runs` table persistence, and deferred `workagent service restart`
-support for self-reinstalling `workagent` cleanly from inside `workagent serve`.
+Pulls the repo's default branch (--ff-only), runs optional
+`repos.commands["release"]` (or executable `./release.sh` fallback, unless
+`--no-release`), and runs `repos.commands["install"]` in the repo root under
+`SequentialStepLock`, with env.sh sourcing, timeout enforcement, `runs` table
+persistence, and deferred `workagent service restart` support for
+self-reinstalling `workagent` cleanly from inside `workagent serve`.
 """
 from __future__ import annotations
 
@@ -269,6 +271,13 @@ def run_install(
                 eprint(f"pulling {repo_name} ({branch})…")
                 pull_result = _rrel.pull_repo(repo_name)
             release_cmd = _resolve_release_command(info, repo_path, no_release)
+            resolved_rel = release_cmd or None
+            if rid and resolved_rel != initial_meta.get("release_command"):
+                initial_meta["release_command"] = resolved_rel
+                try:
+                    _sq.set_run_metadata(db, rid, initial_meta)
+                except Exception:
+                    pass
             release_ran = False
             if release_cmd:
                 eprint(f"running release for {repo_name} ({release_cmd})…")

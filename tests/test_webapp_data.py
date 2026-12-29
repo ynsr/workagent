@@ -660,6 +660,12 @@ def test_repos_detect_endpoint(client, tmp_path):
         "install": None,
         "release": None,
     }
+    rel = tmp_path / "release.sh"
+    rel.write_text("#!/usr/bin/env bash\nexit 0\n")
+    rel.chmod(0o755)
+    r2 = client.get("/api/repos/detect", params={"path": str(tmp_path)})
+    assert r2.status_code == 200
+    assert r2.json()["release"] == "./release.sh"
 
 
 def test_repos_detect_unknown_path_is_null(client):

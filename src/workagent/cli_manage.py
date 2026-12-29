@@ -42,7 +42,7 @@ def repo_add(
     release_branch: Optional[str] = typer.Option(None, "--release-branch", help="Release branch (default: auto-detect master on Jibit repos, else none)."),
     pre_release: Optional[str] = typer.Option(None, "--pre-release", help="Pre-release gate command (default: auto-detect from project type; empty string clears)."),
     install_cmd: Optional[str] = typer.Option(None, "--install-cmd", help="Local install command (default: auto-detect ./install.sh if executable; empty string clears)."),
-    release_cmd: Optional[str] = typer.Option(None, "--release-cmd", help="Local release script run before install (default: auto-detect ./release.sh if executable; empty string clears)."),
+    release_cmd: Optional[str] = typer.Option(None, "--release-cmd", help="Local release script run before install (default: auto-detect ./release.sh if executable; empty string clears override and reverts to ./release.sh fallback — use --no-release to skip)."),
     json_output: bool = typer.Option(False, "--json", help="Output as JSON (stdout; logs go to stderr)."),
 ) -> None:
     """Register an offline repo.
@@ -119,7 +119,7 @@ def repo_update(
     release_branch: Optional[str] = typer.Option(None, "--release-branch", help="Release branch (empty string clears release support)."),
     pre_release: Optional[str] = typer.Option(None, "--pre-release", help="Pre-release gate command (empty string clears)."),
     install_cmd: Optional[str] = typer.Option(None, "--install-cmd", help="Local install command (empty string clears)."),
-    release_cmd: Optional[str] = typer.Option(None, "--release-cmd", help="Local release script run before install (empty string clears)."),
+    release_cmd: Optional[str] = typer.Option(None, "--release-cmd", help="Local release script run before install (empty string clears override and reverts to ./release.sh fallback — use --no-release to skip)."),
     overlay_buttons: Optional[str] = typer.Option(None, "--overlay-buttons", help="StatusTable overlay visibility: comma list of button ids, `-id` hides (e.g. 'sync,review,-adhoc'; flow:<label>/action:<label> for dedicated buttons; empty string resets to all visible)."),
     auto_fix_ci: Optional[bool] = typer.Option(None, "--auto-fix-ci/--no-auto-fix-ci", help="Opt-in background watcher to auto-fix failing PR CI checks."),
     auto_fix_reviews: Optional[bool] = typer.Option(None, "--auto-fix-reviews/--no-auto-fix-reviews", help="Opt-in background watcher to auto-fix unresolved PR review comments."),
