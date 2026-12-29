@@ -213,8 +213,14 @@ def _sync_one(key: str, entry: dict, merge: bool,
         return result
     dirty = sync_mod.dirty_files(Path(wt))
     if dirty:
-        hint = (" — a merge is in progress; resolve conflicts, commit the "
-                "merge, and push") if sync_mod.merge_in_progress(Path(wt)) else ""
+        if sync_mod.merge_in_progress(Path(wt)):
+            hint = (" — a merge is in progress; resolve conflicts, commit the "
+                    "merge, and push")
+        elif sync_mod.rebase_in_progress(Path(wt)):
+            hint = (" — a rebase is in progress; resolve conflicts, continue "
+                    "or abort the rebase, and push")
+        else:
+            hint = ""
         _fail(f"{key}: worktree has uncommitted changes: {', '.join(dirty)}"
               f"{hint}", EXIT_GENERAL)
     cells = _cli._status_cells(key, entry, refresh_pr=False)
@@ -232,7 +238,7 @@ def _sync_one(key: str, entry: dict, merge: bool,
                                 session_file=session_file, extra_prompt=extra_prompt,
                                 env_file=env_file, acp=acp, run_mode=run_mode,
                                 model=model, effort=effort, merge=merge)
-        if out.get("result") in ("merged", "up-to-date"):
+        if out.get("result") in ("merged", "rebased", "up-to-date"):
             _record_no_harness_run(key, out)
         return out
     # Remote rebase (default): host rebases the branch on its base.
@@ -256,7 +262,7 @@ def _sync_one(key: str, entry: dict, merge: bool,
                                 session_file=session_file, extra_prompt=extra_prompt,
                                 env_file=env_file, acp=acp, run_mode=run_mode,
                                 model=model, effort=effort, merge=merge)
-        if out.get("result") in ("merged", "up-to-date"):
+        if out.get("result") in ("merged", "rebased", "up-to-date"):
             _record_no_harness_run(key, out)
         return out
     result["result"] = "rebased"
@@ -278,7 +284,9 @@ def _sync_local_merge(key: str, wt: str, branch: str, db: str, result: dict,
                       model: "str | None" = None, effort: "str | None" = None,
                       merge: bool = True) -> dict:
     """Local sync flow shared by --merge, no-PR fallback, and rebase
-    failure fallback (runs AI rebase directly when merge=False)."""
+    failure fallback (when merge=False, tries local_rebase with
+    deterministic CHANGELOG.md auto-resolution before escalating to
+    the AI rebase harness)."""
     from . import cli as _cli  # shim: tests patch cli._run_harness/_guard_harness
     if harness is None and use_harness is not None:
         harness = store.default_harness() if use_harness is True else (str(use_harness) if use_harness else None)
@@ -288,12 +296,41 @@ def _sync_local_merge(key: str, wt: str, branch: str, db: str, result: dict,
         result["strategy"] = "local-rebase"
         if dry_run:
             result["result"] = "would-rebase"
-            eprint(f"{key}: would rebase {branch} onto origin/{db} via harness in {wt}")
+            eprint(f"{key}: would rebase {branch} onto origin/{db} in {wt}")
             return result
-        return _handle_merge_conflict(key, wt, branch, db, result,
-                                      harness, yes, json_output,
-                                      session_file, None, extra_prompt,
-                                      env_file, None, acp, run_mode, model, effort, merge=False)
+        try:
+            pulled = sync_mod.sync_remote_branch_for_rebase(Path(wt), branch)
+            if pulled == "fast-forward":
+                eprint(f"{key}: pulled origin/{branch} ({pulled})")
+                result["pulled"] = pulled
+            out = sync_mod.local_rebase(Path(wt), db)
+        except HarnessError as e:
+            eprint(f"{key}: local rebase failed ({e}) — escalating to harness")
+            return _handle_merge_conflict(key, wt, branch, db, result,
+                                          harness, yes, json_output,
+                                          session_file, None, extra_prompt,
+                                          env_file, None, acp, run_mode, model, effort, merge=False)
+        if out["status"] == "conflict":
+            eprint(f"{key}: rebase conflicts in: {', '.join(out['conflicts'])}")
+            return _handle_merge_conflict(key, wt, branch, db, result,
+                                          harness, yes, json_output,
+                                          session_file, out["conflicts"], extra_prompt,
+                                          env_file, None, acp, run_mode, model, effort, merge=False)
+        if out["status"] == "up-to-date":
+            result["result"] = "up-to-date"
+            eprint(f"{key}: already up to date")
+            return result
+        result["result"] = "rebased"
+        if out.get("changelog_auto_resolved"):
+            result["changelog_auto_resolved"] = out["changelog_auto_resolved"]
+            eprint(f"{key}: rebased {branch} onto {db} "
+                   f"(auto-resolved CHANGELOG.md Unreleased conflict)")
+        else:
+            eprint(f"{key}: rebased {branch} onto {db}")
+        sync_mod.push_force_with_lease(Path(wt), branch)
+        eprint(f"{key}: pushed {branch} (--force-with-lease)")
+        result["pushed"] = True
+        return result
     result["strategy"] = "local-merge"
     if dry_run:
         result["result"] = "would-merge"
