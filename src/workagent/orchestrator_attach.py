@@ -1,6 +1,7 @@
 """Owner-aware orchestrator resolution, triage prompt building, and attach service."""
 from __future__ import annotations
 
+import inspect
 import json
 import sqlite3
 import threading
@@ -710,13 +711,25 @@ def initiate_and_attach_orchestrator(
         scope = f"{otype}-{oid}"
 
         fn = mint_fn or notify_service.mint_orchestrator_uri
-        raw_uri = fn(
-            eff_harness,
-            scope=scope,
-            bootstrap_prompt=triage_prompt,
-            repo_entries=repo_entries,
-            workspace=workspace,
-        )
+        mint_kwargs: dict[str, Any] = {
+            "scope": scope,
+            "bootstrap_prompt": triage_prompt,
+            "repo_entries": repo_entries,
+            "workspace": workspace,
+        }
+        try:
+            if "raise_on_error" in inspect.signature(fn).parameters:
+                mint_kwargs["raise_on_error"] = True
+        except (TypeError, ValueError):
+            pass
+        try:
+            raw_uri = fn(eff_harness, **mint_kwargs)
+        except notify_service.OrchestratorMintError as exc:
+            raise OrchestratorAttachError(
+                "mint_failed",
+                f"failed to initiate {eff_harness} orchestrator for {otype} {oid}: {exc}",
+                502,
+            ) from exc
         if not raw_uri or not str(raw_uri).strip():
             raise OrchestratorAttachError(
                 "mint_failed",
