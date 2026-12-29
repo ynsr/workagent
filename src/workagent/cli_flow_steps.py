@@ -520,7 +520,7 @@ def run_release_step(repo_snapshot: dict, config: dict, json_output: bool,
     from . import release_lock as _lock
     from . import release_util as _util
     from .errors import HarnessError as _HE
-    raw_repo = str((repo_snapshot or {}).get("repo", "") or "")
+    raw_repo = str((repo_snapshot or {}).get("repo", "") or "").strip()
     if not raw_repo:
         raise _HE("flow has no repo snapshot — cannot release", exit_code=2)
     repo, _ = resolve_registered_repo(raw_repo)
@@ -548,7 +548,7 @@ def run_prodtest_run_step(repo_snapshot: dict, config: dict, json_output: bool,
                           spawn, manual) -> dict:
     """Repo-scoped post-release prodtest_run step (runs once after release)."""
     from .errors import HarnessError as _HE
-    raw_repo = str((repo_snapshot or {}).get("repo", "") or "")
+    raw_repo = str((repo_snapshot or {}).get("repo", "") or "").strip()
     if not raw_repo:
         raise _HE("flow has no repo snapshot — cannot run prodtests", exit_code=2)
     repo, _ = resolve_registered_repo(raw_repo)
@@ -603,7 +603,7 @@ def run_rollback_step(repo_snapshot: dict, config: dict, json_output: bool,
     from . import release_lock as _lock
     from . import release_util as _util
     from .errors import HarnessError as _HE
-    raw_repo = str((repo_snapshot or {}).get("repo", "") or "")
+    raw_repo = str((repo_snapshot or {}).get("repo", "") or "").strip()
     if not raw_repo:
         raise _HE("flow has no repo snapshot — cannot rollback", exit_code=2)
     repo, _ = resolve_registered_repo(raw_repo)
@@ -645,7 +645,7 @@ def run_install_step(repo_snapshot: dict, config: dict, json_output: bool,
                      spawn, manual) -> dict:
     """Repo-scoped local install step (after cleanup or standalone)."""
     from .errors import HarnessError as _HE
-    raw_repo = str((repo_snapshot or {}).get("repo", "") or "")
+    raw_repo = str((repo_snapshot or {}).get("repo", "") or "").strip()
     if not raw_repo:
         raise _HE("flow has no repo snapshot — cannot install", exit_code=2)
     repo, info = resolve_registered_repo(raw_repo)

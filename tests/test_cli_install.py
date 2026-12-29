@@ -405,6 +405,25 @@ def test_run_install_step_resolves_path_and_key_ref(tmp_path: Path, monkeypatch)
     )
     assert out_skip == {"repo": "plain-demo", "status": "skipped", "detail": "install-unconfigured"}
 
+    # Whitespace-only repo_snapshot['repo'] must fail with exit_code=2 (not silently skip)
+    from workagent.errors import HarnessError
+
+    for fn in (
+        cli_flow_steps.run_install_step,
+        cli_flow_steps.run_release_step,
+        cli_flow_steps.run_prodtest_run_step,
+        cli_flow_steps.run_rollback_step,
+    ):
+        with pytest.raises(HarnessError) as exc_info:
+            fn(
+                {"repo": "   "},
+                {"skip_if_unconfigured": True},
+                True,
+                lambda *a, **k: {},
+                lambda *a, **k: {},
+            )
+        assert exc_info.value.exit_code == 2
+
 
 def test_sibling_post_cleanup_steps_resolve_repo_path_to_key_ref(tmp_path: Path, monkeypatch):
     """Issue #437: release, prodtest_run, and rollback steps resolve full repo paths to key_ref."""

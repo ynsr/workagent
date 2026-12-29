@@ -940,23 +940,18 @@ def flow_run(
         # resume after cleanup soft-delete still needs the repo name).
         link = entry or store.load_links(include_deleted=True).get(key, {})
         repo = str((link or {}).get("repo", "") or "")
+        info: dict = {}
         if not repo and merged_steps and merged_steps[0].get("kind") in ("rollback", "install"):
             first_kind = merged_steps[0].get("kind")
-            registry = store.load_repos()
-            if ref in registry:
-                repo = ref
+            registry = store.load_repos() or {}
+            cand, cand_info = _futil.resolve_registered_repo(ref, registry)
+            if cand and cand in registry:
+                repo, info = cand, cand_info
             else:
-                for rname, rinfo in registry.items():
-                    try:
-                        if Path(str(rinfo.get("path") or "")).resolve() == Path(ref).resolve():
-                            repo = rname
-                            break
-                    except OSError:
-                        continue
-            if not repo:
                 _fail(f"{first_kind} flow target {ref!r} is not a registered repo or linked worktree", EXIT_USAGE)
-        if repo:
+        elif repo:
             repo, info = _futil.resolve_registered_repo(repo)
+        if repo:
             snap = {"repo": repo, "launch_ref": ref, "default_branch": str(
                 info.get("default_branch", "") or ""),
                 "release_branch": str(info.get("release_branch", "") or "")}
