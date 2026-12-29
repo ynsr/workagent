@@ -211,4 +211,32 @@ describe("FlowStepper", () => {
     render(<FlowStepper flow={flow} />)
     expect(screen.getByText("×2")).toBeTruthy()
   })
+
+  it("shows inline Skip step button on failed flow with remaining steps and hides on final step (#432)", () => {
+    const onResume = vi.fn()
+    const failedMid = makeFlow({
+      status: "failed",
+      current_step: 0,
+      step_results: [{ kind: "start", status: "failed", detail: "boom" }],
+    })
+    const { unmount } = render(<FlowStepper flow={failedMid} onResume={onResume} />)
+    const skipBtn = screen.getByRole("button", { name: "Skip step" })
+    expect(skipBtn).toHaveAttribute("title", "Skip Start & resume from Review")
+    fireEvent.click(skipBtn)
+    expect(onResume).toHaveBeenCalledWith(failedMid, 1)
+    unmount()
+
+    const failedLast = makeFlow({
+      status: "failed",
+      current_step: 3,
+      step_results: [
+        { kind: "start", status: "ok", detail: "" },
+        { kind: "review", status: "ok", detail: "" },
+        { kind: "fix_comments", status: "ok", detail: "" },
+        { kind: "cleanup", status: "failed", detail: "boom" },
+      ],
+    })
+    render(<FlowStepper flow={failedLast} onResume={onResume} />)
+    expect(screen.queryByRole("button", { name: "Skip step" })).toBeNull()
+  })
 })
