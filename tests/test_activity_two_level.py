@@ -391,6 +391,16 @@ def test_in_progress_flows_and_runs_visible_after_worktree_soft_delete(isolated_
         db, "review", ["wt-436"], 1,
         worktree_ref="wt-436", state="failed",
     )
+    # Child runs of r_running (one running, one finished) to exercise runs_by_parent
+    r_child_running = sq.insert_run(
+        db, "install", ["wt-436"], None,
+        worktree_ref="wt-436", parent_run_id=r_running, state="running",
+        metadata={"pid": os.getpid()},
+    )
+    r_child_finished = sq.insert_run(
+        db, "sync", ["wt-436"], 0,
+        worktree_ref="wt-436", parent_run_id=r_running, state="finished",
+    )
 
     # Soft-delete the worktree (as cleanup does before install continues)
     store.soft_delete_worktree("wt-436")
@@ -412,6 +422,21 @@ def test_in_progress_flows_and_runs_visible_after_worktree_soft_delete(isolated_
     assert sq.get_run(db, r_running) is not None
     assert sq.get_run(db, r_finished) is None
 
+    wt_run_ids = {r["id"] for r in sq.runs_for_worktree(db, "wt-436")}
+    assert {r_step_install, r_running, r_child_running}.issubset(wt_run_ids)
+    assert r_finished not in wt_run_ids
+    assert r_failed not in wt_run_ids
+    assert r_child_finished not in wt_run_ids
+    assert {r_finished, r_failed, r_child_finished}.issubset(
+        {r["id"] for r in sq.runs_for_worktree(db, "wt-436", include_deleted_worktrees=True)}
+    )
+
+    child_run_ids = {r["id"] for r in sq.runs_by_parent(db, r_running)}
+    assert child_run_ids == {r_child_running}
+    assert {r["id"] for r in sq.runs_by_parent(db, r_running, include_deleted_worktrees=True)} == {
+        r_child_running, r_child_finished,
+    }
+
     client = TestClient(create_app(isolated_config, "127.0.0.1", 8000, {"127.0.0.1", "testserver"}))
 
     expected_active = {
@@ -427,6 +452,16 @@ def test_in_progress_flows_and_runs_visible_after_worktree_soft_delete(isolated_
         body = res.json()
         assert {it["id"] for it in body["items"]} == expected_active
         assert body["active_count"] == 3
+        # Sort priority: running items before paused items
+        statuses = [it["status"] for it in body["items"]]
+        assert statuses == ["running", "running", "paused"]
+
+    # With include_deleted=true while active, ordering is running > paused > terminal
+    res_all_active = client.get("/api/activity?include_deleted=true")
+    assert res_all_active.status_code == 200
+    all_statuses = [it["status"] for it in res_all_active.json()["items"]]
+    rank = {"running": 0, "paused": 1}
+    assert [rank.get(s, 2) for s in all_statuses] == sorted(rank.get(s, 2) for s in all_statuses)
 
     # /api/flows and /api/runs also keep in-progress items visible without include_deleted
     flows_res = client.get("/api/flows")
@@ -445,6 +480,7 @@ def test_in_progress_flows_and_runs_visible_after_worktree_soft_delete(isolated_
     sf.update_flow(db, f_paused["id"], status="failed")
     sq.finish_run(db, r_step_install, "finished", exit_code=0)
     sq.finish_run(db, r_running, "finished", exit_code=0)
+    sq.finish_run(db, r_child_running, "finished", exit_code=0)
 
     res_after = client.get("/api/activity")
     assert res_after.status_code == 200

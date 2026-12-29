@@ -46,8 +46,9 @@ def is_flow_default_step(config: dict | None) -> bool:
     return not any(str(cfg.get(k) or "").strip() for k in ("harness", "model", "effort"))
 FLOW_STATUSES = ("pending", "running", "paused", "failed", "done")
 IN_PROGRESS_FLOW_STATUSES = ("running", "paused")
+_IN_PROGRESS_FLOW_SQL = ", ".join(f"'{s}'" for s in IN_PROGRESS_FLOW_STATUSES)
 _FLOW_ACTIVE_OR_NOT_DELETED = (
-    "(f.status IN ('running', 'paused')"
+    f"(f.status IN ({_IN_PROGRESS_FLOW_SQL})"
     " OR f.worktree_ref = '' OR w.ref_key IS NULL"
     " OR (w.deleted_at IS NULL OR w.deleted_at = ''))"
 )

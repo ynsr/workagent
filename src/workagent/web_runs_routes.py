@@ -979,7 +979,7 @@ def register_runs_routes(app, registry) -> None:
 
         items: list[dict] = []
         active_count = 0
-        in_progress_statuses = ("running", "paused")
+        in_progress_statuses = _sf.IN_PROGRESS_FLOW_STATUSES
 
         for f in raw_flows:
             f_status = str(f.get("status") or "")

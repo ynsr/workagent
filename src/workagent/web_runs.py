@@ -827,6 +827,8 @@ def _persisted_summary(
             state = "failed"
         elif stored in ("finished", "preview"):
             state = "succeeded"
+        elif stored == "paused":
+            state = "paused"
         elif _is_persisted_row_live(row, live_running_db_ids):
             state = "running"
         else:
