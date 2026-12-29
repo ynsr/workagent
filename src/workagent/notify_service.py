@@ -29,7 +29,8 @@ from .orchestrator_uri import (
     resolve_orchestrator_uri_from_run,
 )
 
-DEFAULT_NOTIFY_ON: tuple[str, ...] = ("done", "waiting_approval", "failed", "timeout")
+from .store_pipelines import DEFAULT_NOTIFY_ON
+
 AUTO_MINT_EVENTS: frozenset[str] = frozenset({"failed", "timeout", "item_failed", "waiting_approval"})
 VALID_NOTIFY_EVENTS: frozenset[str] = frozenset({
     "done",

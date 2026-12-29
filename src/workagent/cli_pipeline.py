@@ -173,7 +173,7 @@ def pipeline_run(
     max_concurrency: Optional[int] = typer.Option(None, "--max-concurrency", help="Override global concurrency cap."),
     max_per_repo: Optional[int] = typer.Option(None, "--max-per-repo", help="Override per-repo concurrency cap."),
     notify_orchestrator: Optional[str] = typer.Option(None, "--notify-orchestrator", help="Orchestrator URI for lifecycle notifications (defaults to WORKAGENT_ORCHESTRATOR_URI)."),
-    notify_on: Optional[str] = typer.Option(None, "--notify-on", help="Comma-separated events: done,waiting_approval,failed,timeout,wave_done,item_failed."),
+    notify_on: Optional[str] = typer.Option(None, "--notify-on", help="Comma-separated events (default: done,waiting_approval,failed,timeout,item_failed; also supports wave_done)."),
     idle_timeout: Optional[str] = typer.Option(None, "--idle-timeout", help="Per-item idle watchdog timeout (e.g. 15m, 0 to disable)."),
     step_timeout: Optional[str] = typer.Option(None, "--step-timeout", help="Per-item wall-clock watchdog timeout (e.g. 60m, 0 to disable)."),
     wave_timeout: Optional[str] = typer.Option(None, "--wave-timeout", help="Per-wave wall-clock watchdog timeout (e.g. 180m, 0 to disable)."),

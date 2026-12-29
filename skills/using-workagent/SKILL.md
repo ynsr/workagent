@@ -107,6 +107,6 @@ workagent notify --source worker --event worker_escalation --message "Spec is am
 echo "Smoke check" | workagent notify agy://conversation/<id> --file - --detach --json
 ```
 
-- **Engine owns lifecycle notifications:** `pipeline run` (and standalone `flow run`, suppressed when `WORKAGENT_PIPELINE_ID` is set) automatically emits `source=engine` notifications on `done`, `waiting_approval`, blocking `failed`, and `timeout` (plus opt-in `wave_done`, `item_failed`).
+- **Engine owns lifecycle notifications:** `pipeline run` (and standalone `flow run`, suppressed when `WORKAGENT_PIPELINE_ID` is set) automatically emits `source=engine` notifications on `done`, `waiting_approval`, `failed`, `timeout`, and `item_failed` (plus opt-in `wave_done`; override via `--notify-on` / `notify_on`).
 - **Worker escalations:** Use `source=worker` only for mid-run semantic escalations (e.g. ambiguous spec, missing secret). Never duplicate engine completion/failure notifications.
 - **Rate limiting:** Worker sends are bounded per `(uri, pipeline_id|flow_id|run_id)` by `WORKAGENT_WORKER_NOTIFY_MAX` (default `5`) and `WORKAGENT_WORKER_NOTIFY_COOLDOWN_S` (default `30`).

@@ -693,3 +693,143 @@ def test_coordinator_threads_repo_and_workspace_to_auto_mint(monkeypatch, tmp_pa
         "repo_entries": [("repo-pipe", str(repo_dir))],
         "workspace": str(repo_dir),
     }]
+
+
+def test_mid_wave_item_failed_notifies_immediately_by_default_and_respects_opt_out(monkeypatch):
+    def _make_wave_pipeline(name: str, *, notify_on=None):
+        return store.create_pipeline(
+            name=name,
+            spec={"name": name, "waves": []},
+            waves=[{"wave_index": 0, "name": "w0"}],
+            items=[
+                {
+                    "item_id": "fast_fail",
+                    "wave_index": 0,
+                    "kind": "action",
+                    "ref": "o/r#101",
+                    "canonical_target": "github:o/r#101",
+                    "repo_key": "",
+                    "spec": {"id": "fast_fail", "kind": "action", "action": "sync", "ref": "o/r#101"},
+                },
+                {
+                    "item_id": "slow_ok",
+                    "wave_index": 0,
+                    "kind": "action",
+                    "ref": "o/r#102",
+                    "canonical_target": "github:o/r#102",
+                    "repo_key": "",
+                    "spec": {"id": "slow_ok", "kind": "action", "action": "sync", "ref": "o/r#102"},
+                },
+            ],
+            edges=[],
+            on_failure="continue-independent",
+            notify_orchestrator_uri="omp://session/orch-midwave",
+            notify_on=notify_on,
+        )
+
+    def _run_scenario(p):
+        events: list[dict] = []
+        observed_before_slow_done: list[str] = []
+
+        monkeypatch.setattr(
+            "workagent.notify_service.dispatch_notification_async",
+            lambda **kw: events.append(kw) or {"id": len(events), "status": "pending"},
+        )
+
+        class FastFailProc:
+            pid = 40001
+
+            def poll(self):
+                return 1
+
+        class SlowOkProc:
+            pid = 40002
+
+            def __init__(self):
+                self.ticks = 0
+
+            def poll(self):
+                self.ticks += 1
+                if self.ticks == 1:
+                    return None
+                if self.ticks == 2:
+                    # Capture events already emitted while slow_ok is still running.
+                    observed_before_slow_done.extend(e["event"] for e in events)
+                    return None
+                return 0
+
+        def spawner(item, cmd, env, log_fh):
+            return FastFailProc() if item["item_id"] == "fast_fail" else SlowOkProc()
+
+        status = pe.run_coordinator(p["id"], spawner=spawner, poll_interval=0)
+        return status, observed_before_slow_done, events
+
+    # Default notify_on includes item_failed: notifies mid-wave before slow sibling finishes.
+    p_default = _make_wave_pipeline("midwave-default")
+    assert "item_failed" in p_default["notify_on"]
+    status, mid_events, all_events = _run_scenario(p_default)
+    assert status == "failed"
+    assert "item_failed" in mid_events
+    assert [e["event"] for e in all_events] == ["item_failed", "failed"]
+
+    # Explicit opt-out omits item_failed: silent mid-wave, terminal failed fires at wave end.
+    p_opt_out = _make_wave_pipeline(
+        "midwave-opt-out",
+        notify_on=["done", "waiting_approval", "failed", "timeout"],
+    )
+    assert "item_failed" not in p_opt_out["notify_on"]
+    status2, mid_events2, all_events2 = _run_scenario(p_opt_out)
+    assert status2 == "failed"
+    assert mid_events2 == []
+    assert [e["event"] for e in all_events2] == ["failed"]
+
+
+def test_api_pipelines_default_notify_on_and_opt_out(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from workagent.web_pipelines_routes import register_pipelines_routes
+
+    monkeypatch.setattr("workagent.pipeline_engine.spawn_coordinator", lambda pid: 9999)
+    api = FastAPI()
+    register_pipelines_routes(api)
+    client = TestClient(api)
+
+    # Default includes item_failed
+    r_def = client.post(
+        "/api/pipelines",
+        json={
+            "spec": {
+                "name": "api-default-notify",
+                "waves": [{"name": "w0", "items": [{"id": "a", "kind": "action", "action": "sync", "ref": "o/r#1"}]}],
+            },
+            "skip_remote_check": True,
+        },
+    )
+    assert r_def.status_code == 201, r_def.text
+    assert r_def.json()["pipeline"]["notify_on"] == [
+        "done",
+        "waiting_approval",
+        "failed",
+        "timeout",
+        "item_failed",
+    ]
+
+    # Explicit opt-out via top-level notify_on override
+    r_opt = client.post(
+        "/api/pipelines",
+        json={
+            "spec": {
+                "name": "api-opt-out-notify",
+                "waves": [{"name": "w0", "items": [{"id": "a", "kind": "action", "action": "sync", "ref": "o/r#2"}]}],
+            },
+            "notify_on": ["done", "waiting_approval", "failed", "timeout"],
+            "skip_remote_check": True,
+        },
+    )
+    assert r_opt.status_code == 201, r_opt.text
+    assert r_opt.json()["pipeline"]["notify_on"] == [
+        "done",
+        "waiting_approval",
+        "failed",
+        "timeout",
+    ]
