@@ -948,7 +948,7 @@ def _migrate_pipelines(conn) -> None:
     }
     for _col, _ddl in (
         ("notify_orchestrator_uri", "TEXT NOT NULL DEFAULT ''"),
-        ("notify_on_json", "TEXT NOT NULL DEFAULT '[\"done\",\"waiting_approval\",\"failed\",\"timeout\"]'"),
+        ("notify_on_json", "TEXT NOT NULL DEFAULT '[\"done\",\"waiting_approval\",\"failed\",\"timeout\",\"item_failed\"]'"),
         ("step_timeout_s", "INTEGER NOT NULL DEFAULT 3600"),
         ("idle_timeout_s", "INTEGER NOT NULL DEFAULT 900"),
         ("wave_timeout_s", "INTEGER NOT NULL DEFAULT 10800"),

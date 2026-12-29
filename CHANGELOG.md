@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Include `item_failed` in the default pipeline `notify_on` event set (`done`, `waiting_approval`, `failed`, `timeout`, `item_failed`) so mid-wave item failures immediately notify the bound orchestrator while still allowing explicit opt-out via `--notify-on` / `notify_on` [444]
 - Deterministically auto-resolve `CHANGELOG.md` `## Unreleased` conflicts during local `git rebase` (single- and multi-commit branches) before escalating to an AI harness [439]
 - Resolve `repo_snapshot["repo"]` by `key_ref` or canonical filesystem `path` in `run_install_step` and sibling repo-scoped flow steps (`release`, `prodtest_run`, `rollback`) and flow snapshot seeding so post-cleanup install steps run instead of skipping as `install-unconfigured` [437]
 - Extract and persist structured `kind="action"` events from `gmd` `--stream --json` NDJSON sessions into `run_events` (with post-run fallback for historical `gmd` runs) so the Web UI Actions feed populates live and post-run [441]

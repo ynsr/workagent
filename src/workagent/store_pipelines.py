@@ -24,6 +24,8 @@ WAVE_STATUSES = frozenset({"pending", "running", "waiting_approval", "done", "fa
 ITEM_STATUSES = frozenset({"pending", "running", "done", "failed", "paused", "skipped", "cancelled"})
 _ITEM_NON_TERMINAL_COLLISION = frozenset({"pending", "running", "failed", "paused"})
 
+DEFAULT_NOTIFY_ON: tuple[str, ...] = ("done", "waiting_approval", "failed", "timeout", "item_failed")
+
 _PIPELINE_UPDATE_COLS = frozenset({
     "name", "status", "control_state", "on_failure", "max_concurrency",
     "max_per_repo", "coordinator_pid", "heartbeat_at", "parent_run_id",
@@ -201,7 +203,7 @@ def _pipeline_summary(row: sqlite3.Row) -> dict[str, Any]:
         "finished_at": row["finished_at"],
         "updated_at": row["updated_at"],
         "notify_orchestrator_uri": row["notify_orchestrator_uri"] if "notify_orchestrator_uri" in keys else "",
-        "notify_on": _json_loads(row["notify_on_json"], ["done", "waiting_approval", "failed", "timeout"]) if "notify_on_json" in keys else ["done", "waiting_approval", "failed", "timeout"],
+        "notify_on": _json_loads(row["notify_on_json"], list(DEFAULT_NOTIFY_ON)) if "notify_on_json" in keys else list(DEFAULT_NOTIFY_ON),
         "step_timeout_s": row["step_timeout_s"] if "step_timeout_s" in keys else 3600,
         "idle_timeout_s": row["idle_timeout_s"] if "idle_timeout_s" in keys else 900,
         "wave_timeout_s": row["wave_timeout_s"] if "wave_timeout_s" in keys else 10800,
@@ -233,7 +235,7 @@ def create_pipeline(
 ) -> dict[str, Any]:
     now = _now_iso()
     spec_s = _json_str(spec)
-    notify_on_list = list(notify_on) if notify_on is not None else ["done", "waiting_approval", "failed", "timeout"]
+    notify_on_list = list(notify_on) if notify_on is not None else list(DEFAULT_NOTIFY_ON)
     notify_on_s = json.dumps(notify_on_list)
     path = _ensure_db(db)
     conn = _connect_rows(path)

@@ -154,3 +154,59 @@ def test_pipeline_template_delete_tty_confirmation(tmp_path, monkeypatch):
     monkeypatch.setattr(cpt.sys, "stdin", _FakeTTY("y\n"))
     cpt.template_delete("tty_tpl", yes=False, json_output=True)
     assert store.get_pipeline_template("tty_tpl") is None
+
+
+def test_pipeline_run_default_notify_on_and_opt_out_cli(monkeypatch):
+    monkeypatch.setattr("workagent.pipeline_engine.spawn_coordinator", lambda pid: 4242)
+
+    r_def = runner.invoke(
+        cli.app,
+        [
+            "pipeline",
+            "run",
+            "--name",
+            "cli-default-notify",
+            "--wave",
+            "action:sync:org/repo#11",
+            "--detach",
+            "--skip-remote-check",
+            "--json",
+        ],
+    )
+    assert r_def.exit_code == 0, r_def.output
+    data_def = json.loads(r_def.output)
+    p_def = store.get_pipeline(data_def["pipeline_id"])
+    assert p_def is not None
+    assert p_def["notify_on"] == [
+        "done",
+        "waiting_approval",
+        "failed",
+        "timeout",
+        "item_failed",
+    ]
+
+    r_opt = runner.invoke(
+        cli.app,
+        [
+            "pipeline",
+            "run",
+            "--name",
+            "cli-opt-out-notify",
+            "--wave",
+            "action:sync:org/repo#12",
+            "--notify-on",
+            "done,waiting_approval,failed,timeout",
+            "--detach",
+            "--skip-remote-check",
+            "--json",
+        ],
+    )
+    assert r_opt.exit_code == 0, r_opt.output
+    data_opt = json.loads(r_opt.output)
+    p_opt = store.get_pipeline(data_opt["pipeline_id"])
+    assert p_opt is not None
+    assert p_opt["notify_on"] == ["done", "waiting_approval", "failed", "timeout"]
+
+    r_help = runner.invoke(cli.app, ["pipeline", "run", "--help"])
+    assert r_help.exit_code == 0
+    assert "item_failed" in r_help.output

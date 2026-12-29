@@ -105,3 +105,18 @@ def test_create_pipeline_persists_notify_and_timeout_fields():
     assert p["idle_timeout_s"] == 300
     assert p["wave_timeout_s"] == 7200
     assert p["max_recovery_attempts"] == 4
+
+
+def test_create_pipeline_default_notify_on_includes_item_failed():
+    from workagent.notify_service import DEFAULT_NOTIFY_ON
+
+    p = store.create_pipeline(
+        name="notify-default",
+        spec={"name": "notify-default", "waves": []},
+        waves=[],
+        items=[],
+        edges=[],
+    )
+    expected = ["done", "waiting_approval", "failed", "timeout", "item_failed"]
+    assert list(DEFAULT_NOTIFY_ON) == expected
+    assert p["notify_on"] == expected
