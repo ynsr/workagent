@@ -493,3 +493,222 @@ def test_flow_watch_polls_running_flow_until_done(isolated_config: Path) -> None
     assert res.exit_code == 0, res.output
     assert "[tool] pytest" in res.output
     assert f"flow {fid}: done" in res.output
+
+
+def test_gmd_action_parser_parses_stream_ndjson_events() -> None:
+    parser = GmdActionParser()
+
+    ev_start = parser.parse({
+        "type": "start",
+        "model": "Neon, Hydrogen",
+        "profile": "bs-90",
+        "task_id": "abc123",
+        "repo_path": "/repo/wt",
+        "started_at": "2026-12-29T20:00:00Z",
+    })
+    assert len(ev_start) == 1
+    assert ev_start[0]["id"] == "gmd-start"
+    assert ev_start[0]["type"] == "status"
+    assert ev_start[0]["status"] == "running"
+    assert "bs-90" in ev_start[0]["subtitle"]
+
+    ev_session = parser.parse({
+        "type": "session",
+        "chat_url": "https://gemini.google.com/app/test123",
+        "observed_at": "2026-12-29T20:00:05Z",
+    })
+    assert [e["id"] for e in ev_session] == ["gmd-start", "gmd-session"]
+    assert ev_session[0]["status"] == "done"
+    assert ev_session[1]["status"] == "done"
+    assert "test123" in ev_session[1]["subtitle"]
+
+    ev_prog1 = parser.parse({
+        "type": "progress",
+        "task_id": "abc123",
+        "progress_percent": 30.0,
+        "status_summary": "Inspecting backend pipeline",
+        "estimated_remaining_seconds": 180,
+    })
+    assert len(ev_prog1) == 1
+    assert ev_prog1[0]["id"] == "gmd-progress-1"
+    assert ev_prog1[0]["status"] == "running"
+    assert ev_prog1[0]["title"] == "Inspecting backend pipeline"
+    assert "30%" in ev_prog1[0]["subtitle"]
+    assert "ETA 180s" in ev_prog1[0]["subtitle"]
+
+    ev_prog2 = parser.parse({
+        "type": "progress",
+        "task_id": "abc123",
+        "progress_percent": 80.0,
+        "status_summary": "Running unit tests",
+        "estimated_remaining_seconds": 30,
+    })
+    assert [e["id"] for e in ev_prog2] == ["gmd-progress-1", "gmd-progress-2"]
+    assert ev_prog2[0]["status"] == "done"
+    assert ev_prog2[1]["status"] == "running"
+
+    ev_done = parser.parse({
+        "type": "done",
+        "status": "ok",
+        "outcome": "completed",
+        "summary": "Fixed gmd action extraction and verified tests.",
+        "changed_files": ["src/workagent/action_stream.py", "tests/test_action_stream.py"],
+        "commands_run": ["uv run pytest -q", "npm test"],
+        "elapsed_ms": 42_000,
+        "completed_at": "2026-12-29T20:00:42Z",
+    })
+    by_id = {e["id"]: e for e in ev_done}
+    assert by_id["gmd-progress-2"]["status"] == "done"
+    assert by_id["gmd-cmd-0"]["type"] == "tool_call"
+    assert by_id["gmd-cmd-0"]["subtitle"] == "uv run pytest -q"
+    assert by_id["gmd-cmd-1"]["subtitle"] == "npm test"
+    assert by_id["gmd-changed-files"]["type"] == "tool_call"
+    assert "Modified 2 files" in by_id["gmd-changed-files"]["title"]
+    assert by_id["gmd-done"]["status"] == "done"
+    assert by_id["gmd-response"]["type"] == "response"
+    assert by_id["gmd-response"]["detail"] == "Fixed gmd action extraction and verified tests."
+
+    # Error path transitions active status to error and emits gmd-error
+    err_parser = GmdActionParser()
+    err_parser.parse({"type": "start", "model": "Neon", "profile": "p1"})
+    err_evs = err_parser.parse({"type": "gmd_error", "exit_code": 10, "stderr": "outcome=failed"})
+    assert err_evs[0]["id"] == "gmd-start" and err_evs[0]["status"] == "error"
+    assert err_evs[1]["status"] == "error"
+    assert "exit 10" in err_evs[1]["title"]
+
+
+def test_gmd_tailer_ingests_session_stream_and_events_file_into_run_events(
+    isolated_config: Path, tmp_path: Path,
+) -> None:
+    db = sq.db_path()
+    sq.init_db(db)
+    rid = sq.insert_run(db, "start", ["PROJ-441"], None, harness_name="gmd", state="running")
+
+    session_file = tmp_path / "gmd-run.jsonl"
+    events_file = Path(actions_file_for_session(str(session_file)))
+
+    tailer = ActionStreamTailer(
+        "gmd",
+        db_path=db,
+        run_id=rid,
+        session_file=str(session_file),
+        events_file=str(events_file),
+    )
+
+    # Write gmd --stream --json records to session_file (without any .actions.jsonl yet!)
+    session_file.write_text(
+        json.dumps({
+            "type": "start",
+            "model": "Neon",
+            "profile": "bs-90",
+            "task_id": "t441",
+            "started_at": "2026-12-29T20:00:00Z",
+        }) + "\n"
+        + json.dumps({
+            "type": "session",
+            "chat_url": "https://gemini.google.com/app/441abc",
+            "observed_at": "2026-12-29T20:00:04Z",
+        }) + "\n"
+        + json.dumps({
+            "type": "progress",
+            "task_id": "t441",
+            "progress_percent": 50.0,
+            "status_summary": "Patching parser",
+            "estimated_remaining_seconds": 60,
+        }) + "\n",
+        encoding="utf-8",
+    )
+    assert tailer.poll_once() >= 3
+
+    # Also append a DOM action to events_file and done record to session_file
+    events_file.write_text(
+        json.dumps({
+            "ts": "2026-12-29T20:00:10.000Z",
+            "id": "dom-think-1",
+            "type": "thinking",
+            "title": "Checking DOM steps",
+            "status": "done",
+            "detail": "DOM detail",
+        }) + "\n",
+        encoding="utf-8",
+    )
+    with session_file.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({
+            "type": "done",
+            "status": "ok",
+            "outcome": "completed",
+            "summary": "All done.",
+            "commands_run": ["pytest -q"],
+            "changed_files": ["src/workagent/action_stream.py"],
+            "completed_at": "2026-12-29T20:00:30Z",
+        }) + "\n")
+    assert tailer.poll_once() >= 4
+    assert tailer.poll_once() == 0
+
+    evs = sq.list_run_events(db, rid)
+    assert all(e["kind"] == "action" and e["stream"] == "action" for e in evs)
+    payloads = [json.loads(e["payload"]) for e in evs]
+    ids = [p["id"] for p in payloads]
+    assert "gmd-start" in ids
+    assert "gmd-session" in ids
+    assert "gmd-progress-1" in ids
+    assert "dom-think-1" in ids
+    assert "gmd-cmd-0" in ids
+    assert "gmd-changed-files" in ids
+    assert "gmd-done" in ids
+    assert any(p["type"] == "response" and p["detail"] == "All done." for p in payloads)
+
+
+def test_get_run_backfills_gmd_actions_from_session_file_when_run_events_empty(
+    isolated_config: Path, tmp_path: Path,
+) -> None:
+    db = sq.db_path()
+    sq.init_db(db)
+    session_file = tmp_path / "historical-gmd.jsonl"
+    session_file.write_text(
+        json.dumps({
+            "type": "start",
+            "model": "Neon",
+            "profile": "bs-90",
+            "started_at": "2026-12-29T19:00:00Z",
+        }) + "\n"
+        + json.dumps({
+            "type": "session",
+            "chat_url": "https://gemini.google.com/app/hist441",
+            "observed_at": "2026-12-29T19:00:05Z",
+        }) + "\n"
+        + json.dumps({
+            "type": "done",
+            "status": "ok",
+            "outcome": "completed",
+            "summary": "Historical gmd summary.",
+            "commands_run": ["uv run pytest -q"],
+            "changed_files": ["src/workagent/action_stream.py"],
+            "completed_at": "2026-12-29T19:01:00Z",
+        }) + "\n",
+        encoding="utf-8",
+    )
+    rid = sq.insert_run(
+        db,
+        "start",
+        ["PROJ-441"],
+        0,
+        harness_name="gmd",
+        file_path=str(session_file),
+        state="finished",
+    )
+    sq.append_run_events(db, rid, [
+        {"stream": "system", "kind": "command", "payload": "$ gmd ask --stream --json ..."},
+        {"stream": "stderr", "kind": "log", "payload": "[gmd] status=ok outcome=completed"},
+    ])
+
+    client = TestClient(create_app(isolated_config, "127.0.0.1", 8000, {"127.0.0.1", "testserver"}))
+    resp = client.get(f"/api/runs/db-{rid}")
+    assert resp.status_code == 200
+    body = resp.json()
+    action_lines = [ln for ln in body["lines"] if ln.get("kind") == "action"]
+    assert len(action_lines) >= 5
+    parsed = [json.loads(ln["text"]) for ln in action_lines]
+    assert any(p["id"] == "gmd-session" for p in parsed)
+    assert any(p["id"] == "gmd-cmd-0" and p["subtitle"] == "uv run pytest -q" for p in parsed)
+    assert any(p["type"] == "response" and p["detail"] == "Historical gmd summary." for p in parsed)

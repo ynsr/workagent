@@ -258,6 +258,7 @@ function InlineRunBody({
       <ActionStreamFeed
         lines={lines}
         isRunning={isRunning}
+        fallbackResponse={runDetail?.gmd_result?.summary}
         runMeta={
           runDetail
             ? {

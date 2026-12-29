@@ -1197,6 +1197,12 @@ def register_runs_routes(app, registry) -> None:
                 pass
         out["spawned_runs"] = _spawned_runs_for(db_id, registry)
         _attach_gmd_details(out, live_meta)
+        from .web_runs import _maybe_append_gmd_action_lines
+        out["lines"] = _maybe_append_gmd_action_lines(
+            out.get("lines") or [],
+            out.get("harness_name"),
+            str(out.get("session_file") or ""),
+        )
         return out
 
     @app.post("/api/orchestrator/attach")

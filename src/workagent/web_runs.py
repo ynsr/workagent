@@ -721,9 +721,43 @@ def _summary(
     out["pending_question"] = _pending_question_from_texts(src) if run.state == "running" else None
     return out
 
+def _maybe_append_gmd_action_lines(
+    lines: list[dict],
+    harness_name: object,
+    session_file: str,
+) -> list[dict]:
+    """Backfill normalized ``kind='action'`` lines from a ``gmd`` session transcript when absent."""
+    from .gmd_harness import GmdHarness
+    if str(harness_name or "").strip().lower() != GmdHarness.name or not session_file:
+        return lines
+    if any(ln.get("kind") == "action" for ln in lines):
+        return lines
+    try:
+        from .action_stream import extract_gmd_action_events
+        extracted = extract_gmd_action_events(session_file)
+    except Exception:
+        return lines
+    if not extracted:
+        return lines
+    import json as _json
+    base_seq = max((int(ln.get("seq") or 0) for ln in lines), default=0) + 1
+    out = list(lines)
+    for idx, ev in enumerate(extracted):
+        out.append({
+            "seq": base_seq + idx,
+            "text": _json.dumps(ev, ensure_ascii=False, separators=(",", ":")),
+            "kind": "action",
+            "stream": "action",
+            "step_run_id": None,
+        })
+    return out
+
+
 def _persisted_lines(row: dict) -> list[dict]:
     """Log lines for a runs-table row: read run_events first, fall back to runs.output."""
     rid = row.get("id")
+    session_file = str(row.get("file_path") or "").strip()
+    harness_name = row.get("harness_name")
     if rid is not None:
         try:
             from . import store_sqlite as _sq
@@ -731,19 +765,19 @@ def _persisted_lines(row: dict) -> list[dict]:
             if db.exists():
                 evs = _sq.list_run_events(db, int(rid), limit=MAX_LINES)
                 if evs:
-                    return [{
+                    lines = [{
                         "seq": int(ev["id"]),
                         "text": str(ev["payload"]),
                         "kind": str(ev["kind"]),
                         "stream": str(ev["stream"]),
                         "step_run_id": ev["step_run_id"],
                     } for ev in evs]
+                    return _maybe_append_gmd_action_lines(lines, harness_name, session_file)
         except Exception:
             pass
     text = str(row.get("output") or "")
-    if not text:
-        return []
-    return [{"seq": i, "text": ln} for i, ln in enumerate(text.split("\n"))]
+    lines = [{"seq": i, "text": ln} for i, ln in enumerate(text.split("\n"))] if text else []
+    return _maybe_append_gmd_action_lines(lines, harness_name, session_file)
 
 
 
