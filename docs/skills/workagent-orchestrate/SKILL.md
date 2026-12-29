@@ -70,7 +70,7 @@ Act as a Workagent multi-worktree orchestrator: inspect `{{TARGET_REPOS}}`, deco
 - `workagent action run <label> <ref> --yes` — run a registered custom action.
 - `workagent prodtest plan <ref> --launch` / `workagent prodtest run <ref> [--skip-plan-binding] --launch` — generate or execute post-release production tests (`--skip-plan-binding` proceeds with a warning when the working-tree plan differs from or cannot be verified against the release SHA).
 - `workagent cleanup <ref> [--no-run-tests] [--no-auto-fix-tests] [--no-auto-sync] --yes --json` — run tests, merge, close issue, and clean up worktree/branch (`--run-tests`, `--auto-fix-tests`, and `--auto-sync` are enabled by default; preview with `--dry-run --json` first).
-- `workagent install <repo> [--no-pull] [--timeout 10m] [--env-file <path>] [--dry-run] --yes --json` — fast-forward pull the default branch and run the repo's configured local `install` command (configure via `workagent repo update <repo> --install-cmd "./install.sh"`).
+- `workagent install <repo> [--no-pull] [--no-release] [--timeout 10m] [--env-file <path>] [--dry-run] --yes --json` — fast-forward pull the default branch, run `commands.release` or executable `./release.sh` when present (unless `--no-release`), and run the repo's configured local `install` command (configure via `workagent repo update <repo> --install-cmd "./install.sh"`).
 - `workagent release <repo> [--checks local|ci|both|none] [--diff remote|local] [--dry-run] --yes --json` — FF-only release merge (`--checks` defaults to `local`; only when explicitly requested).
 - `workagent rollback refs <repo>` / `workagent rollback apply <repo> <ref> --dry-run` — inspect or trigger release rollback.
 - `workagent register <path> --issue <ref> --yes --json` — adopt an existing unregistered git worktree.
@@ -104,7 +104,7 @@ workagent flow run --resume <flow_id> [--from-step <N>] [--steps '<json>'] [--ma
 - `start`, `action`, `prodtest_plan`, and `fix_ci` must come before `cleanup`.
 - `review` followed later by `cleanup` requires `fix_comments` between them (or `then_fix_comments: true` on `review`).
 - `release` requires a prior `cleanup` step and may only be followed by at most one `prodtest_run` and/or trailing on-failure `rollback`.
-- `install` may appear at most once as the final step (after `cleanup` or standalone on a repo) without requiring `release_branch`, and accepts `no_pull`, `timeout`, `env_file`, and `skip_if_unconfigured`.
+- `install` may appear at most once as the final step (after `cleanup` or standalone on a repo) without requiring `release_branch`, and accepts `no_pull`, `skip_release`, `timeout`, `env_file`, and `skip_if_unconfigured`.
 - `cleanup`, `release`, `prodtest_run`, `rollback`, and `install` are `sequential`-only (`execution_mode: "sequential"` holds the per-repo `SequentialStepLock` so parallel flows never interleave merges).
 
 ## 4. Choosing AI Harnesses, Run Modes, Models & Effort (Per Flow & Per Step)

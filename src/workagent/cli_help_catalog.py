@@ -128,11 +128,11 @@ _TOP_HELP_META: dict[str, HelpMeta] = {
         ),
     ),
     "install": HelpMeta(
-        summary="Pull default branch (--ff-only) and run repo's local install command.",
+        summary="Pull default branch (--ff-only), run release.sh when present, and run local install.",
         panel="Core Lifecycle",
         safety=("mutates-local",),
         required="<repo>",
-        key_flags="--no-pull, --timeout, --env-file, --dry-run, --yes, --json",
+        key_flags="--no-pull, --no-release, --timeout, --env-file, --dry-run, --yes, --json",
         constraints="Needs commands['install'] & clean default branch; non-TTY needs --yes/--dry-run.",
         examples=("workagent install my-tool --dry-run --json", "workagent install my-tool --yes"),
     ),

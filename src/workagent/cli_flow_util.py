@@ -136,6 +136,7 @@ ROLLBACK_FLAGS = (("var", "--var", "str"),
 
 #: install-step config keys for the terminal/manual handoff.
 INSTALL_FLAGS = (("no_pull", "--no-pull", "bool"),
+                 ("skip_release", "--no-release", "bool"),
                  ("timeout", "--timeout", "str"),
                  ("env_file", "--env-file", "str"))
 

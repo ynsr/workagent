@@ -20,11 +20,14 @@ export interface InstallButtonProps {
 /** Per-repo Install trigger with dry-run preview, --no-pull, and --timeout options. */
 export function InstallButton({ repo, compact }: InstallButtonProps) {
   const installCmd = (repo.commands?.install ?? "").trim()
+  const releaseCmd = (repo.commands?.release ?? "").trim()
   const [open, setOpen] = useState(false)
   const [noPull, setNoPull] = useState(false)
+  const [noRelease, setNoRelease] = useState(false)
   const [timeout, setTimeoutVal] = useState("10m")
   const [busy, setBusy] = useState<"dry-run" | "install" | null>(null)
   const noPullId = useId()
+  const noReleaseId = useId()
   const timeoutId = useId()
   const createRun = useCreateRun()
   const navigate = useNavigate()
@@ -34,6 +37,7 @@ export function InstallButton({ repo, compact }: InstallButtonProps) {
   function buildArgs(dryRun: boolean): string[] {
     const args = [repo.name]
     if (noPull) args.push("--no-pull")
+    if (noRelease) args.push("--no-release")
     if (timeout.trim() && timeout.trim() !== "10m") {
       args.push("--timeout", timeout.trim())
     }
@@ -109,6 +113,12 @@ export function InstallButton({ repo, compact }: InstallButtonProps) {
             <dd className="font-mono">{repo.name}</dd>
             <dt className="text-muted-foreground">Branch</dt>
             <dd className="font-mono">{repo.default_branch && repo.default_branch.length > 0 ? repo.default_branch : "—"}</dd>
+            {releaseCmd ? (
+              <>
+                <dt className="text-muted-foreground">Release</dt>
+                <dd className="truncate font-mono">{releaseCmd}</dd>
+              </>
+            ) : null}
             <dt className="text-muted-foreground">Command</dt>
             <dd className="truncate font-mono">{installCmd}</dd>
           </dl>
@@ -120,6 +130,14 @@ export function InstallButton({ repo, compact }: InstallButtonProps) {
                 onCheckedChange={(v) => setNoPull(v === true)}
               />
               Skip git pull (--no-pull)
+            </label>
+            <label htmlFor={noReleaseId} className="flex cursor-pointer items-center gap-2 text-sm">
+              <Checkbox
+                id={noReleaseId}
+                checked={noRelease}
+                onCheckedChange={(v) => setNoRelease(v === true)}
+              />
+              Skip release.sh (--no-release)
             </label>
             <div className="grid gap-1.5">
               <Label htmlFor={timeoutId}>Timeout (--timeout)</Label>

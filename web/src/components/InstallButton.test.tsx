@@ -56,10 +56,11 @@ describe("InstallButton", () => {
       confirm: false,
     })
 
-    // Re-open and run with --no-pull and custom timeout
+    // Re-open and run with --no-pull, --no-release, and custom timeout
     mutateAsync.mockClear()
     await user.click(screen.getByRole("button", { name: "Install workagent" }))
     await user.click(screen.getByLabelText("Skip git pull (--no-pull)"))
+    await user.click(screen.getByLabelText("Skip release.sh (--no-release)"))
     const timeoutInput = screen.getByLabelText("Timeout (--timeout)")
     await user.clear(timeoutInput)
     await user.type(timeoutInput, "5m")
@@ -67,7 +68,7 @@ describe("InstallButton", () => {
 
     expect(mutateAsync).toHaveBeenCalledWith({
       command: "install",
-      args: ["workagent", "--no-pull", "--timeout", "5m", "--yes"],
+      args: ["workagent", "--no-pull", "--no-release", "--timeout", "5m", "--yes"],
       confirm: true,
     })
   })

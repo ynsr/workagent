@@ -259,6 +259,10 @@ def validate_template(steps: list[dict] | str,
                 raise HarnessError(
                     f"'skip_if_unconfigured' must be a boolean, got {cfg['skip_if_unconfigured']!r}",
                     exit_code=2)
+            if "skip_release" in cfg and not isinstance(cfg["skip_release"], bool):
+                raise HarnessError(
+                    f"'skip_release' must be a boolean, got {cfg['skip_release']!r}",
+                    exit_code=2)
         if k == "release":
             cfg = config if isinstance(config, dict) else {}
             if "checks" in cfg and cfg["checks"] not in ("ci", "local", "both", "none"):

@@ -214,9 +214,9 @@ API passes `--yes` only when the request carries `confirm: true`
 - Web UI: `RollbackDialog.tsx` opened from `ReleaseCard.tsx` (shown for all release-branched repos even when `diff_count === 0`) and `Repos.tsx` (plus edit-modal fields for rollback defaults); `ChainEditor.tsx`, `FlowStepper.tsx`, `FlowTemplateForm.tsx`, and `FlowWizard.tsx` support `rollback` steps.
 
 ### Per-repo local install (#400)
-- Repo config: `repos.commands["install"]` configurable via `workagent repo update <name> --install-cmd "<cmd>"` (empty clears) and Repos page UI; auto-detected as `./install.sh` on `repo add` (and `/api/repos/detect`) when an executable `install.sh` exists at repo root.
-- CLI: `workagent install <repo> [--no-pull] [--timeout 10m] [--env-file <script>] [--dry-run] [--yes] [--json]` (acquires per-repo `SequentialStepLock`, verifies clean default-branch checkout, fast-forward pulls unless `--no-pull`, executes `commands["install"]`, persists `runs` row, and defers `workagent service restart` via `WORKAGENT_DEFER_SERVICE_RESTART=1` for clean self-reinstall).
-- Flow step: `install` (sequential-only, non-harness; allowed after `cleanup` or standalone on a repo; supports `no_pull`, `timeout`, `env_file`, `skip_if_unconfigured`).
+- Repo config: `repos.commands["install"]` and `repos.commands["release"]` configurable via `workagent repo update <name> --install-cmd "<cmd>" --release-cmd "<cmd>"` (empty clears) and Repos page UI; auto-detected as `./install.sh` / `./release.sh` on `repo add` (and `/api/repos/detect`) when executable scripts exist at repo root.
+- CLI: `workagent install <repo> [--no-pull] [--no-release] [--timeout 10m] [--env-file <script>] [--dry-run] [--yes] [--json]` (acquires per-repo `SequentialStepLock`, verifies clean default-branch checkout, fast-forward pulls unless `--no-pull`, runs `commands["release"]` or executable `./release.sh` fallback unless `--no-release`, executes `commands["install"]`, persists `runs` row, and defers `workagent service restart` via `WORKAGENT_DEFER_SERVICE_RESTART=1` for clean self-reinstall).
+- Flow step: `install` (sequential-only, non-harness; allowed after `cleanup` or standalone on a repo; supports `no_pull`, `skip_release`, `timeout`, `env_file`, `skip_if_unconfigured`).
 - Web UI: `InstallButton.tsx` (`InstallButton` + `InstallCard`) surfaced on Dashboard and Repos page whenever `commands["install"]` is set; `ChainEditor.tsx` and `FlowStepper.tsx` support `install` steps.
 
 ## Multi-Wave Pipelines (#365, #366, #370)

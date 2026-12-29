@@ -774,7 +774,7 @@ Read-only wrapper over `gitsmith rollback status --json` using the repo's `relea
 
 ### Mutations (`POST /api/runs`)
 - `command: "rollback"`, `args: ["apply", "<repo>", "<ref>", ...]`, `confirm: true` (spawns `workagent rollback apply ... --yes`; target key `rollback:<repo>`). Pass `"--dry-run"` to preview payload/actions without acquiring `.release.lock` or writing a `runs` row.
-- `command: "install"`, `args: ["<repo>", ...]`, `confirm: true` (spawns `workagent install ... --yes`; target key `install:<repo>`; supports `--no-pull`, `--timeout`, `--env-file`, `--dry-run`, `--json`). `GET /api/repos/detect?path=...` returns `{"pre-release": <cmd|null>, "install": <cmd|null>}`.
+- `command: "install"`, `args: ["<repo>", ...]`, `confirm: true` (spawns `workagent install ... --yes`; target key `install:<repo>`; supports `--no-pull`, `--no-release`, `--timeout`, `--env-file`, `--dry-run`, `--json`). `GET /api/repos/detect?path=...` returns `{"pre-release": <cmd|null>, "install": <cmd|null>, "release": <cmd|null>}`.
 
 ## Pipeline Endpoints (#365, #366, #370)
 
