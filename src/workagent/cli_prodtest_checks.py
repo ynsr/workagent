@@ -454,7 +454,12 @@ def _run_validated(store_key: str, entry: dict, plan_file: Path | None, release_
                     "issue_ref": issue_url or store_key or "",
                     "pr_url": str(entry.get("pr_url", "") or ""),
                     "run_dir": str(out_dir), "release_sha": release_sha,
-                    "fix_mode": fix_mode}
+                    "fix_mode": fix_mode,
+                    "propagate_parent_run_id": True,
+                    "session_metadata": {
+                        "action": "prodtest run",
+                        "orchestrator_agent": True,
+                    }}
     if skip_plan_binding:
         result["plan_binding_skipped"] = True
     if plan_binding_warning:

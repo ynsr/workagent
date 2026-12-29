@@ -697,3 +697,42 @@ def test_message_resume_and_continue_run_reject_unlinked_and_other_message_runs(
         ])
         assert res.exit_code == 2, f"expected exit 2 for {bad_id}, got {res.exit_code}: {res.output}{res.stderr}"
         assert needle in (res.output + res.stderr)
+
+
+def test_message_commands_default_to_orchestrator_agent(tmp_path, monkeypatch):
+    import os
+    from typer.testing import CliRunner
+    from workagent import cli as cli_mod, store_messages as sm
+
+    db = _seed(tmp_path, monkeypatch)
+    mid = "abcdefghij1234567890klmnop"
+    sm.create_message(db, message_id=mid, content="bug report", repos=["r1"])
+
+    captured: list[dict] = []
+
+    def fake_run_harness(harness_name, body, workdir, fallback_dir, no_tty, launch, result, json_output, **kwargs):
+        captured.append({
+            "harness": harness_name,
+            "body": body,
+            "result": dict(result),
+            "env_msg_id": os.environ.get("WORKAGENT_MESSAGE_ID"),
+        })
+        return result
+
+    monkeypatch.setattr("workagent.cli_harness._run_harness", fake_run_harness)
+    monkeypatch.setattr("workagent.cli_harness._guard_harness", lambda *a, **k: None)
+    runner = CliRunner()
+
+    # custom-prompt, verify-jira, draft-reply all set propagate_parent_run_id + orchestrator_agent
+    for argv in [
+        ["message", "custom-prompt", mid, "--prompt", "triage", "--yes", "--json"],
+        ["message", "verify-jira", mid, "--yes", "--json"],
+        ["message", "draft-reply", mid, "--yes", "--json"],
+    ]:
+        res = runner.invoke(cli_mod.app, argv)
+        assert res.exit_code == 0, res.output
+
+    assert len(captured) == 3
+    for item in captured:
+        assert item["result"].get("propagate_parent_run_id") is True
+        assert item["result"]["session_metadata"].get("orchestrator_agent") is True

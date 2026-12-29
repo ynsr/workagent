@@ -385,3 +385,28 @@ def test_docs_skills_exist_and_follow_compact_format():
             assert phrase in text, f"{skill_file} missing required phrase: {phrase!r}"
         if name == "workagent-orchestrate":
             assert "--acp" not in text, f"{skill_file} still contains obsolete --acp flag"
+
+
+def test_ensure_orchestrator_prompt_formats_skill_and_is_idempotent():
+    p_agy = prompts.ensure_orchestrator_prompt("Investigate bug.", "agy")
+    assert "workagent-orchestrate" in p_agy
+    assert "@workagent-orchestrate" not in p_agy
+    assert p_agy.startswith("Investigate bug.\n\n")
+    assert prompts.ensure_orchestrator_prompt(p_agy, "agy") == p_agy
+
+    p_gmd = prompts.ensure_orchestrator_prompt("Investigate bug.", "gmd")
+    assert "@workagent-orchestrate" in p_gmd
+    assert prompts.ensure_orchestrator_prompt(p_gmd, "gmd") == p_gmd
+
+    p_empty = prompts.ensure_orchestrator_prompt("", "agy")
+    assert "workagent-orchestrate" in p_empty
+
+    # Mentioning the skill name in untrusted message text must not suppress the directive.
+    p_msg = prompts.ensure_orchestrator_prompt("User asked about workagent-orchestrate.", "agy")
+    assert "Orchestrator capability: Use workagent-orchestrate" in p_msg
+
+    # An explicit orchestrator prompt is left untouched.
+    p_orch = "Use workagent-orchestrate.\n\nGoal:\nDo stuff."
+    assert prompts.ensure_orchestrator_prompt(p_orch, "agy") == p_orch
+    p_orch_gmd = "Use @workagent-orchestrate.\n\nGoal:\nDo stuff."
+    assert prompts.ensure_orchestrator_prompt(p_orch_gmd, "gmd") == p_orch_gmd

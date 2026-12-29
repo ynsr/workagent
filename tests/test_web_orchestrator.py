@@ -250,3 +250,34 @@ def test_start_orchestrator_marks_run_failed_on_pty_spawn_error(
     assert runs[0]["command"] == "orchestrate"
     assert runs[0]["state"] == "failed"
     assert runs[0]["exit_code"] == 1
+
+
+def test_orchestrator_endpoints_content_type_guard(tmp_path: Path, monkeypatch) -> None:
+    app = _make_app(tmp_path)
+    monkeypatch.setattr(
+        notify_service,
+        "mint_orchestrator_uri",
+        lambda *a, **kw: "gmd://chat/https://gemini.google.com/app/ct-test",
+    )
+    with TestClient(app, base_url="http://localhost") as client:
+        r_bad_start = client.post(
+            "/api/orchestrator/start",
+            content='{"harness":"gmd"}',
+            headers={"Content-Type": "text/plain;charset=UTF-8"},
+        )
+        assert r_bad_start.status_code == 403
+        assert r_bad_start.json()["error"]["code"] == "bad_content_type"
+
+        r_bad_attach = client.post(
+            "/api/orchestrator/attach",
+            content='{"owner_type":"run","owner_id":"db-1"}',
+            headers={"Content-Type": "text/plain;charset=UTF-8"},
+        )
+        assert r_bad_attach.status_code == 403
+        assert r_bad_attach.json()["error"]["code"] == "bad_content_type"
+
+        r_ok_start = client.post(
+            "/api/orchestrator/start",
+            json={"harness": "gmd"},
+        )
+        assert r_ok_start.status_code == 200

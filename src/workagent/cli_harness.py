@@ -511,6 +511,33 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
         fallback_dir=fallback_dir,
         allow_fetch=bool(is_exec or terminal),
     )
+    # Propagate message_id from _MESSAGE_ID contextvar or WORKAGENT_MESSAGE_ID
+    # env fallback (e.g. message action/flow child runs) and record workdir
+    # for repo-scoped message runs so resume works without a worktree link.
+    _smeta_in = result.get("session_metadata")
+    _ctx_msg_id = (_MESSAGE_ID.get() or os.environ.get("WORKAGENT_MESSAGE_ID") or "").strip()
+    if _ctx_msg_id:
+        if not isinstance(_smeta_in, dict):
+            _smeta_in = {}
+            result["session_metadata"] = _smeta_in
+        _smeta_in.setdefault("message_id", _ctx_msg_id)
+    _msg_id = str(_smeta_in.get("message_id") or "").strip() if isinstance(_smeta_in, dict) else ""
+    if _msg_id and isinstance(_smeta_in, dict) and (worktree or fallback_dir):
+        _smeta_in.setdefault("workdir", worktree or fallback_dir)
+    # Default-orchestrator activation for sessions that may file issues or spawn
+    # follow-up worktrees/flows/pipelines (orchestrate, message sessions, prodtest run).
+    _is_orchestrator_session = bool(
+        result.get("propagate_parent_run_id")
+        or _msg_id
+        or str(result.get("command") or "").strip() == "prodtest run"
+    )
+    if _is_orchestrator_session:
+        result["propagate_parent_run_id"] = True
+        if not isinstance(_smeta_in, dict):
+            _smeta_in = {}
+            result["session_metadata"] = _smeta_in
+        _smeta_in.setdefault("orchestrator_agent", True)
+        prompt = _prompts.ensure_orchestrator_prompt(prompt, harness_name)
     needs_judge = getattr(harness, "need_judgment", lambda: True)()
     if no_tty and is_exec and not terminal and needs_judge:
         prompt += backend.VERDICT_SUFFIX
@@ -561,19 +588,6 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
     # shows the exact same command the user (or terminal) will run.
     full_cmd = _env.wrap_command(
         f"cd {shlex.quote(worktree or fallback_dir)} && {preview_cmd}", env_path)
-    # Propagate message_id from _MESSAGE_ID contextvar or WORKAGENT_MESSAGE_ID
-    # env fallback (e.g. message action/flow child runs) and record workdir
-    # for repo-scoped message runs so resume works without a worktree link.
-    _smeta_in = result.get("session_metadata")
-    _ctx_msg_id = (_MESSAGE_ID.get() or os.environ.get("WORKAGENT_MESSAGE_ID") or "").strip()
-    if _ctx_msg_id:
-        if not isinstance(_smeta_in, dict):
-            _smeta_in = {}
-            result["session_metadata"] = _smeta_in
-        _smeta_in.setdefault("message_id", _ctx_msg_id)
-    _msg_id = str(_smeta_in.get("message_id") or "").strip() if isinstance(_smeta_in, dict) else ""
-    if _msg_id and isinstance(_smeta_in, dict) and (worktree or fallback_dir):
-        _smeta_in.setdefault("workdir", worktree or fallback_dir)
 
     if terminal:
         # Terminal spawns detach: the harness mints its .jsonl seconds after
@@ -973,6 +987,7 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
     _set_parent_env = False
     _prev_orch_env = os.environ.get("WORKAGENT_ORCHESTRATOR_URI")
     _set_orch_env = False
+    _prev_msg_env = os.environ.pop("WORKAGENT_MESSAGE_ID", None)
     if result.get("propagate_parent_run_id"):
         _parent_rid = str(run_id or os.environ.get("WORKAGENT_RUN_ID") or "").strip()
         if _parent_rid:
@@ -1361,6 +1376,8 @@ def _run_harness(harness_name: str, prompt: str, worktree: str, fallback_dir: st
                 os.environ.pop("WORKAGENT_ORCHESTRATOR_URI", None)
             else:
                 os.environ["WORKAGENT_ORCHESTRATOR_URI"] = _prev_orch_env
+        if _prev_msg_env is not None:
+            os.environ["WORKAGENT_MESSAGE_ID"] = _prev_msg_env
         if _set_wt_env:
             if _prev_wt_env is None:
                 os.environ.pop("WORKAGENT_WORKTREE_REF", None)

@@ -337,8 +337,13 @@ def _run_prompt(msg: dict, prompt: str, ref_opt: str, repo_opt: str, launch: boo
         "mode": mode,
         "message_id": msg.get("message_id"),
         "workdir": workdir,
+        "orchestrator_agent": True,
     }
-    run_result: dict = {"command": "message", "session_metadata": run_meta}
+    run_result: dict = {
+        "command": "message",
+        "session_metadata": run_meta,
+        "propagate_parent_run_id": True,
+    }
     if isinstance(continue_run, int) and continue_run > 0:
         from . import backend as _backend, store_sqlite as _sq
         from .web_runs import _message_id_for_run
@@ -656,8 +661,13 @@ def message_action_run(
               f" {workdir} with no linked worktree — re-run with"
               " --ref <worktree>", EXIT_USAGE)
     header_extra = f"{_message_header(row)}\n\n{(extra_prompt or '').strip()}".strip()
+    import os as _os
     from .cli_harness import _MESSAGE_ID
-    _mid_token = _MESSAGE_ID.set(str(row.get("message_id") or ""))
+    _mid = str(row.get("message_id") or "")
+    _mid_token = _MESSAGE_ID.set(_mid)
+    _prev_msg_env = _os.environ.get("WORKAGENT_MESSAGE_ID")
+    if _mid:
+        _os.environ["WORKAGENT_MESSAGE_ID"] = _mid
     try:
         _action_run(label, found, launch=launch, terminal=terminal, harness=harness,
                     run_mode=run_mode, model=model, effort=effort,
@@ -666,6 +676,10 @@ def message_action_run(
                     yes=yes, json_output=json_output)
     finally:
         _MESSAGE_ID.reset(_mid_token)
+        if _prev_msg_env is None:
+            _os.environ.pop("WORKAGENT_MESSAGE_ID", None)
+        else:
+            _os.environ["WORKAGENT_MESSAGE_ID"] = _prev_msg_env
 
 flow_app = typer.Typer(help="Run message-scoped flow templates.", no_args_is_help=True)
 message_app.add_typer(flow_app, name="flow")
@@ -726,10 +740,19 @@ def message_flow_run(
             prev = str(merged.get("extra_prompt") or "").strip()
             merged["extra_prompt"] = f"{header}\n\n{prev}".strip() if prev else header
             s["config"] = merged
+    import os as _os
     from . import cli_flow_run as _cfr
     from .cli_harness import _MESSAGE_ID
-    _mid_token = _MESSAGE_ID.set(str(row.get("message_id") or ""))
+    _mid = str(row.get("message_id") or "")
+    _mid_token = _MESSAGE_ID.set(_mid)
+    _prev_msg_env = _os.environ.get("WORKAGENT_MESSAGE_ID")
+    if _mid:
+        _os.environ["WORKAGENT_MESSAGE_ID"] = _mid
     try:
         _cfr.flow_run(label, ref_opt, resume_id=None, from_step=None, steps_override=None, dry_run=dry_run, json_output=json_output, harness=harness, run_mode=run_mode, model=model, effort=effort, no_auto_register=False, prompt=None, fresh_retry=False)
     finally:
         _MESSAGE_ID.reset(_mid_token)
+        if _prev_msg_env is None:
+            _os.environ.pop("WORKAGENT_MESSAGE_ID", None)
+        else:
+            _os.environ["WORKAGENT_MESSAGE_ID"] = _prev_msg_env

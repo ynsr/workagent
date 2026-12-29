@@ -1,5 +1,8 @@
 # Changelog
 ## Unreleased
+
+## 0.4.0 — 2026-12-29
+- Fix JSON Content-Type on orchestrator API requests and enable orchestrator mode by default for message and prodtest run sessions [430]
 - Update `workagent-orchestrate` skill with pre-dispatch `gmd active-chat --json` URI discovery and CLI sync (drop `--acp`, document `run watch`/`flow watch` and `prodtest run --skip-plan-binding`) [425]
 - Extend OrchestratorLinkButton to initiate and attach orchestrators across pipelines, flows, and runs with biggest-owner resolution [424]
 - Simplify Flow/Run entities to a 2-level model (`flows` → step `runs` + standalone `runs`, `run_events.flow_id`, idempotent migration), add `/api/activity` and flow events/cancel endpoints, and replace the global `Runs & Flows` page with shared contextual `<ActivityList />` and a compact sidebar Activity drawer [413]
