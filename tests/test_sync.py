@@ -658,3 +658,138 @@ def test_fetch_branch_deleted_remote(tmp_path):
         assert "no longer exists" in str(e)
     else:
         raise AssertionError("expected HarnessError")
+
+
+# ── local_rebase: deterministic CHANGELOG.md Unreleased auto-resolve ───
+
+
+def test_local_rebase_up_to_date(tmp_path):
+    _, wt = _seed_and_clone(tmp_path, {"CHANGELOG.md": CHANGELOG_OURS})
+    _git("checkout", "-q", "-b", "feat/x", cwd=wt)
+    _commit(wt, {"feat.txt": "f\n"}, "feat")
+    out = sync.local_rebase(wt, "main")
+    assert out["status"] == "up-to-date"
+
+
+def test_local_rebase_single_commit_changelog_unreleased_conflict(tmp_path):
+    """Single-commit branch conflicting solely on CHANGELOG.md Unreleased
+    (including upstream cutting a new versioned release) auto-resolves
+    respecting rebase stage polarity (:2:=onto/upstream, :3:=replayed, :1:=parent)."""
+    _, wt = _seed_and_clone(tmp_path, {"CHANGELOG.md": CHANGELOG_BASE})
+    _git("checkout", "-q", "-b", "feat/x", cwd=wt)
+    _commit(
+        wt,
+        {"CHANGELOG.md": CHANGELOG_BASE.replace(
+            "- ours two\n", "- ours two\n- feat entry\n")},
+        "feat: add entry",
+    )
+    # Upstream releases 1.2.0 and edits Unreleased differently.
+    _push_from_sibling(tmp_path, wt, {"CHANGELOG.md": CHANGELOG_THEIRS_RELEASED})
+
+    out = sync.local_rebase(wt, "main")
+    assert out["status"] == "rebased"
+    assert out["conflicts"] == []
+    assert out.get("changelog_auto_resolved") == 1
+    assert sync.rebase_in_progress(wt) is False
+    text = (wt / "CHANGELOG.md").read_text(encoding="utf-8")
+    unreleased = text.split("## Unreleased")[1].split("## 1.2.0")[0]
+    assert "- feat entry" in unreleased
+    assert "- theirs only" in unreleased
+    assert "- new release" not in unreleased
+    assert "## 1.2.0 - 2026-09-20" in text
+    assert "- new release" in text.split("## 1.2.0")[1]
+
+
+def test_local_rebase_multi_commit_changelog_unreleased_conflicts(tmp_path):
+    """Multi-commit branch where more than one replayed commit conflicts on
+    CHANGELOG.md Unreleased auto-resolves all commits in a loop."""
+    base_cl = (
+        "# Changelog\n\n"
+        "## Unreleased\n\n"
+        "- base item\n\n"
+        "## 1.0.0\n\n"
+        "- old\n"
+    )
+    _, wt = _seed_and_clone(tmp_path, {"CHANGELOG.md": base_cl})
+    _git("checkout", "-q", "-b", "feat/multi", cwd=wt)
+    c1_cl = base_cl.replace("- base item\n", "- base item\n- feat commit 1\n")
+    _commit(wt, {"CHANGELOG.md": c1_cl, "f1.txt": "1\n"}, "feat: commit 1")
+    c2_cl = c1_cl.replace("- feat commit 1\n", "- feat commit 1\n- feat commit 2\n")
+    _commit(wt, {"CHANGELOG.md": c2_cl, "f2.txt": "2\n"}, "feat: commit 2")
+
+    # Upstream adds a conflicting bullet right after - base item.
+    upstream_cl = base_cl.replace("- base item\n", "- base item\n- upstream item\n")
+    _push_from_sibling(tmp_path, wt, {"CHANGELOG.md": upstream_cl})
+
+    out = sync.local_rebase(wt, "main")
+    assert out["status"] == "rebased"
+    assert out["conflicts"] == []
+    assert out.get("changelog_auto_resolved", 0) >= 2
+    assert sync.rebase_in_progress(wt) is False
+    text = (wt / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert "- base item" in text
+    assert "- upstream item" in text
+    assert "- feat commit 1" in text
+    assert "- feat commit 2" in text
+    assert (wt / "f1.txt").read_text() == "1\n"
+    assert (wt / "f2.txt").read_text() == "2\n"
+
+
+def test_local_rebase_non_unreleased_changelog_conflict_aborts(tmp_path):
+    """Conflicts in a released CHANGELOG.md section are not auto-resolved;
+    local_rebase aborts cleanly and reports conflict for escalation."""
+    _, wt = _seed_and_clone(tmp_path, {"CHANGELOG.md": CHANGELOG_BASE})
+    _git("checkout", "-q", "-b", "feat/released-edit", cwd=wt)
+    _commit(
+        wt,
+        {"CHANGELOG.md": CHANGELOG_BASE.replace("- old", "- old edited by feat")},
+        "feat: edit released section",
+    )
+    _push_from_sibling(
+        tmp_path,
+        wt,
+        {"CHANGELOG.md": CHANGELOG_BASE.replace("- old", "- old edited by main")},
+    )
+    head_before = subprocess.run(
+        ["git", "-C", str(wt), "rev-parse", "HEAD"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+    out = sync.local_rebase(wt, "main")
+    assert out["status"] == "conflict"
+    assert out["conflicts"] == ["CHANGELOG.md"]
+    assert sync.rebase_in_progress(wt) is False
+    assert sync.dirty_files(wt) == []
+    head_after = subprocess.run(
+        ["git", "-C", str(wt), "rev-parse", "HEAD"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    assert head_after == head_before
+
+
+def test_local_rebase_non_changelog_file_conflict_aborts(tmp_path):
+    """Conflicts touching non-CHANGELOG files abort cleanly and escalate."""
+    _, wt = _seed_and_clone(tmp_path, {"CHANGELOG.md": CHANGELOG_BASE, "app.py": "x = 1\n"})
+    _git("checkout", "-q", "-b", "feat/code-conflict", cwd=wt)
+    _commit(
+        wt,
+        {
+            "CHANGELOG.md": CHANGELOG_BASE.replace("- ours two\n", "- ours two\n- feat\n"),
+            "app.py": "x = 2\n",
+        },
+        "feat: change code and changelog",
+    )
+    _push_from_sibling(
+        tmp_path,
+        wt,
+        {
+            "CHANGELOG.md": CHANGELOG_BASE.replace("- ours two\n", "- ours two\n- main\n"),
+            "app.py": "x = 3\n",
+        },
+    )
+
+    out = sync.local_rebase(wt, "main")
+    assert out["status"] == "conflict"
+    assert "app.py" in out["conflicts"]
+    assert sync.rebase_in_progress(wt) is False
+    assert sync.dirty_files(wt) == []

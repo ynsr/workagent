@@ -461,3 +461,126 @@ def test_sync_merge_flag_conflict_prompt_requests_merge(
     assert "Mode: rebase" not in prompts[0]
 
 
+def test_sync_dirty_abort_names_rebase_in_progress(
+        isolated_config, tmp_path, monkeypatch):
+    """A leftover conflicted rebase names the in-progress rebase on dirty abort."""
+    from workagent import sync as sync_mod
+    repo_dir = tmp_path / "proj"; wt_dir = tmp_path / "wt"
+    wt_dir.mkdir(); subprocess.run(["git", "init", "-q", str(wt_dir)], check=True)
+    (wt_dir / "dirty.txt").write_text("x\n")
+    _link_session(repo_dir, wt_dir, monkeypatch)
+    monkeypatch.setattr(cli.sync_mod, "dirty_files", lambda p: ["dirty.txt"])
+    monkeypatch.setattr(sync_mod, "merge_in_progress", lambda p: False)
+    monkeypatch.setattr(sync_mod, "rebase_in_progress", lambda p: True)
+    r = _invoke("sync", "IPG-929", "--yes")
+    assert r.exit_code == 1
+    assert "rebase is in progress" in r.output
+
+
+def test_sync_rebase_auto_resolves_changelog_without_harness(
+        isolated_config, tmp_path, monkeypatch):
+    """When remote rebase fails and local rebase deterministically resolves
+    CHANGELOG.md Unreleased conflicts, sync pushes with --force-with-lease
+    and never invokes the AI harness."""
+    from workagent.errors import HarnessError
+    from tests.test_sync import _seed_and_clone, _push_from_sibling, _commit, _git
+
+    base_cl = "# Changelog\n\n## Unreleased\n\n- base item\n\n## 1.0.0\n\n- old\n"
+    origin, wt = _seed_and_clone(tmp_path, {"CHANGELOG.md": base_cl})
+    _git("checkout", "-q", "-b", "feat/IPG-929--x", cwd=wt)
+    c1 = base_cl.replace("- base item\n", "- base item\n- branch 1\n")
+    _commit(wt, {"CHANGELOG.md": c1, "a.txt": "1\n"}, "c1")
+    c2 = c1.replace("- branch 1\n", "- branch 1\n- branch 2\n")
+    _commit(wt, {"CHANGELOG.md": c2, "b.txt": "2\n"}, "c2")
+    _git("push", "-q", "origin", "feat/IPG-929--x", cwd=wt)
+    # Advance main with a conflicting Unreleased bullet.
+    _push_from_sibling(
+        tmp_path,
+        wt,
+        {"CHANGELOG.md": base_cl.replace("- base item\n", "- base item\n- main item\n")},
+    )
+
+    repo_dir = tmp_path / "proj"
+    _link_session(repo_dir, wt, monkeypatch)
+    store.cache_pr_status(
+        "feat/IPG-929--x",
+        {"number": 9, "state": "open", "title": "T", "author": "a",
+         "created_at": "2026-09-15", "url": "https://x/mr/9", "target_branch": "main"},
+        repo=str(repo_dir),
+    )
+    monkeypatch.setattr(cli, "_repo_tool", lambda repo: "gh")
+    monkeypatch.setattr(cli.repos, "default_branch", lambda repo: "main")
+    monkeypatch.setattr(cli.repos, "ahead_behind", lambda w, db, branch="": None)
+    monkeypatch.setattr(
+        cli.sync_mod,
+        "rebase_remote",
+        lambda *a, **k: (_ for _ in ()).throw(HarnessError("gh pr update-branch failed: conflict")),
+    )
+    harness_calls = []
+    monkeypatch.setattr(cli, "_run_harness", lambda *a, **k: harness_calls.append(a))
+
+    r = _invoke("sync", "IPG-929", "--rebase", "--yes", "--json")
+    assert r.exit_code == 0, r.output
+    out = json.loads(r.stdout)
+    assert out["strategy"] == "local-rebase"
+    assert out["fallback"] is True
+    assert out["result"] == "rebased"
+    assert out["pushed"] is True
+    assert out["changelog_auto_resolved"] >= 2
+    assert harness_calls == []
+    # Verify remote branch was updated with the rebased CHANGELOG.md.
+    remote_cl = subprocess.run(
+        ["git", "--git-dir", str(origin), "show", "feat/IPG-929--x:CHANGELOG.md"],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    assert "- main item" in remote_cl
+    assert "- branch 1" in remote_cl
+    assert "- branch 2" in remote_cl
+
+
+def test_sync_rebase_non_unreleased_changelog_conflict_escalates_to_harness(
+        isolated_config, tmp_path, monkeypatch):
+    """When local rebase hits a non-Unreleased CHANGELOG.md conflict, it aborts
+    cleanly and escalates to the AI harness in rebase mode."""
+    from workagent.errors import HarnessError
+    from tests.test_sync import _seed_and_clone, _push_from_sibling, _commit, _git
+
+    base_cl = "# Changelog\n\n## Unreleased\n\n- base item\n\n## 1.0.0\n\n- old\n"
+    _, wt = _seed_and_clone(tmp_path, {"CHANGELOG.md": base_cl})
+    _git("checkout", "-q", "-b", "feat/IPG-929--x", cwd=wt)
+    _commit(wt, {"CHANGELOG.md": base_cl.replace("- old", "- old branch")}, "c1")
+    _git("push", "-q", "origin", "feat/IPG-929--x", cwd=wt)
+    _push_from_sibling(
+        tmp_path, wt, {"CHANGELOG.md": base_cl.replace("- old", "- old main")},
+    )
+
+    repo_dir = tmp_path / "proj"
+    _link_session(repo_dir, wt, monkeypatch)
+    store.cache_pr_status(
+        "feat/IPG-929--x",
+        {"number": 9, "state": "open", "title": "T", "author": "a",
+         "created_at": "2026-09-15", "url": "https://x/mr/9", "target_branch": "main"},
+        repo=str(repo_dir),
+    )
+    monkeypatch.setattr(cli, "_repo_tool", lambda repo: "gh")
+    monkeypatch.setattr(cli.repos, "default_branch", lambda repo: "main")
+    monkeypatch.setattr(cli.repos, "ahead_behind", lambda w, db, branch="": None)
+    monkeypatch.setattr(
+        cli.sync_mod,
+        "rebase_remote",
+        lambda *a, **k: (_ for _ in ()).throw(HarnessError("gh pr update-branch failed: conflict")),
+    )
+    prompts = []
+    monkeypatch.setattr(cli, "_run_harness", lambda name, prompt, *a, **k: prompts.append(prompt))
+
+    r = _invoke("sync", "IPG-929", "--rebase", "--yes", "--json")
+    assert r.exit_code == 0, r.output
+    out = json.loads(r.stdout)
+    assert out["strategy"] == "local-rebase"
+    assert out["result"] == "rebase-harness"
+    assert len(prompts) == 1
+    assert "Mode: rebase" in prompts[0]
+    assert cli.sync_mod.rebase_in_progress(wt) is False
+    assert cli.sync_mod.dirty_files(wt) == []
+
+

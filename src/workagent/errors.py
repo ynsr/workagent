@@ -82,7 +82,8 @@ class HarnessTimeout(HarnessError):
 
 
 def run_cmd(*args: str, cwd=None, check: bool = True, timeout: int = 60,
-            echo: bool = True, use_proxy: bool = True) -> str | None:
+            echo: bool = True, use_proxy: bool = True,
+            env_extra: dict[str, str] | None = None) -> str | None:
     """Run a command, return stripped stdout. Raises HarnessError on failure.
 
     The full argv is echoed to stderr first (suppressible via echo=False)
@@ -111,6 +112,10 @@ def run_cmd(*args: str, cwd=None, check: bool = True, timeout: int = 60,
     # otherwise inherit os.environ (None) — explicit exports already won
     # inside apply_env_file. Jira token overlays the same way.
     env = dict(os.environ) if _applied else None
+    if env_extra:
+        if env is None:
+            env = dict(os.environ)
+        env.update(env_extra)
     if args and Path(str(args[0])).name == "jira":
         token = _jira_api_token()
         if token and not os.environ.get("JIRA_API_TOKEN"):
