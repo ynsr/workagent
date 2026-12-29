@@ -194,6 +194,10 @@ export function FlowStepper({
   const inRouter = useInRouterContext()
   const steps = deriveSteps(flow)
   const isPaused = flow.status === "paused"
+  const hasActiveStepRun = Object.values(flow.step_attempts ?? {}).some((list) =>
+    list.some((a) => a.state === "running"),
+  )
+  const actionDisabled = resuming || Boolean(activePtyId) || hasActiveStepRun
 
   return (
     <div
@@ -292,7 +296,7 @@ export function FlowStepper({
             size="sm"
             variant="secondary"
             className="h-6 px-2 text-xs"
-            disabled={resuming || Boolean(activePtyId)}
+            disabled={actionDisabled}
             onClick={(e) => {
               e.stopPropagation()
               onResume(flow)
@@ -305,7 +309,7 @@ export function FlowStepper({
               size="sm"
               variant="outline"
               className="h-6 px-2 text-xs"
-              disabled={resuming || Boolean(activePtyId)}
+              disabled={actionDisabled}
               onClick={(e) => {
                 e.stopPropagation()
                 onMarkStepDone(flow)
@@ -318,7 +322,7 @@ export function FlowStepper({
               size="sm"
               variant="outline"
               className="h-6 px-2 text-xs"
-              disabled={resuming || Boolean(activePtyId)}
+              disabled={actionDisabled}
               onClick={(e) => {
                 e.stopPropagation()
                 onResume(flow, flow.current_step + 1)
@@ -335,7 +339,7 @@ export function FlowStepper({
             size="sm"
             variant="outline"
             className="h-6 px-2 text-xs"
-            disabled={resuming || Boolean(activePtyId)}
+            disabled={actionDisabled}
             title={`Skip ${steps[flow.current_step]?.label ?? `step ${flow.current_step}`} & resume from ${steps[flow.current_step + 1]?.label ?? `step ${flow.current_step + 1}`}`}
             onClick={(e) => {
               e.stopPropagation()

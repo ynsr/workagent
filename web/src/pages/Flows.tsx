@@ -462,11 +462,13 @@ export function Flows() {
           <ol className="grid gap-2">
             {detailSteps.map((step, i) => {
               const matchedResult = hasEffectiveSteps
-                ? i < detail.current_step
+                ? detail.status === "done" || i < detail.current_step
                   ? completedResults[i]
                   : i === detail.current_step
-                    ? ([...stepResults].reverse().find((r) => r.kind === step.kind) ?? stepResults[i])
-                    : stepResults[i]
+                    ? detail.status === "failed" || detail.status === "paused"
+                      ? [...stepResults].reverse().find((r) => r.kind === step.kind && r.status === detail.status)
+                      : undefined
+                    : undefined
                 : stepResults[i]
               const stepStatus =
                 matchedResult?.status ??

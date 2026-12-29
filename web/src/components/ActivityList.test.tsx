@@ -15,6 +15,7 @@ import type * as QueriesModule from "@/lib/queries"
 let mockActivityData: ActivityResponse = { items: [], active_count: 0, total: 0 }
 let mockRunDetails: Record<string, RunDetail> = {}
 let mockFlowEvents: FlowEventsResponse = { flow_id: 1, status: "running", last_id: 0, events: [] }
+let mockPtySessions: { pty_id: string; state: string; flow_id: number | null; orchestrator_uri?: string }[] = []
 const mockCreateRun = vi.fn()
 const mockCancelRun = vi.fn()
 const mockCancelFlow = vi.fn()
@@ -32,6 +33,11 @@ vi.mock("@/lib/queries", async () => {
     }),
     useFlowTemplates: () => ({
       data: { templates: [] },
+      isPending: false,
+      isError: false,
+    }),
+    usePtySessions: () => ({
+      data: { sessions: mockPtySessions },
       isPending: false,
       isError: false,
     }),
@@ -56,6 +62,7 @@ afterEach(() => {
   mockActivityData = { items: [], active_count: 0, total: 0 }
   mockRunDetails = {}
   mockFlowEvents = { flow_id: 1, status: "running", last_id: 0, events: [] }
+  mockPtySessions = []
   mockCreateRun.mockReset()
   mockCancelRun.mockReset()
   mockCancelFlow.mockReset()
@@ -540,5 +547,44 @@ describe("ActivityList", () => {
       expect.any(Object),
     )
     expect(screen.getByRole("button", { name: /Skip step & continue/i })).toBeInTheDocument()
+  })
+
+  it("disables resume and skip controls when a live PTY session is active for the flow (#432)", () => {
+    mockPtySessions = [{ pty_id: "pty-54", state: "running", flow_id: 54 }]
+    mockActivityData = {
+      active_count: 0,
+      total: 1,
+      items: [
+        {
+          kind: "flow",
+          id: "flow-54",
+          flow_id: 54,
+          status: "failed",
+          created_at: "2026-12-27T10:00:00Z",
+          updated_at: "2026-12-27T10:05:00Z",
+          sort_at: "2026-12-27T10:05:00Z",
+          worktree_ref: "wt-d",
+          repo: "workagent",
+          title: "pty-busy-flow",
+          flow: {
+            id: 54,
+            template_label: "pty-busy-flow",
+            worktree_ref: "wt-d",
+            repo_snapshot: { repo: "workagent" },
+            status: "failed",
+            current_step: 0,
+            effective_steps: [{ kind: "start" }, { kind: "review" }],
+            step_results: [{ kind: "start", status: "failed" }],
+            created_at: "2026-12-27T10:00:00Z",
+            modified_at: "2026-12-27T10:05:00Z",
+          },
+        },
+      ],
+    }
+
+    wrap(<ActivityList defaultExpandedId="flow-54" />)
+    expect(screen.getByRole("button", { name: /Skip step & continue/i })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /^Resume$/i })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /Resume from…/i })).toBeDisabled()
   })
 })

@@ -29,6 +29,7 @@ vi.mock("@/lib/queries", async () => {
     ...actual,
     useActions: settled({ actions: [] }),
     useFlowTemplates: settled({ templates: [] }),
+    usePtySessions: settled({ sessions: [] }),
     useConfig: settled({ default_harness: "omp", supported_harnesses: ["omp", "agy", "gmd"], harnesses: [] }),
     useHarnessOptions: settled({ models: [], efforts: [], supports_acp: false }),
     useCreateRun: () => ({ mutateAsync: mockCreateRun, mutate: vi.fn(), isPending: false }),

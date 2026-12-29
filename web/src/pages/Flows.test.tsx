@@ -340,4 +340,32 @@ describe("Flows recovery dialog (#364)", () => {
     }
     mockPtySessions.current = []
   })
+
+  it("does not bleed retried failed step_results onto pending subsequent steps in the detail dialog (#432)", () => {
+    mockFlowsData.current = [
+      {
+        id: 94,
+        template_label: "ship-prodtest",
+        worktree_ref: "k1",
+        repo_snapshot: { repo: "r" },
+        status: "failed",
+        current_step: 0,
+        effective_steps: [{ kind: "start" }, { kind: "prodtest_plan" }, { kind: "review" }],
+        step_results: [
+          { kind: "start", status: "failed", detail: "attempt 1 fail", run_id: "db-1" },
+          { kind: "start", status: "failed", detail: "attempt 2 fail", run_id: "db-2" },
+        ],
+        created_at: "2026-01-01T00:00:00Z",
+        modified_at: "2026-01-01T00:01:00Z",
+      },
+    ]
+
+    renderFlows()
+    fireEvent.click(screen.getByRole("button", { name: "#94" }))
+
+    expect(screen.getByText(/1\.\s*start\s*—\s*failed/)).toBeInTheDocument()
+    expect(screen.getByText(/2\.\s*prodtest_plan\s*—\s*pending/)).toBeInTheDocument()
+    expect(screen.getByText(/3\.\s*review\s*—\s*pending/)).toBeInTheDocument()
+    expect(screen.getAllByText("attempt 2 fail")).toHaveLength(1)
+  })
 })

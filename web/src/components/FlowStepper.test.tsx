@@ -239,4 +239,40 @@ describe("FlowStepper", () => {
     render(<FlowStepper flow={failedLast} onResume={onResume} />)
     expect(screen.queryByRole("button", { name: "Skip step" })).toBeNull()
   })
+
+  it("disables inline Skip step when an active PTY or running step attempt exists (#432)", () => {
+    const onResume = vi.fn()
+    const failedWithRunningAttempt = makeFlow({
+      status: "failed",
+      current_step: 0,
+      step_results: [{ kind: "start", status: "failed", detail: "boom" }],
+      step_attempts: {
+        "0": [
+          {
+            run_id: "db-active",
+            attempt_number: 2,
+            state: "running",
+            exit_code: null,
+            retry_of_run_id: "db-1",
+            continued_from_run_id: null,
+            failure_phase: "",
+            created_at: "2026-01-01T00:00:00Z",
+            finished_at: "",
+            resumable: false,
+          },
+        ],
+      },
+    })
+    const { unmount } = render(<FlowStepper flow={failedWithRunningAttempt} onResume={onResume} />)
+    expect(screen.getByRole("button", { name: "Skip step" })).toBeDisabled()
+    unmount()
+
+    const failedWithPty = makeFlow({
+      status: "failed",
+      current_step: 0,
+      step_results: [{ kind: "start", status: "failed", detail: "boom" }],
+    })
+    render(<FlowStepper flow={failedWithPty} onResume={onResume} activePtyId="pty-1" />)
+    expect(screen.getByRole("button", { name: "Skip step" })).toBeDisabled()
+  })
 })

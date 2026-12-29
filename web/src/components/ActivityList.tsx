@@ -43,6 +43,7 @@ import {
   useCreateRun,
   useFlowEvents,
   useFlowTemplates,
+  usePtySessions,
   useRun,
 } from "@/lib/queries"
 import { cn } from "@/lib/utils"
@@ -384,11 +385,13 @@ function ExpandedFlowBody({
   item,
   steps,
   compact,
+  hasActivePty,
   onRunCreated,
 }: {
   item: ActivityFlowItem
   steps: FlowStep[]
   compact?: boolean
+  hasActivePty?: boolean
   onRunCreated?: (runId: string) => void
 }) {
   const flow = item.flow
@@ -409,7 +412,8 @@ function ExpandedFlowBody({
   const hasActiveStepRun = Object.values(flow.step_attempts ?? {}).some((list) =>
     list.some((a) => a.state === "running"),
   )
-  const resumeDisabled = createRun.isPending || isFlowRunning || hasActiveStepRun
+  const resumeDisabled =
+    createRun.isPending || isFlowRunning || hasActiveStepRun || Boolean(hasActivePty)
 
   const { data: flowEventsData } = useFlowEvents(flow.id, {
     flowOnly: true,
@@ -730,6 +734,7 @@ function ActivityRow({
   expanded,
   onToggle,
   templateSteps,
+  hasActivePty,
   compact,
   allowFollowUp,
   showScopeTarget,
@@ -739,6 +744,7 @@ function ActivityRow({
   expanded: boolean
   onToggle: () => void
   templateSteps?: FlowStep[]
+  hasActivePty?: boolean
   compact?: boolean
   allowFollowUp?: boolean
   showScopeTarget: boolean
@@ -883,6 +889,7 @@ function ActivityRow({
               item={item}
               steps={steps}
               compact={compact}
+              hasActivePty={hasActivePty}
               onRunCreated={onRunCreated}
             />
           ) : (
@@ -930,7 +937,18 @@ export function ActivityList({
     limit,
   })
   const { data: tplData } = useFlowTemplates()
+  const { data: ptyData } = usePtySessions()
   const [expandedId, setExpandedId] = useState<string | null>(defaultExpandedId ?? null)
+
+  const activePtyFlowIds = useMemo(() => {
+    const ids = new Set<number>()
+    for (const s of ptyData?.sessions ?? []) {
+      if (s.state === "running" && s.flow_id != null && !s.orchestrator_uri) {
+        ids.add(s.flow_id)
+      }
+    }
+    return ids
+  }, [ptyData])
 
   const templateStepsByLabel = useMemo(() => {
     const map = new Map<string, FlowStep[]>()
@@ -979,6 +997,7 @@ export function ActivityList({
           templateSteps={
             item.kind === "flow" ? templateStepsByLabel.get(item.flow.template_label) : undefined
           }
+          hasActivePty={item.kind === "flow" ? activePtyFlowIds.has(item.flow.id) : false}
           compact={compact}
           allowFollowUp={allowFollowUp}
           showScopeTarget={showScopeTarget}
