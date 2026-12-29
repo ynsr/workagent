@@ -489,7 +489,7 @@ def _flow_notify_context(
         if repo_name:
             path = ""
             try:
-                info = store.load_repos().get(repo_name, {})
+                repo_name, info = _futil.resolve_registered_repo(repo_name)
                 if isinstance(info, dict):
                     path = str(info.get("path") or "").strip()
             except Exception:
@@ -940,23 +940,18 @@ def flow_run(
         # resume after cleanup soft-delete still needs the repo name).
         link = entry or store.load_links(include_deleted=True).get(key, {})
         repo = str((link or {}).get("repo", "") or "")
+        info: dict = {}
         if not repo and merged_steps and merged_steps[0].get("kind") in ("rollback", "install"):
             first_kind = merged_steps[0].get("kind")
-            registry = store.load_repos()
-            if ref in registry:
-                repo = ref
+            registry = store.load_repos() or {}
+            cand, cand_info = _futil.resolve_registered_repo(ref, registry)
+            if cand and cand in registry:
+                repo, info = cand, cand_info
             else:
-                for rname, rinfo in registry.items():
-                    try:
-                        if Path(str(rinfo.get("path") or "")).resolve() == Path(ref).resolve():
-                            repo = rname
-                            break
-                    except OSError:
-                        continue
-            if not repo:
                 _fail(f"{first_kind} flow target {ref!r} is not a registered repo or linked worktree", EXIT_USAGE)
+        elif repo:
+            repo, info = _futil.resolve_registered_repo(repo)
         if repo:
-            info = store.load_repos().get(repo, {})
             snap = {"repo": repo, "launch_ref": ref, "default_branch": str(
                 info.get("default_branch", "") or ""),
                 "release_branch": str(info.get("release_branch", "") or "")}
@@ -970,7 +965,7 @@ def flow_run(
         link = entry or store.load_links(include_deleted=True).get(key, {})
         repo = str((link or {}).get("repo", "") or "")
         if repo:
-            info = store.load_repos().get(repo, {})
+            repo, info = _futil.resolve_registered_repo(repo)
             flow = _merge_flow_repo_snapshot(
                 fid,
                 flow,
@@ -1366,7 +1361,7 @@ def flow_run(
                             if key and not (flow.get("repo_snapshot") or {}).get("repo"):
                                 repo = str((entry or {}).get("repo", "") or "")
                                 if repo:
-                                    info = store.load_repos().get(repo, {})
+                                    repo, info = _futil.resolve_registered_repo(repo)
                                     flow = _merge_flow_repo_snapshot(
                                         fid,
                                         flow,
@@ -1599,7 +1594,7 @@ def flow_run(
                             if key and not (flow.get("repo_snapshot") or {}).get("repo"):
                                 repo = str((entry or {}).get("repo", "") or "")
                                 if repo:
-                                    info = store.load_repos().get(repo, {})
+                                    repo, info = _futil.resolve_registered_repo(repo)
                                     flow = _merge_flow_repo_snapshot(
                                         fid,
                                         flow,

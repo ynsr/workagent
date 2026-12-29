@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Resolve `repo_snapshot["repo"]` by `key_ref` or canonical filesystem `path` in `run_install_step` and sibling repo-scoped flow steps (`release`, `prodtest_run`, `rollback`) and flow snapshot seeding so post-cleanup install steps run instead of skipping as `install-unconfigured` [437]
 - Extract and persist structured `kind="action"` events from `gmd` `--stream --json` NDJSON sessions into `run_events` (with post-run fallback for historical `gmd` runs) so the Web UI Actions feed populates live and post-run [441]
 - Keep in-progress (`running` / `paused`) flows and runs visible in Activity, `/api/flows`, and `/api/runs` even when their worktree is soft-deleted [436]
 - Add Skip step & continue and Resume from step (`--from-step`) controls for failed and paused flows in Web UI (`ActivityList`, `Flows`, and `FlowStepper`) [432]

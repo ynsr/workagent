@@ -293,3 +293,35 @@ def test_web_args_rejects_acp_with_short_L_or_conflicting_run_mode():
     with pytest.raises(ApiError) as e2:
         _validate_args("start", ["github:o/r#1", "--acp", "--run-mode", "preview"])
     assert e2.value.status == 400
+
+
+def test_resolve_registered_repo_edge_cases(tmp_path):
+    from workagent.cli_flow_util import resolve_registered_repo
+
+    real_dir = tmp_path / "repo-real"
+    real_dir.mkdir()
+    symlink_dir = tmp_path / "repo-link"
+    symlink_dir.symlink_to(real_dir)
+
+    registry = {
+        "svc": {"path": str(real_dir), "default_branch": "main"},
+        "empty-path": {"path": ""},
+        "bad-entry": "not-a-dict",
+    }
+
+    # Empty / whitespace input
+    assert resolve_registered_repo("", registry) == ("", {})
+    assert resolve_registered_repo("   ", registry) == ("", {})
+
+    # Exact key_ref match (with surrounding whitespace) and non-dict value safety
+    assert resolve_registered_repo("  svc  ", registry) == ("svc", registry["svc"])
+    assert resolve_registered_repo("bad-entry", registry) == ("bad-entry", {})
+
+    # Canonical path match via symlink and relative '..' segment
+    assert resolve_registered_repo(str(symlink_dir), registry) == ("svc", registry["svc"])
+    assert resolve_registered_repo(str(real_dir / "sub" / ".."), registry) == ("svc", registry["svc"])
+
+    # Unregistered fallback does not falsely match empty-path entry
+    assert resolve_registered_repo(".", registry) == (".", {})
+    assert resolve_registered_repo("unknown-repo", registry) == ("unknown-repo", {})
+
