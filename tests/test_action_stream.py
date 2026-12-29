@@ -712,3 +712,93 @@ def test_get_run_backfills_gmd_actions_from_session_file_when_run_events_empty(
     assert any(p["id"] == "gmd-session" for p in parsed)
     assert any(p["id"] == "gmd-cmd-0" and p["subtitle"] == "uv run pytest -q" for p in parsed)
     assert any(p["type"] == "response" and p["detail"] == "Historical gmd summary." for p in parsed)
+
+
+def test_gmd_action_parser_retry_task_error_status_and_delta_error() -> None:
+    parser = GmdActionParser()
+    ev_t1 = parser.parse({"type": "task", "task_id": "t1", "attempt": 1})
+    assert [e["id"] for e in ev_t1] == ["gmd-task"]
+    assert ev_t1[0]["status"] == "running"
+
+    # Retry attempt closes prior gmd-task and starts gmd-task-2
+    ev_t2 = parser.parse({"type": "task", "task_id": "t1", "attempt": 2})
+    assert [(e["id"], e["status"]) for e in ev_t2] == [
+        ("gmd-task", "done"),
+        ("gmd-task-2", "running"),
+    ]
+
+    # Progress closes gmd-task-2
+    ev_p = parser.parse({"type": "progress", "progress_percent": 50, "status_summary": "Retrying"})
+    assert [(e["id"], e["status"]) for e in ev_p] == [
+        ("gmd-task-2", "done"),
+        ("gmd-progress-1", "running"),
+    ]
+
+    # Done with status="error" and no outcome emits "Task failed"
+    ev_done = parser.parse({"type": "done", "status": "error", "summary": "transport error"})
+    by_id = {e["id"]: e for e in ev_done}
+    assert by_id["gmd-progress-1"]["status"] == "error"
+    assert by_id["gmd-done"]["title"] == "Task failed"
+    assert by_id["gmd-done"]["status"] == "error"
+
+    # Delta followed by gmd_error closes gmd-response to status="error"
+    err_parser = GmdActionParser()
+    ev_d = err_parser.parse({"type": "delta", "text": "partial response"})
+    assert len(ev_d) == 1 and ev_d[0]["id"] == "gmd-response" and ev_d[0]["status"] == "running"
+    ev_err = err_parser.parse({"type": "gmd_error", "exit_code": 1, "stderr": "boom"})
+    assert any(e["id"] == "gmd-response" and e["status"] == "error" for e in ev_err)
+
+
+def test_gmd_tailer_set_session_file_updates_derived_events_file(tmp_path: Path) -> None:
+    s1 = tmp_path / "initial.jsonl"
+    s2 = tmp_path / "rescoped.jsonl"
+    tailer = ActionStreamTailer("gmd", session_file=str(s1))
+    assert tailer.events_file == actions_file_for_session(str(s1))
+
+    tailer.set_session_file(str(s2))
+    assert tailer.events_file == actions_file_for_session(str(s2))
+    assert tailer._tailer.path == Path(actions_file_for_session(str(s2)))
+    assert tailer._secondary_tailer is not None and tailer._secondary_tailer.path == s2
+
+    # Explicitly custom events_file is preserved across set_session_file()
+    custom_ef = tmp_path / "custom.actions.jsonl"
+    tailer_custom = ActionStreamTailer("gmd", session_file=str(s1), events_file=str(custom_ef))
+    tailer_custom.set_session_file(str(s2))
+    assert tailer_custom.events_file == str(custom_ef)
+
+
+def test_gmd_legacy_sessions_path_backfill_and_sse_preserves_action_kind(
+    isolated_config: Path,
+) -> None:
+    db = sq.db_path()
+    sq.init_db(db)
+    runs_sf = sq.runs_dir() / "gmd" / "legacy-run.jsonl"
+    runs_sf.parent.mkdir(parents=True, exist_ok=True)
+    runs_sf.write_text(
+        json.dumps({"type": "start", "model": "Neon", "profile": "bs-90"}) + "\n"
+        + json.dumps({"type": "done", "status": "ok", "outcome": "completed", "summary": "Legacy ok"}) + "\n",
+        encoding="utf-8",
+    )
+    # Record legacy sessions/ path in DB (before sessions/ -> runs/ rename)
+    legacy_path = isolated_config / "sessions" / "gmd" / "legacy-run.jsonl"
+    rid = sq.insert_run(
+        db,
+        "start",
+        ["PROJ-441"],
+        0,
+        harness_name="gmd",
+        file_path=str(legacy_path),
+        state="finished",
+    )
+
+    client = TestClient(create_app(isolated_config, "127.0.0.1", 8000, {"127.0.0.1", "testserver"}))
+    resp = client.get(f"/api/runs/db-{rid}")
+    assert resp.status_code == 200
+    action_lines = [ln for ln in resp.json()["lines"] if ln.get("kind") == "action"]
+    assert len(action_lines) >= 3
+
+    # SSE stream for a run with zero run_events preserves kind="action" on backfilled lines
+    sse_res = client.get(f"/api/runs/db-{rid}/events")
+    assert sse_res.status_code == 200
+    raw_stream = sse_res.text
+    assert '"kind": "action"' in raw_stream or '"kind":"action"' in raw_stream

@@ -732,9 +732,16 @@ def _maybe_append_gmd_action_lines(
         return lines
     if any(ln.get("kind") == "action" for ln in lines):
         return lines
+    resolved_sf = session_file
+    if not Path(resolved_sf).is_file():
+        try:
+            from . import store_sqlite as _sq
+            resolved_sf = str(_sq.resolve_transcript_path(session_file))
+        except Exception:
+            resolved_sf = session_file
     try:
         from .action_stream import extract_gmd_action_events
-        extracted = extract_gmd_action_events(session_file)
+        extracted = extract_gmd_action_events(resolved_sf)
     except Exception:
         return lines
     if not extracted:
